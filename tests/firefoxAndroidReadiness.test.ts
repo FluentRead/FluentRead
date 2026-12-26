@@ -154,7 +154,7 @@ describe('Firefox for Android (Fenix) runtime readiness closure', () => {
             getConfigAutoBackupsSnapshot: vi.fn(() => ({entries: []})),
             captureConfigAutoBackup: vi.fn(async () => undefined),
         }));
-        vi.doMock('@/src/features/image-translation/services/legacyOcrCleanup', () => ({
+        vi.doMock('@/src/features/image-translation/adapters/legacyOcrCleanup', () => ({
             cleanupLegacyTesseractArtifacts: vi.fn(async () => undefined),
         }));
         vi.doMock('@/src/app/background/officialSiteRuleRuntime', () => ({

@@ -23,7 +23,7 @@ import {
     unregisterRetiredContentScripts,
     type RetiredContentScriptsPort,
 } from './retiredContentScripts';
-import {cleanupLegacyTesseractArtifacts} from '@/src/features/image-translation/services/legacyOcrCleanup';
+import {cleanupLegacyTesseractArtifacts} from '@/src/features/image-translation/adapters/legacyOcrCleanup';
 import {cleanupLegacyInformationHighlightModels} from '@/src/features/information-highlight/services/legacyModelCleanup';
 
 export const LEGACY_MAINTENANCE_DONE_KEY = 'fluentread:legacyMaintenanceDone:v1' as const;

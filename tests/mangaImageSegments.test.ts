@@ -2,10 +2,10 @@ import {afterEach, describe, expect, it, vi} from 'vitest';
 import {parseHTML} from 'linkedom';
 import {createMangaImageSegments} from '@/src/features/image-translation/content/mangaImageSegments';
 import {composeMangaPage} from '@/src/features/image-translation/content/mangaCompositor';
-import {encodeImageCanvas} from '@/src/features/image-translation/services/imageEncoding';
+import {encodeImageCanvas} from '@/src/features/image-translation/core/imageEncoding';
 import {createMangaReadingSnapshots} from '@/src/features/image-translation/content/mangaReadingSnapshots';
 vi.mock('@/src/features/image-translation/content/mangaCompositor', () => ({composeMangaPage: vi.fn()}));
-vi.mock('@/src/features/image-translation/services/imageEncoding', () => ({encodeImageCanvas: vi.fn()}));
+vi.mock('@/src/features/image-translation/core/imageEncoding', () => ({encodeImageCanvas: vi.fn()}));
 const flush = async () => {for (let i=0;i<20;i++) await Promise.resolve();};
 
 function fixture(lightCacheLimits?:{pages:number;bytes:number}) {

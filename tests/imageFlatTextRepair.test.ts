@@ -1,5 +1,5 @@
 import {describe,it,expect} from 'vitest';
-import {planImageFlatTextRepair} from '@/src/features/image-translation/services/flatTextRepair';
+import {planImageFlatTextRepair} from '@/src/features/image-translation/inpainting/mangaInpainting';
 import {rotatedSpineFixture} from './helpers/rotatedSpineFixture';
 
 const box=(x0:number,y0:number,x1:number,y1:number)=>({x0,y0,x1,y1});

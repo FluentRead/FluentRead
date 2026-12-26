@@ -3,9 +3,9 @@ import {describe,expect,it} from 'vitest';
 import {readFileSync} from 'node:fs';
 import {gunzipSync} from 'node:zlib';
 import {createHash} from 'node:crypto';
-import {createMangaRecognitionWhitespace,MANGA_RECOGNITION_WHITESPACE_LIMITS as limits} from '@/src/features/image-translation/services/mangaRecognitionWhitespace';
+import {createMangaRecognitionWhitespace,MANGA_RECOGNITION_WHITESPACE_LIMITS as limits} from '@/src/features/image-translation/ocr/mangaRecognitionWhitespace';
 import {observeMangaRecognitionTintedProjection as tinted,observeMangaRecognitionNeutralProjection as neutral,
-    observeMangaRecognitionInkProjection as fullBorder} from '@/src/features/image-translation/services/mangaRecognitionInkProjection';
+    observeMangaRecognitionInkProjection as fullBorder} from '@/src/features/image-translation/ocr/mangaRecognitionInkProjection';
 
 const fixture=JSON.parse(readFileSync(new URL('./fixtures/image-translation/field-note-whitespace.json',import.meta.url),'utf8'));
 const C=fixture.trace.classes;

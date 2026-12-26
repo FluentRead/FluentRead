@@ -1,7 +1,7 @@
 import {describe,it,expect} from 'vitest';
 import {attachImageRuby} from '@/src/features/image-translation/ruby';
 import {groupImageParagraphs,type ImageTextRegion} from '@/src/features/image-translation/paragraphs';
-import {groupMangaText,groupMangaOcrLines} from '@/src/features/image-translation/services/mangaRegions';
+import {groupMangaText,groupMangaOcrLines} from '@/src/features/image-translation/core/mangaRegions';
 import {mangaMaskBoxes} from '@/src/features/image-translation/mangaPatchResult';
 
 const line=(text:string,x0:number,y0:number,x1:number,y1:number,vertical=false):ImageTextRegion=>({text,bbox:{x0,y0,x1,y1},...(vertical?{vertical:true as const}:{})});

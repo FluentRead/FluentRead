@@ -14,6 +14,7 @@ import {
     cancelRequest,
     createCancellableRequestTracker,
     errorMessage,
+    isRecord,
     optionalTitle,
     parseOcrLanguages,
     parseSelection,
@@ -29,6 +30,45 @@ import {
     type OffscreenRouteMap,
     type OffscreenSendResponse,
 } from './shared';
+
+type PreRecognizedRegion = NonNullable<Parameters<NonNullable<OffscreenMessageDependencies['renderPreRecognizedImage']>>[0]>['regions'][number];
+
+const VALID_REGION_ALIGNS = new Set(['left', 'center', 'right']);
+
+function parsePreRecognizedRegions(value: unknown): PreRecognizedRegion[] {
+    if (!Array.isArray(value)) {
+        throw new TypeError('Offscreen regions 必须是数组');
+    }
+    return value.map((item) => {
+        if (!isRecord(item)) throw new TypeError('Offscreen region 必须是对象');
+        const bbox = item.bbox;
+        if (!Array.isArray(bbox) || bbox.length !== 4
+            || !bbox.every((coord): coord is number => typeof coord === 'number' && Number.isFinite(coord) && coord >= 0 && coord <= 1000)
+            || bbox[0] >= bbox[2] || bbox[1] >= bbox[3]) {
+            throw new TypeError('Offscreen region.bbox 无效');
+        }
+        if (typeof item.source !== 'string' || typeof item.translation !== 'string') {
+            throw new TypeError('Offscreen region 文本字段无效');
+        }
+        if (item.role !== undefined && typeof item.role !== 'string') {
+            throw new TypeError('Offscreen region.role 无效');
+        }
+        if (item.align !== undefined && (typeof item.align !== 'string' || !VALID_REGION_ALIGNS.has(item.align))) {
+            throw new TypeError('Offscreen region.align 无效');
+        }
+        if (item.skipRender !== undefined && typeof item.skipRender !== 'boolean') {
+            throw new TypeError('Offscreen region.skipRender 无效');
+        }
+        return {
+            bbox: [bbox[0], bbox[1], bbox[2], bbox[3]] as [number, number, number, number],
+            source: item.source,
+            translation: item.translation,
+            ...(item.role !== undefined ? {role: item.role} : {}),
+            ...(item.align !== undefined ? {align: item.align as 'left' | 'center' | 'right'} : {}),
+            ...(item.skipRender !== undefined ? {skipRender: item.skipRender} : {}),
+        };
+    });
+}
 
 export function createImageRoutes(dependencies: OffscreenMessageDependencies): OffscreenRouteMap {
     let removingOcrModels = false;
@@ -91,28 +131,68 @@ export function createImageRoutes(dependencies: OffscreenMessageDependencies): O
             startImageOperation(
                 message,
                 sendResponse,
-                (signal, requestId) => {
-                    if (message.ocrEngine !== undefined && message.ocrEngine !== 'paddle') {
+                async (signal, requestId) => {
+                    const rawOcrEngine = message.ocrEngine;
+                    if (rawOcrEngine !== undefined && rawOcrEngine !== 'paddle' && rawOcrEngine !== 'hybrid' && rawOcrEngine !== 'vision') {
                         throw new Error('图片识别方式无效');
                     }
+                    const ocrEngine = rawOcrEngine ?? 'paddle';
                     if (message.inferenceBackend !== undefined && message.inferenceBackend !== 'auto' && message.inferenceBackend !== 'cpu') {
                         throw new Error('图片处理后端无效');
                     }
-                    const inferenceOptions: [mangaViewport?: ImageViewport, inferenceBackend?: 'auto' | 'cpu'] = message.inferenceBackend !== undefined
-                        ? [message.mangaViewport as ImageViewport | undefined, message.inferenceBackend]
-                        : message.mangaViewport === undefined ? [] : [message.mangaViewport as ImageViewport];
+                    const preferRenderPlan = message.preferRenderPlan === undefined
+                        ? undefined
+                        : requiredBoolean(message.preferRenderPlan, 'preferRenderPlan');
+                    const image = message.image === undefined && typeof message.url === 'string' && message.url.trim()
+                        ? requiredImage(await dependencies.fetchImage(requiredImageUrl(message.url), signal))
+                        : requiredImage(message.image);
+                    const extraArgs: [mangaViewport?: ImageViewport, inferenceBackend?: 'auto' | 'cpu', preferRenderPlan?: boolean] = preferRenderPlan !== undefined
+                        ? [message.mangaViewport as ImageViewport | undefined, message.inferenceBackend, preferRenderPlan]
+                        : message.inferenceBackend !== undefined
+                            ? [message.mangaViewport as ImageViewport | undefined, message.inferenceBackend]
+                            : message.mangaViewport === undefined ? [] : [message.mangaViewport as ImageViewport];
                     return dependencies.translateImage(
-                        requiredImage(message.image),
+                        image,
                         requiredSourceLanguage(message.sourceLanguage),
                         optionalTitle(message.title),
                         signal,
                         requestId,
                         message.manga === undefined ? false : requiredBoolean(message.manga, 'manga'),
-                        'paddle',
-                        ...inferenceOptions,
+                        ocrEngine,
+                        ...extraArgs,
                     );
                 },
                 (result) => ({...resultRecord(result, '图片翻译'), success: true}),
+            );
+            return true;
+        },
+        FLUENT_READ_IMAGE_RENDER_PRE_RECOGNIZED_OFFSCREEN: (message, _sender, sendResponse) => {
+            if (!dependencies.renderPreRecognizedImage) {
+                sendResponse({success: false, error: '视觉图片重绘不可用'});
+                return true;
+            }
+            startImageOperation(
+                message,
+                sendResponse,
+                (signal, requestId) => {
+                    const image = requiredImage(message.image);
+                    const sourceLanguage = requiredSourceLanguage(message.sourceLanguage);
+                    const title = optionalTitle(message.title);
+                    const preferRenderPlan = message.preferRenderPlan === undefined
+                        ? undefined
+                        : requiredBoolean(message.preferRenderPlan, 'preferRenderPlan');
+                    const regions = parsePreRecognizedRegions(message.regions);
+                    return dependencies.renderPreRecognizedImage!({
+                        image,
+                        regions,
+                        sourceLanguage,
+                        title,
+                        signal,
+                        requestId,
+                        ...(preferRenderPlan !== undefined ? {preferRenderPlan} : {}),
+                    });
+                },
+                (result) => ({...resultRecord(result, '视觉识别图片重绘'), success: true}),
             );
             return true;
         },

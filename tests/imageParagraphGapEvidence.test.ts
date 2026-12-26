@@ -2,15 +2,15 @@ import {describe,expect,it,vi} from 'vitest';
 import {readFileSync} from 'node:fs';
 import {inflateSync,gunzipSync} from 'node:zlib';
 import {createHash} from 'node:crypto';
-import {produceImageParagraphGapProofs,createImageParagraphGapConsumer,bindImageParagraphGapEvidence,getImageParagraphGapEvidence,consumeImageParagraphGapEvidence,createImageParagraphWorkQueue,type ImageParagraphGapProof} from '@/src/features/image-translation/services/imageParagraphGapEvidence';
-import {flattenOcrAlpha} from '@/src/features/image-translation/services/ocrPixels';
-import {imageMatteObservationBox,observeImageMatteGeometry,planImageMatteCandidate} from '@/src/features/image-translation/services/imageMatteRepair';
-import * as matteGeometry from '@/src/features/image-translation/services/imageMatteRepair';
+import {produceImageParagraphGapProofs,createImageParagraphGapConsumer,bindImageParagraphGapEvidence,getImageParagraphGapEvidence,consumeImageParagraphGapEvidence,createImageParagraphWorkQueue,type ImageParagraphGapProof} from '@/src/features/image-translation/layout/imageParagraphGapEvidence';
+import {flattenOcrAlpha} from '@/src/features/image-translation/ocr/ocrPixels';
+import {imageMatteObservationBox,observeImageMatteGeometry,planImageMatteCandidate} from '@/src/features/image-translation/inpainting/imageMatteRepair';
+import * as matteGeometry from '@/src/features/image-translation/inpainting/imageMatteRepair';
 import {groupImageParagraphs,type ImageTextRegion} from '@/src/features/image-translation/paragraphs';
-import type {MangaOcrPage} from '@/src/features/image-translation/services/mangaBubbles';
-import {collectMangaRegions} from '@/src/features/image-translation/services/mangaBubbles';
-import * as sourceInk from '@/src/features/image-translation/services/sourceInk';
-import {mergeMangaParagraphContinuations,type MangaRegion} from '@/src/features/image-translation/services/mangaRegions';
+import type {MangaOcrPage} from '@/src/features/image-translation/ocr/mangaBubbles';
+import {collectMangaRegions} from '@/src/features/image-translation/ocr/mangaBubbles';
+import * as sourceInk from '@/src/features/image-translation/rendering/sourceInk';
+import {mergeMangaParagraphContinuations,type MangaRegion} from '@/src/features/image-translation/core/mangaRegions';
 type Box=ImageTextRegion['bbox'];
 const bounds=(members:ImageTextRegion[])=>members.reduce((a,{bbox:b})=>({x0:Math.min(a.x0,b.x0),y0:Math.min(a.y0,b.y0),x1:Math.max(a.x1,b.x1),y1:Math.max(a.y1,b.y1)}),{x0:Infinity,y0:Infinity,x1:-Infinity,y1:-Infinity});
 function basic(){
@@ -772,5 +772,132 @@ describe('几何、预算与取消的保守失败',()=>{
         }
         const budgeted=produceImageParagraphGapProofs({results:tallLines},tallW,tallH,tallPixels);
         expect(budgeted.length).toBe(32);
+    });
+    it('低幅 JPEG 抖动(约0.5%)仍可产出 near-flat 证明，且双色高亮不污染主墨色',()=>{
+        const w=260,h=120,pixels=new Uint8ClampedArray(w*h*4).fill(255);
+        // 在净廊内仅写入 10 个 ±2 抖动像素（10 / (200*8) ≈ 0.625%，远低于旧 1% 门槛但 >= 2）
+        for(let i=0;i<10;i++)pixels.set([253,255,253,255],(48*w+30+i*15)*4);
+        const l1={text:'First paragraph body line',confidence:.98,box:{x:20,y:20,width:200,height:20}};
+        const l2={text:'second paragraph body line',confidence:.98,box:{x:20,y:56,width:180,height:20}};
+        const paintInk=(target:Uint8ClampedArray,box:typeof l1.box,color:[number,number,number,number])=>{
+            for(let y=box.y+3;y<box.y+box.height-3;y++)for(let x=box.x+4;x<box.x+box.width-4;x+=4){
+                target.set(color,(y*w+x)*4);target.set(color,(y*w+x+1)*4);
+            }
+        };
+        paintInk(pixels,l1.box,[25,25,25,255]);paintInk(pixels,l2.box,[28,28,28,255]);
+        const ok=produceImageParagraphGapProofs({results:[l1,l2]},w,h,pixels);
+        expect(ok.map(p=>p.mode)).toEqual(['near-flat']);
+        expect(adopt({width:w,height:h,pixels,page:{results:[l1,l2]},set:()=>{}},ok).support?.successor).toBeDefined();
+
+        // 给第 1 行右半加浅蓝选区高亮（bg=白, altBg=蓝），includeCloseBarriers=true 先填充 ring altBg，near-flat 墨色采样仍不被蓝底污染
+        const hi=pixels.slice();
+        for(let y=19;y<=41;y++)for(let x=140;x<=220;x++)hi.set([210,228,255,255],(y*w+x)*4);
+        paintInk(hi,l1.box,[25,25,25,255]);
+        const hiProofs=produceImageParagraphGapProofs({results:[l1,l2]},w,h,hi,undefined,true);
+        expect(hiProofs.map(p=>p.mode)).toEqual(['near-flat']);
+    });
+    it('无气泡平色 PNG 仅允许未完句 flat-owner 续行，句末仍拒绝避免误并独立对话',()=>{
+        const w=300,h=140,pixels=new Uint8ClampedArray(w*h*4).fill(255);
+        for(let y=0;y<h;y++)for(let x=0;x<w;x++)if(x<10||x>=290||y<10||y>=130)pixels.set([0,0,0,255],(y*w+x)*4);
+        const l1={text:'First full sentence continues',confidence:.99,box:{x:30,y:25,width:200,height:20}};
+        const l2={text:'Second sentence continues here',confidence:.99,box:{x:30,y:65,width:200,height:20}};
+        const paint=(target:Uint8ClampedArray,b:typeof l1.box)=>{for(let y=b.y+3;y<b.y+17;y++)for(let x=b.x+4;x<b.x+b.width-4;x+=6)target.set([20,20,20,255],(y*w+x)*4);};
+        for(let y=28;y<38;y++)for(let x=14;x<24;x++)pixels.set([0,0,0,255],(y*w+x)*4);
+        paint(pixels,l1.box);paint(pixels,l2.box);
+        const full=produceImageParagraphGapProofs({results:[l1,l2]},w,h,pixels);
+        expect(full.map(p=>p.mode)).toEqual(['flat-owner']);
+        expect(adopt({width:w,height:h,pixels,page:{results:[l1,l2]},set:()=>{}},full).support).toBeDefined();
+
+        // 即使全宽，句末在无气泡 flat-owner 短间距路径下仍拒绝（防止误并独立对白）
+        const endedL1={...l1,text:'First full sentence ends here.'};
+        expect(produceImageParagraphGapProofs({results:[endedL1,l2]},w,h,pixels)).toEqual([]);
+        const shortL1={text:'Short end.',confidence:.99,box:{x:30,y:25,width:100,height:20}};
+        const shortPixels=new Uint8ClampedArray(w*h*4).fill(255);
+        for(let y=0;y<h;y++)for(let x=0;x<w;x++)if(x<10||x>=290||y<10||y>=130)shortPixels.set([0,0,0,255],(y*w+x)*4);
+        for(let y=28;y<38;y++)for(let x=14;x<24;x++)shortPixels.set([0,0,0,255],(y*w+x)*4);
+        paint(shortPixels,shortL1.box);paint(shortPixels,l2.box);
+        expect(produceImageParagraphGapProofs({results:[shortL1,l2]},w,h,shortPixels)).toEqual([]);
+    });
+    it('超过 64Ki 外扩观察窗的扁平宽标题走零外扩 near-flat / flat-owner 回退，并拒绝渐变与超限标题',()=>{
+        const w=1300,h=220;
+        const l1={text:'Wide Headline Line One',confidence:.99,box:{x:50,y:20,width:1200,height:56}};
+        const l2={text:'Wide Headline Line Two',confidence:.99,box:{x:50,y:120,width:1200,height:56}};
+        const paint=(p:Uint8ClampedArray,b:typeof l1.box)=>{
+            for(let y=b.y+6;y<b.y+b.height-6;y++)for(let x=b.x+8;x<b.x+b.width-8;x+=12){
+                p.set([22,22,22,255],(y*w+x)*4);p.set([22,22,22,255],(y*w+x+1)*4);
+            }
+        };
+        // 1. 纯平无损宽标题 -> flat-owner 且消费者校验通过
+        const flatP=new Uint8ClampedArray(w*h*4).fill(255);
+        for(let y=0;y<h;y++)for(let x=0;x<w;x++)if(x<10||x>=1290||y<10||y>=210)flatP.set([0,0,0,255],(y*w+x)*4);
+        paint(flatP,l1.box);paint(flatP,l2.box);
+        const flatProofs=produceImageParagraphGapProofs({results:[l1,l2]},w,h,flatP);
+        expect(flatProofs.map(p=>p.mode)).toEqual(['flat-owner']);
+        expect(flatProofs[0].previousGeometry.width).toBe(1200);
+        expect(flatProofs[0].previousGeometry.height).toBe(56);
+        expect(adopt({width:w,height:h,pixels:flatP,page:{results:[l1,l2]},set:()=>{}},flatProofs).support).toBeDefined();
+
+        // 2. 近纯色 JPEG 宽标题 -> near-flat 且消费者校验通过
+        const jpegP=new Uint8ClampedArray(w*h*4);
+        for(let i=0;i<w*h;i++){const d=i%2===0?-3:3;jpegP.set([250+d,250,250-d,255],i*4);}
+        paint(jpegP,l1.box);paint(jpegP,l2.box);
+        const jpegProofs=produceImageParagraphGapProofs({results:[l1,l2]},w,h,jpegP);
+        expect(jpegProofs.map(p=>p.mode)).toEqual(['near-flat']);
+        expect(adopt({width:w,height:h,pixels:jpegP,page:{results:[l1,l2]},set:()=>{}},jpegProofs).support).toBeDefined();
+
+        // 3. wideOnly 拒绝非 near-flat / flat-owner 模式（例如水平渐变 column-profile）
+        const gradP=new Uint8ClampedArray(w*h*4);
+        for(let y=0;y<h;y++)for(let x=0;x<w;x++){const v=Math.round(80+x*120/w);gradP.set([v,v,v,255],(y*w+x)*4);}
+        paint(gradP,l1.box);paint(gradP,l2.box);
+        expect(produceImageParagraphGapProofs({results:[l1,l2]},w,h,gradP)).toEqual([]);
+
+        // 4. 超过 131_072px 或宽/高超限的标题仍被 gapObservationBox 拒绝
+        const hugeW=1600,hugeH=300,hugeP=new Uint8ClampedArray(hugeW*hugeH*4).fill(255);
+        const h1={text:'Too Huge Headline One',confidence:.99,box:{x:20,y:20,width:1500,height:100}};
+        const h2={text:'Too Huge Headline Two',confidence:.99,box:{x:20,y:170,width:1500,height:100}};
+        expect(produceImageParagraphGapProofs({results:[h1,h2]},hugeW,hugeH,hugeP)).toEqual([]);
+    });
+    it('Pair 3：25 行 1412x32 及紧框 1412x26 宽文档在 1Mi 预算内完整合段（wideOnly 不计未读端点），且黄底高亮行(h=42)与白底行(h=33)合并',()=>{
+        // 1. 25 行 1412x32 JPEG（单框 padded > 65,536）与 1412x26（单框 padded 59,976 <= 65,536 但双框和 119,952 > 65,536）
+        for(const lineH of [32,26]){
+            const w=1500,h=1500,pixels=new Uint8ClampedArray(w*h*4);
+            for(let i=0;i<w*h;i++){const d=i%2===0?-3:3;pixels.set([250+d,250,250-d,255],i*4);}
+            const docLines:MangaOcrPage['results']=[];
+            for(let i=0;i<25;i++){
+                const y=20+i*(lineH+22);
+                docLines.push({text:`Wide document body line ${i} continues`,confidence:.99,box:{x:40,y,width:1412,height:lineH}});
+                for(let yy=y+4;yy<y+lineH-4;yy++)for(let x=48;x<1444;x+=12){
+                    pixels.set([22,22,22,255],(yy*w+x)*4);pixels.set([22,22,22,255],(yy*w+x+1)*4);
+                }
+            }
+            const docProofs=produceImageParagraphGapProofs({results:docLines},w,h,pixels);
+            expect(docProofs).toHaveLength(24);
+            expect(docProofs.every(p=>p.mode==='near-flat')).toBe(true);
+            expect(docProofs.reduce((sum,p)=>sum+p.pixels,0)).toBeLessThanOrEqual(1_048_576);
+            const adoptedDoc=adopt({width:w,height:h,pixels,page:{results:docLines},set:()=>{}},docProofs);
+            expect(groupImageParagraphs(adoptedDoc.regions,adoptedDoc.support)).toHaveLength(1);
+        }
+
+        // 2. Pair 3 黄底高亮行 (h=42, 80%+ 黄色外环) + 白底正文行 (h=33, 42/33=1.273<=1.3) 合并
+        const hw=420,hh=160,hp=new Uint8ClampedArray(hw*hh*4);
+        for(let i=0;i<hw*hh;i++){const d=i%2===0?-2:2;hp.set([252+d,252,252-d,255],i*4);}
+        const y1={text:'Yellow highlighted lead sentence',confidence:.99,box:{x:20,y:20,width:360,height:42}};
+        const w2={text:'White normal body continuation line',confidence:.99,box:{x:20,y:92,width:360,height:33}};
+        for(let y=18;y<=64;y++)for(let x=18;x<=382;x++)hp.set([255,240,120,255],(y*hw+x)*4);
+        for(const b of [y1.box,w2.box]){
+            for(let y=b.y+5;y<b.y+b.height-5;y++)for(let x=b.x+6;x<b.x+b.width-6;x+=6){
+                hp.set([20,20,20,255],(y*hw+x)*4);hp.set([20,20,20,255],(y*hw+x+1)*4);
+            }
+        }
+        const hiProofs=produceImageParagraphGapProofs({results:[y1,w2]},hw,hh,hp);
+        expect(hiProofs.map(p=>p.mode)).toEqual(['near-flat']);
+        expect(adopt({width:hw,height:hh,pixels:hp,page:{results:[y1,w2]},set:()=>{}},hiProofs).support?.successor).toBeDefined();
+
+        // 透明外环覆盖 nearFlatHighlightBg 返回 undefined 分支
+        const edgeTrans=hp.slice();
+        for(let x=18;x<=382;x++){edgeTrans[((y1.box.y-1)*hw+x)*4+3]=0;edgeTrans[((y1.box.y+y1.box.height)*hw+x)*4+3]=0;}
+        for(let y=y1.box.y-1;y<=y1.box.y+y1.box.height;y++){edgeTrans[(y*hw+19)*4+3]=0;edgeTrans[(y*hw+380)*4+3]=0;}
+        for(let x=20;x<380;x++)edgeTrans[(y1.box.y*hw+x)*4+3]=0;
+        expect(produceImageParagraphGapProofs({results:[y1,w2]},hw,hh,edgeTrans)).toEqual([]);
     });
 });

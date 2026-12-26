@@ -1,7 +1,7 @@
 import {describe,expect,it,vi} from 'vitest';
-import {createMangaTranslationSearch,layoutMangaTranslationText} from '@/src/features/image-translation/services/mangaTypography';
-import {drawMangaTranslations} from '@/src/features/image-translation/services/mangaRendering';
-import type {MangaAlphaProtection} from '@/src/features/image-translation/services/mangaAlphaProtection';
+import {createMangaTranslationSearch,layoutMangaTranslationText} from '@/src/features/image-translation/rendering/mangaTypography';
+import {drawMangaTranslations} from '@/src/features/image-translation/rendering/mangaRendering';
+import type {MangaAlphaProtection} from '@/src/features/image-translation/inpainting/mangaAlphaProtection';
 
 const measure=(text:string,size:number)=>Array.from(text).length*size*.6;
 const ink=(_text:string,size:number)=>({ascent:size*.7,descent:size*.2});
@@ -17,7 +17,7 @@ describe('共享分词的有界漫画候选搜索',()=>{
         }
         vi.stubGlobal('Intl',new Proxy(Intl,{get:(target,key)=>key==='Segmenter'?ObservedSegmenter:Reflect.get(target,key)}));
         try{
-            const {createMangaTranslationSearch:factory,layoutMangaTranslationText:layout}=await import('@/src/features/image-translation/services/mangaTypography');
+            const {createMangaTranslationSearch:factory,layoutMangaTranslationText:layout}=await import('@/src/features/image-translation/rendering/mangaTypography');
             const search=factory('流畅阅读：看懂每一页漫画',measure,10,ink);
             for(const [width,height]of [[60,24],[70,30],[90,40]])search.finish(search.prepare(width,height));
             expect(words).toHaveBeenCalledOnce();words.mockClear();
@@ -110,7 +110,7 @@ describe('共享分词的有界漫画候选搜索',()=>{
         class Segmenter {segment=segment;}
         vi.stubGlobal('Intl',new Proxy(Intl,{get:(target,key)=>key==='Segmenter'?Segmenter:Reflect.get(target,key)}));
         try {
-            const {createMangaTranslationSearch:factory}=await import('@/src/features/image-translation/services/mangaTypography');
+            const {createMangaTranslationSearch:factory}=await import('@/src/features/image-translation/rendering/mangaTypography');
             const search=factory('abcdefgh😊abcdefgh',measure,20,ink);
             const states=[search.prepare(8,20),search.prepare(9,21),search.prepare(10,22)];
             for(const state of states)search.finish(state);

@@ -31,10 +31,31 @@ export const VIDEO_LOCAL_TRANSCRIPTION_MODELS = [
     downloadSizeMb: 590,
     description: '推荐用于多语种字幕，识别质量更高，下载、内存和处理开销更大。',
   },
+  {
+    value: 'sensevoice-small',
+    label: 'SenseVoice Small（极速模型）',
+    modelId: 'csukuangfj/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17',
+    // model.int8.onnx（228.2 MiB）+ tokens.txt（~309 KB），向上取整。
+    downloadSizeMb: 230,
+    license: 'FunASR Model License v1.1',
+    description: '中英日韩粤极速识别，提供 60 ms 词级时间戳；其他语言自动回退 Whisper Small。',
+  },
 ] as const;
 
 export type VideoLocalTranscriptionModel = typeof VIDEO_LOCAL_TRANSCRIPTION_MODELS[number]['value'];
 export type VideoAiModelDtype = NonNullable<VideoRecognitionMetadata['encoderDtype']>;
+
+export const SENSEVOICE_SUPPORTED_LANGUAGES = ['zh', 'en', 'ja', 'ko', 'yue'] as const;
+const SENSEVOICE_SUPPORTED_LANGUAGE_SET: ReadonlySet<string> = new Set(SENSEVOICE_SUPPORTED_LANGUAGES);
+
+/** 判断显式源语言是否由 SenseVoice Small 原生支持；空值、自动检测或中英日韩粤返回 true。 */
+export function isSenseVoiceSupportedLanguage(sourceLanguage?: string): boolean {
+  if (typeof sourceLanguage !== 'string') return true;
+  const normalized = sourceLanguage.trim().toLowerCase();
+  if (!normalized || normalized === 'auto' || normalized === 'automatic') return true;
+  const primary = normalized.split(/[-_]/u, 1)[0]!;
+  return SENSEVOICE_SUPPORTED_LANGUAGE_SET.has(primary);
+}
 
 /** 实际模型调用的诊断；语言 token 概率不能解释为字幕准确率。 */
 export type VideoAiRecognitionMetadata = VideoRecognitionMetadata;
@@ -98,17 +119,23 @@ export function getVideoLocalTranscriptionDownloadBytes(value: unknown): number 
 
 /** 生成循环的协作停止上限；实际墙钟终止由独立的 Offscreen Worker owner 执行。 */
 export function getVideoLocalTranscriptionInferenceTimeoutMs(value: unknown): number {
-  return normalizeVideoLocalTranscriptionModel(value) === 'small' ? 60_000 : 15_000;
+  const model = normalizeVideoLocalTranscriptionModel(value);
+  if (model === 'small') return 60_000;
+  return model === 'sensevoice-small' ? 30_000 : 15_000;
 }
 
 /** Worker 请求含自动语言检测；首轮分配一半预算，超时后由 owner 终止线程。 */
 export function getVideoLocalTranscriptionWorkerTimeoutMs(value: unknown): number {
-  return normalizeVideoLocalTranscriptionModel(value) === 'small' ? 180_000 : 32_000;
+  const model = normalizeVideoLocalTranscriptionModel(value);
+  if (model === 'small') return 180_000;
+  return model === 'sensevoice-small' ? 60_000 : 32_000;
 }
 
 /** 外层消息请求的最终墙钟预算；留出 Worker 调度和失败恢复的余量。 */
 export function getVideoLocalTranscriptionRequestTimeoutMs(value: unknown): number {
-  return normalizeVideoLocalTranscriptionModel(value) === 'small' ? 200_000 : 40_000;
+  const model = normalizeVideoLocalTranscriptionModel(value);
+  if (model === 'small') return 200_000;
+  return model === 'sensevoice-small' ? 75_000 : 40_000;
 }
 
 /** 拒绝解码循环产生的长串重复字/短语；正常叠词、强调和短句重复仍可保留。 */

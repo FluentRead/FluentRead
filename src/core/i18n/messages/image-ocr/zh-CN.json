@@ -1,6 +1,20 @@
 {
-  "engineCapabilityTitle": "本地 PaddleOCR · 扩展脚本支持 AI 视觉识别",
-  "engineCapabilityDescription": "中日英及拉丁文由本地 PaddleOCR 离线识别；韩/俄/阿/希伯来语自动路由至 AI 视觉。",
+  "engineCapabilityTitle": "三档识别引擎 · 本地极速 / 智能混合 / 云端视觉",
+  "engineCapabilityDescription": "默认智能混合：中日英及拉丁文优先本地 PaddleOCR，复杂版面或韩/俄/阿/希伯来语自动切换 AI 视觉。",
   "visionLlmBadge": "AI 视觉路由",
-  "legacyPackHint": "以下语言包仅用于历史缓存清理与兼容管理。"
+  "legacyPackHint": "以下语言包仅用于历史缓存清理与兼容管理。",
+  "engineLabel": "识别引擎",
+  "engineOptionPaddle": "本地极速",
+  "engineOptionPaddleDesc": "仅使用本地 PaddleOCR 离线识别，低延迟、无云端费用。",
+  "engineOptionHybrid": "智能混合（推荐）",
+  "engineOptionHybridDesc": "本地优先，复杂排版或扩展文字自动路由至 AI 视觉。",
+  "engineOptionVision": "云端视觉",
+  "engineOptionVisionDesc": "全程调用已配置的 AI 视觉模型，复杂场景精度最高。",
+  "engineStatusPaddle": "PaddleOCR",
+  "engineStatusHybrid": "智能混合",
+  "engineStatusVision": "云端视觉",
+  "engineCompactTitlePaddle": "PaddleOCR（本地极速）",
+  "engineCompactTitleHybrid": "智能混合（推荐）",
+  "engineCompactTitleVision": "云端视觉（AI 视觉）",
+  "engineSaveError": "识别引擎切换失败，请重试"
 }

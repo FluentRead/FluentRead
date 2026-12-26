@@ -43,8 +43,8 @@ export function normalizeVideoAndMediaConfig(normalized: Config, source: Partial
         normalized.videoSemanticSegmentationModel = typeof source.videoSemanticSegmentationModel === 'string' ? source.videoSemanticSegmentationModel.trim().slice(0, 200) : '';
     }
     normalized.videoPreferHumanSubtitles = typeof source.videoPreferHumanSubtitles === 'boolean' ? source.videoPreferHumanSubtitles : true;
-    // 缺失或非法选择统一使用质量默认；明确保存的 Tiny/Base/Small 继续保留。
-    if (normalized.videoLocalModel !== 'tiny' && normalized.videoLocalModel !== 'base' && normalized.videoLocalModel !== 'small') {
+    // 缺失或非法选择统一使用质量默认；明确保存的 Tiny/Base/Small/SenseVoice Small 继续保留。
+    if (normalized.videoLocalModel !== 'tiny' && normalized.videoLocalModel !== 'base' && normalized.videoLocalModel !== 'small' && normalized.videoLocalModel !== 'sensevoice-small') {
         normalized.videoLocalModel = 'small';
     }
     normalized.videoTranscriptionProvider = source.videoTranscriptionProvider === 'native-qwen' ? 'native-qwen' : 'browser';
@@ -93,8 +93,14 @@ export function normalizeVideoAndMediaConfig(normalized: Config, source: Partial
         normalized.disableImageTranslator = true;
     }
     normalized.imageTranslationMangaEnabled = typeof normalized.imageTranslationMangaEnabled === 'boolean' ? normalized.imageTranslationMangaEnabled : true;
-    // 图片与漫画识别已统一至 PaddleOCR，旧配置中的 tesseract 或非法值无缝归一为 paddle。
-    normalized.imageTranslationOcrEngine = 'paddle';
+    // 保留 paddle / hybrid / vision 三档引擎；旧配置中的 tesseract 或非法/空值无缝归一为默认 hybrid。
+    normalized.imageTranslationOcrEngine = (
+        normalized.imageTranslationOcrEngine === 'paddle'
+        || normalized.imageTranslationOcrEngine === 'hybrid'
+        || normalized.imageTranslationOcrEngine === 'vision'
+    )
+        ? normalized.imageTranslationOcrEngine
+        : 'hybrid';
     normalized.imageTranslationInferenceBackend = normalized.imageTranslationInferenceBackend === 'cpu' ? 'cpu' : 'auto';
     normalized.imageTranslationMangaPromptEnabled = typeof normalized.imageTranslationMangaPromptEnabled === 'boolean' ? normalized.imageTranslationMangaPromptEnabled : true;
     normalized.imageTranslationMangaDownloadConfirmed = normalized.imageTranslationMangaDownloadConfirmed === true;

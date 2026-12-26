@@ -1,10 +1,10 @@
 import {describe,expect,it,vi} from 'vitest';
 import {readFileSync} from 'node:fs';
 import {gunzipSync} from 'node:zlib';
-import {createMangaBlankLayoutBudget,drawMangaTranslations,mangaRegionBackground,planMangaBlankTranslation,sampleMangaBackgrounds} from '@/src/features/image-translation/services/mangaRendering';
-import type {MangaAlphaProtection} from '@/src/features/image-translation/services/mangaAlphaProtection';
-import {findMangaBlankSpaces} from '@/src/features/image-translation/services/mangaBlankSpaces';
-import type {MangaRegion} from '@/src/features/image-translation/services/mangaRegions';
+import {createMangaBlankLayoutBudget,drawMangaTranslations,mangaRegionBackground,planMangaBlankTranslation,sampleMangaBackgrounds} from '@/src/features/image-translation/rendering/mangaRendering';
+import type {MangaAlphaProtection} from '@/src/features/image-translation/inpainting/mangaAlphaProtection';
+import {findMangaBlankSpaces} from '@/src/features/image-translation/layout/mangaBlankSpaces';
+import type {MangaRegion} from '@/src/features/image-translation/core/mangaRegions';
 import {mangaMaskBoxes} from '@/src/features/image-translation/mangaPatchResult';
 import {page,word} from './helpers/imageTypographyFixture';
 

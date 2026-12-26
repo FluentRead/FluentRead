@@ -1,8 +1,9 @@
 import {afterEach,describe,expect,it,vi} from 'vitest';
-import {ImageAlphaProtectionUnavailableError,MangaAlphaProtectionLimitError,isMangaAlphaProtected,isTrustedMangaAlphaRectangles,mangaAlphaClearRects,planMangaAlphaProtection,planMaskAlphaProtection,type MangaAlphaProtection} from '@/src/features/image-translation/services/mangaAlphaProtection';
-import {imageMaskBoxes,inpaintTextRegions} from '@/src/features/image-translation/services/inpainting';
+import {ImageAlphaProtectionUnavailableError,MangaAlphaProtectionLimitError,isMangaAlphaProtected,isTrustedMangaAlphaRectangles,mangaAlphaClearRects,planMangaAlphaProtection,planMaskAlphaProtection,type MangaAlphaProtection} from '@/src/features/image-translation/inpainting/mangaAlphaProtection';
+import {imageMaskBoxes} from '@/src/features/image-translation/core/imageMaskBox';
+import {runUnifiedBackgroundRepairSync} from '@/src/features/image-translation/inpainting/pipeline';
 import {mangaMaskBoxes} from '@/src/features/image-translation/mangaPatchResult';
-import type {MangaRegion} from '@/src/features/image-translation/services/mangaRegions';
+import type {MangaRegion} from '@/src/features/image-translation/core/mangaRegions';
 const region=(bbox={x0:12,y0:12,x1:44,y1:36}):MangaRegion=>({text:'完整译文',fontSize:10,bbox});
 function pixels(w=64,h=48,a=255){const p=new Uint8ClampedArray(w*h*4);for(let i=0;i<p.length;i+=4)p.set([211,31,171,a],i);return p;}
 function set(p:Uint8ClampedArray,w:number,x:number,y:number,a:number){p[(y*w+x)*4+3]=a;}
@@ -60,7 +61,7 @@ describe('原始低 alpha 的共享保护并集',()=>{
             static get [Symbol.species](){return Pixels;}
             constructor(size:number){super(size);sizes.push(size);}
         });
-        expect(inpaintTextRegions(p,w,h,[r,r],true,plan)).toBe(p);
+        expect(runUnifiedBackgroundRepairSync(p,w,h,[r,r],{inPlace:true,protection:plan}).pixels).toBe(p);
         expect(sizes).toEqual([]);expect(p).toEqual(original);
     });
     it('仅生产者冻结的矩形数组可信，另建数组或Proxy不能冒充保护来源',()=>{

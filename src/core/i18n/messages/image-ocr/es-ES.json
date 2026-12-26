@@ -1,6 +1,20 @@
 {
-  "engineCapabilityTitle": "PaddleOCR local · IA Visión para escrituras extendidas",
-  "engineCapabilityDescription": "Chino, japonés, inglés y alfabeto latino se reconocen sin conexión con PaddleOCR; coreano, ruso, árabe y hebreo usan IA visual.",
+  "engineCapabilityTitle": "Reconocimiento en 3 niveles · Local rápido / Híbrido inteligente / Visión en la nube",
+  "engineCapabilityDescription": "Híbrido inteligente (predeterminado): PaddleOCR local para CJK y latín, con cambio automático a IA visual en diseños complejos o escrituras extendidas.",
   "visionLlmBadge": "IA Visión",
-  "legacyPackHint": "Los paquetes heredados siguientes se conservan para limpieza de caché y compatibilidad."
+  "legacyPackHint": "Los paquetes heredados siguientes se conservan para limpieza de caché y compatibilidad.",
+  "engineLabel": "Motor de reconocimiento",
+  "engineOptionPaddle": "Local rápido",
+  "engineOptionPaddleDesc": "Solo PaddleOCR sin conexión: baja latencia y sin coste en la nube.",
+  "engineOptionHybrid": "Híbrido inteligente (recomendado)",
+  "engineOptionHybridDesc": "Local primero, con respaldo automático de IA visual para diseños complejos y escrituras extendidas.",
+  "engineOptionVision": "Visión en la nube",
+  "engineOptionVisionDesc": "Usa siempre tu modelo de IA visual configurado para la máxima precisión.",
+  "engineStatusPaddle": "PaddleOCR",
+  "engineStatusHybrid": "Híbrido inteligente",
+  "engineStatusVision": "Visión en la nube",
+  "engineCompactTitlePaddle": "PaddleOCR (local rápido)",
+  "engineCompactTitleHybrid": "Híbrido inteligente (recomendado)",
+  "engineCompactTitleVision": "Visión en la nube (IA Visión)",
+  "engineSaveError": "No se pudo cambiar el motor. Inténtalo de nuevo."
 }

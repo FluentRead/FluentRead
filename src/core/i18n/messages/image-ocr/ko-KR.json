@@ -1,6 +1,20 @@
 {
-  "engineCapabilityTitle": "로컬 PaddleOCR · 확장 스크립트 AI 비전 지원",
-  "engineCapabilityDescription": "중·일·영 및 라틴 문자는 로컬 PaddleOCR로 오프라인 인식하며, 한국어·러시아어·아랍어·히브리어는 AI 비전으로 자동 라우팅됩니다.",
+  "engineCapabilityTitle": "3단계 인식 엔진 · 로컬 고속 / 스마트 하이브리드 / 클라우드 비전",
+  "engineCapabilityDescription": "기본값 스마트 하이브리드: 중·일·영 및 라틴 문자는 로컬 PaddleOCR, 복잡한 레이아웃과 확장 스크립트는 AI 비전으로 자동 전환됩니다.",
   "visionLlmBadge": "AI 비전",
-  "legacyPackHint": "아래 기존 언어 팩은 캐시 정리 및 호환성 관리를 위해 유지됩니다."
+  "legacyPackHint": "아래 기존 언어 팩은 캐시 정리 및 호환성 관리를 위해 유지됩니다.",
+  "engineLabel": "인식 엔진",
+  "engineOptionPaddle": "로컬 고속",
+  "engineOptionPaddleDesc": "오프라인 PaddleOCR만 사용하여 지연이 낮고 클라우드 비용이 없습니다.",
+  "engineOptionHybrid": "스마트 하이브리드(권장)",
+  "engineOptionHybridDesc": "로컬 우선, 복잡한 레이아웃이나 확장 문자는 AI 비전으로 자동 전환.",
+  "engineOptionVision": "클라우드 비전",
+  "engineOptionVisionDesc": "설정된 AI 비전 모델을 항상 사용하여 복잡한 이미지의 정확도를 극대화.",
+  "engineStatusPaddle": "PaddleOCR",
+  "engineStatusHybrid": "스마트 하이브리드",
+  "engineStatusVision": "클라우드 비전",
+  "engineCompactTitlePaddle": "PaddleOCR(로컬 고속)",
+  "engineCompactTitleHybrid": "스마트 하이브리드(권장)",
+  "engineCompactTitleVision": "클라우드 비전(AI 비전)",
+  "engineSaveError": "인식 엔진 전환에 실패했습니다. 다시 시도해 주세요."
 }

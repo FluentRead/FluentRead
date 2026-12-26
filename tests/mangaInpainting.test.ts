@@ -4,16 +4,16 @@ import {readFileSync} from 'node:fs';
 import {gunzipSync} from 'node:zlib';
 import {createHash} from 'node:crypto';
 const mocks=vi.hoisted(()=>({gpu:vi.fn(),load:vi.fn(),inpaintCached:vi.fn(),background:vi.fn(),create:vi.fn(),run:vi.fn(),release:vi.fn(),tensor:vi.fn(),tensorDispose:vi.fn(),outputDispose:vi.fn(),workerPrepare:vi.fn(),workerRequest:vi.fn(),workerRelease:vi.fn(),pace:vi.fn((operation:()=>Promise<unknown>)=>operation()),wasm:{numThreads:0,wasmPaths:undefined as unknown,proxy:true}}));
-vi.mock('@/src/features/image-translation/services/mangaOcrAssets',async original=>({...await original<any>(),loadMangaInpaintAsset:mocks.load,isMangaInpaintAssetCached:mocks.inpaintCached}));
+vi.mock('@/src/features/image-translation/runtime/offscreen/mangaOcrAssets',async original=>({...await original<any>(),loadMangaInpaintAsset:mocks.load,isMangaInpaintAssetCached:mocks.inpaintCached}));
 vi.mock('@/src/shared/onnx/webgpu',()=>({probeWebGpu:mocks.gpu}));
-vi.mock('@/src/features/image-translation/services/mangaRendering',()=>({mangaRegionBackground:mocks.background}));
+vi.mock('@/src/features/image-translation/rendering/mangaRendering',()=>({mangaRegionBackground:mocks.background}));
 vi.mock('onnxruntime-web/webgpu',()=>({env:{wasm:mocks.wasm},InferenceSession:{create:mocks.create},Tensor:class{constructor(...args:unknown[]){mocks.tensor(...args)}dispose=mocks.tensorDispose;}}));
-vi.mock('@/src/features/image-translation/services/mangaInferenceClient',async original=>({...await original<any>(),mangaInferenceClient:{prepare:mocks.workerPrepare,request:mocks.workerRequest,release:mocks.workerRelease}}));
-import {applyMangaPatch,createBrowserMangaInpainter,createMangaInpaintingRuntime,createMangaPatch,mangaInpaintingRuntime} from '@/src/features/image-translation/services/mangaInpainting';
+vi.mock('@/src/features/image-translation/runtime/offscreen/mangaInferenceClient',async original=>({...await original<any>(),mangaInferenceClient:{prepare:mocks.workerPrepare,request:mocks.workerRequest,release:mocks.workerRelease}}));
+import {applyMangaPatch,createBrowserMangaInpainter,createMangaInpaintingRuntime,createMangaPatch,mangaInpaintingRuntime} from '@/src/features/image-translation/inpainting/mangaInpainting';
 import {mangaMaskBoxes} from '@/src/features/image-translation/mangaPatchResult';
-import {planMangaAlphaProtection} from '@/src/features/image-translation/services/mangaAlphaProtection';
+import {planMangaAlphaProtection} from '@/src/features/image-translation/inpainting/mangaAlphaProtection';
 import {createOffscreenMessageListener} from '@/src/app/offscreen/messageRouter';
-import {withMangaModelRemoval} from '@/src/features/image-translation/services/mangaOcrAssets';
+import {withMangaModelRemoval} from '@/src/features/image-translation/runtime/offscreen/mangaOcrAssets';
 import {rotatedSpineFixture} from './helpers/rotatedSpineFixture';
 const region={text:'Hello world',fontSize:20,bbox:{x0:30,y0:30,x1:90,y1:70}};
 const pixels=()=>new Uint8ClampedArray(128*128*4).fill(255);
@@ -1236,5 +1236,40 @@ describe('漫画局部神经修补',()=>{
         gate.resolve(new Float32Array(128*128*3));
         await expect(pending).rejects.toMatchObject({name:'AbortError'});
         await runtime.dispose();
+    });
+
+    it('渐变气泡底边与右边蓝通道偏差超过 1 时拒绝纯渐变快路径并交回模型', async () => {
+        const w = 64, h = 64;
+        const makeGrad = () => {
+            const px = new Uint8ClampedArray(w * h * 4);
+            for (let y = 0; y < h; y++) {
+                for (let x = 0; x < w; x++) {
+                    px.set([20 + x, 40 + y, 80 + x, 255], (y * w + x) * 4);
+                }
+            }
+            return px;
+        };
+        const r = {text: 'Hi', fontSize: 10, bbox: {x0: 20, y0: 20, x1: 40, y1: 30}};
+        const [box] = mangaMaskBoxes(r, w, h);
+        const port = {run: vi.fn(async (patch: {width: number; height: number}) => new Float32Array(patch.width * patch.height * 3)), release: vi.fn(async () => undefined)};
+        const runtime = createMangaInpaintingRuntime(async () => port);
+        try {
+            const bottomBad = makeGrad();
+            for (let x = box.x0 + 2; x < box.x1 - 2; x++) bottomBad[(box.y1 * w + x) * 4 + 2] = 0;
+            await runtime.repair(bottomBad, w, h, [r], undefined, undefined, undefined, [{uniform: false, color: '#fff'}]);
+            expect(port.run).toHaveBeenCalledTimes(1);
+
+            const rightBad = makeGrad();
+            for (let y = box.y0 + 2; y < box.y1 - 2; y++) rightBad[(y * w + box.x1) * 4 + 2] = 0;
+            await runtime.repair(rightBad, w, h, [r], undefined, undefined, undefined, [{uniform: false, color: '#fff'}]);
+            expect(port.run).toHaveBeenCalledTimes(2);
+
+            const innerAlpha = makeGrad();
+            innerAlpha[((box.y0 + 2) * w + box.x0 + 2) * 4 + 3] = 128;
+            await runtime.repair(innerAlpha, w, h, [r], undefined, undefined, undefined, [{uniform: false, color: '#fff'}]);
+            expect(port.run).toHaveBeenCalledTimes(3);
+        } finally {
+            await runtime.dispose();
+        }
     });
 });

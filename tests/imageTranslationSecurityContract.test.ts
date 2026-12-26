@@ -13,7 +13,7 @@ vi.mock('webextension-polyfill', () => ({
 }));
 
 import {getImageData} from '@/src/features/image-translation/content/runtime';
-import {fetchRemoteImageForOcr} from '@/src/features/image-translation/services/remoteImage';
+import {fetchRemoteImageForOcr} from '@/src/features/image-translation/core/remoteImage';
 
 const PROJECT_ROOT = resolve(__dirname, '..');
 const SRC_ROOT = resolve(PROJECT_ROOT, 'src');
@@ -31,13 +31,14 @@ function sourceText(): string {
     return sources.join('\n');
 }
 
-function imageElement(): HTMLImageElement {
+function imageElement(overrides: Record<string, unknown> = {}): HTMLImageElement {
     return {
         isConnected: true, getAttribute: () => null,
         naturalWidth: 40,
         naturalHeight: 20,
         currentSrc: 'https://images.example.com/chart.png',
         src: 'https://images.example.com/chart.png',
+        ...overrides,
     } as unknown as HTMLImageElement;
 }
 
@@ -77,7 +78,7 @@ describe('图片翻译跨域读取安全契约', () => {
         expect(request).toHaveBeenCalledOnce();
     });
 
-    it('Offscreen 远程图片 helper 文件位于 services，而不是 background', () => {
+    it('Offscreen 远程图片 helper 文件位于 core，而不是 background', () => {
         expect(existsSync(resolve(
             SRC_ROOT,
             'features/image-translation/background',
@@ -85,7 +86,7 @@ describe('图片翻译跨域读取安全契约', () => {
         ))).toBe(false);
         expect(existsSync(resolve(
             SRC_ROOT,
-            'features/image-translation/services',
+            'features/image-translation/core',
             'remoteImage.ts',
         ))).toBe(true);
     });
@@ -102,6 +103,8 @@ describe('图片翻译跨域读取安全契约', () => {
             getContext: vi.fn(() => context),
             toBlob: vi.fn((callback: BlobCallback) => callback(new Blob(['local']))),
         };
+        // 同源图原始字节快路径失败时回落本地 Canvas；禁用外网 fetch 确保用例确定性。
+        vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new TypeError('Failed to fetch')));
         vi.stubGlobal('FileReader', class {
             readyState = 2; result = 'data:image/png;base64,local';
             onload: (() => void) | null = null; onerror: (() => void) | null = null;
@@ -110,10 +113,31 @@ describe('图片翻译跨域读取安全契约', () => {
         vi.stubGlobal('browser', {runtime: {id: 'test-id', sendMessage, onMessage: {addListener: vi.fn(), removeListener: vi.fn()}}});
         vi.stubGlobal('document', {URL: 'https://page.example.com/', createElement: vi.fn(() => canvas)});
 
-        await expect(getImageData(imageElement())).resolves.toBe('data:image/png;base64,local');
+        await expect(getImageData(imageElement({
+            currentSrc: 'https://page.example.com/chart.png',
+            src: 'https://page.example.com/chart.png',
+        }))).resolves.toBe('data:image/png;base64,local');
         expect(context.drawImage).toHaveBeenCalledOnce();
         expect(context.getImageData).not.toHaveBeenCalled();
         expect(sendMessage).not.toHaveBeenCalled();
+    });
+
+    it('跨域无 CORS 属性图片直接跳过 Canvas 分配并交由 Offscreen 读取', async () => {
+        const sendMessage = vi.fn().mockResolvedValue({success: true, image: 'data:image/png;base64,remote'});
+        const createElement = vi.fn();
+        const fetchMock = vi.fn();
+        vi.stubGlobal('fetch', fetchMock);
+        vi.stubGlobal('browser', {runtime: {id: 'test-id', sendMessage, onMessage: {addListener: vi.fn(), removeListener: vi.fn()}}});
+        vi.stubGlobal('document', {URL: 'https://page.example.com/', createElement});
+
+        await expect(getImageData(imageElement())).resolves.toBe('data:image/png;base64,remote');
+        expect(createElement).not.toHaveBeenCalled();
+        expect(fetchMock).not.toHaveBeenCalled();
+        expect(sendMessage).toHaveBeenCalledOnce();
+        expect(sendMessage).toHaveBeenCalledWith(expect.objectContaining({
+            type: 'fluentReadImageFetch',
+            url: 'https://images.example.com/chart.png',
+        }));
     });
 
     it.each(['draw', 'serialization'] as const)(
@@ -137,7 +161,10 @@ describe('图片翻译跨域读取安全契约', () => {
             vi.stubGlobal('document', {URL: 'https://page.example.com/', createElement: vi.fn(() => canvas)});
             sendMessage.mockResolvedValue({success: true, image: 'data:image/png;base64,remote'});
 
-            await expect(getImageData(imageElement())).resolves.toBe('data:image/png;base64,remote');
+            await expect(getImageData(imageElement({
+                crossOrigin: 'anonymous',
+                getAttribute: (name: string) => name === 'crossorigin' ? 'anonymous' : null,
+            }))).resolves.toBe('data:image/png;base64,remote');
             expect(sendMessage).toHaveBeenCalledWith(expect.objectContaining({
                 type: 'fluentReadImageFetch',
                 url: 'https://images.example.com/chart.png',

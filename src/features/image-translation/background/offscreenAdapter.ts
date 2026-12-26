@@ -3,7 +3,7 @@
  * 通过既有消息透传本地后端偏好和不含原文的会话诊断，不建立额外通信通道。
  * 文件职责：把跨域图片读取、图片识别、整图翻译和 OCR 语言包下载请求适配为平台 Offscreen 消息，并校验隔离文档返回的结构后交还后台 handlers。
  * 主要内容：回查原页面当前图片任务的短期授权；透传单图本地识别方式，校验模型状态并兼容旧响应中缺省的可选文字分割状态；校验 OffscreenResponse、译图、阅读译文、原图保留状态和可选分割就绪后的重试标记，并提供 createImageTranslationOffscreenAdapter 和默认 extensionDomClient 实例。
- * 模块边界：可选漫画可见范围原样透传，不在中间层授予额外绘制范围；适配器不创建 Offscreen document、不执行 OCR/绘制，也不读取配置；文档生命周期属于 platform/offscreen，实际运算在 services/offscreenRuntime 与 ocrRuntime 中完成。
+ * 模块边界：可选漫画可见范围原样透传，不在中间层授予额外绘制范围；适配器不创建 Offscreen document、不执行 OCR/绘制，也不读取配置；文档生命周期属于 platform/offscreen，实际运算在 runtime/offscreen/offscreenRuntime 与 ocr/ocrRuntime 中完成。
  */
 import {createImageTranslationFailure} from '../failure';
 import {
@@ -15,12 +15,12 @@ import {EDGE_AI_MIRROR_PREFERENCE_STORAGE_KEY, type EdgeMirrorSourcePreference} 
 import type {ImageViewport} from '@/src/shared/image/types';
 import {extensionDomClient} from '@/src/platform/offscreen/extensionClient';
 import {withPixivImageReferrer} from './pixivImageReferrer';
-import type {MangaDownloadState, MangaModelSource} from '../services/mangaOcrAssets';
-import type {MangaInferenceDiagnostics} from '../services/mangaInferenceClient';
-import type {ImageProgressContext} from './handlers';
+import type {MangaDownloadState, MangaModelSource} from '../runtime/offscreen/mangaOcrAssets';
+import type {MangaInferenceDiagnostics} from '../runtime/offscreen/mangaInferenceClient';
+import type {ImageProgressContext, PreRecognizedImageRegionPayload} from './handlers';
 import {IMAGE_PROGRESS_MESSAGE_TYPE, type ImageTranslationStage} from '../progress';
 import type {ImageOcrLanguageCode} from '@/src/features/image-translation/ocrLanguages';
-import type {OffscreenImageTranslationResult} from '@/src/features/image-translation/services/offscreenRuntime';
+import type {OffscreenImageTranslationResult} from '@/src/features/image-translation/runtime/offscreen/offscreenRuntime';
 import {
     OFFSCREEN_CANCEL_IMAGE_OPERATION_MESSAGE_TYPE,
     type OffscreenClient,
@@ -29,8 +29,12 @@ import {
 import {parseMangaPatchPacket} from '../mangaPatchResult';
 import {canRetryImageAfterSegmentationImport} from '../resultReadiness';
 
+export type {PreRecognizedImageRegionPayload};
+
 interface OffscreenResponse {
     readonly mangaPatches?: unknown;
+    readonly renderPlan?: unknown;
+    readonly renderSkipped?: unknown;
     readonly imageUnchanged?: unknown;
     readonly unchangedReason?: unknown;
     readonly retryWhenSegmentationReady?: unknown;
@@ -42,15 +46,23 @@ interface OffscreenResponse {
 }
 
 export interface ImageOffscreenOperationOptions {
-    readonly ocrEngine?: 'paddle';
+    readonly ocrEngine?: 'paddle' | 'hybrid' | 'vision';
     readonly inferenceBackend?: 'auto' | 'cpu';
     readonly documentUrl?: string;
     readonly manga?: true;
     readonly mangaViewport?: ImageViewport;
+    readonly preferRenderPlan?: boolean;
+    readonly url?: string;
+    readonly sourceAuth?: unknown;
     readonly requestId: string;
     readonly signal: AbortSignal;
     readonly timeoutMs: number;
 }
+
+export type OffscreenImageTranslationOutput = OffscreenImageTranslationResult & {
+    readonly renderPlan?: unknown;
+    readonly renderSkipped?: boolean;
+};
 
 function sendOptions(options: ImageOffscreenOperationOptions) {
     return {
@@ -71,13 +83,16 @@ function parseTranslationResult(
     response: OffscreenResponse | undefined,
     fallback: string,
     manga = false,
-): OffscreenImageTranslationResult {
+): OffscreenImageTranslationOutput {
     const unchanged = response?.imageUnchanged === true && !manga && response.image === '' && response.mangaPatches === undefined;
+    const hasRenderPlan = response?.renderPlan !== undefined && response.renderPlan !== null && typeof response.renderPlan === 'object';
     const retry = canRetryImageAfterSegmentationImport(response, unchanged, manga);
     if (!response?.success || (response.imageUnchanged !== undefined && !unchanged)
         || (response.unchangedReason !== undefined && response.unchangedReason !== 'same-target-language')
         || (response.retryWhenSegmentationReady !== undefined && !retry)
-        || (typeof response.image !== 'string' && response.mangaPatches === undefined) || !Array.isArray(response.lines)
+        || (response.renderPlan !== undefined && !hasRenderPlan)
+        || (response.renderSkipped !== undefined && typeof response.renderSkipped !== 'boolean')
+        || (typeof response.image !== 'string' && response.mangaPatches === undefined && !hasRenderPlan) || !Array.isArray(response.lines)
         || (unchanged && response.lines.length === 0 && response.success !== true)) {
         throw createImageTranslationFailure(errorMessage(response, fallback), response);
     }
@@ -86,11 +101,16 @@ function parseTranslationResult(
     if (sameTargetUnchanged && !unchanged && !(manga && mangaPatches !== undefined && mangaPatches.patches.length === 0)) {
         throw createImageTranslationFailure(errorMessage(response, fallback), response);
     }
-    return {image: typeof response.image === 'string' ? response.image : '', lines: response.lines as OffscreenImageTranslationResult['lines'],
+    return {
+        image: typeof response.image === 'string' ? response.image : '',
+        lines: response.lines as OffscreenImageTranslationResult['lines'],
         ...(unchanged ? {imageUnchanged: true as const} : {}),
         ...(sameTargetUnchanged ? {unchangedReason: 'same-target-language' as const} : {}),
         ...(retry ? {retryWhenSegmentationReady: true as const} : {}),
-        ...(mangaPatches === undefined ? {} : {mangaPatches})};
+        ...(mangaPatches === undefined ? {} : {mangaPatches}),
+        ...(hasRenderPlan ? {renderPlan: response.renderPlan} : {}),
+        ...(typeof response.renderSkipped === 'boolean' ? {renderSkipped: response.renderSkipped} : {}),
+    };
 }
 
 function parseImageDataResult(response: OffscreenResponse | undefined, fallback: string): string {
@@ -115,7 +135,7 @@ function parseMirrorPreferenceRecord(value: unknown): {preference: EdgeMirrorSou
     };
 }
 
-/** 在冷启动 Offscreen 图像模型操作前从存储同步镜像偏好与自定义镜像，避免未打开资源中心时忽略用户设置。 */
+/** 在冷启动或镜像配置变化时向 Offscreen 同步镜像偏好与探测快照；按快照摘要去重，避免每张图都阻塞等待 IPC。 */
 export function createImageMirrorStateSync(
     client: OffscreenClient = extensionDomClient,
     readStoredPreference: () => Promise<unknown> = async () => {
@@ -123,18 +143,26 @@ export function createImageMirrorStateSync(
         return stored?.[EDGE_AI_MIRROR_PREFERENCE_STORAGE_KEY];
     },
 ): (signal?: AbortSignal) => Promise<void> {
+    let lastSyncedDigest: string | undefined;
     return async (signal?: AbortSignal) => {
         if (signal?.aborted) return;
         const raw = await readStoredPreference().catch(() => undefined);
         if (signal?.aborted) return;
         const {preference, customMirrorUrl} = parseMirrorPreferenceRecord(raw);
-        await client.send<{success?: boolean}>({
+        const probes = getCachedMirrorProbeResults();
+        const rawDigest = JSON.stringify({preference, customMirrorUrl, probes});
+        const digest = `${client.getDocumentEpoch?.() ?? 0}:${rawDigest}`;
+        if (digest === lastSyncedDigest) return;
+        const result = await client.send<{success?: boolean}>({
             type: 'EDGE_AI_SYNC_MIRROR_STATE',
             seedOnly: true,
             preference,
             customMirrorUrl,
-            probes: getCachedMirrorProbeResults(),
+            probes,
         }, {timeoutMs: 10_000, ...(signal ? {signal} : {})}).catch(() => undefined);
+        if (!signal?.aborted && result?.success === true) {
+            lastSyncedDigest = `${client.getDocumentEpoch?.() ?? 0}:${rawDigest}`;
+        }
     };
 }
 
@@ -145,6 +173,13 @@ export function createImageTranslationOffscreenAdapter(
 ) {
     const syncMirrorState = adapterOptions?.syncMirrorState;
     return {
+        async cancelOperation(requestId: string): Promise<boolean> {
+            const response = await client.sendIfPresent<OffscreenResponse & {cancelled?: unknown}>({
+                type: OFFSCREEN_CANCEL_IMAGE_OPERATION_MESSAGE_TYPE,
+                requestId,
+            }).catch(() => undefined);
+            return response?.success === true && response.cancelled === true;
+        },
         async getMangaModelStatus() {
             const response = await client.send<{success?:boolean;ready?:boolean;bytes?:number;inpaintingReady?:boolean;segmentationReady?:boolean;error?:string;source?:MangaModelSource;download?:MangaDownloadState;inference?:MangaInferenceDiagnostics}>({type:'FLUENT_READ_MANGA_MODEL_STATUS_OFFSCREEN'});
             if (!response?.success || typeof response.ready !== 'boolean' || typeof response.inpaintingReady !== 'boolean'
@@ -164,23 +199,50 @@ export function createImageTranslationOffscreenAdapter(
             sourceLanguage: string,
             title: string,
             options?: ImageOffscreenOperationOptions,
-        ): Promise<OffscreenImageTranslationResult> {
+        ): Promise<OffscreenImageTranslationOutput> {
             if (syncMirrorState) await syncMirrorState(options?.signal);
+            const directUrl = !image && options?.url ? options.url : undefined;
             const message = {
                 type: 'FLUENT_READ_IMAGE_TRANSLATE_OFFSCREEN',
-                image,
+                ...(directUrl ? {url: directUrl} : {image}),
+                ...(directUrl && options?.sourceAuth !== undefined ? {sourceAuth: options.sourceAuth} : {}),
                 sourceLanguage,
                 title,
                 ...(options?.manga ? {manga: true} : {}),
                 ...(options?.mangaViewport !== undefined ? {mangaViewport: options.mangaViewport} : {}),
                 ...(options?.ocrEngine ? {ocrEngine: options.ocrEngine} : {}),
                 ...(options?.inferenceBackend ? {inferenceBackend: options.inferenceBackend} : {}),
+                ...(options?.preferRenderPlan ? {preferRenderPlan: true} : {}),
                 ...(options ? {requestId: options.requestId} : {}),
             } as const;
             const response = options
                 ? await client.send<OffscreenResponse>(message, sendOptions(options))
                 : await client.send<OffscreenResponse>(message);
             return parseTranslationResult(response, '图片翻译失败', options?.manga === true);
+        },
+
+        async renderPreRecognizedImage(
+            image: string,
+            regions: PreRecognizedImageRegionPayload[],
+            sourceLanguage: string,
+            title: string,
+            options?: ImageOffscreenOperationOptions,
+        ): Promise<OffscreenImageTranslationOutput> {
+            const message = {
+                type: 'FLUENT_READ_IMAGE_RENDER_PRE_RECOGNIZED_OFFSCREEN',
+                image,
+                regions,
+                sourceLanguage,
+                title,
+                ...(options?.manga ? {manga: true} : {}),
+                ...(options?.manga && options.mangaViewport !== undefined ? {mangaViewport: options.mangaViewport} : {}),
+                ...(options?.preferRenderPlan ? {preferRenderPlan: true} : {}),
+                ...(options ? {requestId: options.requestId} : {}),
+            } as const;
+            const response = options
+                ? await client.send<OffscreenResponse>(message, sendOptions(options))
+                : await client.send<OffscreenResponse>(message);
+            return parseTranslationResult(response, '视觉识别图片重绘失败', options?.manga === true);
         },
 
         async fetchImage(

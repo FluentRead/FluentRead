@@ -1,8 +1,8 @@
 import {describe,it,expect} from 'vitest';
 import {readFileSync} from 'node:fs';
 import {gunzipSync} from 'node:zlib';
-import {observeImageSourceAppearances,expandImageTextBounds,expandImageTextBoundsRight} from '@/src/features/image-translation/services/sourceAppearance';
-import {observeImageMattePalette,planImageMatteCandidate} from '@/src/features/image-translation/services/imageMatteRepair';
+import {observeImageSourceAppearances,expandImageTextBounds,expandImageTextBoundsRight} from '@/src/features/image-translation/rendering/sourceAppearance';
+import {observeImageMattePalette,planImageMatteCandidate} from '@/src/features/image-translation/inpainting/imageMatteRepair';
 import type {ImageTextRegion} from '@/src/features/image-translation/paragraphs';
 
 type Box=ImageTextRegion['bbox'];

@@ -50,8 +50,8 @@ import {parseDocx, renderDocx} from '@/src/features/document-translation/service
 import {parseEpub, renderEpub} from '@/src/features/document-translation/services/epubBinary';
 import {filterClippedFormTextAtoms} from '@/src/features/document-translation/services/pdfParse';
 import {tokenizePdfContentStream} from '@/src/features/document-translation/core/pdfContentStrip';
-import {createImageTextSegmentationInput, createImageTextSegmentationInputAsync} from '@/src/features/image-translation/services/imageTextSegmentation';
-import {createMangaInferenceClient, type MangaInferenceResponse} from '@/src/features/image-translation/services/mangaInferenceClient';
+import {createImageTextSegmentationInput, createImageTextSegmentationInputAsync} from '@/src/features/image-translation/ocr/imageTextSegmentation';
+import {createMangaInferenceClient, type MangaInferenceResponse} from '@/src/features/image-translation/runtime/offscreen/mangaInferenceClient';
 import {parseDictionaryFiles} from '@/src/features/selection-translation/dictionary/imports';
 import {invalidateLocalDictionaryCache, lookupDictionaryRecipe} from '@/src/features/selection-translation/dictionary/service';
 import {DictionaryRepository} from '@/src/platform/storage/dictionaryRepository';
@@ -248,6 +248,9 @@ describe('Wave 0+1 Heavy Compute: Local AI Threading & Cooperative Pacer Helpers
         vi.stubGlobal('crossOriginIsolated', true);
         vi.stubGlobal('SharedArrayBuffer', class {});
         expect(localHighThroughputWasmThreads(16, 16)).toBe(6);
+        expect(localHighThroughputWasmThreads(12, 16)).toBe(6);
+        expect(localHighThroughputWasmThreads(11, 16)).toBe(4);
+        expect(localHighThroughputWasmThreads(10, 16)).toBe(4);
         expect(localHighThroughputWasmThreads(8, 8)).toBe(4);
         expect(localHighThroughputWasmThreads(4, 8)).toBe(2);
         expect(localHighThroughputWasmThreads(8, 4)).toBe(1);

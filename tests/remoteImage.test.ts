@@ -9,7 +9,7 @@ import {
     normalizeRemoteImageUrl,
     REMOTE_IMAGE_TIMEOUT_MS,
     type RemoteImageResponse,
-} from '@/src/features/image-translation/services/remoteImage';
+} from '@/src/features/image-translation/core/remoteImage';
 
 function response(options: {
     ok?: boolean;

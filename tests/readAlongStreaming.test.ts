@@ -1193,6 +1193,7 @@ describe('ReadAlongStreamPlayer, Offscreen ttsRoutes & background port relay', (
         const client: OffscreenClient = {
             hasDocument: async () => true,
             ensureDocument: async () => undefined,
+            getDocumentEpoch: () => 0,
             send: send as OffscreenClient['send'],
             sendIfPresent: sendIfPresent as OffscreenClient['sendIfPresent'],
         };

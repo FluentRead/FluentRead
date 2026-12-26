@@ -1,4 +1,4 @@
-import {MANGA_RECOGNITION_SHAPE_RECIPE as recipe} from '@/src/features/image-translation/services/mangaRecognitionShapes';
+import {MANGA_RECOGNITION_SHAPE_RECIPE as recipe} from '@/src/features/image-translation/ocr/mangaRecognitionShapes';
 export const concat=(...parts:Uint8Array[])=>{const out=new Uint8Array(parts.reduce((n,p)=>n+p.length,0));let at=0;for(const p of parts){out.set(p,at);at+=p.length;}return out;};
 export const vi32=(value:number)=>{const bytes:number[]=[];do{const b=value%128;value=Math.floor(value/128);bytes.push(b+(value?128:0));}while(value);return new Uint8Array(bytes);};
 export const field=(number:number,body:Uint8Array)=>concat(vi32(number*8+2),vi32(body.length),body);

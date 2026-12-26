@@ -1,6 +1,20 @@
 {
-  "engineCapabilityTitle": "ローカル PaddleOCR・拡張文字は AI ビジョン対応",
-  "engineCapabilityDescription": "中・日・英・ラテン文字はローカル PaddleOCR でオフライン認識し、韓・露・アラビア・ヘブライ語は AI ビジョンへ自動切替します。",
+  "engineCapabilityTitle": "3段階認識エンジン・ローカル高速 / スマートハイブリッド / クラウドビジョン",
+  "engineCapabilityDescription": "既定はスマートハイブリッド。中・日・英・ラテン文字はローカル PaddleOCR、複雑な組版や拡張文字は AI ビジョンへ自動切替します。",
   "visionLlmBadge": "AI ビジョン",
-  "legacyPackHint": "以下の旧言語パックはキャッシュ削除と互換管理のために保持されています。"
+  "legacyPackHint": "以下の旧言語パックはキャッシュ削除と互換管理のために保持されています。",
+  "engineLabel": "認識エンジン",
+  "engineOptionPaddle": "ローカル高速",
+  "engineOptionPaddleDesc": "ローカル PaddleOCR のみでオフライン認識。低遅延・クラウド費用ゼロ。",
+  "engineOptionHybrid": "スマートハイブリッド（推奨）",
+  "engineOptionHybridDesc": "ローカル優先で、複雑なレイアウトや拡張文字は AI ビジョンへ自動切替。",
+  "engineOptionVision": "クラウドビジョン",
+  "engineOptionVisionDesc": "設定済みの AI ビジョンモデルを常時使用し、複雑な画像を高精度に認識。",
+  "engineStatusPaddle": "PaddleOCR",
+  "engineStatusHybrid": "スマートハイブリッド",
+  "engineStatusVision": "クラウドビジョン",
+  "engineCompactTitlePaddle": "PaddleOCR（ローカル高速）",
+  "engineCompactTitleHybrid": "スマートハイブリッド（推奨）",
+  "engineCompactTitleVision": "クラウドビジョン（AI ビジョン）",
+  "engineSaveError": "認識エンジンの切り替えに失敗しました。もう一度お試しください。"
 }

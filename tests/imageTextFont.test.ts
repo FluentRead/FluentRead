@@ -20,7 +20,7 @@ afterEach(() => {
 
 describe('image translation canvas font', () => {
     it('only prepares the fallback for supplementary Han and gives system fonts priority', async () => {
-        const {IMAGE_TEXT_FONT, mightNeedRareImageFont} = await import('@/src/features/image-translation/services/imageTextFont');
+        const {IMAGE_TEXT_FONT, mightNeedRareImageFont} = await import('@/src/features/image-translation/rendering/imageTextFont');
         expect(IMAGE_TEXT_FONT.endsWith('sans-serif, "FluentRead Rare Ideographs"')).toBe(true);
         expect(mightNeedRareImageFont('中 日 한글 café 🙂')).toBe(false);
         expect(mightNeedRareImageFont('店主 𠮷川')).toBe(true);
@@ -30,7 +30,7 @@ describe('image translation canvas font', () => {
 
     it('shares one bundled face and only registers it after the browser makes it available', async () => {
         const {load, add, create} = installFontMocks();
-        const {prepareRareImageFont} = await import('@/src/features/image-translation/services/imageTextFont');
+        const {prepareRareImageFont} = await import('@/src/features/image-translation/rendering/imageTextFont');
         let finish!: (face: unknown) => void;
         load.mockImplementation(() => new Promise(resolve => {finish = resolve;}));
         const first = prepareRareImageFont();
@@ -49,7 +49,7 @@ describe('image translation canvas font', () => {
 
     it('allows one image to cancel without delaying or cancelling a second image', async () => {
         const {load, create, add} = installFontMocks();
-        const {prepareRareImageFont} = await import('@/src/features/image-translation/services/imageTextFont');
+        const {prepareRareImageFont} = await import('@/src/features/image-translation/rendering/imageTextFont');
         const first = new AbortController();
         first.abort();
         await expect(prepareRareImageFont(first.signal)).rejects.toMatchObject({name: 'AbortError'});
@@ -71,7 +71,7 @@ describe('image translation canvas font', () => {
     it('uses a stable system fallback when the font fails to load', async () => {
         const {load, add} = installFontMocks();
         load.mockRejectedValue(new Error('missing bundled font'));
-        const {prepareRareImageFont} = await import('@/src/features/image-translation/services/imageTextFont');
+        const {prepareRareImageFont} = await import('@/src/features/image-translation/rendering/imageTextFont');
         await prepareRareImageFont();
         await prepareRareImageFont();
         expect(load).toHaveBeenCalledTimes(1);
@@ -83,7 +83,7 @@ describe('image translation canvas font', () => {
         const {load, add} = installFontMocks();
         let finish!: (face: unknown) => void;
         load.mockImplementation(() => new Promise(resolve => {finish = resolve;}));
-        const {prepareRareImageFont} = await import('@/src/features/image-translation/services/imageTextFont');
+        const {prepareRareImageFont} = await import('@/src/features/image-translation/rendering/imageTextFont');
         const pending = prepareRareImageFont();
         await vi.advanceTimersByTimeAsync(1_200);
         await pending;

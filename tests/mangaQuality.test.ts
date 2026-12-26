@@ -1,9 +1,9 @@
 import {describe, expect, it, vi} from 'vitest';
-import {groupMangaText, groupMangaOcrLines, mergeMangaParagraphContinuations, sortMangaRegions, type MangaOcrItem, type MangaRegion} from '@/src/features/image-translation/services/mangaRegions';
+import {groupMangaText, groupMangaOcrLines, mergeMangaParagraphContinuations, sortMangaRegions, type MangaOcrItem, type MangaRegion} from '@/src/features/image-translation/core/mangaRegions';
 import type {ImageParagraphContinuations} from '@/src/features/image-translation/paragraphs';
-import {drawMangaTranslations,mangaRegionBackground} from '@/src/features/image-translation/services/mangaRendering';
-import {layoutImageTranslationText} from '@/src/features/image-translation/services/rendering';
-import {numericEvidenceKey,numericInformation,numericProtection} from '@/src/features/image-translation/services/mangaNumeric';
+import {drawMangaTranslations,mangaRegionBackground} from '@/src/features/image-translation/rendering/mangaRendering';
+import {layoutImageTranslationText} from '@/src/features/image-translation/rendering/rendering';
+import {numericEvidenceKey,numericInformation,numericProtection} from '@/src/features/image-translation/core/mangaNumeric';
 
 const item = (text: string, x = 20, y = 20, width = 80, height = 20, confidence = 0.99): MangaOcrItem =>
     ({text, box: {x, y, width, height}, confidence});

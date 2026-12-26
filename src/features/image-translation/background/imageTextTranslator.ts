@@ -22,6 +22,18 @@ import {
     markImageTextBatch,
 } from '@/src/services/translation/requestSnapshot';
 import {
+    buildImageContextPrompt,
+    buildImagePageMetadataBlock,
+    extractStableTerms,
+    formatCarryOverGlossary,
+    type ImagePromptPageContext,
+    type TranslationTermPair,
+} from '../translation/imagePrompting';
+import {
+    buildImageDiscourseContext,
+    resolveImageTranslationUseCache,
+} from '../translation/cacheKeys';
+import {
     getErrorMessage,
     imageAbortError,
     parseRequiredString,
@@ -37,6 +49,9 @@ export interface ImageTranslateTextsMessage {
     /** 仅接收组合根验证过的 Offscreen 同栏标签位置。 */
     imageLabelSlots?: unknown;
     title?: unknown;
+    pageContext?: unknown;
+    forceRetranslate?: unknown;
+    bypassTranslationCache?: unknown;
     requestId?: unknown;
     timeoutMs?: unknown;
     /** 仅在组合根附加的内部术语上下文存在时读取，普通 runtime 字段本身不构成信任。 */
@@ -50,7 +65,7 @@ export interface ImageTranslateTextsMessage {
 type ImageTextTranslationRequestBase = {
     context: string;
     pageContext: string;
-    useCache: true;
+    useCache: boolean;
     serviceOverride: string;
     requestTimeoutMs: number;
     sourceLanguageDetectionText?: string;
@@ -90,27 +105,38 @@ function imageTextContext(texts: string[], index: number, title: string): string
     return [title.slice(0, 320), 'Other text from the same image (reference only):', ...nearby].filter(Boolean).join('\n');
 }
 
-/** 每个邻段同时限制原文长度和 JSON 编码长度，保留完整 Unicode 码点。 */
-function imageContextSnippet(text: string): string {
-    let value = '', encodedLength = 0;
-    for (const character of text) {
-        const encoded = JSON.stringify(character).length - 2;
-        if (value.length + character.length > 240 || encodedLength + encoded > 384) break;
-        value += character;
-        encodedLength += encoded;
+export function parseImagePromptPageContext(raw: unknown, title: string, isManga: boolean): ImagePromptPageContext {
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+        return {
+            ...(title ? {title} : {}),
+            manga: isManga,
+            splitFragments: true,
+        };
     }
-    return value;
+    const record = raw as Record<string, unknown>;
+    const resolvedTitle = typeof record.title === 'string' && record.title.trim() ? record.title : title;
+    const alt = typeof record.alt === 'string'
+        ? record.alt
+        : (typeof record.imgAlt === 'string' ? record.imgAlt : undefined);
+    const figcaption = typeof record.figcaption === 'string' ? record.figcaption : undefined;
+    const surroundingContext = typeof record.surroundingContext === 'string' ? record.surroundingContext : undefined;
+    return {
+        ...(resolvedTitle ? {title: resolvedTitle} : {}),
+        ...(alt ? {alt} : {}),
+        ...(figcaption ? {figcaption} : {}),
+        ...(surroundingContext ? {surroundingContext} : {}),
+        manga: isManga,
+        splitFragments: true,
+    };
 }
 
-/** 使用原图位置选邻文；同一句话在不同气泡出现时不得复用第一次出现处的语境。 */
+/** 使用 version 1 篇章协议构造邻段证据，确保 discourseCacheIdentity() 剥离易变邻段防止缓存雪崩。 */
 function imageTextDiscourse(texts: string[], sourceIndex: number, manga = false): string {
     const neighbors = [];
     for (let index = Math.max(0, sourceIndex - 2); index <= Math.min(texts.length - 1, sourceIndex + 2); index++) {
-        if (index !== sourceIndex) neighbors.push({region: index + 1, text: imageContextSnippet(texts[index])});
+        if (index !== sourceIndex) neighbors.push({region: index + 1, text: texts[index]!});
     }
-    return neighbors.length
-        ? JSON.stringify({source: manga ? 'neighboring manga OCR' : 'neighboring image OCR', currentRegion: sourceIndex + 1, neighbors})
-        : '';
+    return buildImageDiscourseContext(sourceIndex + 1, neighbors, {manga});
 }
 
 const NUMBERED_UPPERCASE_LABEL_PATTERN = /^[A-Z]{4,40}(?:[ \t]{1,8}[A-Z]{4,40}){1,5}[ \t]{1,8}\d{1,4}$/u;
@@ -224,6 +250,20 @@ function formatImagePageContext(title: string): string {
         value += character;
     }
     return value;
+}
+
+/** 构造严格不超过 240 字符的结构化图片元数据（alt / figcaption / title），避免触发额外页面摘要调用。 */
+function formatBoundedImagePageMetadata(pageContext: ImagePromptPageContext, fallbackTitle: string): string {
+    if (!pageContext.alt && !pageContext.figcaption && !pageContext.surroundingContext) {
+        return formatImagePageContext(pageContext.title ?? fallbackTitle);
+    }
+    const block = buildImagePageMetadataBlock(pageContext);
+    let value = '';
+    for (const character of block) {
+        if (value.length + character.length > IMAGE_PAGE_CONTEXT_LIMIT) break;
+        value += character;
+    }
+    return value.trimEnd();
 }
 
 /** 将有序图片区域切分为有界的 AI 多段批次，使常见对话框在单次连贯调用中完成。 */
@@ -452,9 +492,15 @@ export async function translateImageTexts(
     const workerConcurrency = dependencies.supportsNativeBatch || dependencies.supportsAIMultiSegment
         ? 6
         : (isManga && useImageContext ? 4 : 3);
-    const imagePageContext = useImageContext && dependencies.supportsAIMultiSegment !== undefined
-        ? formatImagePageContext(title)
+    const parsedPageContext = parseImagePromptPageContext(message.pageContext, title, isManga);
+    const hasExtraPageMeta = Boolean(parsedPageContext.alt || parsedPageContext.figcaption || parsedPageContext.surroundingContext);
+    const imagePageContext = useImageContext && (dependencies.supportsAIMultiSegment !== undefined || hasExtraPageMeta)
+        ? formatBoundedImagePageMetadata(parsedPageContext, title)
         : '';
+    const useCache = resolveImageTranslationUseCache({
+        forceRetranslate: message.forceRetranslate === true,
+        bypassTranslationCache: message.bypassTranslationCache === true,
+    });
     const translatedSources = new Set(uniqueTexts);
     const allSourceIndexes = orderedRegions || Boolean(candidates?.size)
         ? texts.flatMap((text, index) => translatedSources.has(text) ? [index] : [])
@@ -525,7 +571,7 @@ export async function translateImageTexts(
     const baseRequest = {
         context: title,
         pageContext: '',
-        useCache: true as const,
+        useCache,
         serviceOverride: service,
         ...(modelOverride ? {modelOverride} : {}),
         ...language,
@@ -679,10 +725,33 @@ export async function translateImageTexts(
         if (useAIMultiSegment) {
             translations = new Array<string>(requestTexts.length);
             const aiUiDiscourse = useImageContext ? imageUiDialogDiscourse(requestTexts, isManga) : '';
+            const baseImagePrompt = useImageContext
+                ? buildImageContextPrompt({
+                    mode: 'batch',
+                    targetLanguage,
+                    pageContext: parsedPageContext,
+                })
+                : '';
+            const completedPairs: TranslationTermPair[] = [];
+            const recordCompletedChunkPairs = (chunk: {start: number; texts: string[]}) => {
+                if (!useImageContext) return;
+                for (let offset = 0; offset < chunk.texts.length; offset++) {
+                    completedPairs.push({source: chunk.texts[offset]!, target: translations[chunk.start + offset]!});
+                }
+            };
             const chunks = chunkImageMultiSegmentRegions(requestTexts);
             let totalSucceeded = 0;
             let firstChunkError: unknown;
             for (const chunk of chunks) {
+                const carryOverTerms = useImageContext && completedPairs.length > 0
+                    ? extractStableTerms(completedPairs)
+                    : [];
+                const carryOverBlock = carryOverTerms.length > 0 ? formatCarryOverGlossary(carryOverTerms) : '';
+                const suffix = [aiUiDiscourse, carryOverBlock].filter(Boolean).join('\n\n');
+                const promptBudget = Math.max(0, 2400 - (suffix ? suffix.length + 2 : 0));
+                const chunkDiscourse = useImageContext
+                    ? [aiUiDiscourse, baseImagePrompt.slice(0, promptBudget), carryOverBlock].filter(Boolean).join('\n\n')
+                    : '';
                 try {
                     const result = await dependencies.translateTexts(controlledRequest({
                         ...baseRequest,
@@ -692,7 +761,7 @@ export async function translateImageTexts(
                         ...(useImageContext ? {
                             enableAIContext: true as const,
                             ...(isManga ? {mangaContext: true as const} : {}),
-                            ...(aiUiDiscourse ? {discourseContext: aiUiDiscourse} : {}),
+                            discourseContext: chunkDiscourse,
                         } : {}),
                         requestTimeoutMs: remainingBudget(),
                     }));
@@ -701,6 +770,7 @@ export async function translateImageTexts(
                         throw Object.assign(new Error('provider 未返回等长非空字符串数组'), {code: 'AI_MULTI_SEGMENT_RESPONSE_INVALID'});
                     }
                     result.forEach((value, offset) => {translations[chunk.start + offset] = value;});
+                    recordCompletedChunkPairs(chunk);
                     totalSucceeded += result.length;
                 } catch (error) {
                     const isAbortOrBudget = isAbortOrBudgetError(error, controller.signal);
@@ -710,6 +780,7 @@ export async function translateImageTexts(
                         const chunkSucceeded = await translateRegionsWithWorkers(
                             chunkIndexes, translations, useImageContext, !allowPartialFailure,
                         );
+                        if (chunkSucceeded > 0) recordCompletedChunkPairs(chunk);
                         totalSucceeded += chunkSucceeded;
                         if (chunkSucceeded === 0 && totalSucceeded === 0) {
                             firstChunkError = error;

@@ -66,8 +66,8 @@ const allocations = run => {
 };
 {
     const { groupImageParagraphs } = await load('src/features/image-translation/paragraphs.ts');
-    const { inpaintTextRegions } = await load('src/features/image-translation/services/inpainting.ts');
-    const { layoutImageTranslationText } = await load('src/features/image-translation/services/rendering.ts');
+    const { runUnifiedBackgroundRepairSync } = await load('src/features/image-translation/inpainting/pipeline.ts');
+    const { layoutImageTranslationText } = await load('src/features/image-translation/rendering/rendering.ts');
     const report = { label: arg('label', 'candidate'), scope: 'Node pure algorithm stages, no OCR/network/encoding',
         environment: {node: process.version, platform: process.platform, arch: process.arch}, warmups: 2, samples: 7, cases: [] };
     const sourceLine = (text, x, y, width = 200) => ({ text, bbox: { x0: x, y0: y, x1: x + width, y1: y + 12 } });
@@ -93,7 +93,7 @@ const allocations = run => {
                     source.set([0, 0, 0, 255], (y * w + x) * 4);
         for (const inPlace of [false, true]) {
             const run = owned => {
-                const result = inpaintTextRegions(owned, w, h, boxes, inPlace);
+                const { pixels: result } = runUnifiedBackgroundRepairSync(owned, w, h, boxes, { inPlace });
                 if (inPlace && result !== owned)
                     owned.set(result);
                 return result;

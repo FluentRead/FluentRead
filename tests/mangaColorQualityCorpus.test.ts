@@ -12,9 +12,9 @@ import {spawnSync} from 'node:child_process';
 import {tmpdir} from 'node:os';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
-import {collectMangaRegions} from '@/src/features/image-translation/services/mangaBubbles';
-import {produceImageParagraphGapProofs} from '@/src/features/image-translation/services/imageParagraphGapEvidence';
-import {flattenOcrAlpha,getOcrAlphaProfile} from '@/src/features/image-translation/services/ocrPixels';
+import {collectMangaRegions} from '@/src/features/image-translation/ocr/mangaBubbles';
+import {produceImageParagraphGapProofs} from '@/src/features/image-translation/layout/imageParagraphGapEvidence';
+import {flattenOcrAlpha,getOcrAlphaProfile} from '@/src/features/image-translation/ocr/ocrPixels';
 
 // 完整静态目录引用保留 PNG/gzip-only 变化的 affected 依赖，脚本也各自显式登记。
 const fixtureRoot=new URL('./fixtures/manga-color-quality/',import.meta.url);

@@ -2,11 +2,11 @@ import {afterEach, describe, expect, it, vi} from 'vitest';
 import {parseHTML} from 'linkedom';
 import {createMangaBackground} from '@/src/features/image-translation/content/mangaBackground';
 import {composeMangaPage} from '@/src/features/image-translation/content/mangaCompositor';
-import {encodeImageCanvas} from '@/src/features/image-translation/services/imageEncoding';
+import {encodeImageCanvas} from '@/src/features/image-translation/core/imageEncoding';
 import * as canvasModule from '@/src/features/image-translation/content/mangaCanvas';
 import {createMangaReadingSnapshots} from '@/src/features/image-translation/content/mangaReadingSnapshots';
 vi.mock('@/src/features/image-translation/content/mangaCompositor', () => ({composeMangaPage: vi.fn()}));
-vi.mock('@/src/features/image-translation/services/imageEncoding', () => ({encodeImageCanvas: vi.fn()}));
+vi.mock('@/src/features/image-translation/core/imageEncoding', () => ({encodeImageCanvas: vi.fn()}));
 const flush = async () => {for (let n=0;n<20;n++) await Promise.resolve();};
 
 function fixture(acceptsInteractionLayer?: (element: HTMLElement, hit: Element) => boolean) {

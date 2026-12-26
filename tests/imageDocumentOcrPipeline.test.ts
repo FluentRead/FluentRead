@@ -3,14 +3,14 @@ import {
     collectDocumentOcrLines,
     estimateDocumentLineMetrics,
     normalizeDocumentOcrText,
-} from '@/src/features/image-translation/services/documentOcrPostProcess';
-import {collectMangaRegions} from '@/src/features/image-translation/services/mangaBubbles';
+} from '@/src/features/image-translation/ocr/documentOcrPostProcess';
+import {collectMangaRegions} from '@/src/features/image-translation/ocr/mangaBubbles';
 import {
     hashOcrImageKey,
     planOcrPreprocess,
     preparePreprocessedOcrInput,
     restorePreprocessedOcrLines,
-} from '@/src/features/image-translation/services/ocrPreprocess';
+} from '@/src/features/image-translation/ocr/ocrPreprocess';
 import {
     buildVisionOcrPrompt,
     createPaddleOcrProvider,
@@ -18,7 +18,7 @@ import {
     createTextRecognitionRegistry,
     createVisionLlmOcrProvider,
     parseVisionOcrResponse,
-} from '@/src/features/image-translation/services/recognitionPipeline';
+} from '@/src/features/image-translation/ocr/recognitionPipeline';
 
 afterEach(() => {
     vi.restoreAllMocks();

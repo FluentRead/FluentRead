@@ -19,10 +19,28 @@ await vi.hoisted(async () => {
     Object.defineProperty(document, 'visibilityState', {configurable: true, writable: true, value: 'visible'});
     return {window, document};
 });
-const ports = vi.hoisted(() => ({message: vi.fn(), watch: vi.fn(), stopWatch: vi.fn(), imageOcr: true}));
+const ports = vi.hoisted(() => ({
+    message: vi.fn(), watch: vi.fn(), stopWatch: vi.fn(), imageOcr: true,
+    storeConfig: {imageTranslationOcrEngine: 'hybrid' as 'paddle' | 'hybrid' | 'vision' | 'tesseract'},
+    storeListeners: new Set<(snapshot: {imageTranslationOcrEngine: string}) => void>(),
+    requestConfigPatch: vi.fn(),
+    stopStoreSubscribe: vi.fn(),
+}));
 vi.mock('webextension-polyfill', () => ({default: {runtime: {sendMessage: ports.message}}}));
 vi.mock('@/src/platform/browser/capabilities', () => ({browserCapabilities: {get imageOcr() {return ports.imageOcr;}}}));
 vi.mock('@/src/platform/storage/configStorageRuntime', () => ({configStorage: {watch: ports.watch}}));
+vi.mock('@/src/services/config/store', () => ({
+    config: ports.storeConfig,
+    requestConfigPatch: ports.requestConfigPatch,
+    subscribeConfig: (listener: (snapshot: {imageTranslationOcrEngine: string}) => void) => {
+        ports.storeListeners.add(listener);
+        listener({...ports.storeConfig});
+        return () => {
+            ports.storeListeners.delete(listener);
+            ports.stopStoreSubscribe();
+        };
+    },
+}));
 vi.mock('@/src/ui/i18n', () => ({useUiI18n: () => ({translateLegacy: (s: string) => s, t: (s: string) => s})}));
 vi.mock('element-plus/es/components/select/style/css', () => ({}));
 vi.mock('element-plus', async () => {
@@ -54,7 +72,7 @@ import {IMAGE_OCR_LANGUAGE_STATE_KEY} from '@/src/features/image-translation/ocr
 import ImageOcrSettings from '@/src/features/image-translation/ui/ImageOcrSettings.vue';
 import MangaSettings from '@/src/features/image-translation/ui/MangaSettings.vue';
 import MangaModelSettings from '@/src/features/image-translation/ui/MangaModelSettings.vue';
-import {MANGA_OCR_CACHE,MANGA_TEXT_SEGMENTATION_ASSET} from '@/src/features/image-translation/services/mangaOcrAssets';
+import {MANGA_OCR_CACHE,MANGA_TEXT_SEGMENTATION_ASSET} from '@/src/features/image-translation/runtime/offscreen/mangaOcrAssets';
 import {createVirtualModelResponsePort,virtualModelBuffer} from './helpers/virtualModelResponse';
 import {Config} from '@/src/core/config/model';
 
@@ -113,6 +131,15 @@ beforeEach(() => {
     entries.clear(); onPut = undefined; onMatch = undefined; failStateWrite = false;
     ports.message.mockReset().mockImplementation(async ({type}) => type === 'fluentReadImageOcrStatus' ? {success: true, languages: [], states: {}} : {success: true, ready: false, bytes: 0, source: 'auto'});
     ports.stopWatch.mockReset(); ports.watch.mockReset().mockReturnValue(ports.stopWatch); ports.imageOcr = true;
+    ports.storeConfig.imageTranslationOcrEngine = 'hybrid';
+    ports.storeListeners.clear();
+    ports.stopStoreSubscribe.mockReset();
+    ports.requestConfigPatch.mockReset().mockImplementation(async (patch: {imageTranslationOcrEngine?: 'paddle' | 'hybrid' | 'vision'}) => {
+        if (patch.imageTranslationOcrEngine) {
+            ports.storeConfig.imageTranslationOcrEngine = patch.imageTranslationOcrEngine;
+            for (const listener of ports.storeListeners) listener({...ports.storeConfig});
+        }
+    });
     document.body.replaceChildren(); (document as any).visibilityState = 'visible';
     vi.stubGlobal('caches', {open: async () => cachePort, delete: async () => {entries.clear(); return true;}});
     vi.stubGlobal('navigator', {language: 'en', storage: {estimate: async () => ({quota: 10_000_000_000, usage: 0})}});
@@ -549,6 +576,41 @@ describe('audit 49 E real Vue client model settings', () => {
         pending.reject(new Error('download failed after page close')); await settle();
         expect(ports.message).toHaveBeenCalledTimes(count); expect(vi.getTimerCount()).toBe(0);
     });
+    it('switches the 3-tier OCR engine via click and keyboard, maps legacy tesseract to hybrid, recovers from save failures, and removes stale Tesseract labels', async () => {
+        vi.useFakeTimers();
+        ports.storeConfig.imageTranslationOcrEngine = 'tesseract';
+        const {container, app, props} = await mount(ImageOcrSettings, {sourceLanguage: 'en', compact: true});
+        const radio = (value: string) => container.querySelector<HTMLButtonElement>(`button[data-engine="${value}"]`)!;
+        expect(container.textContent).not.toContain('Tesseract');
+        expect(radio('hybrid').getAttribute('aria-checked')).toBe('true');
+        expect(container.querySelector('#image-ocr-pack-title')!.textContent).toBe('智能混合（推荐）');
+
+        radio('paddle').click(); await settle();
+        expect(ports.requestConfigPatch).toHaveBeenCalledWith({imageTranslationOcrEngine: 'paddle'}, expect.any(Function));
+        expect(radio('paddle').getAttribute('aria-checked')).toBe('true');
+        expect(container.querySelector('#image-ocr-pack-title')!.textContent).toBe('PaddleOCR（本地极速）');
+
+        // Keyboard ArrowLeft from paddle wraps to vision.
+        const arrowLeft = Object.assign(new Event('keydown', {bubbles: true, cancelable: true}), {key: 'ArrowLeft'});
+        radio('paddle').dispatchEvent(arrowLeft);
+        await settle();
+        expect(ports.requestConfigPatch).toHaveBeenLastCalledWith({imageTranslationOcrEngine: 'vision'}, expect.any(Function));
+        expect(radio('vision').getAttribute('aria-checked')).toBe('true');
+        expect(container.querySelector('#image-ocr-pack-title')!.textContent).toBe('云端视觉（AI 视觉）');
+
+        props.embedded = true; await settle();
+        expect(container.querySelector('.image-ocr-engine-summary')!.textContent).toContain('云端视觉 · 当前使用');
+
+        // Failed patch keeps store value and exposes inline alert.
+        ports.requestConfigPatch.mockRejectedValueOnce(new Error('save failed'));
+        radio('hybrid').click(); await settle();
+        expect(radio('vision').getAttribute('aria-checked')).toBe('true');
+        expect(container.querySelector('.image-ocr-engine-error')!.textContent).toBe('识别引擎切换失败，请重试');
+
+        app.unmount(); apps.delete(app);
+        expect(ports.stopStoreSubscribe).toHaveBeenCalledOnce();
+        expect(vi.getTimerCount()).toBe(0);
+    });
     it('updates actual image and manga controls in the parent configuration and filters the site catalog', async () => {
         vi.useFakeTimers(); const settings = new Config(); settings.imageTranslationMangaEnabled = false; settings.useCache = true;
         const initialHover = settings.imageTranslationHoverEnabled;
@@ -569,6 +631,35 @@ describe('audit 49 E real Vue client model settings', () => {
         expect([...container.querySelectorAll('.manga-site')].every(site => site.textContent!.toLowerCase().includes('pixiv'))).toBe(true);
         search.value = 'no such fixture catalog site'; search.dispatchEvent(new Event('input', {bubbles: true})); await settle(); expect(container.textContent).toContain('没有匹配的网站');
         props.available = false; (props.settings as Config).useCache = false; await settle(); expect(container.querySelector('[data-settings-anchor="resources"]')).toBeNull();
+    });
+    it('binds MangaSettings 3-tier OCR engine selector to single config store with legacy fallback, save error recovery, and cleanup', async () => {
+        vi.useFakeTimers();
+        ports.storeConfig.imageTranslationOcrEngine = 'tesseract';
+        const settings = reactive(new Config());
+        const {container, app} = await mount(MangaSettings, {settings, imageEnabled: true, available: true});
+        const select = async (value: string) => {
+            container.querySelector<HTMLButtonElement>('[aria-label="识别引擎"] [data-option-value="' + value + '"]')!.click();
+            await settle();
+        };
+        expect(container.querySelector('[data-settings-anchor="resources"]')!.textContent).toContain('PaddleOCR');
+        await select('paddle');
+        expect(ports.requestConfigPatch).toHaveBeenCalledWith({imageTranslationOcrEngine: 'paddle'}, expect.any(Function));
+        expect(settings.imageTranslationOcrEngine).toBe('paddle');
+        // Repeat selecting active tier is a no-op
+        await select('paddle');
+        expect(ports.requestConfigPatch).toHaveBeenCalledTimes(1);
+        // External store update syncs both selector and parent draft
+        ports.storeConfig.imageTranslationOcrEngine = 'vision';
+        for (const listener of ports.storeListeners) listener(ports.storeConfig);
+        await settle();
+        expect(settings.imageTranslationOcrEngine).toBe('vision');
+        // Save error shows inline alert and preserves store value
+        ports.requestConfigPatch.mockRejectedValueOnce(new Error('save failed'));
+        await select('hybrid');
+        expect(container.querySelector('.manga-engine-error')!.textContent).toBe('识别引擎切换失败，请重试');
+        expect(settings.imageTranslationOcrEngine).toBe('vision');
+        app.unmount(); apps.delete(app);
+        expect(ports.stopStoreSubscribe).toHaveBeenCalledOnce();
     });
     it('shows the unified PaddleOCR model manager across languages and toggles inpainting with manga mode', async () => {
         vi.useFakeTimers();

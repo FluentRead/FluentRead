@@ -66,6 +66,10 @@ vi.mock('@/src/shared/onnx/webgpu', () => webGpuMocks);
 const modelCacheMocks = vi.hoisted(() => ({
     createVideoAiModelCache: vi.fn(async (): Promise<any> => ({cache: {}, localCache: {}})),
 }));
+const senseVoiceMocks = vi.hoisted(() => ({
+    createSenseVoiceSession: vi.fn(),
+}));
+vi.mock('@/src/features/video-subtitle/offscreen/senseVoiceRunner', () => senseVoiceMocks);
 vi.mock('@/src/features/video-subtitle/offscreen/modelCache', () => ({
     VIDEO_AI_MODEL_REMOTE_HOST: 'https://modelscope.cn',
     VIDEO_AI_MODEL_REMOTE_PATH_TEMPLATE: 'models/{model}/resolve/{revision}/',
@@ -319,13 +323,13 @@ describe('视频 AI Worker timestamp parser', () => {
         (await import('@/src/features/video-subtitle/offscreen/transcription.worker')).startVideoTranscriptionWorker();
         scope.onmessage({data: {requestId: 1, type: 'prepare', model: 'small'}});
         await waitForWorkerMessages(scope, 1);
-        const expectedSmallDtype = isFp16 ? 'fp16' : (isWebGpu ? 'q4' : 'q8');
-        const expectedSmallEncoder = isFp16 ? 'fp16' : (isWebGpu ? 'fp32' : 'q8');
+        const expectedSmallDtype = isWebGpu ? 'q4' : 'q8';
+        const expectedSmallEncoder = isWebGpu ? 'fp32' : 'q8';
         expect(workerMocks.pipeline).toHaveBeenCalledWith('automatic-speech-recognition', 'onnx-community/whisper-small', expect.objectContaining({
             device: isWebGpu ? 'webgpu' : 'wasm',
-            dtype: mode === 'webgpu-fallback' ? {encoder_model: 'fp32', decoder_model_merged: 'q4'} : expectedSmallDtype,
+            dtype: isWebGpu ? {encoder_model: 'fp32', decoder_model_merged: 'q4'} : 'q8',
             session_options: isWebGpu
-                ? {enableCpuMemArena: false, enableMemPattern: false, executionMode: 'sequential', preferredOutputLocation: {last_hidden_state: 'gpu-buffer'}}
+                ? {enableCpuMemArena: false, enableMemPattern: false, executionMode: 'sequential'}
                 : {extra: {optimization: {disable_specified_optimizers: 'QDQSelectorActionTransformer'}}, enableCpuMemArena: false, enableMemPattern: false, executionMode: 'sequential'},
         }));
         expect(scope.postMessage).toHaveBeenLastCalledWith(expect.objectContaining({
@@ -342,17 +346,25 @@ describe('视频 AI Worker timestamp parser', () => {
             success: true, model: 'small', encoderDtype: expectedSmallEncoder, decoderDtype: expectedSmallDtype,
         }));
         expect(scope.postMessage.mock.calls[2][0].detectedLanguage).toBeUndefined();
+        const expectedBaseDtype = isFp16 ? 'fp16' : (isWebGpu ? 'q4' : 'q8');
+        const expectedBaseEncoder = isFp16 ? 'fp32' : (isWebGpu ? 'q4' : 'q8');
         scope.onmessage({data: {requestId: 4, type: 'prepare', model: 'base'}});
         await waitForWorkerMessages(scope, 4);
         expect(small.dispose).toHaveBeenCalledOnce();
         expect(scope.postMessage).toHaveBeenLastCalledWith(expect.objectContaining({
-            success: true, model: 'base', encoderDtype: expectedSmallDtype, decoderDtype: expectedSmallDtype,
+            success: true, model: 'base', encoderDtype: expectedBaseEncoder, decoderDtype: expectedBaseDtype,
         }));
         // A silent Small request has not loaded Small and must not attribute Base's held session to it.
         scope.onmessage({data: {requestId: 5, type: 'transcribe', model: 'small', audio: new Float32Array(16_000)}});
         await waitForWorkerMessages(scope, 5);
         expect(scope.postMessage.mock.calls[4][0].encoderDtype).toBeUndefined();
         expect(scope.postMessage.mock.calls[4][0].decoderDtype).toBeUndefined();
+        // A silent request for the model that is actually held reports that session's diagnostics.
+        scope.onmessage({data: {requestId: 6, type: 'transcribe', model: 'base', audio: new Float32Array(16_000)}});
+        await waitForWorkerMessages(scope, 6);
+        expect(scope.postMessage.mock.calls[5][0]).toMatchObject({
+            success: true, model: 'base', text: '', encoderDtype: expectedBaseEncoder, decoderDtype: expectedBaseDtype,
+        });
         vi.unstubAllGlobals();
     });
 
@@ -776,6 +788,64 @@ describe('视频 AI Worker timestamp parser', () => {
         } finally {vi.unstubAllGlobals();}
     });
 
+    it('显式语种窗口真实复用编码器时如实报告 encoderReuse，且不伪造语种检测元数据', async () => {
+        vi.resetModules();
+        const scope = createWorkerScope();
+        vi.stubGlobal('self', scope);
+        vi.stubGlobal('navigator', {hardwareConcurrency: 1});
+        webGpuMocks.probeWebGpuAdapter.mockResolvedValue({available: false, f16: false, info: ''});
+        const encoders: any[] = [];
+        const transcriber: any = vi.fn(async (_audio, options) => {
+            expect(options.encoder_outputs).toBe(encoders[0]);
+            return {text: 'Explicit language sentence.', chunks: []};
+        });
+        transcriber.processor = vi.fn(async () => ({input_features: new workerMocks.Tensor('float32', new Float32Array([.1]), [1, 80, 3000])}));
+        transcriber.processor.feature_extractor = {config: {sampling_rate: 16_000, chunk_length: 30, hop_length: 160}};
+        transcriber.model = vi.fn();
+        Object.assign(transcriber.model, {
+            config: {model_type: 'whisper', is_encoder_decoder: true, is_multilingual: true, decoder_start_token_id: 0},
+            main_input_name: 'input_features', forward_params: ['input_features', 'decoder_input_ids'],
+            generation_config: {lang_to_id: {'<|en|>': 1}},
+            _prepare_encoder_decoder_kwargs_for_generation: vi.fn(async () => {
+                const encoder = new workerMocks.Tensor('float32', new Float32Array([.1]), [1, 1500, 384]);
+                encoders.push(encoder);
+                return {encoder_outputs: encoder};
+            }),
+        });
+        workerMocks.pipeline.mockReset().mockResolvedValue(transcriber);
+        try {
+            (await import('@/src/features/video-subtitle/offscreen/transcription.worker')).startVideoTranscriptionWorker();
+            scope.onmessage({data: {requestId: 1, type: 'transcribe', model: 'base', sourceLanguage: 'en', audio: new Float32Array(16_000).fill(.04)}});
+            await waitForWorkerMessages(scope, 1);
+            const response = scope.postMessage.mock.calls[0][0];
+            expect(response).toMatchObject({success: true, text: 'Explicit language sentence.', encoderReuse: true});
+            expect(response.detectedLanguage).toBeUndefined();
+            expect(response.languageDetectionMs).toBeUndefined();
+            expect(encoders).toHaveLength(1);
+            expect(encoders[0].disposed).toBe(true);
+        } finally {vi.unstubAllGlobals();}
+    });
+
+    it('Whisper 不支持语种（如 yue）直接抛出参数错误，不触发 WebGPU 降级或污染后端选择', async () => {
+        vi.resetModules();
+        const scope = createWorkerScope();
+        vi.stubGlobal('self', scope);
+        vi.stubGlobal('navigator', {hardwareConcurrency: 4});
+        webGpuMocks.probeWebGpuAdapter.mockResolvedValue({available: true, f16: true, info: 'Apple / MTL / GPU'});
+        const transcriber: any = vi.fn(async () => {
+            throw new Error('Language "yue" is not supported.');
+        });
+        workerMocks.pipeline.mockReset().mockResolvedValue(transcriber);
+        try {
+            (await import('@/src/features/video-subtitle/offscreen/transcription.worker')).startVideoTranscriptionWorker();
+            scope.onmessage({data: {requestId: 1, type: 'transcribe', model: 'base', sourceLanguage: 'yue', audio: new Float32Array(16_000).fill(0.04)}});
+            await waitForWorkerMessages(scope, 1);
+            const response = scope.postMessage.mock.calls[0][0];
+            expect(response).toMatchObject({success: false, error: 'Language "yue" is not supported.'});
+            expect(response).not.toHaveProperty('retryWithCpu');
+        } finally {vi.unstubAllGlobals();}
+    });
+
     it('多线程 WASM 下异常重复和配置错误不触发 retryWithCpu，真实推理故障才请求单线程重试', async () => {
         const repeated = '全套 不' + '吻'.repeat(50);
         const transcriber: any = vi.fn(async () => ({text: repeated, chunks: []}));
@@ -860,7 +930,8 @@ describe('视频 AI Worker timestamp parser', () => {
             const response = scope.postMessage.mock.calls[0][0];
             expect(response.detectedLanguage).toBeUndefined();
             expect(response.languageDetectionMs).toBeUndefined();
-            expect(response.encoderReuse).toBeUndefined();
+            // 显式语种窗口未复用编码器时如实报告 false，而不是省略。
+            expect(response.encoderReuse).toBe(false);
         }
         vi.unstubAllGlobals();
     });
@@ -919,7 +990,7 @@ describe('视频 AI Worker timestamp parser', () => {
         expect(workerMocks.pipeline).toHaveBeenCalledWith('automatic-speech-recognition', expect.any(String), expect.objectContaining({
             device: 'webgpu',
             dtype: 'q4',
-            session_options: expect.objectContaining({enableCpuMemArena: false, enableMemPattern: false, executionMode: 'sequential', preferredOutputLocation: {last_hidden_state: 'gpu-buffer'}}),
+            session_options: expect.objectContaining({enableCpuMemArena: false, enableMemPattern: false, executionMode: 'sequential'}),
         }));
         expect(scope.postMessage).toHaveBeenLastCalledWith(expect.objectContaining({
             success: true,
@@ -1416,9 +1487,9 @@ describe('视频 AI Worker timestamp parser', () => {
                     await waitForWorkerMessages(scope, 1);
                     const opts = workerMocks.pipeline.mock.calls[0][2];
                     expect(opts.device).toBe('webgpu');
-                    expect(opts.dtype).toBe('fp16');
+                    expect(opts.dtype).toEqual({encoder_model: 'fp32', decoder_model_merged: 'fp16'});
                     expect(opts.session_options).not.toHaveProperty('preferredOutputLocation');
-                    expect(scope.postMessage).toHaveBeenLastCalledWith(expect.objectContaining({success: true, backend: 'webgpu', dtype: 'fp16', encoderDtype: 'fp16', decoderDtype: 'fp16'}));
+                    expect(scope.postMessage).toHaveBeenLastCalledWith(expect.objectContaining({success: true, backend: 'webgpu', dtype: 'fp16', encoderDtype: 'fp32', decoderDtype: 'fp16'}));
                 } else {
                     scope.onmessage({data: {
                         requestId: 1, type: 'transcribe', model: 'base',
@@ -1480,5 +1551,109 @@ describe('视频 AI Worker timestamp parser', () => {
         expect(lock.resolve('s')).toEqual({language: 'ja', confidence: 0.96});
         lock.reset('s');
         expect(lock.resolve('s')).toBeNull();
+    });
+
+    it('dispatches sensevoice-small to senseVoiceRunner, shifts word timings, handles switch/dispose, and falls back to Whisper small for unsupported languages', async () => {
+        const disposeSv = vi.fn(async () => undefined);
+        const transcribeSv = vi.fn<() => Promise<{
+            text: string;
+            detectedLanguage: string;
+            words: Array<{text: string; startMs: number; endMs: number}>;
+            segments: Array<{startMs: number; endMs: number; text: string; words?: Array<{text: string; startMs: number; endMs: number}>}>;
+            audioDurationMs: number;
+            inferenceMs: number;
+            threads: number;
+        }>>(async () => ({
+            text: '你好',
+            detectedLanguage: 'zh',
+            words: [{text: '你', startMs: 0, endMs: 60}, {text: '好', startMs: 60, endMs: 120}],
+            segments: [{startMs: 0, endMs: 120, text: '你好', words: [{text: '你', startMs: 0, endMs: 60}, {text: '好', startMs: 60, endMs: 120}]}],
+            audioDurationMs: 500,
+            inferenceMs: 12,
+            threads: 1,
+        }));
+        const svSession = {metadata: {} as any, vocabSize: 10, threads: 1, transcribe: transcribeSv, dispose: disposeSv};
+        senseVoiceMocks.createSenseVoiceSession.mockReset().mockResolvedValue(svSession);
+        const whisperDispose = vi.fn(async () => undefined);
+        const whisperTranscriber = Object.assign(
+            vi.fn(async () => ({text: 'Bonjour', chunks: []})),
+            {dispose: whisperDispose},
+        );
+        const scope = await loadProtocolWorker(whisperTranscriber, 'wasm');
+        try {
+            // 1. prepare sensevoice-small + reuse cache session
+            scope.onmessage({data: {requestId: 1, type: 'prepare', model: 'sensevoice-small'}});
+            await waitForWorkerMessages(scope, 1);
+            expect(scope.postMessage).toHaveBeenLastCalledWith(expect.objectContaining({
+                requestId: 1, success: true, model: 'sensevoice-small', backend: 'wasm', dtype: 'q8', encoderDtype: 'q8', decoderDtype: 'q8',
+            }));
+            expect(workerMocks.pipeline).not.toHaveBeenCalled();
+
+            // 2. transcribe with leading silence (> 600 ms -> offsetMs > 0) shifts both segment & word timestamps
+            const audioWithSilence = new Float32Array(16_000 * 2);
+            audioWithSilence.fill(0.2, 16_000, 16_000 + 8_000);
+            scope.onmessage({data: {requestId: 2, type: 'transcribe', model: 'sensevoice-small', sourceLanguage: 'zh', audio: audioWithSilence}});
+            await waitForWorkerMessages(scope, 2);
+            const reply2 = scope.postMessage.mock.calls[1]![0];
+            expect(reply2).toMatchObject({requestId: 2, success: true, model: 'sensevoice-small', text: '你好', detectedLanguage: 'zh'});
+            expect(reply2.segments[0].startMs).toBeGreaterThan(0);
+            expect(reply2.segments[0].words[0].startMs).toBe(reply2.segments[0].startMs);
+            expect(senseVoiceMocks.createSenseVoiceSession).toHaveBeenCalledOnce();
+            expect(senseVoiceMocks.createSenseVoiceSession.mock.calls[0]![0].resolveWasmPaths()).toMatchObject({
+                mjs: expect.stringContaining('ort-wasm-simd-threaded'),
+                wasm: expect.stringContaining('ort-wasm-simd-threaded'),
+            });
+
+            // 3. segment-less short text after silence trim gets synthetic span + word-less segment path
+            transcribeSv.mockResolvedValueOnce({text: 'Hi', detectedLanguage: 'en', words: [], segments: [], audioDurationMs: 500, inferenceMs: 4, threads: 1});
+            scope.onmessage({data: {requestId: 3, type: 'transcribe', model: 'sensevoice-small', sourceLanguage: 'en', audio: audioWithSilence}});
+            await waitForWorkerMessages(scope, 3);
+            expect(scope.postMessage.mock.calls[2]![0].segments).toHaveLength(1);
+
+            transcribeSv.mockResolvedValueOnce({text: 'NoWords', detectedLanguage: 'en', words: [], segments: [{startMs: 0, endMs: 100, text: 'NoWords'}], audioDurationMs: 500, inferenceMs: 4, threads: 1});
+            scope.onmessage({data: {requestId: 4, type: 'transcribe', model: 'sensevoice-small', sourceLanguage: 'en', audio: audioWithSilence}});
+            await waitForWorkerMessages(scope, 4);
+            expect(scope.postMessage.mock.calls[3]![0].segments[0].words).toBeUndefined();
+
+            // 4. unsupported explicit language ('fr') automatically disposes SenseVoice and falls back to Whisper small
+            scope.onmessage({data: {requestId: 5, type: 'transcribe', model: 'sensevoice-small', sourceLanguage: 'fr', audio: new Float32Array(1600).fill(0.2)}});
+            await waitForWorkerMessages(scope, 5);
+            expect(disposeSv).toHaveBeenCalledOnce();
+            expect(workerMocks.pipeline).toHaveBeenCalledOnce();
+            expect(scope.postMessage.mock.calls[4]![0]).toMatchObject({requestId: 5, success: true, model: 'small', text: 'Bonjour'});
+
+            // 5. switching back from Whisper to SenseVoice disposes Whisper session cleanly
+            scope.onmessage({data: {requestId: 6, type: 'prepare', model: 'sensevoice-small'}});
+            await waitForWorkerMessages(scope, 6);
+            expect(whisperDispose).toHaveBeenCalledOnce();
+
+            // 6. init failure surfaces WasmThreadFallbackError when multi-thread WASM is active, else raw error
+            const disposeListener = scope.addEventListener.mock.calls.find(([event]: [string]) => event === 'message')?.[1];
+            disposeListener({data: {type: 'dispose'}});
+            await Promise.resolve();
+            senseVoiceMocks.createSenseVoiceSession.mockRejectedValueOnce(new Error('sv init fail'));
+            scope.onmessage({data: {requestId: 7, type: 'prepare', model: 'sensevoice-small'}});
+            await waitForWorkerMessages(scope, 7);
+            expect(scope.postMessage.mock.calls[6]![0]).toMatchObject({requestId: 7, success: false, error: 'sv init fail'});
+        } finally {
+            vi.unstubAllGlobals();
+        }
+    });
+
+    it('marks retryWithCpu with singleThreadWasm when multi-thread SenseVoice initialization fails', async () => {
+        senseVoiceMocks.createSenseVoiceSession.mockReset().mockRejectedValueOnce(new Error('pthread sv fail'));
+        const scope = await loadProtocolWorker(vi.fn(), 'wasm');
+        try {
+            vi.stubGlobal('crossOriginIsolated', true);
+            vi.stubGlobal('SharedArrayBuffer', ArrayBuffer);
+            vi.stubGlobal('navigator', {hardwareConcurrency: 8, deviceMemory: 8});
+            scope.onmessage({data: {requestId: 1, type: 'prepare', model: 'sensevoice-small'}});
+            await waitForWorkerMessages(scope, 1);
+            expect(scope.postMessage).toHaveBeenLastCalledWith(expect.objectContaining({
+                requestId: 1, success: false, retryWithCpu: true, singleThreadWasm: true,
+            }));
+        } finally {
+            vi.unstubAllGlobals();
+        }
     });
 });

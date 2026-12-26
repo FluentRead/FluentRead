@@ -1,8 +1,8 @@
 <!--
  * @file src/features/image-translation/ui/ImageOcrSettings.vue
- * 文件职责：提供图片与圈选共用的紧凑语言包管理界面，突出当前源语言需要的资源和可继续使用的状态。
- * 主要内容：嵌入资源框时突出当前识别方式，备用模型与语言包管理按需展开，任务和错误会自动展开；独立使用时保留完整语言摘要与列表，用统一选择器设置原文语言，按当前识别语言准备缺失包；下载中的语言包在名称下方显示真实进度条和百分比；重开页面读取后台任务快照，完成时更新共享状态，保留单包重试和移除。
- * 模块边界：组件只通过既有后台消息管理语言包，不创建 Worker、不写缓存、不持有下载任务；下载进度只读取后台转存的变化事件；关闭页面只停止状态订阅，后台仍负责去重、串行下载和部分成功持久化。
+ * 文件职责：提供图片与圈选共用的三档识别引擎选择及紧凑语言包管理界面，突出当前源语言需要的资源和可继续使用的状态。
+ * 主要内容：绑定单一权威配置中的 imageTranslationOcrEngine，提供本地极速 / 智能混合（推荐） / 云端视觉三档切换并即时通过 requestConfigPatch 持久化；嵌入资源框时突出当前识别方式，备用模型与语言包管理按需展开，任务和错误会自动展开；独立使用时保留完整语言摘要与列表，用统一选择器设置原文语言，按当前识别语言准备缺失包；下载中的语言包在名称下方显示真实进度条和百分比；重开页面读取后台任务快照，完成时更新共享状态，保留单包重试和移除。
+ * 模块边界：组件只通过既有配置存储与后台消息管理识别引擎和语言包，不持有平行状态、不创建 Worker、不写缓存、不持有下载任务；下载进度只读取后台转存的变化事件；关闭页面只停止状态订阅。
  -->
 <template>
   <section class="image-ocr-section" :class="{'is-embedded': props.embedded}" :aria-labelledby="`${props.idPrefix}-ocr-pack-title`" data-testid="ocr-language-manager">
@@ -16,13 +16,42 @@
         <strong>{{ ocrText('engineCapabilityTitle') }}</strong>
         <p>{{ ocrText('engineCapabilityDescription') }}</p>
       </div>
+      <div class="image-ocr-engine-selector" data-testid="image-ocr-engine-selector">
+        <span :id="`${props.idPrefix}-ocr-engine-label`" class="image-ocr-engine-label">{{ ocrText('engineLabel') }}</span>
+        <div
+          ref="engineGroupRef"
+          class="image-ocr-engine-track"
+          role="radiogroup"
+          :aria-labelledby="`${props.idPrefix}-ocr-engine-label`"
+          :aria-busy="engineSaving || undefined"
+        >
+          <button
+            v-for="(option, index) in engineOptions"
+            :key="option.value"
+            type="button"
+            role="radio"
+            class="image-ocr-engine-option"
+            :data-engine="option.value"
+            :aria-checked="selectedEngine === option.value"
+            :aria-describedby="`${props.idPrefix}-ocr-engine-desc`"
+            :tabindex="selectedEngine === option.value ? 0 : -1"
+            :disabled="engineSaving"
+            @click="selectEngine(option.value)"
+            @keydown="handleEngineKeydown($event, index)"
+          >
+            {{ option.label }}
+          </button>
+        </div>
+        <p :id="`${props.idPrefix}-ocr-engine-desc`" class="image-ocr-engine-desc">{{ activeEngineOption.description }}</p>
+        <p v-if="engineError" class="image-ocr-error image-ocr-engine-error" role="alert">{{ engineError }}</p>
+      </div>
       <component :is="props.embedded ? 'details' : 'div'" class="image-ocr-engine-details" :open="props.embedded ? engineExpanded : undefined" @toggle="engineExpanded = ($event.target as HTMLDetailsElement).open">
         <summary v-if="props.embedded" class="image-ocr-engine-summary">
-          <div><strong :id="`${props.idPrefix}-ocr-pack-title`">{{ translateLegacy('轻量识别') }}</strong><small>Tesseract · {{ translateLegacy(activeEngine ? '当前使用' : '备用识别') }}</small></div>
+          <div><strong :id="`${props.idPrefix}-ocr-pack-title`">{{ ocrText('engineLabel') }}</strong><small>{{ ocrEngineStatusLabel }} · {{ translateLegacy(activeEngine ? '当前使用' : '备用识别') }}</small></div>
           <span v-if="initialized" class="image-ocr-count">{{ t('ocr.packs.count', {count: downloadedCodes.length, total: languagePacks.length}) }}</span>
         </summary>
         <header v-else class="image-ocr-heading settings-card-heading">
-          <div class="settings-card-heading-copy"><h2 :id="`${props.idPrefix}-ocr-pack-title`">{{ props.compact ? translateLegacy('Tesseract（轻量模型）') : t('ocr.packs.title') }}</h2><p v-if="!props.compact">{{ t('ocr.packs.description') }}</p></div>
+          <div class="settings-card-heading-copy"><h2 :id="`${props.idPrefix}-ocr-pack-title`">{{ props.compact ? ocrEngineCompactTitle : t('ocr.packs.title') }}</h2><p v-if="!props.compact">{{ t('ocr.packs.description') }}</p></div>
           <div v-if="!props.compact" class="image-ocr-source">
             <label :for="`${props.idPrefix}-ocr-source`">{{ t('area.settings.sourceLanguage') }}</label>
             <UiSelect :id="`${props.idPrefix}-ocr-source`" :aria-label="t('area.settings.sourceLanguage')" :title="t('area.settings.sourceLanguageDescription')" :model-value="props.sourceLanguage" @update:model-value="emit('update:sourceLanguage', $event)">
@@ -86,11 +115,12 @@
 </template>
 
 <script setup lang="ts">
-import {computed, onBeforeUnmount, onMounted, ref, watch} from 'vue';
+import {computed, nextTick, onBeforeUnmount, onMounted, ref, watch} from 'vue';
 import browser from 'webextension-polyfill';
 import MangaModelSettings from './MangaModelSettings.vue';
 import {browserCapabilities} from '@/src/platform/browser/capabilities';
 import {configStorage} from '@/src/platform/storage/configStorageRuntime';
+import {config as runtimeConfig, requestConfigPatch, subscribeConfig} from '@/src/services/config/store';
 import {useUiI18n} from '@/src/ui/i18n';
 import {translateImageOcrMessage, type ImageOcrMessageKey} from '@/src/core/i18n/messages/image-ocr';
 import UiSelect from '@/src/ui/components/UiSelect.vue';
@@ -102,6 +132,8 @@ import {
   normalizeImageOcrLanguageCodes, type ImageOcrLanguageCode, type ImageOcrDownloadState, type ImageOcrStatusResponse,
 } from '../ocrLanguages';
 
+type OcrEngineTier = 'paddle' | 'hybrid' | 'vision';
+
 const props = withDefaults(defineProps<{idPrefix?: string; sourceLanguage?: string; showManga?: boolean; compact?: boolean; embedded?: boolean; active?: boolean}>(), {idPrefix: 'image', sourceLanguage: 'auto', showManga: false, compact: false, embedded: false, active: true});
 const emit = defineEmits<{'update:sourceLanguage': [language: string]}>();
 const {t, translateLegacy, language: uiLanguage} = useUiI18n();
@@ -112,6 +144,29 @@ function ocrText(key: ImageOcrMessageKey): string {
 function isVisionRoutedPack(code: ImageOcrLanguageCode): boolean {
   return VISION_ROUTED_PACK_CODES.has(code);
 }
+function resolveOcrEngineTier(value: unknown): OcrEngineTier {
+  return value === 'paddle' || value === 'hybrid' || value === 'vision' ? value : 'hybrid';
+}
+const selectedEngine = ref<OcrEngineTier>(resolveOcrEngineTier(runtimeConfig.imageTranslationOcrEngine));
+const engineSaving = ref(false);
+const engineError = ref('');
+const engineGroupRef = ref<HTMLElement | null>(null);
+const engineOptions = computed<Array<{value: OcrEngineTier; label: string; description: string}>>(() => [
+  {value: 'paddle', label: ocrText('engineOptionPaddle'), description: ocrText('engineOptionPaddleDesc')},
+  {value: 'hybrid', label: ocrText('engineOptionHybrid'), description: ocrText('engineOptionHybridDesc')},
+  {value: 'vision', label: ocrText('engineOptionVision'), description: ocrText('engineOptionVisionDesc')},
+]);
+const activeEngineOption = computed(() => engineOptions.value.find(option => option.value === selectedEngine.value) ?? engineOptions.value[1]);
+const ocrEngineStatusLabel = computed(() => {
+  if (selectedEngine.value === 'paddle') return ocrText('engineStatusPaddle');
+  if (selectedEngine.value === 'vision') return ocrText('engineStatusVision');
+  return ocrText('engineStatusHybrid');
+});
+const ocrEngineCompactTitle = computed(() => {
+  if (selectedEngine.value === 'paddle') return ocrText('engineCompactTitlePaddle');
+  if (selectedEngine.value === 'vision') return ocrText('engineCompactTitleVision');
+  return ocrText('engineCompactTitleHybrid');
+});
 const languagePacks = computed(() => IMAGE_OCR_LANGUAGE_PACKS.map(pack => ({...pack, label: translateLegacy(pack.label), size: translateLegacy(pack.size)})));
 const requiredCodes = computed(() => getRequiredImageOcrLanguages(props.sourceLanguage));
 const requiredLabels = computed(() => requiredCodes.value.map(code => languagePacks.value.find(pack => pack.code === code)!.label).join(' · '));
@@ -144,7 +199,42 @@ let pollTimer: ReturnType<typeof setTimeout> | undefined;
 let refreshing: Promise<void> | undefined;
 let stopWatch: (() => void) | undefined;
 let stopWatchingProgress: (() => void) | undefined;
+let stopConfigSubscribe: (() => void) | undefined;
 
+async function selectEngine(next: OcrEngineTier): Promise<void> {
+  if (disposed || engineSaving.value || next === selectedEngine.value) return;
+  engineSaving.value = true;
+  engineError.value = '';
+  try {
+    await requestConfigPatch({imageTranslationOcrEngine: next}, browser.runtime.sendMessage.bind(browser.runtime));
+    if (!disposed) selectedEngine.value = resolveOcrEngineTier(runtimeConfig.imageTranslationOcrEngine);
+  } catch {
+    if (!disposed) {
+      selectedEngine.value = resolveOcrEngineTier(runtimeConfig.imageTranslationOcrEngine);
+      engineError.value = ocrText('engineSaveError');
+    }
+  } finally {
+    if (!disposed) engineSaving.value = false;
+  }
+}
+async function handleEngineKeydown(event: KeyboardEvent, currentIndex: number): Promise<void> {
+  if (!['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home', 'End'].includes(event.key)) return;
+  event.preventDefault();
+  const options = engineOptions.value;
+  let nextIndex: number;
+  if (event.key === 'Home') nextIndex = 0;
+  else if (event.key === 'End') nextIndex = options.length - 1;
+  else {
+    const offset = event.key === 'ArrowRight' || event.key === 'ArrowDown' ? 1 : -1;
+    nextIndex = (currentIndex + offset + options.length) % options.length;
+  }
+  const nextValue = options[nextIndex].value;
+  await selectEngine(nextValue);
+  await nextTick();
+  if (!disposed && engineGroupRef.value?.isConnected) {
+    engineGroupRef.value.querySelector<HTMLButtonElement>(`button[data-engine="${nextValue}"]`)?.focus();
+  }
+}
 function isBusy(code: ImageOcrLanguageCode): boolean {
   return ['queued', 'downloading', 'removing'].includes(states.value[code]?.phase ?? '');
 }
@@ -208,6 +298,9 @@ async function removeLanguage(code: ImageOcrLanguageCode): Promise<void> {
 }
 onMounted(() => {
   if (!browserCapabilities.imageOcr) return;
+  stopConfigSubscribe = subscribeConfig((snapshot) => {
+    if (!disposed) selectedEngine.value = resolveOcrEngineTier(snapshot.imageTranslationOcrEngine);
+  });
   stopWatch = configStorage.watch(`local:${IMAGE_OCR_LANGUAGE_STATE_KEY}`, () => { void refreshStatus(); });
   stopWatchingProgress = watchDownloadProgress(IMAGE_OCR_LANGUAGE_PACKS.map(pack => ocrLanguageDownloadId(pack.code)), (id, next) => {
     const code = IMAGE_OCR_LANGUAGE_PACKS.find(pack => ocrLanguageDownloadId(pack.code) === id)!.code;
@@ -220,6 +313,7 @@ onMounted(() => {
 onBeforeUnmount(() => {
   disposed = true;
   clearTimeout(pollTimer);
+  stopConfigSubscribe?.();
   stopWatch?.();
   stopWatchingProgress?.();
   document.removeEventListener('visibilitychange', handleVisibility);

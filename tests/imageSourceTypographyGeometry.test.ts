@@ -1,6 +1,6 @@
 import {describe,expect,it} from 'vitest';
 import type {ImageTextRegion} from '@/src/features/image-translation/paragraphs';
-import {observeImageSourceTypographyGeometry} from '@/src/features/image-translation/services/sourceTypographyGeometry';
+import {observeImageSourceTypographyGeometry} from '@/src/features/image-translation/layout/sourceTypographyGeometry';
 
 import {page,word} from './helpers/imageTypographyFixture';
 

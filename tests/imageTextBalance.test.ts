@@ -1,6 +1,6 @@
 /** @file tests/imageTextBalance.test.ts 普通图片短末行平衡的阅读效果、原词字素完整性、实际字形边界与工作量限制。 */
 import {describe,it,expect,vi,afterEach} from 'vitest';
-import {layoutImageTranslationText as layout} from '@/src/features/image-translation/services/rendering';
+import {layoutImageTranslationText as layout} from '@/src/features/image-translation/rendering/rendering';
 
 const segmenter=new Intl.Segmenter(undefined,{granularity:'grapheme'});
 const units=(text:string)=>Array.from(segmenter.segment(text),part=>part.segment);
@@ -32,7 +32,7 @@ describe('普通图片短末行平衡',()=>{
     it('词组超过可用宽度或旧环境没有词分割器时保持原排版',async()=>{
         expect(layout('甲乙丙丁',3,5,measure,1).lines).toEqual(['甲乙丙','丁']);
         vi.stubGlobal('Intl',{Segmenter:undefined});
-        const {layoutImageTranslationText:legacy}=await import('@/src/features/image-translation/services/rendering');
+        const {layoutImageTranslationText:legacy}=await import('@/src/features/image-translation/rendering/rendering');
         expect(legacy('保持根部露出水面。',8,3,measure,1).lines).toEqual(['保持根部露出水','面。']);
     });
     it('超过四行、1024个UTF16单元或128个词界的正文不触发平衡',()=>{

@@ -4,4 +4,4 @@
  * 主要内容：转出启动函数，供 WXT 独立模块入口绑定消息生命周期。
  * 模块边界：不加载模型、不处理消息和图片；推理与资源限制归 feature 和 shared。
  */
-export {startMangaInferenceWorker as startMangaInferenceWorkerApp} from '@/src/features/image-translation/services/mangaInference.worker';
+export {startMangaInferenceWorker as startMangaInferenceWorkerApp} from '@/src/features/image-translation/runtime/offscreen/mangaInference.worker';

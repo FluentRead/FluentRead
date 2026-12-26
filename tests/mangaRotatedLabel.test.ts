@@ -1,6 +1,6 @@
 import {describe,expect,it,vi} from 'vitest';
-import {isMangaRotatedLabelParent,recoverMangaRotatedLabels,rotatedLabelPadding} from '@/src/features/image-translation/services/mangaRotatedLabel';
-import type {MangaOcrItem} from '@/src/features/image-translation/services/mangaRegions';
+import {isMangaRotatedLabelParent,recoverMangaRotatedLabels,rotatedLabelPadding} from '@/src/features/image-translation/ocr/mangaRotatedLabel';
+import type {MangaOcrItem} from '@/src/features/image-translation/core/mangaRegions';
 
 const width=284,height=412;
 const parent={x:25,y:31,width:54,height:320};

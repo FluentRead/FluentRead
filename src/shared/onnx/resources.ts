@@ -43,7 +43,9 @@ export function localHighThroughputWasmThreads(
     }
     const hardware = Number.isFinite(cores) && cores >= 1 ? Math.floor(cores) : 1;
     if (memory < 8 || hardware < 4) return localInferenceLimits(hardware, memory).threads;
-    return Math.min(6, Math.max(2, Math.floor(hardware * 0.5)));
+    // 10–11 核设备（如 Apple M4 4P+6E）使用 5 线程会溢出到 E-core 产生约 22–30% 性能回退，收敛为 4 线程。
+    const raw = Math.min(6, Math.max(2, Math.floor(hardware * 0.5)));
+    return raw === 5 ? 4 : raw;
 }
 
 /** WebGPU 跳过人工休眠；6 核及以上 CPU 使用轻量 16ms 协作让出上限，低核设备保持保守节流。 */

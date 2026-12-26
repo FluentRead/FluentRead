@@ -129,7 +129,7 @@ describe('图片/漫画测试模型共享文件缓存',{timeout:15_000},()=>{
     it('从生产固定清单读取三个 OCR 文件和可选 LaMa，不复制版本或权威哈希',()=>{
         const assets=readImageTranslationModelManifest();
         expect(assets.map((asset:any)=>asset.kind)).toEqual(['ocr','ocr','ocr','inpaint']);
-        expect(assets.map((asset:any)=>asset.bytes)).toEqual([9880512,21159378,74948,206291843]);
+        expect(assets.map((asset:any)=>asset.bytes)).toEqual([9982352,21290816,74948,206291843]);
         expect(assets.every((asset:any)=>/^[a-f0-9]{64}$/.test(asset.sha256)&&asset.url.startsWith('https://'))).toBe(true);
     });
 

@@ -81,4 +81,102 @@ describe('Safari 同源扩展页面消息', () => {
         await new Promise<void>(resolve => runtime.sendMessage({}, () => {expect(runtime.lastError?.message).toBe('rejected'); resolve();}));
         expect(runtime.lastError).toBeUndefined();
     });
+
+    it('在 iframe pagehide / unload / dispose 时立即按 message port closed 拒绝挂起请求并清理监听', () => {
+        const makeTarget = (withRemove = true) => {
+            const listeners = new Map<string, Set<() => void>>();
+            const target: ExtensionPageMessageTarget = {
+                addEventListener: vi.fn((type, listener) => {
+                    let set = listeners.get(type);
+                    if (!set) { set = new Set(); listeners.set(type, set); }
+                    set.add(listener);
+                }),
+                ...(withRemove ? {
+                    removeEventListener: vi.fn((type, listener) => {
+                        listeners.get(type)?.delete(listener);
+                    }),
+                } : {}),
+            };
+            const fire = (type: string) => {
+                for (const listener of [...(listeners.get(type) ?? [])]) listener();
+            };
+            return {target, listeners, fire};
+        };
+
+        // 1. 两个并发请求共享一次监听；首个完成不拆监听，全部完成后拆监听
+        const t1 = makeTarget();
+        installExtensionPageMessageListener(t1.target, (_msg, _sender, reply) => {
+            void _msg;
+            if ((_msg as {id: number}).id === 1) queueMicrotask(() => reply('one'));
+            return true;
+        });
+        const r1 = runtimeFor(() => t1.target);
+        const cb1 = vi.fn();
+        const cb2 = vi.fn();
+        let err2 = '';
+        r1.sendMessage({id: 1}, cb1);
+        r1.sendMessage({id: 2}, () => { err2 = r1.lastError?.message ?? ''; cb2(); });
+        expect(t1.listeners.get('pagehide')?.size).toBe(1);
+        expect(t1.listeners.get('unload')?.size).toBe(1);
+        t1.fire('pagehide');
+        expect(err2).toContain('message port closed before a response was received');
+        expect(cb2).toHaveBeenCalledOnce();
+        expect(t1.listeners.get('pagehide')?.size).toBe(0);
+        expect(t1.listeners.get('unload')?.size).toBe(0);
+        expect(r1.lastError).toBeUndefined();
+
+        // 2. unload 同样触发快速失败并清理监听
+        const t2 = makeTarget();
+        installExtensionPageMessageListener(t2.target, () => true);
+        const r2 = runtimeFor(() => t2.target);
+        let unloadErr = '';
+        r2.sendMessage({}, () => { unloadErr = r2.lastError?.message ?? ''; });
+        t2.fire('unload');
+        expect(unloadErr).toContain('message port closed before a response was received');
+
+        // 3. 显式 dispose() 拒绝无 addEventListener 的普通目标与缺少 removeEventListener 的目标
+        const plainTarget: ExtensionPageMessageTarget = {};
+        const noRemove = makeTarget(false);
+        installExtensionPageMessageListener(plainTarget, () => true);
+        installExtensionPageMessageListener(noRemove.target, () => true);
+        let activeTarget: ExtensionPageMessageTarget = plainTarget;
+        const r3 = runtimeFor(() => activeTarget);
+        let plainErr = '';
+        let noRemoveErr = '';
+        r3.sendMessage({}, () => { plainErr = r3.lastError?.message ?? ''; });
+        activeTarget = noRemove.target;
+        r3.sendMessage({}, () => { noRemoveErr = r3.lastError?.message ?? ''; });
+        r3.dispose();
+        expect(plainErr).toContain('message port closed before a response was received');
+        expect(noRemoveErr).toContain('message port closed before a response was received');
+
+        // 4. 重复 reply 在 bucket 已被移除后安全忽略，正常结算时也能拆除监听
+        const t4 = makeTarget();
+        let capturedReply!: (response: unknown) => void;
+        installExtensionPageMessageListener(t4.target, (_m, _s, reply) => {
+            capturedReply = reply;
+            return true;
+        });
+        const r4 = runtimeFor(() => t4.target);
+        const cb4 = vi.fn();
+        r4.sendMessage({}, cb4);
+        const savedCb = capturedReply;
+        t4.fire('pagehide');
+        savedCb('late');
+        expect(cb4).toHaveBeenCalledOnce();
+        const t5 = makeTarget();
+        let settle5!: (response: unknown) => void;
+        let settle6!: (response: unknown) => void;
+        installExtensionPageMessageListener(t5.target, (m, _s, reply) => {
+            if ((m as {id: number}).id === 5) settle5 = reply; else settle6 = reply;
+            return true;
+        });
+        const r5 = runtimeFor(() => t5.target);
+        r5.sendMessage({id: 5}, () => undefined);
+        r5.sendMessage({id: 6}, () => undefined);
+        settle5('ok5');
+        expect(t5.listeners.get('pagehide')?.size).toBe(1);
+        settle6('ok6');
+        expect(t5.listeners.get('pagehide')?.size).toBe(0);
+    });
 });

@@ -1196,4 +1196,40 @@ describe('模型预热的有界首音频租期', () => {
         await cancelLocalVideoTranscription('b2-gpu', 'complete');
         disposeLocalVideoTranscriber();
     });
+
+    it('routes sensevoice-small unsupported languages to Whisper small, downloads as q8, and avoids locking Whisper to WASM', async () => {
+        installWorker();
+        const cacheSpy = vi.spyOn(modelCache, 'cacheVideoAiModelFiles').mockResolvedValue(undefined);
+        try {
+            const dl = await prepareLocalVideoTranscriptionModel('sensevoice-small');
+            expect(dl).toEqual({model: 'sensevoice-small', dtype: 'q8'});
+            expect(cacheSpy).toHaveBeenCalledWith('sensevoice-small', 'q8', expect.any(Function), expect.anything());
+        } finally {
+            cacheSpy.mockRestore();
+        }
+
+        // SenseVoice 单线程 WASM 完成不应污染后续 Whisper 的 preferredDevice（不强制 device: 'wasm'）。
+        const svWarm = prepareLocalVideoTranscriptionModel('sensevoice-small', {keepWarm: true, streamId: 'sv-stream'});
+        await drain();
+        const w1 = FakeWorker.instances[0]!;
+        w1.reply({requestId: w1.messages[0].requestId, success: true, model: 'sensevoice-small', backend: 'wasm', threads: 1, dtype: 'q8'});
+        await expect(svWarm).resolves.toMatchObject({model: 'sensevoice-small', backend: 'wasm', threads: 1});
+
+        const svRun = transcribeLocalVideoAudio({streamId: 'sv-stream', audioPcm16Base64: audio, model: 'sensevoice-small', sourceLanguage: 'zh'});
+        await drain();
+        expect(w1.messages[1]).toMatchObject({type: 'transcribe', model: 'sensevoice-small'});
+        expect(w1.messages[1].device).toBeUndefined();
+        w1.reply({requestId: w1.messages[1].requestId, success: true, text: '你好', segments: [], model: 'sensevoice-small', backend: 'wasm', threads: 1});
+        await expect(svRun).resolves.toMatchObject({model: 'sensevoice-small', text: '你好'});
+
+        // 显式不受支持语种 ('fr') 在 offscreen 层直接切到 Whisper small，且不带 device: 'wasm'。
+        const frRun = transcribeLocalVideoAudio({streamId: 'sv-stream', audioPcm16Base64: audio, model: 'sensevoice-small', sourceLanguage: 'fr'});
+        await drain();
+        const w2 = FakeWorker.instances[1]!;
+        expect(w2.messages[0]).toMatchObject({type: 'transcribe', model: 'small', sourceLanguage: 'fr'});
+        expect(w2.messages[0].device).toBeUndefined();
+        w2.reply({requestId: w2.messages[0].requestId, success: true, text: 'Bonjour', segments: [], backend: 'webgpu'});
+        await expect(frRun).resolves.toMatchObject({model: 'small', text: 'Bonjour'});
+        disposeLocalVideoTranscriber();
+    });
 });

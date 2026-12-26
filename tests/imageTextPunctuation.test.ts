@@ -4,9 +4,9 @@ import {readFileSync} from 'node:fs';
 import {createHash} from 'node:crypto';
 import {execFileSync} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
-import {bindImageTextPunctuation as bind} from '@/src/features/image-translation/services/imageTextPunctuation';
+import {bindImageTextPunctuation as bind} from '@/src/features/image-translation/core/imageTextPunctuation';
 import {imageLinePunctuationKind as kind} from '@/src/features/image-translation/linePunctuationData';
-import {layoutImageTranslationText as layout} from '@/src/features/image-translation/services/rendering';
+import {layoutImageTranslationText as layout} from '@/src/features/image-translation/rendering/rendering';
 const segmenter=new Intl.Segmenter(undefined,{granularity:'grapheme'});
 const split=(text:string)=>Array.from(segmenter.segment(text),x=>x.segment);
 const measure=(text:string,size:number)=>split(text).length*size;
@@ -64,7 +64,7 @@ describe('字体搜索中继续遵守行缘约束',()=>{
         expect(layout('中）HELLO（文',5,10,measure,1).lines).toEqual(['中）','HELLO','（文']);
     });
     it('旧环境处理简单标点，复杂词组保持原有整体缩小回退',async()=>{
-        vi.stubGlobal('Intl',{Segmenter:undefined});const {layoutImageTranslationText:legacy}=await import('@/src/features/image-translation/services/rendering');
+        vi.stubGlobal('Intl',{Segmenter:undefined});const {layoutImageTranslationText:legacy}=await import('@/src/features/image-translation/rendering/rendering');
         expect(legacy('保持水面。',4,4,measure,1).lines).toEqual(['保持水','面。']);
         expect(legacy('中）HELLO（文',5,10,measure,1).lines).toEqual(['中）','HELLO','（文']);
         for(const text of ['中）\u0301HELLO','👨‍👩‍👧‍👦。','\u0600（文']){const result=legacy(text,1,30,measure,1);expect(result.lines).toEqual([text]);expect(measure(text,result.fontSize)).toBeLessThanOrEqual(1);}

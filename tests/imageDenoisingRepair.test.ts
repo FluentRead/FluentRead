@@ -5,10 +5,10 @@ import {
     mangaUniformEraseRects,
     planNearFlatOpaqueRepair,
     planNoisyGradientRepair,
-} from '@/src/features/image-translation/services/imageDenoisingRepair';
+} from '@/src/features/image-translation/inpainting/imageDenoisingRepair';
 
 const TEST_DENOISING_BUDGET = 2_097_152;
-import {inpaintTextRegions} from '@/src/features/image-translation/services/inpainting';
+import {runUnifiedBackgroundRepairSync} from '@/src/features/image-translation/inpainting/pipeline';
 
 function fillSolid(width: number, height: number, rgba: [number, number, number, number]): Uint8ClampedArray {
     const out = new Uint8ClampedArray(width * height * 4);
@@ -533,13 +533,13 @@ describe('imageDenoisingRepair 去噪修补模块', () => {
     });
 
 
-    it('inpaintTextRegions 端到端对 JPEG 近纯色卡片与压缩渐变横幅消除扩散条纹', () => {
+    it('runUnifiedBackgroundRepairSync 端到端对 JPEG 近纯色卡片与压缩渐变横幅消除扩散条纹', () => {
         const card = makeJpegCard();
-        const out = inpaintTextRegions(card, 64, 40, [{text: 'HELLO', bbox: {x0: 12, y0: 12, x1: 52, y1: 28}}]);
+        const out = runUnifiedBackgroundRepairSync(card, 64, 40, [{bbox: {x0: 12, y0: 12, x1: 52, y1: 28}}]).pixels;
         expect(getPixel(out, 64, 30, 20)[0]).toBeGreaterThanOrEqual(238);
         expect(getPixel(out, 64, 30, 20)[3]).toBe(255);
 
-        // 端到端命中 planNoisyGradientRepair 分支（含 JPEG 抖动的二维渐变横幅）
+        // 端到端验证含 JPEG 抖动的二维渐变横幅修复
         const gw = 120, gh = 60;
         const banner = new Uint8ClampedArray(gw * gh * 4);
         for (let y = 0; y < gh; y++) {
@@ -556,7 +556,7 @@ describe('imageDenoisingRepair 去噪修补模块', () => {
         for (let y = 20; y < 40; y++) {
             for (let x = 24; x < 96; x += 2) setPixel(banner, gw, x, y, [255, 255, 255, 255]);
         }
-        const bannerOut = inpaintTextRegions(banner, gw, gh, [{text: 'PROMO', bbox: {x0: 24, y0: 20, x1: 96, y1: 40}}]);
+        const bannerOut = runUnifiedBackgroundRepairSync(banner, gw, gh, [{bbox: {x0: 24, y0: 20, x1: 96, y1: 40}}]).pixels;
         expect(Math.abs(getPixel(bannerOut, gw, 60, 30)[0] - (30 + (60 / 119) * 180))).toBeLessThanOrEqual(4);
     });
 

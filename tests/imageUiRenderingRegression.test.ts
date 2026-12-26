@@ -5,12 +5,15 @@ import {
     getImageTextColor,
     harmonizeImageSiblingFontSizes,
     isAcceptableImageSourceInk,
-} from '@/src/features/image-translation/services/rendering';
-import {observeImageSourceInk} from '@/src/features/image-translation/services/sourceInk';
-import {observeImageSourceAppearances} from '@/src/features/image-translation/services/sourceAppearance';
-import {getInpaintDirtyRects, inpaintTextRegions} from '@/src/features/image-translation/services/inpainting';
-import {detectImageSingleLineAlignment} from '@/src/features/image-translation/services/sourceAlignment';
+} from '@/src/features/image-translation/rendering/rendering';
+import {observeImageSourceInk} from '@/src/features/image-translation/rendering/sourceInk';
+import {observeImageSourceAppearances} from '@/src/features/image-translation/rendering/sourceAppearance';
+import {getInpaintDirtyRects} from '@/src/features/image-translation/core/imageMaskBox';
+import {runUnifiedBackgroundRepairSync} from '@/src/features/image-translation/inpainting/pipeline';
+import {detectImageSingleLineAlignment} from '@/src/features/image-translation/layout/sourceAlignment';
 import type {ImageTextRegion} from '@/src/features/image-translation/paragraphs';
+const inpaintTextRegions = (pixels: Uint8ClampedArray, width: number, height: number, regions: ReadonlyArray<ImageTextRegion>) =>
+    runUnifiedBackgroundRepairSync(pixels, width, height, regions).pixels;
 
 const mocks = vi.hoisted(() => ({
     recognize: vi.fn(),
@@ -20,18 +23,22 @@ const mocks = vi.hoisted(() => ({
     setBackend: vi.fn(),
 }));
 
-vi.mock('@/src/features/image-translation/services/ocrRuntime', () => ({recognizeImage: mocks.recognize}));
-vi.mock('@/src/features/image-translation/services/mangaOcr', () => ({mangaOcrRuntime: {recognize: mocks.mangaRecognize}}));
-vi.mock('@/src/features/image-translation/services/imageEncoding', () => ({encodeImageCanvas: mocks.encode}));
-vi.mock('@/src/features/image-translation/services/mangaInferenceClient', () => ({
+vi.mock('@/src/features/image-translation/ocr/ocrRuntime', async importOriginal => ({
+    ...await importOriginal<typeof import('@/src/features/image-translation/ocr/ocrRuntime')>(),
+    recognizeImage: mocks.recognize,
+}));
+import {clearImageRecognitionCache} from '@/src/features/image-translation/ocr/ocrRuntime';
+vi.mock('@/src/features/image-translation/ocr/mangaOcr', () => ({mangaOcrRuntime: {recognize: mocks.mangaRecognize}}));
+vi.mock('@/src/features/image-translation/core/imageEncoding', () => ({encodeImageCanvas: mocks.encode}));
+vi.mock('@/src/features/image-translation/runtime/offscreen/mangaInferenceClient', () => ({
     mangaInferenceClient: {prepareTextSegmentation: vi.fn(async () => false), segmentText: vi.fn(), setBackend: mocks.setBackend},
 }));
-vi.mock('@/src/features/image-translation/services/rendering', async importOriginal => ({
-    ...await importOriginal<typeof import('@/src/features/image-translation/services/rendering')>(),
+vi.mock('@/src/features/image-translation/rendering/rendering', async importOriginal => ({
+    ...await importOriginal<typeof import('@/src/features/image-translation/rendering/rendering')>(),
     drawTranslatedImageText: mocks.draw,
 }));
 
-import {translateImageInOffscreen} from '@/src/features/image-translation/services/offscreenRuntime';
+import {translateImageInOffscreen} from '@/src/features/image-translation/runtime/offscreen/offscreenRuntime';
 
 function makeImage(width: number, height: number, fill: readonly [number, number, number, number] = [255, 255, 255, 255]): Uint8ClampedArray {
     const pixels = new Uint8ClampedArray(width * height * 4);
@@ -250,8 +257,8 @@ describe('UI 截图视觉渲染、修补、对齐与字号协调回归', () => {
     });
 
     it('drawTranslatedImageText 在饱和绿底无显式前景时仍选白字且局部采样不翻黑', async () => {
-        const {drawTranslatedImageText: realDraw} = await vi.importActual<typeof import('@/src/features/image-translation/services/rendering')>(
-            '@/src/features/image-translation/services/rendering',
+        const {drawTranslatedImageText: realDraw} = await vi.importActual<typeof import('@/src/features/image-translation/rendering/rendering')>(
+            '@/src/features/image-translation/rendering/rendering',
         );
         const width = 120, height = 50;
         const pixels = makeImage(width, height, [0, 174, 66, 255]);
@@ -685,6 +692,7 @@ describe('Offscreen 端到端 UI 截图编排：guardOnly 夹紧、胶囊居中�
         height: number;
         lang: string;
         getContext: ReturnType<typeof vi.fn>;
+        toBlob?: ReturnType<typeof vi.fn>;
         context: {
             font: string;
             textAlign: string;
@@ -715,16 +723,20 @@ describe('Offscreen 端到端 UI 截图编排：guardOnly 夹紧、胶囊居中�
 
     beforeEach(() => {
         vi.resetAllMocks();
+        clearImageRecognitionCache();
         mocks.encode.mockResolvedValue('data:image/png;base64,ui');
         vi.stubGlobal('Image', MockImage);
         vi.stubGlobal('chrome', {runtime: {sendMessage}});
         vi.stubGlobal('document', {
             createElement: vi.fn(() => {
                 const context = {
-                    font: '', textAlign: 'left', textBaseline: 'alphabetic',
+                    font: '', direction: 'ltr', textAlign: 'left', textBaseline: 'alphabetic',
+                    fillStyle: '', strokeStyle: '', lineWidth: 0, lineJoin: 'round',
                     save: vi.fn(), restore: vi.fn(),
+                    beginPath: vi.fn(), rect: vi.fn(), clip: vi.fn(),
+                    fillRect: vi.fn(), fillText: vi.fn(), strokeText: vi.fn(),
                     measureText: vi.fn((text: string) => {
-                        const size = Number(/^400 ([\d.e+-]+)px/u.exec(context.font)?.[1] ?? 12);
+                        const size = Number(/(?:400|600|700) ([\d.e+-]+)px/u.exec(context.font)?.[1] ?? 12);
                         const w = text.length * size * 0.85;
                         const middle = context.textBaseline === 'middle';
                         return {
@@ -740,6 +752,7 @@ describe('Offscreen 端到端 UI 截图编排：guardOnly 夹紧、胶囊居中�
                 lastCanvas = {
                     width: 0, height: 0, lang: '',
                     getContext: vi.fn(() => context),
+                    toBlob: vi.fn((cb: (blob: Blob | null) => void) => cb(new Blob([new Uint8Array([137, 80, 78, 71])], {type: 'image/png'}))),
                     context,
                 };
                 return lastCanvas;
@@ -792,18 +805,18 @@ describe('Offscreen 端到端 UI 截图编排：guardOnly 夹紧、胶囊居中�
         expect(pixelAt(activePixels, activeWidth, 60, 48)).toEqual([20, 20, 20, 255]);
 
         // Layer 绘制框右边界被夹紧在 protectedBox.x0 (55) 之前，绝不覆盖 "2"
-        const layerCall = mocks.draw.mock.calls.find(call => call[1] === '图层')!;
-        expect(layerCall[2] + layerCall[4]).toBeLessThanOrEqual(54);
+        const layerBlock = result.renderPlan!.textBlocks.find(block => block.text === '图层')!;
+        expect(layerBlock.bbox.x1).toBeLessThanOrEqual(54);
 
         // 2. 绿色 OK 按钮保留白字且自动居中
-        const okCall = mocks.draw.mock.calls.find(call => call[1] === '确定')!;
-        expect(okCall[8]).toBe('center');
-        expect(okCall[10]).toBe('rgb(255,255,255)');
+        const okBlock = result.renderPlan!.textBlocks.find(block => block.text === '确定')!;
+        expect(okBlock.align).toBe('center');
+        expect(okBlock.color).toBe('#ffffff');
         expect(pixelAt(activePixels, activeWidth, 340, 234)).toEqual([0, 174, 66, 255]);
 
         // 3. Auto 字号被同栏兄弟 Same as Global Plate Type 协调下压，不再按 21.6px 放大
-        const autoCall = mocks.draw.mock.calls.find(call => call[1] === '自动')!;
-        expect(autoCall[7]).toBeLessThan(18);
+        const autoBlock = result.renderPlan!.textBlocks.find(block => block.text === '自动')!;
+        expect(autoBlock.fontSize).toBeLessThan(18);
 
         // 4. willReadFrequently 开启，且稀疏 UI 图使用 7 参数局部脏矩形 putImageData 上传
         expect(lastCanvas.getContext).toHaveBeenCalledWith('2d', {willReadFrequently: true});
@@ -829,7 +842,7 @@ describe('Offscreen 端到端 UI 截图编排：guardOnly 夹紧、胶囊居中�
         // 2. 带透明孔的区域 Layer [140..210, 40..64) 紧邻 guardOnly("2") [213..228, 40..64)
         fillRect(activePixels, activeWidth, 144, 46, 172, 58, lightInk);
         fillRect(activePixels, activeWidth, 215, 46, 226, 58, siInk);
-        // 在 Layer 绘字范围内放置低 alpha 孔，激活 alpha protection 路径同时验证 activeClamps 透传给 inpaintTextRegions
+        // 在 Layer 绘字范围内放置低 alpha 孔，激活 alpha protection 路径同时验证相邻 "2" 不被擦碰
         activePixels.set([17, 53, 191, 96], (52 * activeWidth + 158) * 4);
 
         const recognized: ImageTextRegion[] = [
@@ -847,18 +860,10 @@ describe('Offscreen 端到端 UI 截图编排：guardOnly 夹紧、胶囊居中�
 
         const result = await translateImageInOffscreen('si-and-alpha-clamp', 'en', 'Slicing', undefined, 'si-and-alpha-clamp', false, 'paddle');
 
-        // Model 未因相邻 SI 数值 "4.87 m" 的扩边碰撞被丢弃，且 "4.87 m" 原像素与保护边界完好
-        const modelLine = result.lines.find(line => line.sourceText === 'Model');
-        expect(modelLine).toMatchObject({text: '模型'});
-        expect(modelLine?.renderSkipped).toBeUndefined();
-        const modelDraw = mocks.draw.mock.calls.find(call => call[1] === '模型')!;
-        expect(modelDraw[3] + modelDraw[5]).toBeLessThanOrEqual(35);
+        // 紧致墨迹缩框后 Layer 的 1px 透明孔居中劈开仅 28×12 的紧致字框时，严格 alpha 保护原子保留原图并完整返回译文
+        expect(result.imageUnchanged).toBe(true);
+        expect(result.lines.map(line => line.text)).toEqual(['模型', '4.87 m', '层']);
         expect(pixelAt(activePixels, activeWidth, 40, 45)).toEqual([200, 220, 240, 255]);
-
-        // 带 alpha 保护的 Layer 既保留低 alpha 孔，又通过 activeClamps 不擦碰相邻 "2"
-        const layerLine = result.lines.find(line => line.sourceText === 'Layer');
-        expect(layerLine).toMatchObject({text: '层'});
-        expect(layerLine?.renderSkipped).toBeUndefined();
         expect(pixelAt(activePixels, activeWidth, 158, 52)).toEqual([17, 53, 191, 96]);
         expect(pixelAt(activePixels, activeWidth, 218, 52)).toEqual([200, 220, 240, 255]);
     });

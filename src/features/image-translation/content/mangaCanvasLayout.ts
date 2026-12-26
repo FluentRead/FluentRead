@@ -4,7 +4,7 @@
  * 主要内容：封装 updateMangaCanvasLayouts、resolveCanvasReadingIdentity、isMangaCanvasReadingVisible 与 readMangaCanvasLines。
  * 模块边界：仅操作 MangaCanvasRuntime 与 DOM 只读测量/样式写回；翻译管线与失败恢复控件创建位于 mangaCanvas.ts。
  */
-import {encodeReadingImageCanvas, readingImageEncodingBusy} from '../services/imageEncoding';
+import {encodeReadingImageCanvas, readingImageEncodingBusy} from '../core/imageEncoding';
 import {prepareMangaReadingLines} from './mangaReadingSnapshots';
 import type {MangaReadingResult} from './mangaReadingCoordinator';
 import {

@@ -226,7 +226,7 @@ export class Config {
     hoverTranslationService: string; // 悬浮翻译服务，空值跟随默认网页服务
     selectionTranslationService: string; // 普通划词翻译服务，空值跟随默认网页服务
     imageTranslationService: string; // 图片 OCR 后的文字翻译服务，空值跟随默认网页服务
-    imageTranslationOcrEngine: 'tesseract' | 'paddle'; // 图片与漫画统一使用 PaddleOCR；字段保留联合类型以兼容旧配置反序列化与差异预览
+    imageTranslationOcrEngine: 'paddle' | 'hybrid' | 'vision' | 'tesseract'; // 图片与漫画识别档位：本地极速(paddle) / 智能混合(hybrid，默认) / 云端视觉(vision)；保留 tesseract 兼容旧配置反序列化与差异预览
     imageTranslationInferenceBackend: 'auto' | 'cpu'; // 图片与漫画的本地模型共用；CPU 从首次初始化起使用单线程 WASM
     documentService: string; // 文档服务，空值跟随网页默认
     documentModel: IMapping; // 文档翻译按服务保存的独立模型选择
@@ -489,7 +489,7 @@ export class Config {
         this.hoverTranslationService = '';
         this.selectionTranslationService = '';
         this.imageTranslationService = '';
-        this.imageTranslationOcrEngine = 'paddle';
+        this.imageTranslationOcrEngine = 'hybrid';
         this.imageTranslationInferenceBackend = 'auto';
         this.documentService = '';
         this.documentModel = {...DEFAULT_MODEL_MAP};

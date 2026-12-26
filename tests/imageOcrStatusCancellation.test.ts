@@ -1,5 +1,5 @@
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
-import {prepareImageOcrLanguages as prepare} from '@/src/features/image-translation/services/client';
+import {prepareImageOcrLanguages as prepare} from '@/src/features/image-translation/runtime/content/client';
 
 function deferred<T>() {
     let resolve!: (value: T) => void;

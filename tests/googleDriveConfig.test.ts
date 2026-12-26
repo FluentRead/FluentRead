@@ -255,7 +255,7 @@ describe('普通云备份范围与 v1 兼容', () => {
         expect(toDriveSyncConfig(parseDriveSyncPayload(old)).freeTranslationOrder).toEqual(['microsoft', 'google']);
         const legacyOcr = {...payload, config: {...payload.config, imageTranslationOcrEngine: 'tesseract'}};
         expect(parseDriveSyncSnapshot(legacyOcr)).toEqual({
-            config: {...payload.config, imageTranslationOcrEngine: 'paddle'},
+            config: {...payload.config, imageTranslationOcrEngine: 'hybrid'},
             includesSensitive: false,
         });
         for (const injected of [{opaque: 'fixture-hidden-field'}, {token: 'fixture-secret'}, ['nested']]) {

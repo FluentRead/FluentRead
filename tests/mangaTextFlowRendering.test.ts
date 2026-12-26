@@ -1,9 +1,9 @@
 import {beforeEach,describe,expect,it,vi} from 'vitest';
 const {plan,raster,ledger}=vi.hoisted(()=>({plan:vi.fn(),raster:vi.fn(),ledger:vi.fn()}));
-vi.mock('@/src/features/image-translation/services/mangaTextFlow',()=>({planMangaTextFlow:plan}));
-vi.mock('@/src/features/image-translation/services/mangaGlyphRaster',()=>({rasterizeMangaGlyphs:raster,createMangaGlyphRasterLedger:ledger}));
-import {drawMangaTranslations,type MangaBackground} from '@/src/features/image-translation/services/mangaRendering';
-import type {MangaAlphaProtection} from '@/src/features/image-translation/services/mangaAlphaProtection';
+vi.mock('@/src/features/image-translation/rendering/mangaTextFlow',()=>({planMangaTextFlow:plan}));
+vi.mock('@/src/features/image-translation/rendering/mangaGlyphRaster',()=>({rasterizeMangaGlyphs:raster,createMangaGlyphRasterLedger:ledger}));
+import {drawMangaTranslations,type MangaBackground} from '@/src/features/image-translation/rendering/mangaRendering';
+import type {MangaAlphaProtection} from '@/src/features/image-translation/inpainting/mangaAlphaProtection';
 
 const width=640,height=160,pixels=new Uint8ClampedArray(width*height*4).fill(255);
 const region={text:'Alpha Beta café',fontSize:26,bbox:{x0:20,y0:20,x1:620,y1:85}};

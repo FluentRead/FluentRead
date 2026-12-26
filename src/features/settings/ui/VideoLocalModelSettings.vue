@@ -34,7 +34,7 @@
           </span>
         </label>
         <p class="video-model-description">{{ item.description }}</p>
-        <p class="video-model-size">{{ t('modelCache.downloadSize', {size: item.downloadSizeMb}) }}</p>
+        <p class="video-model-size">{{ t('modelCache.downloadSize', {size: item.downloadSizeMb}) }}<template v-if="item.license"> · {{ item.license }}</template></p>
         <div class="video-model-card-footer">
           <div v-if="isDownloading(item.value)" class="video-model-progress">
             <DownloadProgress :progress="progress[item.value]" :label="isMigrating(item.value) ? t('video.sharedModel.moving') : t('video.aiDownloadingModel')" :data-video-model-progress="item.value" />
@@ -159,6 +159,7 @@ const modelCopy: Record<VideoLocalTranscriptionModel, [string, string]> = {
   tiny: ['video.modelTinyName', 'video.modelTinyHint'],
   base: ['video.modelBaseName', 'video.modelBaseHint'],
   small: ['video.modelSmallName', 'video.modelSmallHint'],
+  'sensevoice-small': ['video.modelSenseVoiceName', 'video.modelSenseVoiceHint'],
 };
 const modelCards = computed(() => {
   const current = capture(), target = props.config;
@@ -166,6 +167,7 @@ const modelCards = computed(() => {
     ...item,
     label: t(modelCopy[item.value][0]),
     description: t(modelCopy[item.value][1]),
+    license: item.value === 'sensevoice-small' ? t('video.modelSenseVoiceLicense') : '',
     selection: computed({get: () => target.videoLocalModel, set: (value: VideoLocalTranscriptionModel) => selectModel(value, current, target)}),
     choose: () => selectModel(item.value, current, target),
     download: () => {

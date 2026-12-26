@@ -35,8 +35,8 @@ import {
     cleanupLegacyTesseractArtifacts,
     LEGACY_OCR_LANGUAGES_STORAGE_KEY,
     LEGACY_TESSERACT_MODEL_LANGUAGES,
-} from '@/src/features/image-translation/services/legacyOcrCleanup';
-import {listCachedOcrModelFiles, writeOcrModelFile} from '@/src/features/image-translation/services/ocrModelCache';
+} from '@/src/features/image-translation/adapters/legacyOcrCleanup';
+import {listCachedOcrModelFiles, writeOcrModelFile} from '@/src/features/image-translation/ocr/ocrModelCache';
 import {
     cleanupLegacyInformationHighlightModels,
     LEGACY_INFORMATION_HIGHLIGHT_MODEL_CACHES,
@@ -357,7 +357,7 @@ describe('P0-2 & P1-2: 云同步跨版本兼容（v1 旧凭据快照、v2 退役
 
         const parsed = parseDriveSyncSnapshot(preUpgradeV2);
         expect(parsed.includesSensitive).toBe(false);
-        expect(parsed.config.imageTranslationOcrEngine).toBe('paddle');
+        expect(parsed.config.imageTranslationOcrEngine).toBe('hybrid');
         expect(parsed.config).not.toHaveProperty('translationStatus');
         expect(parsed.config).not.toHaveProperty('xGrokAutoTranslateEnabled');
         expect(parsed.config).not.toHaveProperty('freeTranslationWeights');
@@ -480,7 +480,7 @@ describe('P0-2 & P1-2: 云同步跨版本兼容（v1 旧凭据快照、v2 退役
         expect(restored.customHeaders).toEqual({});
         expect(restored.secret).toEqual({});
         expect(restored.privacyProtectionSecretTerms).toEqual([]);
-        expect(restored.imageTranslationOcrEngine).toBe('paddle');
+        expect(restored.imageTranslationOcrEngine).toBe('hybrid');
         expect(restored).not.toHaveProperty('translationStatus');
 
         // Missing any baseline v1 credential key is still rejected.

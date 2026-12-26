@@ -1,5 +1,5 @@
 import {afterEach, describe, expect, it, vi} from 'vitest';
-import {cacheVideoAiFp16ModelFiles, cacheVideoAiModelFiles, cacheVideoAiQ4ModelFiles, cacheVideoAiQ8ModelFiles, getVideoAiModelFileUrl, readCachedVideoAiModelState, VIDEO_AI_FP16_MODEL_FILES, VIDEO_AI_Q4_MODEL_FILES, VIDEO_AI_Q8_MODEL_FILES, VIDEO_AI_SMALL_MODEL_FILES} from '@/src/features/video-subtitle/offscreen/modelCache';
+import {cacheVideoAiFp16ModelFiles, cacheVideoAiModelFiles, cacheVideoAiQ4ModelFiles, cacheVideoAiQ8ModelFiles, getVideoAiModelFileUrl, readCachedVideoAiModelState, VIDEO_AI_Q4_MODEL_FILES, VIDEO_AI_Q8_MODEL_FILES, VIDEO_AI_SMALL_MODEL_FILES} from '@/src/features/video-subtitle/offscreen/modelCache';
 import type {DownloadProgress} from '@/src/core/download/progress';
 
 const readCachedVideoAiModels = async (receipts: unknown) => (await readCachedVideoAiModelState(receipts)).models;
@@ -154,13 +154,18 @@ describe('video AI model cache', () => {
         fetcher.mockClear().mockImplementation(async () => new Response(new Uint8Array(4), {headers: {'Content-Length': '4'}}));
         await cacheVideoAiQ8ModelFiles('small');
         expect([...q8Entries]).toEqual(VIDEO_AI_Q8_MODEL_FILES.map(file => getVideoAiModelFileUrl('small', file)));
+        // Small WebGPU 统一使用 fp32+q4（VIDEO_AI_SMALL_MODEL_FILES），Tiny/Base fp16 使用 fp32+fp16。
         await cacheVideoAiFp16ModelFiles('small');
-        for (const file of VIDEO_AI_FP16_MODEL_FILES) {
+        for (const file of VIDEO_AI_SMALL_MODEL_FILES) {
             expect(q8Entries.has(getVideoAiModelFileUrl('small', file))).toBe(true);
         }
         expect(fetcher).toHaveBeenCalledTimes(9);
+        await cacheVideoAiFp16ModelFiles('base');
+        expect(q8Entries.has(getVideoAiModelFileUrl('base', 'onnx/encoder_model.onnx'))).toBe(true);
+        expect(q8Entries.has(getVideoAiModelFileUrl('base', 'onnx/decoder_model_merged_fp16.onnx'))).toBe(true);
+        expect(q8Entries.has(getVideoAiModelFileUrl('base', 'onnx/encoder_model_fp16.onnx'))).toBe(false);
     });
-    it('Small admits a 353 MB encoder and 308 MB FP16 decoder header but bounds oversized files before caching their body', async () => {
+    it('Small admits a 353 MB encoder and Base admits a 308 MB FP16 decoder header but bounds oversized files before caching their body', async () => {
         const cache = {match: async (url: string) => url.endsWith('encoder_model.onnx') ? undefined : new Response('cached'),
             put: vi.fn(async () => {throw new Error('353 MB header admitted');})};
         vi.stubGlobal('caches', {open: async () => cache});
@@ -175,16 +180,16 @@ describe('video AI model cache', () => {
             message: '模型下载失败，请检查网络后重试', cause: {message: expect.stringContaining('大小上限')},
         });
         expect(cache.put).not.toHaveBeenCalled();
-        // Small FP16 decoder (~294 MiB) is admitted under 384 MiB, rejected over 384 MiB.
+        // Base FP16 decoder is bounded at 256 MiB.
         cache.match = async (url: string) => url.endsWith('decoder_model_merged_fp16.onnx') ? undefined : new Response('cached');
-        cache.put.mockReset().mockRejectedValue(new Error('308 MB fp16 decoder admitted'));
-        vi.stubGlobal('fetch', vi.fn(async () => new Response(new Uint8Array(1), {headers: {'Content-Length': '308600000'}})));
-        await expect(cacheVideoAiFp16ModelFiles('small')).rejects.toMatchObject({
-            message: '模型下载失败，请检查网络后重试', cause: {message: '308 MB fp16 decoder admitted'},
+        cache.put.mockReset().mockRejectedValue(new Error('256 MiB fp16 decoder admitted'));
+        vi.stubGlobal('fetch', vi.fn(async () => new Response(new Uint8Array(1), {headers: {'Content-Length': String(256 * 1024 * 1024)}})));
+        await expect(cacheVideoAiFp16ModelFiles('base')).rejects.toMatchObject({
+            message: '模型下载失败，请检查网络后重试', cause: {message: '256 MiB fp16 decoder admitted'},
         });
         cache.put.mockClear();
-        vi.stubGlobal('fetch', vi.fn(async () => new Response('x', {headers: {'Content-Length': String(384 * 1024 * 1024 + 1)}})));
-        await expect(cacheVideoAiFp16ModelFiles('small')).rejects.toMatchObject({
+        vi.stubGlobal('fetch', vi.fn(async () => new Response('x', {headers: {'Content-Length': String(256 * 1024 * 1024 + 1)}})));
+        await expect(cacheVideoAiFp16ModelFiles('base')).rejects.toMatchObject({
             message: '模型下载失败，请检查网络后重试', cause: {message: expect.stringContaining('大小上限')},
         });
         expect(cache.put).not.toHaveBeenCalled();

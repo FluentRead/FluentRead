@@ -144,6 +144,7 @@ export const VIDEO_LOCAL_MODEL_LABELS = new Map<unknown, string>([
     ['tiny', 'Whisper Tiny（轻量模型）'],
     ['base', 'Whisper Base（标准模型）'],
     ['small', 'Whisper Small（质量模型）'],
+    ['sensevoice-small', 'SenseVoice Small（极速模型）'],
 ]);
 export const VIDEO_SOURCE_LANGUAGE_LABELS = labelsFor(VIDEO_SOURCE_LANGUAGE_OPTIONS);
 export const VIDEO_COURSE_PLATFORM_LABELS = new Map<string, string>([

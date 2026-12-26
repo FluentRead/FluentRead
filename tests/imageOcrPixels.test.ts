@@ -1,5 +1,5 @@
 import {describe, expect, it} from 'vitest';
-import {flattenOcrAlpha,getOcrAlphaBackground,getOcrAlphaProfile} from '@/src/features/image-translation/services/ocrPixels';
+import {flattenOcrAlpha,getOcrAlphaBackground,getOcrAlphaProfile} from '@/src/features/image-translation/ocr/ocrPixels';
 
 describe('OCR 独占像素的透明通道与文字对比', () => {
     it('无效RGBA长度安全返回空coverage，按半透明阈值统计真实洞像素',()=>{

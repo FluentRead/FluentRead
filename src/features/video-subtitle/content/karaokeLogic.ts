@@ -5,6 +5,8 @@
  * 模块边界：只处理字符串与数字，不读取 DOM、配置或播放器；节点构建与逐帧绘制由 karaoke.ts 负责。
  */
 
+import type {VideoTranscriptionWordTiming} from '@/src/core/messaging/video';
+
 export interface VideoKaraokePart {
   text: string;
   /** 0 表示空白分隔符，不参与高亮也不占用时间。 */
@@ -102,6 +104,30 @@ export function getVideoKaraokeProgress(timing: VideoKaraokeTiming, currentMs: n
   const sweepMs = timing.durationMs * SWEEP_RATIO;
   if (!Number.isFinite(currentMs) || !(sweepMs > 0)) return 0;
   return Math.min(1, Math.max(0, (currentMs - timing.startMs) / sweepMs));
+}
+
+/** 使用模型输出的词级时间戳把播放时间定位到词序号与词内进度；空数组或越界时安全收敛。 */
+export function locateVideoKaraokeWordPosition(
+  words: readonly VideoTranscriptionWordTiming[],
+  currentMs: number,
+): VideoKaraokePosition {
+  const count = words.length;
+  if (count === 0 || !Number.isFinite(currentMs) || currentMs <= words[0]!.startMs) {
+    return {index: 0, fraction: 0};
+  }
+  if (currentMs >= words[count - 1]!.endMs) {
+    return {index: count, fraction: 0};
+  }
+  let low = 0;
+  let high = count;
+  while (low < high) {
+    const mid = (low + high) >>> 1;
+    if (words[mid]!.endMs <= currentMs) low = mid + 1;
+    else high = mid;
+  }
+  const word = words[low]!;
+  if (currentMs < word.startMs) return {index: low, fraction: 0};
+  return {index: low, fraction: Math.min(1, Math.max(0, (currentMs - word.startMs) / (word.endMs - word.startMs)))};
 }
 
 /** ends 是各单元权重的累计值；返回进度落在第几个单元以及该单元内的比例。 */

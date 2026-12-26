@@ -13,7 +13,7 @@ for(let index=2;index<process.argv.length;index+=2){const key=process.argv[index
 assert.ok(args['--before-ref']&&args['--out-dir'],'需要 before-ref 和 out-dir');
 const before=execFileSync('git',['rev-parse','--verify',args['--before-ref']+'^{commit}'],{cwd:root,encoding:'utf8'}).trim();
 const directory=path.resolve(args['--out-dir']);fs.mkdirSync(directory,{recursive:false});
-const sourceFile='src/features/image-translation/services/mangaInpainting.ts',maskFile='src/features/image-translation/mangaPatchResult.ts';
+const sourceFile='src/features/image-translation/inpainting/mangaInpainting.ts',maskFile='src/features/image-translation/mangaPatchResult.ts';
 const source=(file,old)=>old?execFileSync('git',['show',`${before}:${file}`],{cwd:root,encoding:'utf8'}):fs.readFileSync(path.join(root,file),'utf8');
 const sha=value=>crypto.createHash('sha256').update(value).digest('hex');
 function extract(text,name){const file=ts.createSourceFile('patch.ts',text,ts.ScriptTarget.Latest,true,ts.ScriptKind.TS);

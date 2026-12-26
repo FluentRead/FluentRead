@@ -1118,9 +1118,9 @@ describe('i18n 全量界面扫描', () => {
       'readAlong.pause', 'readAlong.track.source',
       'translationStats.filter.service', 'translationStats.source.network', 'translationStats.log.image', 'translationStats.routes.column.route',
       'translationStats.services.column.requests', 'translationStats.log.source', 'translationStats.log.column.size',
-      'modelUsage.filter.service', 'modelUsage.log.cache', 'modelUsage.log.tokenCache', 'modelUsage.log.tokenTotal', ...videoOriginalLabels]);
+      'modelUsage.filter.service', 'modelUsage.log.cache', 'modelUsage.log.tokenCache', 'modelUsage.log.tokenTotal', 'video.modelSenseVoiceName', ...videoOriginalLabels]);
     // Sepia、Tokens、Total 与 Error 是西班牙语中与英文同形的标准用词。
-    const spanishCognates = new Set(['document.pdfReading.theme.sepia', ...videoOriginalLabels, 'shareCard.original', 'shareCard.theme.coral', 'document.pdfReading.zoom', 'document.pdfReading.original',
+    const spanishCognates = new Set(['document.pdfReading.theme.sepia', ...videoOriginalLabels, 'video.modelSenseVoiceName', 'shareCard.original', 'shareCard.theme.coral', 'document.pdfReading.zoom', 'document.pdfReading.original',
       'readAlong.track.source',
       // Color 是自然的西班牙语短标签，与英文同形。
       'informationHighlight.color', 'modelUsage.trend.metric.tokens', 'modelUsage.trend.tokensUnit', 'modelUsage.log.column.tokens', 'modelUsage.log.tokenTotal', 'modelUsage.outcome.error']);
@@ -1253,6 +1253,37 @@ function collectSourceText(directory: string, include: (path: string) => boolean
   }).join('\n');
 }
 
+function findMissingFeedbackSources(sources: string[], sourceText: string, han: RegExp): string[] {
+  const remaining = new Set(sources);
+  const byPrefix = new Map<string, string[]>();
+  for (const source of sources) {
+    if (source.length < 2 || source.includes('\n') || !han.test(source)) {
+      if (sourceText.includes(source)) remaining.delete(source);
+      continue;
+    }
+    const prefix = source.slice(0, 2);
+    const bucket = byPrefix.get(prefix);
+    if (bucket) bucket.push(source);
+    else byPrefix.set(prefix, [source]);
+  }
+  let start = 0;
+  while (remaining.size > 0 && start < sourceText.length) {
+    let end = sourceText.indexOf('\n', start);
+    if (end === -1) end = sourceText.length;
+    const line = sourceText.slice(start, end);
+    start = end + 1;
+    if (!han.test(line)) continue;
+    for (let i = 0; i < line.length - 1; i += 1) {
+      const candidates = byPrefix.get(line.slice(i, i + 2));
+      if (!candidates) continue;
+      for (const candidate of candidates) {
+        if (remaining.has(candidate) && line.includes(candidate)) remaining.delete(candidate);
+      }
+    }
+  }
+  return sources.filter((source) => remaining.has(source));
+}
+
 // 后台和各功能抛出的中文反馈会原样到达页内通知与设置页，登记的原文必须仍存在于源码中且六种语言都有译文。
 describe('运行期反馈文案资源', () => {
   const locales = ['en-US', 'ja-JP', 'ko-KR', 'fr-FR', 'ru-RU', 'es-ES'] as const;
@@ -1263,7 +1294,7 @@ describe('运行期反馈文案资源', () => {
       + collectSourceText('userscript', () => true);
     const sources = runtimeFeedbackRows.map(row => row[0]);
     expect(new Set(sources).size).toBe(sources.length);
-    expect(sources.filter((source) => !sourceText.includes(source))).toEqual([]);
+    expect(findMissingFeedbackSources(sources, sourceText, han)).toEqual([]);
     for (const locale of locales) {
       const catalog = createRuntimeFeedbackLegacyText(locale);
       for (const source of sources) {

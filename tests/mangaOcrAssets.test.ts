@@ -1,10 +1,10 @@
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 import {MANGA_INPAINT_ASSET, MANGA_OCR_ASSETS, MANGA_OCR_CACHE, MANGA_OCR_MODEL_BYTES,MANGA_TEXT_SEGMENTATION_ASSET, MangaModelAssetError,
-    assertMangaOcrActive, isMangaInpaintAssetCached, loadMangaInpaintAsset, loadMangaOcrAssets, mangaOcrModelStatus, removeMangaOcrAssets, importMangaModel,loadMangaTextSegmentationAsset,subscribeMangaDownloadState,withMangaModelAdmission,withMangaModelRemoval} from '@/src/features/image-translation/services/mangaOcrAssets';
+    assertMangaOcrActive, isMangaInpaintAssetCached, loadMangaInpaintAsset, loadMangaOcrAssets, mangaOcrModelStatus, removeMangaOcrAssets, importMangaModel,loadMangaTextSegmentationAsset,subscribeMangaDownloadState,withMangaModelAdmission,withMangaModelRemoval} from '@/src/features/image-translation/runtime/offscreen/mangaOcrAssets';
 import {createVirtualModelResponsePort, virtualModelBuffer} from './helpers/virtualModelResponse';
 // 资源生命周期使用显式虚拟容量，不伪装为真实 ONNX；实际 wire 与固定配方由独立测试及外部字节 replay 验证。
 const shapes=vi.hoisted(()=>({optimize:vi.fn()}));
-vi.mock('@/src/features/image-translation/services/mangaRecognitionShapes',()=>({optimizeVerifiedMangaRecognition:shapes.optimize}));
+vi.mock('@/src/features/image-translation/ocr/mangaRecognitionShapes',()=>({optimizeVerifiedMangaRecognition:shapes.optimize}));
 const allAssets=[...MANGA_OCR_ASSETS,MANGA_INPAINT_ASSET,MANGA_TEXT_SEGMENTATION_ASSET];
 const NativeResponse=globalThis.Response;
 // 虚拟容量与受控 digest 只验证容量、状态和缓存契约；标记 Response 端口不声称原生大模型复制，真实内容和完整 SHA-256 留给浏览器专项。
@@ -38,6 +38,20 @@ describe('漫画模型固定版本和完整性',()=>{
         expect(fetch).toHaveBeenCalledTimes(3);expect(cache.delete).not.toHaveBeenCalled();
         const cachedRecognition=cache.put.mock.calls.find(([url])=>url.endsWith(MANGA_OCR_ASSETS[1].path))![1] as Response;
         expect((await cachedRecognition.arrayBuffer()).byteLength).toBe(MANGA_OCR_ASSETS[1].bytes);
+    });
+    it('ORTM FlatBuffer 模型跳过 JS protobuf 形状重写，直接返回原缓冲',async()=>{
+        // virtualModelBuffer wraps a 1-byte backing buffer; verify real ORTM header at offset 4..7 skips rewrite.
+        const realOrt=new ArrayBuffer(16);
+        new Uint8Array(realOrt).set([0x14,0x00,0x00,0x00,0x4f,0x52,0x54,0x4d]);
+        const fakeRec={ok:true,status:200,arrayBuffer:vi.fn(async()=>realOrt)} as unknown as Response;
+        vi.mocked(crypto.subtle.digest).mockImplementationOnce(async()=>digest(MANGA_OCR_ASSETS[0].bytes))
+            .mockImplementationOnce(async()=>digest(MANGA_OCR_ASSETS[1].bytes))
+            .mockImplementationOnce(async()=>digest(MANGA_OCR_ASSETS[2].bytes));
+        Object.defineProperty(realOrt,'byteLength',{value:MANGA_OCR_ASSETS[1].bytes});
+        cache.match.mockImplementation(async(url:string)=>url.endsWith(MANGA_OCR_ASSETS[1].path)?fakeRec:response(MANGA_OCR_ASSETS.find(a=>url.endsWith(a.path))!.bytes));
+        const loaded=await loadMangaOcrAssets();
+        expect(loaded.recognition).toBe(realOrt);
+        expect(shapes.optimize).not.toHaveBeenCalled();
     });
     it.each(['download','cache'])('形状配方失败不会把有效%s原文件当损坏重下或删除',async source=>{
         if(source==='cache')cache.match.mockImplementation(async(url:string)=>response(MANGA_OCR_ASSETS.find(a=>url.endsWith(a.path))!.bytes));
@@ -150,11 +164,11 @@ describe('漫画模型固定版本和完整性',()=>{
     it('离线导入只接受指定文件名、容量和完整哈希，原字典与修补模型均可导入',async()=>{
         const file=(name:string,bytes:number)=>({name,size:bytes,arrayBuffer:async()=>buffer(bytes)}) as File;
         await expect(importMangaModel(file('wrong.onnx',1))).rejects.toThrow('配套');
-        await expect(importMangaModel(file('PP-OCRv6_small_det.onnx',1))).rejects.toThrow('配套');
+        await expect(importMangaModel(file('PP-OCRv6_small_det.ort',1))).rejects.toThrow('配套');
         await importMangaModel(file('ppocrv6_dict.txt',MANGA_OCR_ASSETS[2].bytes));
         await importMangaModel(file('lama-manga-dynamic.onnx',MANGA_INPAINT_ASSET.bytes));expect(cache.put).toHaveBeenCalledTimes(2);expect(fetch).not.toHaveBeenCalled();
         vi.mocked(crypto.subtle.digest).mockResolvedValueOnce(new ArrayBuffer(32));
-        await expect(importMangaModel(file('PP-OCRv6_small_det.onnx',MANGA_OCR_ASSETS[0].bytes))).rejects.toThrow('校验失败');expect(cache.put).toHaveBeenCalledTimes(2);
+        await expect(importMangaModel(file('PP-OCRv6_small_det.ort',MANGA_OCR_ASSETS[0].bytes))).rejects.toThrow('校验失败');expect(cache.put).toHaveBeenCalledTimes(2);
     });
     it('下载固定来源、校验哈希和尺寸、按文件报告进度，不上传图像',async()=>{
         const progress=vi.fn(),abort=new AbortController();const model=await loadMangaOcrAssets(abort.signal,progress);
@@ -197,7 +211,7 @@ describe('漫画模型固定版本和完整性',()=>{
         vi.mocked(fetch).mockRejectedValue('network');await expect(loadMangaInpaintAsset()).rejects.toThrow('未完成');
         vi.mocked(fetch).mockResolvedValueOnce({ok:true,body:{getReader:()=>({read:async()=>({done:true}),cancel:async()=>{throw new Error('already closed')},releaseLock(){}})}} as never)
             .mockResolvedValueOnce(response(MANGA_INPAINT_ASSET.bytes));await loadMangaInpaintAsset();
-        const file={name:'PP-OCRv6_small_det.onnx',size:MANGA_OCR_ASSETS[0].bytes,arrayBuffer:async()=>buffer(MANGA_OCR_ASSETS[0].bytes)} as File;
+        const file={name:'PP-OCRv6_small_det.ort',size:MANGA_OCR_ASSETS[0].bytes,arrayBuffer:async()=>buffer(MANGA_OCR_ASSETS[0].bytes)} as File;
         await importMangaModel(file);expect(cache.put).toHaveBeenCalled();
     });
     it('下载完成但取消的结果不会入库，预取消不接触缓存',async()=>{
@@ -373,5 +387,100 @@ describe('可选离线 CTD 模型',()=>{
         }));
         await loadMangaInpaintAsset();
         expect(crypto.subtle.digest).toHaveBeenCalled();
+    });
+
+    it('导出 v6 ORT 与可选英文 INT8 资产描述符，并严格校验缓存与语言路由回退', async () => {
+        const mod = await import('@/src/features/image-translation/runtime/offscreen/mangaOcrAssets');
+        const {
+            V5_EN_DICT_ASSET,
+            V5_EN_INT8_REC_ASSET,
+            V6_ORT_DET_ASSET,
+            V6_ORT_REC_ASSET,
+            hasCachedEnInt8Model,
+            loadOptionalEnInt8Assets,
+            loadMangaOcrAssetsForLanguage,
+        } = mod;
+        expect(V6_ORT_DET_ASSET.bytes).toBe(9_982_352);
+        expect(V6_ORT_REC_ASSET.numClasses).toBe(18_710);
+        expect(V5_EN_INT8_REC_ASSET.numClasses).toBe(438);
+        expect(V5_EN_DICT_ASSET.numClasses).toBe(438);
+
+        const enDigest = (bytes: number) => {
+            const target = bytes === V5_EN_INT8_REC_ASSET.bytes ? V5_EN_INT8_REC_ASSET
+                : bytes === V5_EN_DICT_ASSET.bytes ? V5_EN_DICT_ASSET
+                : allAssets.find(asset => asset.bytes === bytes)!;
+            return Uint8Array.from(target.sha256.match(/../g)!, part => parseInt(part, 16)).buffer;
+        };
+        vi.mocked(crypto.subtle.digest).mockImplementation(async (_m, b) => enDigest((b as ArrayBuffer).byteLength));
+
+        // caches unavailable
+        const origCaches = globalThis.caches;
+        vi.stubGlobal('caches', undefined);
+        expect(await hasCachedEnInt8Model()).toBe(false);
+        expect(await loadOptionalEnInt8Assets()).toBeUndefined();
+        vi.stubGlobal('caches', origCaches);
+
+        // missing both & single entry cached (cancels unread body)
+        expect(await hasCachedEnInt8Model()).toBe(false);
+        expect(await loadOptionalEnInt8Assets()).toBeUndefined();
+        const cancelOne = vi.fn(async () => {});
+        const onlyRec = new NativeResponse(new ReadableStream({cancel: cancelOne}));
+        cache.match.mockImplementation(async (url: string) => url === V5_EN_INT8_REC_ASSET.url ? onlyRec : undefined);
+        expect(await hasCachedEnInt8Model()).toBe(false);
+        expect(await loadOptionalEnInt8Assets()).toBeUndefined();
+        expect(cancelOne).toHaveBeenCalledOnce();
+        const cancelDict = vi.fn(async () => {});
+        const onlyDict = new NativeResponse(new ReadableStream({cancel: cancelDict}));
+        cache.match.mockImplementation(async (url: string) => url === V5_EN_DICT_ASSET.url ? onlyDict : undefined);
+        expect(await loadOptionalEnInt8Assets()).toBeUndefined();
+        expect(cancelDict).toHaveBeenCalledOnce();
+
+        // offline import of optional EN INT8 model & dict
+        await importMangaModel({name: 'en_PP-OCRv5_mobile_rec_infer_int8.ort', size: V5_EN_INT8_REC_ASSET.bytes, arrayBuffer: async () => buffer(V5_EN_INT8_REC_ASSET.bytes)} as File);
+        await importMangaModel({name: 'ppocrv5_en_dict.txt', size: V5_EN_DICT_ASSET.bytes, arrayBuffer: async () => buffer(V5_EN_DICT_ASSET.bytes)} as File);
+        expect(cache.put).toHaveBeenCalledTimes(2);
+
+        // both valid -> language loader selects EN INT8
+        cache.match.mockImplementation(async (url: string) => {
+            if (url === V5_EN_INT8_REC_ASSET.url) return response(V5_EN_INT8_REC_ASSET.bytes);
+            if (url === V5_EN_DICT_ASSET.url) return response(V5_EN_DICT_ASSET.bytes);
+            const base = MANGA_OCR_ASSETS.find(a => url.endsWith(a.path));
+            return base ? response(base.bytes) : undefined;
+        });
+        expect(await hasCachedEnInt8Model()).toBe(true);
+        cache.match.mockClear();
+        shapes.optimize.mockClear();
+        const enLoaded = await loadMangaOcrAssetsForLanguage('en');
+        expect(enLoaded.selectedModel.id).toBe('en-v5-int8');
+        expect(enLoaded.detection.byteLength).toBe(V6_ORT_DET_ASSET.bytes);
+        expect(enLoaded.recognition.byteLength).toBe(V5_EN_INT8_REC_ASSET.bytes);
+        expect(enLoaded.charactersDictionary.byteLength).toBe(V5_EN_DICT_ASSET.bytes);
+        expect(cache.match.mock.calls.some(([url]) => String(url).endsWith(V6_ORT_REC_ASSET.path))).toBe(false);
+        expect(shapes.optimize).not.toHaveBeenCalled();
+
+        // pre-aborted signal rejects before touching cache
+        const aborted = new AbortController();
+        aborted.abort();
+        cache.match.mockClear();
+        await expect(loadMangaOcrAssetsForLanguage('en', {signal: aborted.signal})).rejects.toMatchObject({name: 'AbortError'});
+        expect(cache.match).not.toHaveBeenCalled();
+
+        // non-EN stays on CJK+Latin v6
+        const zhLoaded = await loadMangaOcrAssetsForLanguage('zh-CN');
+        expect(zhLoaded.selectedModel.id).toBe('cjk-v6-ort');
+        expect(zhLoaded.selectedModel.usedFallback).toBe(false);
+
+        // corrupt optional EN cache deletes both and falls back to CJK+Latin v6
+        cache.match.mockImplementation(async (url: string) => {
+            if (url === V5_EN_INT8_REC_ASSET.url) return response(1);
+            if (url === V5_EN_DICT_ASSET.url) return response(V5_EN_DICT_ASSET.bytes);
+            const base = MANGA_OCR_ASSETS.find(a => url.endsWith(a.path));
+            return base ? response(base.bytes) : undefined;
+        });
+        const fallback = await loadMangaOcrAssetsForLanguage('auto', {detectedLatinOnly: true});
+        expect(fallback.selectedModel.id).toBe('cjk-v6-ort');
+        expect(fallback.selectedModel.usedFallback).toBe(true);
+        expect(cache.delete).toHaveBeenCalledWith(V5_EN_INT8_REC_ASSET.url);
+        expect(cache.delete).toHaveBeenCalledWith(V5_EN_DICT_ASSET.url);
     });
 });

@@ -1,6 +1,20 @@
 {
-  "engineCapabilityTitle": "本地 PaddleOCR · 擴展腳本支援 AI 視覺辨識",
-  "engineCapabilityDescription": "中日英及拉丁文由本機 PaddleOCR 離線辨識；韓/俄/阿/希伯來語自動路由至 AI 視覺。",
+  "engineCapabilityTitle": "三檔辨識引擎 · 本機極速 / 智慧混合 / 雲端視覺",
+  "engineCapabilityDescription": "預設智慧混合：中日英及拉丁文優先使用本機 PaddleOCR，複雜版面或韓/俄/阿/希伯來語自動切換 AI 視覺。",
   "visionLlmBadge": "AI 視覺路由",
-  "legacyPackHint": "以下語言包僅用於歷史快取清理與相容性管理。"
+  "legacyPackHint": "以下語言包僅用於歷史快取清理與相容性管理。",
+  "engineLabel": "辨識引擎",
+  "engineOptionPaddle": "本機極速",
+  "engineOptionPaddleDesc": "僅使用本機 PaddleOCR 離線辨識，低延遲、無雲端費用。",
+  "engineOptionHybrid": "智慧混合（推薦）",
+  "engineOptionHybridDesc": "本機優先，複雜排版或擴展文字自動路由至 AI 視覺。",
+  "engineOptionVision": "雲端視覺",
+  "engineOptionVisionDesc": "全程呼叫已設定的 AI 視覺模型，複雜場景精準度最高。",
+  "engineStatusPaddle": "PaddleOCR",
+  "engineStatusHybrid": "智慧混合",
+  "engineStatusVision": "雲端視覺",
+  "engineCompactTitlePaddle": "PaddleOCR（本機極速）",
+  "engineCompactTitleHybrid": "智慧混合（推薦）",
+  "engineCompactTitleVision": "雲端視覺（AI 視覺）",
+  "engineSaveError": "辨識引擎切換失敗，請重試"
 }

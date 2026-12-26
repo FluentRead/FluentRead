@@ -6,7 +6,7 @@
  * 分段核心：纯坐标 viewport 同时参与译层、阅读及压缩缓存身份；新任务复制冻结一次，识别请求和最终裁切使用同一快照，等待期间范围漂移则撤回迟到结果，不增加布局读取。
  */
 import {compressMangaPage, createMangaLightCache, type MangaCompressedPage} from '../mangaPatchResult';
-import {encodeImageCanvas} from '../services/imageEncoding';
+import {encodeImageCanvas} from '../core/imageEncoding';
 import {composeMangaPage} from './mangaCompositor';
 import {createImageControls} from './controls';
 import {imageLocalFailureMessage, imageTranslationFailureCode} from '../failure';

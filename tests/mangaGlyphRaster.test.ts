@@ -6,8 +6,8 @@ import {createHash} from 'node:crypto';
 import {
     auditMangaGlyphRaster,createMangaGlyphRasterLedger,MANGA_GLYPH_RASTER_LIMITS as LIMITS,rasterizeMangaGlyphs,
     type MangaGlyphRasterBox,type MangaGlyphRasterPlan,
-} from '@/src/features/image-translation/services/mangaGlyphRaster';
-import {isTrustedMangaAlphaRectangles,planMangaAlphaProtection} from '@/src/features/image-translation/services/mangaAlphaProtection';
+} from '@/src/features/image-translation/rendering/mangaGlyphRaster';
+import {isTrustedMangaAlphaRectangles,planMangaAlphaProtection} from '@/src/features/image-translation/inpainting/mangaAlphaProtection';
 
 const box={x0:10.25,y0:20.5,x1:30.25,y1:40.5};
 const plan:MangaGlyphRasterPlan={font:'italic 600 23.9681px sans-serif',lineWidth:3.355534,chunks:[{text:'A complete line.',x:12.125,y:33.875}]};

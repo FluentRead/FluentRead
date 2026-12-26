@@ -29,7 +29,7 @@ afterEach(() => {vi.useRealTimers(); vi.restoreAllMocks(); for (const directory 
 
 describe('audit49K unified PaddleOCR runtime omits tesseract.js build hook', () => {
     it('keeps ocrRuntime free of tesseract.js and removes legacy tesseract packaging producers', () => {
-        const productSource = readFileSync(resolve(root, 'src/features/image-translation/services/ocrRuntime.ts'), 'utf8');
+        const productSource = readFileSync(resolve(root, 'src/features/image-translation/ocr/ocrRuntime.ts'), 'utf8');
         expect(productSource).not.toContain('tesseract.js');
         expect(productSource).toContain('mangaOcrRuntime');
         expect(existsSync(resolve(root, 'scripts/wasm/tesseract-sdk-build.ts'))).toBe(false);

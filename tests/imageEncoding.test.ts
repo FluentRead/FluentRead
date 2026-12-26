@@ -1,6 +1,6 @@
 import {afterEach,beforeEach,describe,expect,it,vi} from 'vitest';
-import {encodeImageCanvas,encodeReadingImageCanvas,readingImageEncodingBusy} from '@/src/features/image-translation/services/imageEncoding';
-import {checkImageCancellation,loadImage} from '@/src/features/image-translation/services/offscreenImageIo';
+import {encodeImageCanvas,encodeReadingImageCanvas,readingImageEncodingBusy} from '@/src/features/image-translation/core/imageEncoding';
+import {checkImageCancellation,loadImage} from '@/src/features/image-translation/runtime/offscreen/offscreenImageIo';
 
 const readers: Reader[] = [];
 class Reader {

@@ -3,9 +3,9 @@ import {describe,it,expect} from 'vitest';
 import {readFileSync} from 'node:fs';
 import {gunzipSync} from 'node:zlib';
 import {createHash} from 'node:crypto';
-import {observeMangaRecognitionInkProjection as project,observeMangaRecognitionNeutralProjection as neutral} from '@/src/features/image-translation/services/mangaRecognitionInkProjection';
-import {observeMangaRecognitionClippedTintedGap as clippedGap} from '@/src/features/image-translation/services/mangaRecognitionInkProjection';
-import {createMangaRecognitionWhitespace,MANGA_RECOGNITION_WHITESPACE_LIMITS as limits} from '@/src/features/image-translation/services/mangaRecognitionWhitespace';
+import {observeMangaRecognitionInkProjection as project,observeMangaRecognitionNeutralProjection as neutral} from '@/src/features/image-translation/ocr/mangaRecognitionInkProjection';
+import {observeMangaRecognitionClippedTintedGap as clippedGap} from '@/src/features/image-translation/ocr/mangaRecognitionInkProjection';
+import {createMangaRecognitionWhitespace,MANGA_RECOGNITION_WHITESPACE_LIMITS as limits} from '@/src/features/image-translation/ocr/mangaRecognitionWhitespace';
 const BG=[240,180,100],INK=[40,30,80],C=18710;
 function frame(spans=[[10,26],[28,44],[46,62],[90,106],[108,124],[126,142]],width=160,background=BG,ink=INK){
     const data=new Uint8ClampedArray(width*48*4);

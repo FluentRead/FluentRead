@@ -228,7 +228,6 @@ describe('image translation Offscreen adapter', () => {
         send
             .mockResolvedValueOnce({success: true})
             .mockResolvedValueOnce({success: true, image: 'translated', lines: []})
-            .mockResolvedValueOnce({success: true})
             .mockResolvedValueOnce({success: true});
         const signal = new AbortController().signal;
         await syncedAdapter.translateImage('data:image/png,x', 'en', '', {requestId: 'sync-1', signal, timeoutMs: 5000});
@@ -240,14 +239,15 @@ describe('image translation Offscreen adapter', () => {
             probes: [],
         }, {timeoutMs: 10_000, signal});
         expect(send).toHaveBeenNthCalledWith(2, expect.objectContaining({type: 'FLUENT_READ_IMAGE_TRANSLATE_OFFSCREEN', requestId: 'sync-1'}), expect.any(Object));
+        // 相同快照不重复发送阻塞式 EDGE_AI_SYNC_MIRROR_STATE
         await syncedAdapter.downloadLanguages(['eng']);
-        expect(send).toHaveBeenNthCalledWith(3, expect.objectContaining({type: 'EDGE_AI_SYNC_MIRROR_STATE', seedOnly: true, preference: 'mirror'}), {timeoutMs: 10_000});
-        expect(send).toHaveBeenNthCalledWith(4, {type: 'FLUENT_READ_IMAGE_OCR_DOWNLOAD_OFFSCREEN', languages: ['eng']});
+        expect(send).toHaveBeenNthCalledWith(3, {type: 'FLUENT_READ_IMAGE_OCR_DOWNLOAD_OFFSCREEN', languages: ['eng']});
 
-        // 圈选翻译适配器同样在冷启动识别前同步镜像状态
+        // 偏好变化后重新同步；圈选翻译适配器同样在冷启动识别前同步镜像状态
         send.mockClear();
+        const freshSync = createImageMirrorStateSync(client);
         send.mockResolvedValueOnce({success: true}).mockResolvedValueOnce({success: true, image: 'area-img', lines: []});
-        const syncedAreaAdapter = createAreaTranslationOffscreenAdapter(client, {syncMirrorState: sync});
+        const syncedAreaAdapter = createAreaTranslationOffscreenAdapter(client, {syncMirrorState: freshSync});
         await expect(syncedAreaAdapter.translateArea(
             'data:image/png,area',
             'en',
@@ -257,6 +257,104 @@ describe('image translation Offscreen adapter', () => {
         )).resolves.toEqual({image: 'area-img', lines: []});
         expect(send).toHaveBeenNthCalledWith(1, expect.objectContaining({type: 'EDGE_AI_SYNC_MIRROR_STATE', seedOnly: true, preference: 'mirror'}), {timeoutMs: 10_000, signal});
         expect(send).toHaveBeenNthCalledWith(2, expect.objectContaining({type: 'FLUENT_READ_AREA_TRANSLATE_OFFSCREEN', requestId: 'area-sync'}), expect.any(Object));
+
+        // renderPreRecognizedImage、direct url/sourceAuth 与 preferRenderPlan 声明式结果透传
+        send.mockClear();
+        const regions = [{bbox: [0, 0, 100, 100] as [number, number, number, number], source: 'Hi', translation: '嗨', role: 'body', align: 'left' as const, skipRender: false}];
+        const plan = {width: 100, height: 100, blocks: []};
+        send.mockResolvedValueOnce({success: true, image: '', renderPlan: plan, renderSkipped: false, lines: [{text: '嗨', sourceText: 'Hi'}]});
+        await expect(adapter.renderPreRecognizedImage('data:image/png,src', regions, 'en', 'Doc', {
+            requestId: 'render-1', signal, timeoutMs: 5000, preferRenderPlan: true,
+        })).resolves.toEqual({image: '', renderPlan: plan, renderSkipped: false, lines: [{text: '嗨', sourceText: 'Hi'}]});
+        expect(send).toHaveBeenCalledWith({
+            type: 'FLUENT_READ_IMAGE_RENDER_PRE_RECOGNIZED_OFFSCREEN',
+            image: 'data:image/png,src',
+            regions,
+            sourceLanguage: 'en',
+            title: 'Doc',
+            preferRenderPlan: true,
+            requestId: 'render-1',
+        }, expect.any(Object));
+        send.mockResolvedValueOnce({success: true, image: 'data:image/png,legacy', lines: []});
+        await expect(adapter.renderPreRecognizedImage('data:image/png,src', regions, 'en', 'Doc'))
+            .resolves.toEqual({image: 'data:image/png,legacy', lines: []});
+        send.mockResolvedValueOnce({success: true, image: 'data:image/png,bad', renderPlan: 'invalid', lines: []});
+        await expect(adapter.renderPreRecognizedImage('data:image/png,src', regions, 'en', 'Doc'))
+            .rejects.toThrow('视觉识别图片重绘失败');
+
+        // renderPreRecognizedImage 透传 manga 与 mangaViewport 并按 manga 模式校验 mangaPatches
+        send.mockClear();
+        const mangaPatches = {width: 100, height: 100, patches: [{x: 0, y: 0, width: 20, height: 20, image: 'data:image/png;base64,AQID'}]};
+        send.mockResolvedValueOnce({success: true, image: '', mangaPatches, lines: []});
+        await expect(adapter.renderPreRecognizedImage('data:image/png,src', regions, 'ja', 'Manga', {
+            requestId: 'render-manga-1', signal, timeoutMs: 5000, manga: true, mangaViewport: {x: 0, y: 10, width: 100, height: 80},
+        })).resolves.toEqual({image: '', mangaPatches, lines: []});
+        expect(send).toHaveBeenCalledWith({
+            type: 'FLUENT_READ_IMAGE_RENDER_PRE_RECOGNIZED_OFFSCREEN',
+            image: 'data:image/png,src',
+            regions,
+            sourceLanguage: 'ja',
+            title: 'Manga',
+            manga: true,
+            mangaViewport: {x: 0, y: 10, width: 100, height: 80},
+            requestId: 'render-manga-1',
+        }, expect.any(Object));
+        send.mockResolvedValueOnce({success: true, image: '', mangaPatches, lines: []});
+        await expect(adapter.renderPreRecognizedImage('data:image/png,src', regions, 'ja', 'Manga', {
+            requestId: 'render-manga-2', signal, timeoutMs: 5000, manga: true,
+        })).resolves.toEqual({image: '', mangaPatches, lines: []});
+        expect(Object.hasOwn(send.mock.calls[1][0], 'mangaViewport')).toBe(false);
+
+        // documentEpoch 变化时即使镜像偏好未变也重新同步；无 getDocumentEpoch 时回退 epoch 0
+        let epoch = 1;
+        const epochSend = vi.fn(async () => ({success: true}));
+        const epochClient = {
+            getDocumentEpoch: () => epoch,
+            ensureDocument: vi.fn(async () => undefined),
+            hasDocument: vi.fn(async () => true),
+            send: epochSend,
+            sendIfPresent: vi.fn(),
+        } as unknown as OffscreenClient;
+        const epochSync = createImageMirrorStateSync(epochClient, async () => ({preference: 'mirror', customMirrorUrl: ''}));
+        await epochSync();
+        await epochSync();
+        expect(epochSend).toHaveBeenCalledTimes(1);
+        epoch = 2;
+        await epochSync();
+        expect(epochSend).toHaveBeenCalledTimes(2);
+        epochSend.mockImplementationOnce(async () => { epoch = 4; return {success: true}; });
+        epoch = 3;
+        await epochSync();
+        expect(epochSend).toHaveBeenCalledTimes(3);
+        await epochSync();
+        expect(epochSend).toHaveBeenCalledTimes(3);
+
+        // cancelOperation 仅通过 sendIfPresent 发送取消消息，不主动拉起空闲 Offscreen 文档
+        sendIfPresent.mockResolvedValueOnce({success: true, cancelled: true});
+        await expect(adapter.cancelOperation('orphan-1')).resolves.toBe(true);
+        expect(sendIfPresent).toHaveBeenLastCalledWith({
+            type: OFFSCREEN_CANCEL_IMAGE_OPERATION_MESSAGE_TYPE,
+            requestId: 'orphan-1',
+        });
+        sendIfPresent.mockResolvedValueOnce(undefined);
+        await expect(adapter.cancelOperation('orphan-2')).resolves.toBe(false);
+        sendIfPresent.mockRejectedValueOnce(new Error('port gone'));
+        await expect(adapter.cancelOperation('orphan-3')).resolves.toBe(false);
+        expect(send).toHaveBeenCalledTimes(2);
+
+        send.mockResolvedValueOnce({success: true, image: 'data:image/png,direct', lines: []});
+        await expect(adapter.translateImage('', 'en', 'Doc', {
+            url: 'https://cdn.example.test/a.jpg', sourceAuth: 'tok', requestId: 'direct-1', signal, timeoutMs: 5000, preferRenderPlan: true,
+        })).resolves.toEqual({image: 'data:image/png,direct', lines: []});
+        expect(send).toHaveBeenLastCalledWith({
+            type: 'FLUENT_READ_IMAGE_TRANSLATE_OFFSCREEN',
+            url: 'https://cdn.example.test/a.jpg',
+            sourceAuth: 'tok',
+            sourceLanguage: 'en',
+            title: 'Doc',
+            preferRenderPlan: true,
+            requestId: 'direct-1',
+        }, expect.any(Object));
 
         // 非法或数组配置回退 auto/空镜像；合法对象但非法自定义镜像清空地址；发送失败与存储读取失败不阻断；预中止或读取期间中止跳过发送
         send.mockClear();

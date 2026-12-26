@@ -1,8 +1,8 @@
 import {describe,expect,it} from 'vitest';
-import {findMangaBubbles,findMangaBubbleLayout,assignMangaLayoutBubbles,collectMangaRegions} from '@/src/features/image-translation/services/mangaBubbles';
-import {bindImageParagraphGapEvidence,getImageParagraphGapEvidence,produceImageParagraphGapProofs} from '@/src/features/image-translation/services/imageParagraphGapEvidence';
-import {createMangaViewWordBoundaryBudget,getMangaViewWordBoundaryGeometrySource} from '@/src/features/image-translation/services/mangaViewWordBoundary';
-import {normalizeMangaSourceText} from '@/src/features/image-translation/services/mangaRegions';
+import {findMangaBubbles,findMangaBubbleLayout,assignMangaLayoutBubbles,collectMangaRegions} from '@/src/features/image-translation/ocr/mangaBubbles';
+import {bindImageParagraphGapEvidence,getImageParagraphGapEvidence,produceImageParagraphGapProofs} from '@/src/features/image-translation/layout/imageParagraphGapEvidence';
+import {createMangaViewWordBoundaryBudget,getMangaViewWordBoundaryGeometrySource} from '@/src/features/image-translation/ocr/mangaViewWordBoundary';
+import {normalizeMangaSourceText} from '@/src/features/image-translation/core/mangaRegions';
 const image=(w:number,h:number)=>new Uint8ClampedArray(w*h*4);
 function rect(p:Uint8ClampedArray,w:number,x:number,y:number,width:number,height:number,color=[255,255,255,255]){for(let yy=y;yy<y+height;yy++)for(let xx=x;xx<x+width;xx++)p.set(color,(yy*w+xx)*4);}
 const text=(value:string,x:number,y:number,width=40,height=12)=>({text:value,confidence:.99,box:{x,y,width,height}});

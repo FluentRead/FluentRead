@@ -200,10 +200,27 @@ describe('图片 OCR 同目标源头过滤', () => {
             getGlossaryConfig: () => current,
             getImageOcrEngine: () => 'vision',
             isVisionOcrConfigured: () => true,
-            recognizeWithVision: async () => ({
-                providerId: 'openai',
-                kind: 'vision-llm' as const,
-                lines: [{text: 'Welcome to the settings page.', bbox: {x0: 0, y0: 0, x1: 100, y1: 20}}],
+            translateWithVision: async () => ({
+                mode: 'translate' as const,
+                service: 'openai',
+                model: 'gpt-5-mini',
+                cacheKey: 'fr-vision:v1:same-lang',
+                cached: false,
+                regions: [{
+                    bbox: [0, 0, 100, 20] as [number, number, number, number],
+                    source: 'Welcome to the settings page.',
+                    translation: 'Welcome to the settings page.',
+                    role: 'body' as const,
+                    align: 'left' as const,
+                    skipRender: false,
+                }],
+                droppedCount: 0,
+            }),
+            renderPreRecognizedImage: async () => ({
+                image: '',
+                imageUnchanged: true as const,
+                unchangedReason: 'same-target-language' as const,
+                lines: [{text: 'Welcome to the settings page.', sourceText: 'Welcome to the settings page.'}],
             }),
             supportsBatchTranslation: () => true,
             translateTexts: vi.fn(),
@@ -213,7 +230,7 @@ describe('图片 OCR 同目标源头过滤', () => {
         const translateHandler = handlers.find(handler => handler.type === IMAGE_TRANSLATE_MESSAGE_TYPE)!;
         const response = await translateHandler.handle({
             type: IMAGE_TRANSLATE_MESSAGE_TYPE,
-            image: 'data:image/png;base64,abc',
+            image: 'data:image/png;base64,AAAA',
             sourceLanguage: 'auto',
             requestId: 'vision-same-lang',
         });
@@ -222,6 +239,8 @@ describe('图片 OCR 同目标源头过滤', () => {
             image: '',
             imageUnchanged: true,
             unchangedReason: 'same-target-language',
+            ocrProvider: 'vision-llm',
+            renderSkipped: false,
         });
     });
 

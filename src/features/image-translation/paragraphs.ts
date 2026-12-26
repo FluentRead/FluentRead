@@ -3,6 +3,7 @@
  * 文件职责：将普通图片的 OCR 物理行恢复成可整段翻译与回填的文本区域。
  * 主要内容：按行距、字号、对齐和遮挡关系合并连续正文，续行与扫描早停共用完整源像素间距，避免缩放还原的亚像素差异拆开相邻行；紧凑表单与表格行在相邻对齐栏存在受保护独立项、三栏及以上非换行短单元格网格、或左栏短标签配右栏非连续正文时保守否决纵向合段，防止 UI 表单与数据表串行同时保留三栏换行卡片正文；竖排以从右到左的列序复用相同的邻接与遮挡约束，保留逐列擦除框；大输入首次尝试合段时建立有界深度的遮挡索引，暂时排除当前段成员并在结束后恢复，跳过无关区域及成员子树；保留标题、列表、栏位边界、原始擦除框与字号上限，并按完整 Unicode 码点衔接两侧 CJK 续行。
  * 可选续行：只为私有同帧布局证据指定的当前真实后继延长扫描和豁免大行距，完整段成员、数字与其他物理遮挡仍须通过；缺失、失效、已使用或被过滤的目标沿用旧早停，竖排投影不继承此能力。
+ * 同行拼合：仅在同帧像素证据显式提供 `permitsHorizontal` 时，横排物理片段在字号相近、词间间距合理、非纯数值/句柄/列表/栏对齐/遮挡且经像素连续核验通过后自左向右拼合，未拼合项保持原引用，竖向合段时按原片段展开检查barrier-veto。
  * 注音归属：明确附属的日文读音不重复进入正文，占用框参与相邻列的布局，正文与注音仍按原始物理框分别擦除并保留注音记录。
  * 模块边界：只处理原图坐标与识别文本，不运行 OCR、不调用翻译或 Canvas；漫画仍使用其气泡分组策略。
  */
@@ -22,18 +23,41 @@ export interface ImageTextRegion extends OcrLine {
     fontSize?: number;
     textAlign?: 'left' | 'center' | 'right';
 }
-/** 当前源行的私有像素布局证据，可豁免大行距或在像素屏障存在时否决近距合段；不能更改方向、字号、对齐、列表或擦除框。 */
+/** 当前源行的私有像素布局证据，可豁免大行距、在像素屏障存在时否决近距合段或显式许可水平词间拼合；不能更改方向、字号、对齐、列表或擦除框。 */
 export interface ImageParagraphContinuations {
     successor(previous:ImageTextRegion):ImageTextRegion|undefined;
     permits(previous:ImageTextRegion,next:ImageTextRegion,members:readonly ImageTextRegion[],bounds:OcrLine['bbox']):boolean;
     forbids?(previous:ImageTextRegion,next:ImageTextRegion):boolean;
+    permitsHorizontal?(left:ImageTextRegion,right:ImageTextRegion):boolean;
 }
 const height = (line: ImageTextRegion) => line.fontSize ?? line.bbox.y1 - line.bbox.y0;
 const listStart = /^(?:[•●▪‣]|\d+[.)、]\s*|[-–—]\s|[A-Za-z][.)]\s)/u;
 const socialHandle = /^@[A-Za-z0-9_.-]{2,}$/u;
 const keyValueLine = /^[^:：]{1,40}[:：]\s*\S/u;
+const numericOrSymbol = /^[\d.,%+\-/:()°]+$/u;
 function union(a: OcrLine['bbox'], b: OcrLine['bbox']): OcrLine['bbox'] {
     return { x0: Math.min(a.x0, b.x0), y0: Math.min(a.y0, b.y0), x1: Math.max(a.x1, b.x1), y1: Math.max(a.y1, b.y1) };
+}
+/** 将同一物理行的拆散源框归并为按行排序的包络副本，不修改输入数组或源框对象。 */
+export function groupSourceBoxesIntoRows(boxes: readonly OcrLine['bbox'][]): OcrLine['bbox'][] {
+    const sorted = boxes.map(box => ({...box})).sort((a, b) => a.y0 - b.y0 || a.x0 - b.x0);
+    const rows: OcrLine['bbox'][] = [];
+    for (const box of sorted) {
+        const last = rows[rows.length - 1];
+        if (last) {
+            const hA = last.y1 - last.y0, hB = box.y1 - box.y0;
+            const vOverlap = Math.min(last.y1, box.y1) - Math.max(last.y0, box.y0);
+            if (vOverlap >= Math.min(hA, hB) * 0.5) {
+                last.x0 = Math.min(last.x0, box.x0);
+                last.y0 = Math.min(last.y0, box.y0);
+                last.x1 = Math.max(last.x1, box.x1);
+                last.y1 = Math.max(last.y1, box.y1);
+                continue;
+            }
+        }
+        rows.push(box);
+    }
+    return rows;
 }
 interface Metrics {
     minHeight: number;
@@ -57,15 +81,27 @@ function extend(current: Metrics, line: ImageTextRegion, size: number): Metrics 
         minRight: Math.min(current.minRight, right), maxRight: Math.max(current.maxRight, right),
         minCenter: Math.min(current.minCenter, center), maxCenter: Math.max(current.maxCenter, center) };
 }
-function alignment(state: Metrics): ImageTextRegion['textAlign'] | undefined {
+function hasSharedAlignment(state: Metrics): boolean {
     const tolerance = state.minHeight * 0.8;
-    if (state.maxLeft - state.minLeft <= tolerance)
-        return 'left';
-    if (state.maxRight - state.minRight <= tolerance)
-        return 'right';
-    if (state.maxCenter - state.minCenter <= tolerance)
+    return state.maxLeft - state.minLeft <= tolerance
+        || state.maxRight - state.minRight <= tolerance
+        || state.maxCenter - state.minCenter <= tolerance;
+}
+function resolveParagraphAlignment(state: Metrics): NonNullable<ImageTextRegion['textAlign']> {
+    const dL = state.maxLeft - state.minLeft;
+    const dR = state.maxRight - state.minRight;
+    const dC = state.maxCenter - state.minCenter;
+    const tol = state.minHeight * 0.8;
+    const margin = Math.max(2, state.minHeight * 0.15);
+    if (dC <= tol && dC + margin <= dL && dC + margin <= dR)
         return 'center';
-    return undefined;
+    if (dR <= tol && dR + margin <= dL)
+        return 'right';
+    if (dL <= tol)
+        return 'left';
+    if (dR <= tol)
+        return 'right';
+    return 'center';
 }
 /** 比较完整源像素间距；ULP 项只稳定整数格边缘，不充当额外的物理行距。
  * 修正量只取比较端点，早停采用较大行高时也不能改变同一间距的像素格。
@@ -89,7 +125,7 @@ function continues(previous: ImageTextRegion, state: Metrics, next: ImageTextReg
         return;
     // 同行控件和不连续行先退出，不为无法合段的标签分配对齐统计对象。
     const proposed = extend(state, next, size);
-    return alignment(proposed) === undefined ? undefined : proposed;
+    return hasSharedAlignment(proposed) ? proposed : undefined;
 }
 function joinLines(previous: string, next: string): string {
     if (!previous)
@@ -208,9 +244,128 @@ function firstWordWidth(region: ImageTextRegion): number {
         : width * (token.length / Math.max(1, trimmed.length));
 }
 
+function canStitchFragment(line: ImageTextRegion, physical: Set<ImageTextRegion>): boolean {
+    return !line.vertical && !line.guardOnly && !line.numericUncertain && !line.quarterTurn
+        && !line.preserveSource && !line.ruby?.length && (!line.sourceBoxes || physical.has(line));
+}
+
+function hasColumnPeerToLeft(input: ImageTextRegion[], left: ImageTextRegion, right: ImageTextRegion, smallH: number): boolean {
+    return input.some(other => {
+        if (other === left || other === right || other.vertical
+            || (other.bbox.y1 > right.bbox.y0 && other.bbox.y0 < right.bbox.y1)
+            || Math.abs(other.bbox.x0 - right.bbox.x0) > smallH * 0.5) return false;
+        const otherH = height(other);
+        return input.some(peer => {
+            if (peer === other || peer.vertical || peer.bbox.x1 > other.bbox.x0) return false;
+            const vOverlap = Math.min(peer.bbox.y1, other.bbox.y1) - Math.max(peer.bbox.y0, other.bbox.y0);
+            return vOverlap >= Math.min(otherH, height(peer)) * 0.35;
+        });
+    });
+}
+
+function stitchSameLineFragments(
+    input: ImageTextRegion[],
+    physical: Set<ImageTextRegion>,
+    permitsHorizontal: (left: ImageTextRegion, right: ImageTextRegion) => boolean,
+): {lines: ImageTextRegion[]; physical: Set<ImageTextRegion>; originMembers: Map<ImageTextRegion, readonly ImageTextRegion[]>} {
+    const originMembers = new Map<ImageTextRegion, readonly ImageTextRegion[]>();
+    const localPhysical = new Set(physical);
+    const lines: ImageTextRegion[] = [];
+    const records: Array<{region: ImageTextRegion; x0: number; y0: number; x1: number; y1: number; h: number; midY: number}> = [];
+    for (const region of input) {
+        if (!canStitchFragment(region, physical)) {
+            lines.push(region);
+            continue;
+        }
+        const {x0, y0, x1, y1} = region.bbox;
+        records.push({region, x0, y0, x1, y1, h: region.fontSize ?? y1 - y0, midY: (y0 + y1) / 2});
+    }
+    records.sort((a, b) => a.midY - b.midY || a.x0 - b.x0);
+    let start = 0;
+    while (start < records.length) {
+        let end = start + 1;
+        while (end < records.length
+            && records[end].midY - records[end - 1].midY <= Math.max(records[end - 1].h, records[end].h) * 0.41) {
+            end++;
+        }
+        if (end - start === 1) {
+            lines.push(records[start].region);
+            start = end;
+            continue;
+        }
+        const band = records.slice(start, end).sort((a, b) => a.x0 - b.x0 || a.y0 - b.y0);
+        const used = new Set<number>();
+        for (let i = 0; i < band.length; i++) {
+            if (used.has(i)) continue;
+            used.add(i);
+            const chain = [band[i]];
+            let tail = band[i];
+            for (let j = i + 1; j < band.length; j++) {
+                if (used.has(j)) continue;
+                const right = band[j];
+                if (right.x0 - tail.x1 > tail.h * 1.1) break;
+                const leftText = tail.region.text.trim(), rightText = right.region.text.trim();
+                if (numericOrSymbol.test(leftText) || numericOrSymbol.test(rightText)
+                    || /[:：]$/u.test(leftText) || listStart.test(rightText)
+                    || socialHandle.test(leftText) || socialHandle.test(rightText)) continue;
+                const smallH = Math.min(tail.h, right.h), maxH = Math.max(tail.h, right.h);
+                const vOverlap = Math.min(tail.y1, right.y1) - Math.max(tail.y0, right.y0);
+                if (maxH > smallH * 1.45 || vOverlap < smallH * 0.65 || Math.abs(tail.midY - right.midY) > maxH * 0.28) continue;
+                const gapX = right.x0 - tail.x1;
+                if (gapX < -smallH * 0.15 || gapX > Math.min(maxH * 0.85, smallH * 1.1)) continue;
+                if (/[.!?。！？]$/u.test(leftText) && gapX > smallH * 0.55) continue;
+                if (hasColumnPeerToLeft(input, tail.region, right.region, smallH)) continue;
+                const gapBox = {
+                    x0: tail.x1,
+                    y0: Math.min(tail.y0, right.y0),
+                    x1: right.x0,
+                    y1: Math.max(tail.y1, right.y1),
+                };
+                if (gapBox.x1 > gapBox.x0 && input.some(other => other !== tail.region && other !== right.region
+                    && other.bbox.x0 < gapBox.x1 && other.bbox.x1 > gapBox.x0
+                    && other.bbox.y0 < gapBox.y1 && other.bbox.y1 > gapBox.y0)) continue;
+                if (!permitsHorizontal(tail.region, right.region)) continue;
+                chain.push(right);
+                used.add(j);
+                tail = right;
+            }
+            if (chain.length === 1) {
+                lines.push(chain[0].region);
+            } else {
+                let widest = chain[0];
+                for (let k = 1; k < chain.length; k++) {
+                    if (chain[k].x1 - chain[k].x0 > widest.x1 - widest.x0) widest = chain[k];
+                }
+                const members = chain.map(entry => entry.region);
+                const stitched: ImageTextRegion = {
+                    text: members.map(member => member.text).reduce(joinLines, ''),
+                    bbox: chain.reduce((acc, entry) => union(acc, entry), chain[0].region.bbox),
+                    sourceBoxes: members.flatMap(member => (member.sourceBoxes ?? [member.bbox]).map(box => ({...box}))),
+                    fontSize: widest.h,
+                };
+                localPhysical.add(stitched);
+                originMembers.set(stitched, members);
+                lines.push(stitched);
+            }
+        }
+        start = end;
+    }
+    return {lines, physical: localPhysical, originMembers};
+}
+
 /** 未合并区域保持原契约；合并区域只扩大排版范围，擦除仍使用逐行源框。 */
 function groupHorizontalParagraphs(input: ImageTextRegion[],physical:Set<ImageTextRegion>,continuations?:ImageParagraphContinuations,allowTabularVeto=true): ImageTextRegion[] {
-    const lines = [...input].sort((a, b) => a.bbox.y0 - b.bbox.y0 || a.bbox.x0 - b.bbox.x0);
+    const stitched = allowTabularVeto && continuations?.permitsHorizontal
+        ? stitchSameLineFragments(input, physical, continuations.permitsHorizontal) : undefined;
+    const activePhysical = stitched ? stitched.physical : physical;
+    const originMembers = stitched?.originMembers;
+    const lines = [...(stitched ? stitched.lines : input)].sort((a, b) => a.bbox.y0 - b.bbox.y0 || a.bbox.x0 - b.bbox.x0);
+    const forbidsPair = (previous: ImageTextRegion, next: ImageTextRegion): boolean => {
+        if (!continuations?.forbids) return false;
+        const prevOrigins = originMembers?.get(previous) ?? [previous];
+        const nextOrigins = originMembers?.get(next) ?? [next];
+        return prevOrigins.some(p => nextOrigins.some(n => continuations.forbids!(p, n)));
+    };
     const lineSet=continuations?new Set(lines):undefined;
     const used = new Set<ImageTextRegion>();
     const result: ImageTextRegion[] = [];
@@ -230,7 +385,7 @@ function groupHorizontalParagraphs(input: ImageTextRegion[],physical:Set<ImageTe
             ? [rightPrev, rightNext] as const : undefined;
         const leftPair = leftPrev && leftNext && leftPrev !== leftNext && alignedColumn(leftPrev, leftNext)
             ? [leftPrev, leftNext] as const : undefined;
-        const isolated = (region: ImageTextRegion) => Boolean(region.sourceBoxes && !physical.has(region));
+        const isolated = (region: ImageTextRegion) => Boolean(region.sourceBoxes && !activePhysical.has(region));
         if (keyValueLine.test(previous.text.trim()) && keyValueLine.test(next.text.trim())) return true;
         if (!rightPair && !leftPair) {
             if (rightPrev && /[:：]$/u.test(previous.text.trim()) && /^\d/u.test(rightPrev.text.trim())) return true;
@@ -260,7 +415,7 @@ function groupHorizontalParagraphs(input: ImageTextRegion[],physical:Set<ImageTe
         const nextWidth = next.bbox.x1 - next.bbox.x0;
         if (nextWidth >= colSpan * 0.55) return false;
         // 右栏本身连续成段时保留双栏正文合并；仅当右栏不能成段时按表单行否决左栏合段。
-        if (!continues(peerPrev, metrics(peerPrev), peerNext, physical)) return true;
+        if (!continues(peerPrev, metrics(peerPrev), peerNext, activePhysical)) return true;
         const peerBox = union(peerPrev.bbox, peerNext.bbox);
         if (obstructionIndex) {
             obstructionIndex.setIncluded(peerPrev, false);
@@ -282,7 +437,7 @@ function groupHorizontalParagraphs(input: ImageTextRegion[],physical:Set<ImageTe
         const members = [first];
         const memberSet = lines.length < 64 ? new Set(members) : undefined;
         let state = metrics(first), bbox = first.bbox, prevIdx = index;
-        if (!first.vertical && (!first.sourceBoxes||physical.has(first))) {
+        if (!first.vertical && (!first.sourceBoxes||activePhysical.has(first))) {
             obstructionIndex?.setIncluded(first, false);
             for (let cursor = index + 1; cursor < lines.length; cursor++) {
                 const next = lines[cursor], previous = members[members.length - 1];
@@ -290,12 +445,12 @@ function groupHorizontalParagraphs(input: ImageTextRegion[],physical:Set<ImageTe
                 if (beyondLineGap(previous.bbox.y1, next.bbox.y0, height(previous))){
                     const successor=continuations?.successor(previous);
                     if(!successor||!lineSet!.has(successor)||used.has(successor)||next.bbox.y0>successor.bbox.y0
-                        ||!continues(previous,state,successor,physical,()=>true))break;
+                        ||!continues(previous,state,successor,activePhysical,()=>true))break;
                 }
                 if (used.has(next))
                     continue;
                 let candidateBox:OcrLine['bbox']|undefined;
-                const proposed = continues(previous,state,next,physical,continuations?()=>{
+                const proposed = continues(previous,state,next,activePhysical,continuations?()=>{
                     if(continuations.successor(previous)!==next)return false;
                     candidateBox=union(bbox,next.bbox);
                     return continuations.permits(previous,next,members,candidateBox);
@@ -314,7 +469,7 @@ function groupHorizontalParagraphs(input: ImageTextRegion[],physical:Set<ImageTe
                     : lines.some(other => other !== next && !memberSet!.has(other)
                     && other.bbox.x0 < mergedBox.x1 && other.bbox.x1 > mergedBox.x0
                     && other.bbox.y0 < mergedBox.y1 && other.bbox.y1 > mergedBox.y0);
-                if (obstructed || (!candidateBox && continuations?.forbids?.(previous, next))
+                if (obstructed || (!candidateBox && forbidsPair(previous, next))
                     || (allowTabularVeto && !candidateBox
                         && isTabularFormRow(previous, prevIdx, next, cursor, Math.min(state.minHeight, height(next))))) {
                     obstructionIndex?.setIncluded(next, true);
@@ -339,7 +494,7 @@ function groupHorizontalParagraphs(input: ImageTextRegion[],physical:Set<ImageTe
         result.push({ text: members.map(line => line.text).reduce(joinLines, ''),
             bbox, sourceBoxes: members.flatMap(line => (line.sourceBoxes??[line.bbox]).map(box=>({...box}))),
             ...(members.some(line=>line.ruby)?{ruby:members.flatMap(line=>line.ruby??[])}:{}),
-            fontSize: sizes[Math.floor(sizes.length / 2)], textAlign: alignment(state) });
+            fontSize: sizes[Math.floor(sizes.length / 2)], textAlign: resolveParagraphAlignment(state) });
     }
     return result;
 }

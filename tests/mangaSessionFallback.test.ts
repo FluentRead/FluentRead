@@ -1,11 +1,11 @@
 import {readFileSync} from 'node:fs';
 import {resolve} from 'node:path';
 import {describe,expect,it,vi} from 'vitest';
-import {protectMangaSession, type MangaInferenceSessionLike} from '@/src/features/image-translation/services/mangaSessionFallback';
+import {protectMangaSession, type MangaInferenceSessionLike} from '@/src/features/image-translation/runtime/offscreen/mangaSessionFallback';
 function session(){return {run:vi.fn(async(..._args:unknown[])=>({output:'pixels'})),release:vi.fn(async()=>{})};}
 describe('漫画模型 GPU 推理回退',()=>{
     it('使用结构化会话契约，不直接依赖 onnxruntime-web 类型包',()=>{
-        const source=readFileSync(resolve(process.cwd(),'src/features/image-translation/services/mangaSessionFallback.ts'),'utf8');
+        const source=readFileSync(resolve(process.cwd(),'src/features/image-translation/runtime/offscreen/mangaSessionFallback.ts'),'utf8');
         expect(source).not.toMatch(/from\s+['"]onnxruntime-web/u);
         const structural:MangaInferenceSessionLike=session();
         expect(typeof structural.run).toBe('function');

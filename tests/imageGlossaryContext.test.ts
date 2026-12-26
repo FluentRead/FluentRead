@@ -431,7 +431,7 @@ describe('图片、圈选OCR到真实术语broker的完整请求边界', () => {
         for (const gate of gates.values()) gate.resolve();
         await expect(pending).resolves.toMatchObject({success: true, lines: ['译:一', '译:二', '译:三', '译:四', '译:五']});
         expect(requests[0]).toMatchObject({mangaContext: true});
-        expect(JSON.parse(String(requests[0].discourseContext))).toMatchObject({source: 'neighboring manga OCR'});
+        expect(JSON.parse(String(requests[0].discourseContext))).toMatchObject({version: 1, section: 'manga-ocr', position: 'region:1'});
         expect(prompts[0]).toContain('comic/manga dialogue');
         expect(prompts[0]).toContain('<discourse_evidence>');
         expect(prompts[0]).not.toContain('<manga_context />');

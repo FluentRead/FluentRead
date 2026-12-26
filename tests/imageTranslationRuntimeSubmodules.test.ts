@@ -51,19 +51,19 @@ const rawConfig = vi.hoisted(() => ({
 }));
 
 vi.mock('@/src/platform/browser/runtimeMessages', () => ({sendRuntimeMessage: mocks.sendMessage}));
-vi.mock('@/src/features/image-translation/services/client', () => ({
+vi.mock('@/src/features/image-translation/runtime/content/client', () => ({
     translateImageInExtension: mocks.translate,
     fetchImageInExtension: mocks.fetchInExt,
 }));
-vi.mock('@/src/features/image-translation/services/remoteImage', async (importOriginal) => {
-    const actual = await importOriginal<typeof import('@/src/features/image-translation/services/remoteImage')>();
+vi.mock('@/src/features/image-translation/core/remoteImage', async (importOriginal) => {
+    const actual = await importOriginal<typeof import('@/src/features/image-translation/core/remoteImage')>();
     return {
         normalizeRemoteImageUrl: actual.normalizeRemoteImageUrl,
         fetchPageImageForOcr: mocks.fetchCors,
         MAX_REMOTE_IMAGE_BYTES: 1024 * 1024,
     };
 });
-vi.mock('@/src/features/image-translation/services/imageEncoding', () => ({
+vi.mock('@/src/features/image-translation/core/imageEncoding', () => ({
     encodeImageCanvas: mocks.encodeCanvas,
 }));
 vi.mock('@/src/features/image-translation/content/mangaCompositor', () => ({
@@ -97,8 +97,19 @@ import {
     type ImageTranslationState,
 } from '@/src/features/image-translation/content/runtimeState';
 import {
+    canonicalImageCacheKey,
     clearMangaCache,
+    deleteCachedRenderPlan,
+    getCachedRenderPlan,
+    getHybridCompositor,
+    getRenderPlanCacheStats,
+    hasCachedRenderPlan,
+    MAX_RENDER_PLAN_CACHE_BYTES,
+    MAX_RENDER_PLAN_CACHED_IMAGES,
+    pruneDisconnectedCacheEntries,
+    saveCachedRenderPlan,
     saveLightResult,
+    setHybridCompositor,
     warmMangaPage,
 } from '@/src/features/image-translation/content/runtimeCache';
 import {
@@ -108,9 +119,12 @@ import {
     waitForImageReady,
 } from '@/src/features/image-translation/content/runtimeImageData';
 import {
+    attachHybridCompositorToOverlay,
+    getOverlayHybridCompositor,
     ignorePreviewInputLayer,
     updateOverlayPosition,
 } from '@/src/features/image-translation/content/runtimeOverlay';
+import {HYBRID_COMPOSITOR_HOST_ATTR} from '@/src/features/image-translation/content/hybridCompositor';
 import {
     beginPendingPreview,
     clearPendingPreview,
@@ -118,11 +132,16 @@ import {
     handlePointerMove,
     handlePointerOut,
     handlePointerOver,
+    pointerRemainsOnImage,
     syncLayoutObservation,
     updateImagePreview,
 } from '@/src/features/image-translation/content/runtimeInteraction';
 import {
+    collectImagePageContext,
+    markForceRetranslate,
     requestImageTranslation,
+    restoreImageTranslation,
+    restoreMangaImage,
     reuseMangaImage,
     setButtonState,
     setMangaPeekOriginal,
@@ -1571,6 +1590,928 @@ describe('runtimeTranslation edge branches', () => {
         runtimeStore.imageOverlayHost = prevHost;
         } finally {
             nowSpy.mockRestore();
+        }
+    });
+});
+
+describe('content-addressed renderPlanCache, hybrid compositor, zero-boomerang, pageContext & forceRetranslate', () => {
+    const samplePlan = (patchBase64 = '') => ({
+        width: 300,
+        height: 200,
+        isOpaquePage: true,
+        mode: patchBase64 ? ('dirty-patches' as const) : ('vector-overlay' as const),
+        vectorErases: [{x: 0, y: 0, width: 20, height: 10, fill: [255, 255, 255] as const}],
+        highlightErases: [{x: 20, y: 0, width: 10, height: 10, background: [255, 255, 255] as const, highlight: [255, 255, 0] as const}],
+        texturePatches: patchBase64
+            ? [{x: 0, y: 0, width: 10, height: 10, mimeType: 'image/png' as const, dataBase64: patchBase64}]
+            : [],
+        textBlocks: [{
+            id: 1,
+            text: '译文',
+            bbox: {x0: 0, y0: 0, x1: 100, y1: 20},
+            align: 'left' as const,
+            fontSize: 16,
+            lineHeight: 20,
+            fontWeight: 400 as const,
+            fontStyle: 'sans' as const,
+            color: '#111827',
+        }],
+    });
+
+    const installCanvasAndBitmapStubs = (bitmapSize = {width: 10, height: 10}) => {
+        const origCreate = document.createElement.bind(document);
+        const origBitmap = (globalThis as unknown as Record<string, unknown>).createImageBitmap;
+        vi.spyOn(document, 'createElement').mockImplementation((tag: string) => {
+            const el = origCreate(tag);
+            if (tag === 'canvas') {
+                (el as unknown as HTMLCanvasElement).getContext = (() => ({
+                    setTransform: vi.fn(),
+                    clearRect: vi.fn(),
+                    fillRect: vi.fn(),
+                    drawImage: vi.fn(),
+                    save: vi.fn(),
+                    restore: vi.fn(),
+                    beginPath: vi.fn(),
+                    rect: vi.fn(),
+                    clip: vi.fn(),
+                    measureText: (t: string) => ({width: t.length * 8}),
+                    strokeText: vi.fn(),
+                    fillText: vi.fn(),
+                    getImageData: () => ({data: new Uint8ClampedArray(32 * 32 * 4).fill(255)}),
+                    fillStyle: '',
+                    strokeStyle: '',
+                    font: '',
+                    textBaseline: 'top',
+                    textAlign: 'left',
+                    lineWidth: 1,
+                    lineJoin: 'round',
+                })) as unknown as HTMLCanvasElement['getContext'];
+            }
+            if (tag === 'div' && typeof (el as HTMLElement).attachShadow !== 'function') {
+                (el as unknown as Record<string, unknown>).attachShadow = () => {
+                    const shadow = origCreate('div');
+                    return shadow;
+                };
+            }
+            return el;
+        });
+        (globalThis as unknown as Record<string, unknown>).createImageBitmap = vi.fn(async () => ({
+            width: bitmapSize.width,
+            height: bitmapSize.height,
+            close: vi.fn(),
+        }));
+        return () => {
+            (globalThis as unknown as Record<string, unknown>).createImageBitmap = origBitmap;
+        };
+    };
+
+    it('canonicalizes URLs, hashes data URLs, enforces 100-image / 16 MiB LRU caps, survives SPA detach, and clears on reset', () => {
+        expect(canonicalImageCacheKey('')).toBeNull();
+        expect(canonicalImageCacheKey('blob:https://example.test/id')).toBeNull();
+        expect(canonicalImageCacheKey('https://Example.COM/a.png#frag')).toBe('https://example.com/a.png');
+        const dataKey = canonicalImageCacheKey('data:image/png;base64,AAAA');
+        expect(dataKey).toMatch(/^data:26:/);
+        expect(canonicalImageCacheKey('not a url#section')).toBe('not a url');
+        expect(canonicalImageCacheKey('not-a-url-plain')).toBe('not-a-url-plain');
+        expect(canonicalImageCacheKey('#only-hash')).toBeNull();
+
+        clearMangaCache();
+        const cfg = 'cfg-a';
+        const lines = [{text: '译文', sourceText: 'Hi', bbox: {x0: 0, y0: 0, x1: 10, y1: 10}, backgroundColor: '#fff'}];
+        const plan = samplePlan();
+
+        // useCache=false skips reads/writes
+        rawConfig.useCache = false;
+        expect(saveCachedRenderPlan('https://example.test/u.png', cfg, {renderPlan: plan, lines, imageUnchanged: false})).toBe(false);
+        expect(getCachedRenderPlan('https://example.test/u.png', cfg)).toBeUndefined();
+        const detachedImg = makeImg(document, 'https://example.test/u.png');
+        expect(hasCachedRenderPlan(detachedImg, cfg)).toBe(false);
+        rawConfig.useCache = true;
+
+        // Skips blob URL & oversized single entry (>16 MiB)
+        expect(saveCachedRenderPlan('blob:https://example.test/tmp', cfg, {renderPlan: plan, lines, imageUnchanged: false})).toBe(false);
+        const hugePlan = samplePlan('A'.repeat(MAX_RENDER_PLAN_CACHE_BYTES));
+        expect(saveCachedRenderPlan('https://example.test/huge.png', cfg, {renderPlan: hugePlan, lines, imageUnchanged: false})).toBe(false);
+
+        // Save, survive pruneDisconnectedCacheEntries, LRU promote, and verify optional color/sourceText branches
+        const planWithColors = {
+            ...samplePlan(btoa('patch')),
+            textBlocks: [{...plan.textBlocks[0], backgroundColor: '#fff', strokeColor: '#000'}],
+        };
+        const minimalLines = [{text: '纯译文', bbox: {x0: 0, y0: 0, x1: 10, y1: 10}, backgroundColor: '#fff'}];
+        expect(saveCachedRenderPlan('https://example.test/p0.png#a', cfg, {renderPlan: planWithColors, lines: minimalLines, imageUnchanged: false})).toBe(true);
+        const p0Img = makeImg(document, 'https://example.test/p0.png');
+        Object.defineProperty(p0Img, 'currentSrc', {value: '', configurable: true});
+        expect(hasCachedRenderPlan(p0Img, cfg)).toBe(true);
+        expect(hasCachedRenderPlan(makeImg(document, 'https://example.test/p0.png'), cfg)).toBe(true);
+        expect(getCachedRenderPlan('blob:https://example.test/tmp', cfg)).toBeUndefined();
+        expect(getCachedRenderPlan('https://example.test/missing.png', cfg)).toBeUndefined();
+        deleteCachedRenderPlan('blob:https://example.test/tmp');
+        pruneDisconnectedCacheEntries();
+        expect(getCachedRenderPlan('https://example.test/p0.png', cfg)).toBeDefined();
+
+        // Fill beyond MAX_RENDER_PLAN_CACHED_IMAGES (100) to trigger LRU eviction
+        for (let i = 1; i <= MAX_RENDER_PLAN_CACHED_IMAGES; i++) {
+            expect(saveCachedRenderPlan(`https://example.test/p${i}.png`, cfg, {renderPlan: plan, lines, imageUnchanged: false})).toBe(true);
+        }
+        expect(getRenderPlanCacheStats().size).toBe(MAX_RENDER_PLAN_CACHED_IMAGES);
+        expect(getCachedRenderPlan('https://example.test/p0.png', cfg)).toBeUndefined();
+        expect(getCachedRenderPlan('https://example.test/p1.png', cfg)).toBeDefined();
+
+        // deleteCachedRenderPlan with configId vs across all configIds
+        expect(saveCachedRenderPlan('https://example.test/p1.png', 'cfg-b', {renderPlan: plan, lines, imageUnchanged: false})).toBe(true);
+        deleteCachedRenderPlan('https://example.test/p1.png', cfg);
+        expect(getCachedRenderPlan('https://example.test/p1.png', cfg)).toBeUndefined();
+        expect(getCachedRenderPlan('https://example.test/p1.png', 'cfg-b')).toBeDefined();
+        deleteCachedRenderPlan('https://example.test/p1.png');
+        expect(getCachedRenderPlan('https://example.test/p1.png', 'cfg-b')).toBeUndefined();
+
+        clearMangaCache();
+        expect(getRenderPlanCacheStats()).toEqual({size: 0, bytes: 0});
+    });
+
+    it('collects bounded sanitized pageContext (title, img.alt, figcaption) without splitting surrogate pairs', () => {
+        const prevTitle = document.title;
+        document.title = '  Title\u0007\nLine  ';
+        const figure = document.createElement('figure');
+        const img = makeImg(document, 'https://example.test/fig.png');
+        img.setAttribute('alt', `${'😀'.repeat(305)}`);
+        const caption = document.createElement('figcaption');
+        caption.textContent = '  Caption\ttext  ';
+        figure.append(img, caption);
+        document.body.appendChild(figure);
+
+        const ctx = collectImagePageContext(img);
+        expect(ctx?.title).toBe('Title Line');
+        expect(Array.from(ctx?.imgAlt ?? '')).toHaveLength(300);
+        expect(ctx?.figcaption).toBe('Caption text');
+
+        document.title = '   ';
+        const altOnlyImg = makeImg(document, 'https://example.test/altonly.png');
+        altOnlyImg.setAttribute('alt', 'Only Alt');
+        expect(collectImagePageContext(altOnlyImg)).toEqual({imgAlt: 'Only Alt'});
+        const bareImg = makeImg(document, 'https://example.test/bare.png');
+        expect(collectImagePageContext(bareImg)).toBeUndefined();
+        document.title = prevTitle;
+    });
+
+    it('mounts hybrid compositor over intact img, reuses across SPA remount, supports peek/toggle/restore/autoDestroy/fallback, and honors forceRetranslate', async () => {
+        const restoreBitmap = installCanvasAndBitmapStubs();
+        try {
+            clearMangaCache();
+            rawConfig.useCache = true;
+            const img = makeImg(document, 'https://example.test/hybrid.png', 300, 200);
+            document.body.appendChild(img);
+            const state = makeFakeState(img);
+            mocks.encodeCanvas.mockResolvedValue('data:image/png;base64,src');
+            mocks.translate.mockResolvedValueOnce({
+                image: '',
+                lines: [{text: '译文', sourceText: 'Hello', bbox: {x0: 0, y0: 0, x1: 100, y1: 20}, backgroundColor: 'transparent'}],
+                renderPlan: samplePlan(btoa('patch')),
+            });
+            await translateImage(state);
+            const handle = getHybridCompositor(state);
+            expect(handle).toBeDefined();
+            expect(img.style.opacity).not.toBe('0');
+            expect(state.translatedImage).toBeNull();
+            expect(state.phase).toBe('translated');
+
+            // Re-setting same handle is a no-op; calling restore hides & destroys compositor
+            setHybridCompositor(state, handle);
+            expect(getHybridCompositor(state)).toBe(handle);
+            restoreImageTranslation(state);
+            expect(handle!.isDestroyed()).toBe(true);
+            expect(getHybridCompositor(state)).toBeUndefined();
+
+            // SPA virtual-scroll: fresh <img> element with same URL hits L1 renderPlanCache with 0 translate calls
+            const remountedImg = makeImg(document, 'https://example.test/hybrid.png', 300, 200);
+            document.body.appendChild(remountedImg);
+            const remountedState = makeFakeState(remountedImg);
+            await translateImage(remountedState);
+            expect(mocks.translate).toHaveBeenCalledTimes(1);
+            expect(getHybridCompositor(remountedState)).toBeDefined();
+
+            // Auto-destroy on source attribute change clears WeakMap cleanly even without runtime layoutObserver
+            const remountedHandle = getHybridCompositor(remountedState)!;
+            runtimeStore.layoutObserver?.disconnect();
+            remountedImg.setAttribute('src', 'https://example.test/hybrid-replaced.png');
+            await vi.waitFor(() => expect(remountedHandle.isDestroyed()).toBe(true));
+            expect(getHybridCompositor(remountedState)).toBeUndefined();
+
+            // Manga hybrid peek/restore path
+            const mangaImg = makeImg(document, 'https://example.test/manga-hybrid.png', 300, 200);
+            document.body.appendChild(mangaImg);
+            const mangaState = makeFakeState(mangaImg, {manga: true});
+            mocks.translate.mockResolvedValueOnce({
+                image: '',
+                lines: [{text: '漫画译文', sourceText: 'Comic', bbox: {x0: 0, y0: 0, x1: 100, y1: 20}, backgroundColor: 'transparent'}],
+                renderPlan: samplePlan(),
+            });
+            await translateImage(mangaState);
+            runtimeStore.mangaStatus = {available: true, active: true, pending: false, errors: 0};
+            const prevElementsFromPoint = document.elementsFromPoint;
+            // Occluded mangaImg stays hidden even when peek is off!
+            setMangaPeekOriginal(false);
+            expect(getHybridCompositor(mangaState)?.isVisible()).toBe(false);
+            document.elementsFromPoint = () => [mangaImg];
+            try {
+                setMangaPeekOriginal(true);
+                expect(getHybridCompositor(mangaState)?.isVisible()).toBe(false);
+                setMangaPeekOriginal(false);
+                expect(getHybridCompositor(mangaState)?.isVisible()).toBe(true);
+                restoreMangaImage(mangaImg);
+                expect(getHybridCompositor(mangaState)?.isVisible()).toBe(false);
+            } finally {
+                document.elementsFromPoint = prevElementsFromPoint;
+            }
+
+            // forceRetranslate bypasses cached result & sends flags to background
+            markForceRetranslate(mangaState);
+            mocks.translate.mockResolvedValueOnce({
+                image: '',
+                lines: [{text: '新译文', bbox: {x0: 0, y0: 0, x1: 100, y1: 20}, backgroundColor: 'transparent'}],
+                renderPlan: samplePlan(),
+            });
+            await translateImage(mangaState);
+            expect(mocks.translate).toHaveBeenLastCalledWith(
+                expect.any(String),
+                expect.any(String),
+                expect.any(String),
+                expect.objectContaining({forceRetranslate: true, bypassTranslationCache: true}),
+            );
+
+            // Fallback to result.image when hybrid patch decode fails; throws when no result.image
+            const fallbackImg = makeImg(document, 'https://example.test/hybrid-fb.png', 300, 200);
+            document.body.appendChild(fallbackImg);
+            const fallbackState = makeFakeState(fallbackImg);
+            const prevImageCtor = (globalThis as unknown as Record<string, unknown>).Image;
+            (globalThis as unknown as Record<string, unknown>).Image = class AutoLoadImage {
+                tagName = 'IMG';
+                className = '';
+                alt = '';
+                dataset: Record<string, string> = {};
+                style: Record<string, string> = {};
+                naturalWidth = 10;
+                naturalHeight = 10;
+                onload: (() => void) | null = null;
+                onerror: (() => void) | null = null;
+                setAttribute = vi.fn();
+                remove = vi.fn();
+                set src(_v: string) { queueMicrotask(() => this.onload?.()); }
+            };
+            (globalThis as unknown as Record<string, unknown>).createImageBitmap = vi.fn(async () => ({width: 99, height: 99, close: vi.fn()}));
+            mocks.translate.mockResolvedValueOnce({
+                image: VALID_PNG,
+                lines: [{text: '回退', bbox: {x0: 0, y0: 0, x1: 10, y1: 10}, backgroundColor: '#fff'}],
+                renderPlan: samplePlan(btoa('bad-size')),
+            });
+            try {
+                await translateImage(fallbackState);
+            } finally {
+                (globalThis as unknown as Record<string, unknown>).Image = prevImageCtor;
+            }
+            expect(fallbackState.translatedImage).not.toBeNull();
+
+            const failImg = makeImg(document, 'https://example.test/hybrid-fail.png', 300, 200);
+            document.body.appendChild(failImg);
+            const failState = makeFakeState(failImg);
+            mocks.translate.mockResolvedValueOnce({
+                image: '',
+                lines: [{text: '无回退', bbox: {x0: 0, y0: 0, x1: 10, y1: 10}, backgroundColor: '#fff'}],
+                renderPlan: samplePlan(btoa('bad-size')),
+            });
+            await translateImage(failState);
+            expect(failState.phase).toBe('error');
+
+            // Cached plan with retryWhenSegmentationReady probes and reuses cleanly; also covers renderPlan removed mid-mount
+            const retryImg = makeImg(document, 'https://example.test/hybrid-retry.png', 300, 200);
+            document.body.appendChild(retryImg);
+            saveCachedRenderPlan(retryImg.src, configurationIdentity(false), {
+                renderPlan: samplePlan(),
+                lines: [{text: '重试', sourceText: 'Retry', bbox: {x0: 0, y0: 0, x1: 10, y1: 10}, backgroundColor: '#fff'}],
+                imageUnchanged: false,
+                unchangedReason: 'same-target-language',
+                retryWhenSegmentationReady: true,
+            });
+            const retryState = makeFakeState(retryImg);
+            mocks.sendMessage.mockResolvedValueOnce({success: true, segmentationReady: false});
+            await translateImage(retryState);
+            expect(getHybridCompositor(retryState)).toBeDefined();
+
+            // Cached plan mount error sets error phase cleanly
+            const badCachedImg = makeImg(document, 'https://example.test/hybrid-bad-cached.png', 300, 200);
+            document.body.appendChild(badCachedImg);
+            saveCachedRenderPlan(badCachedImg.src, configurationIdentity(false), {
+                renderPlan: samplePlan(btoa('bad-cached')),
+                lines: [],
+                imageUnchanged: false,
+            });
+            const badCachedState = makeFakeState(badCachedImg);
+            await translateImage(badCachedState);
+            expect(badCachedState.phase).toBe('error');
+
+            // reuseCachedRenderPlan returns cleanly when state disappears mid-decode & abortController was replaced
+            const cachedAbortImg = makeImg(document, 'https://example.test/hybrid-cached-abort.png', 300, 200);
+            document.body.appendChild(cachedAbortImg);
+            saveCachedRenderPlan(cachedAbortImg.src, configurationIdentity(false), {
+                renderPlan: samplePlan(btoa('cached-slow')),
+                lines: [],
+                imageUnchanged: false,
+            });
+            const cachedAbortState = makeFakeState(cachedAbortImg);
+            let resolveBitmap: ((v: {width: number; height: number; close: () => void}) => void) | undefined;
+            (globalThis as unknown as Record<string, unknown>).createImageBitmap = vi.fn(() => new Promise((r) => {resolveBitmap = r;}));
+            const pCachedAbort = translateImage(cachedAbortState);
+            await vi.waitFor(() => expect(resolveBitmap).toBeTypeOf('function'));
+            runtimeStore.states.delete(cachedAbortImg);
+            cachedAbortState.abortController = new AbortController();
+            resolveBitmap!({width: 10, height: 10, close: vi.fn()});
+            await pCachedAbort;
+
+            // Non-current state (with onAutoDestroy firing before WeakMap registration) and config change while mounting hybrid compositor
+            const abortMountImg = makeImg(document, 'https://example.test/hybrid-abort-mount.png', 300, 200);
+            document.body.appendChild(abortMountImg);
+            const abortMountState = makeFakeState(abortMountImg);
+            resolveBitmap = undefined;
+            mocks.translate.mockResolvedValueOnce({
+                image: '',
+                lines: [],
+                renderPlan: samplePlan(btoa('slow')),
+            });
+            const pAbortMount = translateImage(abortMountState);
+            await vi.waitFor(() => expect(resolveBitmap).toBeTypeOf('function'));
+            runtimeStore.layoutObserver?.disconnect();
+            abortMountImg.setAttribute('src', 'https://example.test/hybrid-abort-mount-new.png');
+            await tick();
+            runtimeStore.states.delete(abortMountImg);
+            resolveBitmap!({width: 10, height: 10, close: vi.fn()});
+            await pAbortMount;
+
+            // State removed mid-decode (without src mutation) causes mountHybridRenderPlan to return null cleanly
+            const staleNullImg = makeImg(document, 'https://example.test/hybrid-stale-null.png', 300, 200);
+            document.body.appendChild(staleNullImg);
+            const staleNullState = makeFakeState(staleNullImg);
+            resolveBitmap = undefined;
+            mocks.translate.mockResolvedValueOnce({
+                image: '',
+                lines: [],
+                renderPlan: samplePlan(btoa('slow')),
+            });
+            const pStaleNull = translateImage(staleNullState);
+            await vi.waitFor(() => expect(resolveBitmap).toBeTypeOf('function'));
+            runtimeStore.states.delete(staleNullImg);
+            resolveBitmap!({width: 10, height: 10, close: vi.fn()});
+            await pStaleNull;
+
+            // Empty currentSrc fallback & empty pageContext during performImageTranslation
+            const prevTitle2 = document.title;
+            document.title = '';
+            const emptyCurSrcImg = makeImg(document, 'https://example.test/empty-cur.png', 300, 200);
+            Object.defineProperty(emptyCurSrcImg, 'currentSrc', {value: '', configurable: true});
+            document.body.appendChild(emptyCurSrcImg);
+            const emptyCurSrcState = makeFakeState(emptyCurSrcImg);
+            mocks.translate.mockResolvedValueOnce({image: '', imageUnchanged: true, lines: []});
+            await translateImage(emptyCurSrcState);
+            document.title = prevTitle2;
+            expect(emptyCurSrcState.phase).toBe('translated');
+
+            const cfgMountImg = makeImg(document, 'https://example.test/hybrid-cfg-mount.png', 300, 200);
+            document.body.appendChild(cfgMountImg);
+            const cfgMountState = makeFakeState(cfgMountImg);
+            resolveBitmap = undefined;
+            mocks.translate.mockResolvedValueOnce({
+                image: '',
+                lines: [],
+                renderPlan: samplePlan(btoa('slow')),
+            });
+            const pCfgMount = translateImage(cfgMountState);
+            await vi.waitFor(() => expect(resolveBitmap).toBeTypeOf('function'));
+            runtimeStore.configurationRevision += 1;
+            resolveBitmap!({width: 10, height: 10, close: vi.fn()});
+            await pCfgMount;
+            expect(cfgMountState.phase).toBe('error');
+
+            clearMangaCache();
+        } finally {
+            restoreBitmap();
+        }
+    });
+
+    it('sends cross-origin srcUrl/sourceAuth directly without canvas, and falls back to fetchImageInExtension only on legacy missing-image errors', async () => {
+        const restoreBitmap = installCanvasAndBitmapStubs();
+        const prevBrowser = (globalThis as unknown as Record<string, unknown>).browser;
+        const removeListener = vi.fn();
+        (globalThis as unknown as Record<string, unknown>).browser = {
+            runtime: {id: 'test-id', onMessage: {addListener: vi.fn(), removeListener}},
+        };
+        try {
+            mocks.translate.mockReset();
+            mocks.fetchInExt.mockReset();
+            const createSpy = vi.mocked(document.createElement);
+            createSpy.mockClear();
+            const img = makeImg(document, 'https://cdn.fixture.com/diagram.jpg', 800, 600);
+            img.setAttribute('alt', 'Architecture');
+            document.body.appendChild(img);
+            const state = makeFakeState(img);
+            mocks.translate.mockResolvedValueOnce({
+                image: '',
+                lines: [{text: '架构', bbox: {x0: 0, y0: 0, x1: 20, y1: 10}, backgroundColor: 'transparent'}],
+                renderPlan: samplePlan(),
+            });
+            await translateImage(state);
+            expect(mocks.translate).toHaveBeenLastCalledWith('', expect.any(String), expect.any(String), expect.objectContaining({
+                srcUrl: 'https://cdn.fixture.com/diagram.jpg',
+                sourceAuth: expect.stringMatching(/^image-source-/),
+                pageContext: expect.objectContaining({imgAlt: 'Architecture'}),
+                preferRenderPlan: true,
+            }));
+            expect(createSpy.mock.calls.filter(([tag]) => tag === 'canvas')).toHaveLength(1); // Only hybrid compositor canvas, zero source read canvas!
+
+            // Legacy background rejects empty image with '图片数据无效' -> falls back to fetchImageInExtension
+            state.phase = 'idle';
+            markForceRetranslate(state);
+            mocks.translate.mockRejectedValueOnce(new Error('图片数据无效'));
+            mocks.fetchInExt.mockResolvedValueOnce('data:image/jpeg;base64,/9j/');
+            mocks.translate.mockResolvedValueOnce({image: '', imageUnchanged: true, lines: []});
+            await translateImage(state);
+            expect(mocks.fetchInExt).toHaveBeenCalledWith('https://cdn.fixture.com/diagram.jpg', expect.objectContaining({
+                requestId: expect.stringMatching(/^image-source-/),
+            }));
+            expect(mocks.translate).toHaveBeenLastCalledWith('data:image/jpeg;base64,/9j/', expect.any(String), expect.any(String), expect.any(Object));
+
+            // Non-legacy error does NOT call fetchImageInExtension
+            mocks.fetchInExt.mockClear();
+            state.phase = 'idle';
+            markForceRetranslate(state);
+            mocks.translate.mockRejectedValueOnce(new Error('provider 500'));
+            await translateImage(state);
+            expect(mocks.fetchInExt).not.toHaveBeenCalled();
+            expect(state.phase).toBe('error');
+
+            // Legacy fallback aborts cleanly if state disappears while fetchImageInExtension is in flight
+            state.phase = 'idle';
+            markForceRetranslate(state);
+            mocks.translate.mockRejectedValueOnce(new Error('图片数据无效'));
+            mocks.fetchInExt.mockImplementationOnce(async () => {
+                runtimeStore.states.delete(img);
+                return 'data:image/jpeg;base64,/9j/';
+            });
+            await translateImage(state);
+            expect(removeListener).toHaveBeenCalled();
+
+            clearMangaCache();
+        } finally {
+            (globalThis as unknown as Record<string, unknown>).browser = prevBrowser;
+            restoreBitmap();
+        }
+    });
+});
+
+describe('Wave A1 hybrid overlay sync, safe interaction, lightbox synthesis & export', () => {
+    const samplePlan = () => ({
+        width: 200,
+        height: 100,
+        isOpaquePage: true,
+        mode: 'vector-overlay' as const,
+        vectorErases: [{x: 0, y: 0, width: 20, height: 10, fill: [255, 255, 255] as const}],
+        highlightErases: [],
+        texturePatches: [],
+        textBlocks: [{
+            id: 1,
+            text: '你好',
+            sourceText: 'Hello',
+            bbox: {x0: 0, y0: 0, x1: 100, y1: 20},
+            align: 'left' as const,
+            fontSize: 14,
+            lineHeight: 18,
+            fontWeight: 400 as const,
+            fontStyle: 'sans' as const,
+            color: '#111827',
+        }],
+    });
+
+    it('syncs hybrid compositor via runtimeOverlay (clip-path, occlusion, background, transform, destroyed cleanup) and keeps exportImage in moreActions', () => {
+        const scroller = document.createElement('div');
+        scroller.style.overflowX = 'hidden';
+        scroller.style.overflowY = 'auto';
+        scroller.getBoundingClientRect = () => makeRect(0, 0, 200, 150);
+        Object.defineProperty(scroller, 'clientLeft', {value: 0, configurable: true});
+        Object.defineProperty(scroller, 'clientTop', {value: 0, configurable: true});
+        Object.defineProperty(scroller, 'clientWidth', {value: 200, configurable: true});
+        Object.defineProperty(scroller, 'clientHeight', {value: 150, configurable: true});
+        Object.defineProperty(scroller, 'offsetWidth', {value: 200, configurable: true});
+        Object.defineProperty(scroller, 'offsetHeight', {value: 150, configurable: true});
+
+        const img = makeImg(document, 'https://example.test/ov-hybrid.png', 300, 200);
+        img.getBoundingClientRect = () => makeRect(0, 0, 300, 200);
+        scroller.appendChild(img);
+        document.body.appendChild(scroller);
+
+        const prevEfp = document.elementsFromPoint;
+        document.elementsFromPoint = () => [img];
+        const state = makeFakeState(img);
+        const host = document.createElement('div');
+        host.setAttribute('data-fluent-read-ui', HYBRID_COMPOSITOR_HOST_ATTR);
+        let destroyed = false;
+        const syncPresentation = vi.fn();
+        const setVisible = vi.fn();
+        const fakeCompositor = {
+            host,
+            syncPresentation,
+            setVisible,
+            isVisible: () => true,
+            isDestroyed: () => destroyed,
+        } as unknown as Parameters<typeof attachHybridCompositorToOverlay>[1];
+
+        attachHybridCompositorToOverlay(state, fakeCompositor);
+        expect(getOverlayHybridCompositor(state)).toBe(fakeCompositor);
+
+        // Unoccluded inside overflow container -> clip-path inset synced, style defaults handled
+        state.phase = 'translated';
+        const prevGcs = globalThis.getComputedStyle;
+        globalThis.getComputedStyle = ((el: Element) => {
+            const base = prevGcs(el);
+            if (el === img) {
+                return {
+                    ...base,
+                    objectFit: '', objectPosition: '',
+                    borderRadius: '', filter: '', clipPath: '',
+                    paddingTop: '', paddingRight: '', paddingBottom: '', paddingLeft: '',
+                    borderTopWidth: '', borderRightWidth: '', borderBottomWidth: '', borderLeftWidth: '',
+                    transform: '', transformOrigin: '',
+                    getPropertyValue: () => '',
+                } as unknown as CSSStyleDeclaration;
+            }
+            return base;
+        }) as typeof getComputedStyle;
+        updateOverlayPosition(state);
+        expect(syncPresentation).toHaveBeenCalledWith(expect.objectContaining({
+            visible: true,
+            clipPath: 'inset(0px 100px 50px 0px)',
+            borderRadius: '0px',
+            objectFit: 'fill',
+            objectPosition: '50% 50%',
+        }));
+
+        // Transform stage + empty transform + peekingOriginal + offsetWidth=0 + background presentation
+        img.style.setProperty('rotate', '12deg');
+        state.peekingOriginal = true;
+        updateOverlayPosition(state);
+        expect(syncPresentation).toHaveBeenLastCalledWith(expect.objectContaining({
+            visible: false,
+            stageWidth: 300,
+            stageHeight: 200,
+        }));
+
+        const bgSibling = document.createElement('div');
+        bgSibling.style.backgroundImage = `url("${img.src}")`;
+        bgSibling.style.setProperty('opacity', '0', 'important');
+        Object.defineProperty(bgSibling, 'offsetWidth', {value: 0, configurable: true});
+        Object.defineProperty(bgSibling, 'offsetHeight', {value: 0, configurable: true});
+        bgSibling.getBoundingClientRect = () => makeRect(0, 0, 300, 200);
+        scroller.appendChild(bgSibling);
+        document.elementsFromPoint = () => [bgSibling];
+        state.peekingOriginal = false;
+        state.sourceStyleLease = {
+            opacity: {value: '', priority: ''},
+            transitionProperty: {value: '', priority: ''},
+            computedOpacity: '1',
+            originalStyleAttribute: null,
+            ownedStyleAttribute: null,
+        };
+        state.presentation = {element: bgSibling, kind: 'background'};
+        updateOverlayPosition(state);
+        expect(syncPresentation).toHaveBeenLastCalledWith(expect.objectContaining({
+            stageWidth: 0,
+            stageHeight: 0,
+        }));
+        state.sourceStyleLease = null;
+        state.presentation = {element: img, kind: 'image'};
+        bgSibling.remove();
+
+        // Occlusion hides hybrid compositor
+        const blocker = document.createElement('div');
+        document.body.appendChild(blocker);
+        document.elementsFromPoint = () => [blocker, img];
+        updateOverlayPosition(state);
+        expect(setVisible).toHaveBeenCalledWith(false);
+        blocker.remove();
+
+        // Destroyed handle auto-prunes from WeakMap
+        destroyed = true;
+        expect(getOverlayHybridCompositor(state)).toBeUndefined();
+
+        // controlsDom / controls exportImage inside moreActions
+        setButtonState(state, 'translated', '已翻译', undefined, undefined, false);
+        const exportBtn = state.controls.element.querySelector('.fr-image-export') as HTMLButtonElement | null;
+        const moreEl = state.controls.element.querySelector('.fr-image-more') as HTMLDetailsElement;
+        expect(moreEl.hidden).toBe(true); // no rendered image or compositor
+        expect(exportBtn).toBeNull();
+
+        state.translatedImage = makeImg(document, VALID_PNG, 300, 200);
+        setButtonState(state, 'translated', '已翻译', undefined, undefined, false);
+        const mountedExport = state.controls.element.querySelector('.fr-image-export') as HTMLButtonElement;
+        expect(mountedExport).not.toBeNull();
+        expect(mountedExport.textContent).toBe('保存译图');
+        expect(moreEl.hidden).toBe(false);
+        expect(moreEl.querySelector('.fr-image-export')).toBe(mountedExport);
+
+        // Error state hides exportImage
+        setButtonState(state, 'error', '失败', undefined, undefined, false);
+        expect(state.controls.feedback.querySelector('.fr-image-export')).toBeNull();
+
+        // Clicking exportImage triggers download in runtime.ts (legacy image path + fetch failure)
+        state.phase = 'translated';
+        state.translatedImage = makeImg(document, VALID_PNG, 300, 200);
+        setButtonState(state, 'translated', '已翻译', undefined, undefined, false);
+        moreEl.open = true;
+        const origFetch = globalThis.fetch;
+        const origCreateUrl = URL.createObjectURL;
+        const origRevokeUrl = URL.revokeObjectURL;
+        const clickSpy = vi.fn();
+        const origCreateEl = document.createElement.bind(document);
+        vi.spyOn(document, 'createElement').mockImplementation((tag: string) => {
+            const el = origCreateEl(tag);
+            if (tag === 'a') el.click = clickSpy;
+            return el;
+        });
+        globalThis.fetch = vi.fn(async () => ({ok: true, blob: async () => new Blob([new Uint8Array([1])], {type: 'image/png'})})) as unknown as typeof fetch;
+        URL.createObjectURL = vi.fn(() => 'blob:mock-export');
+        URL.revokeObjectURL = vi.fn();
+        const exportTarget = state.controls.element.querySelector('.fr-image-export') as HTMLButtonElement;
+        const clickEvent = new window.Event('click', {bubbles: true});
+        Object.defineProperty(clickEvent, 'isTrusted', {value: true});
+        exportTarget.dispatchEvent(clickEvent);
+        expect(moreEl.open).toBe(false);
+
+        globalThis.fetch = origFetch;
+        URL.createObjectURL = origCreateUrl;
+        URL.revokeObjectURL = origRevokeUrl;
+        globalThis.getComputedStyle = prevGcs;
+        document.elementsFromPoint = prevEfp;
+        vi.restoreAllMocks();
+    });
+
+    it('whitelists HYBRID_COMPOSITOR_HOST_ATTR in pointer tracking and synthesizes lightbox preview blobs', async () => {
+        const img = makeImg(document, 'https://example.test/lb-hybrid.png', 300, 200);
+        document.body.appendChild(img);
+        const state = makeFakeState(img);
+        state.phase = 'translated';
+        state.translatedImage = null;
+        state.resultIdentity = configurationIdentity();
+        state.overlay.style.display = 'block';
+
+        const host = document.createElement('div');
+        host.setAttribute('data-fluent-read-ui', HYBRID_COMPOSITOR_HOST_ATTR);
+        const child = document.createElement('span');
+        host.appendChild(child);
+        document.body.appendChild(host);
+
+        const exportMock = vi.fn(async () => new Blob([new Uint8Array([9])], {type: 'image/png'}));
+        let visible = true;
+        attachHybridCompositorToOverlay(state, {
+            host,
+            exportCompositeBlob: exportMock,
+            isVisible: () => visible,
+            isDestroyed: () => false,
+            syncPresentation: vi.fn(),
+            setVisible: vi.fn(),
+        } as unknown as Parameters<typeof attachHybridCompositorToOverlay>[1]);
+
+        expect(pointerRemainsOnImage(img, {relatedTarget: host, clientX: 10, clientY: 10} as unknown as PointerEvent)).toBe(true);
+        expect(pointerRemainsOnImage(img, {relatedTarget: child, clientX: 10, clientY: 10} as unknown as PointerEvent)).toBe(true);
+
+        // Non-matching hybrid host returns null cleanly
+        const orphanHost = document.createElement('div');
+        orphanHost.setAttribute('data-fluent-read-ui', HYBRID_COMPOSITOR_HOST_ATTR);
+        document.body.appendChild(orphanHost);
+        handlePointerOver({target: orphanHost, clientX: 10, clientY: 10, isTrusted: true, pointerType: 'mouse'});
+
+        // Non-collapsed text selection skips lightbox preview
+        const origSel = window.getSelection;
+        window.getSelection = (() => ({isCollapsed: false})) as unknown as typeof window.getSelection;
+        handleImagePreviewClick({isTrusted: true, button: 0, target: host, clientX: 10, clientY: 10} as unknown as MouseEvent);
+        expect(runtimeStore.pendingPreview).toBeNull();
+        window.getSelection = (() => ({isCollapsed: true})) as unknown as typeof window.getSelection;
+
+        // Invisible hybrid compositor skips preview
+        visible = false;
+        handleImagePreviewClick({isTrusted: true, button: 0, target: host, clientX: 10, clientY: 10} as unknown as MouseEvent);
+        expect(runtimeStore.pendingPreview).toBeNull();
+        visible = true;
+
+        // Missing URL.createObjectURL cancels pending preview cleanly
+        const origCreateUrl = URL.createObjectURL;
+        const origRevokeUrl = URL.revokeObjectURL;
+        Object.defineProperty(URL, 'createObjectURL', {value: undefined, configurable: true});
+        handleImagePreviewClick({isTrusted: true, button: 0, target: host, clientX: 10, clientY: 10} as unknown as MouseEvent);
+        expect(runtimeStore.pendingPreview).toBeNull();
+
+        // Successful hybrid preview blob -> objectUrl -> loadImage -> bitmap populated
+        const createSpy = vi.fn(() => 'blob:preview-1');
+        const revokeSpy = vi.fn();
+        Object.defineProperty(URL, 'createObjectURL', {value: createSpy, configurable: true});
+        Object.defineProperty(URL, 'revokeObjectURL', {value: revokeSpy, configurable: true});
+        const OrigImg = globalThis.Image;
+        let lastImg: {onload: (() => void) | null; onerror: (() => void) | null} | null = null;
+        (globalThis as unknown as Record<string, unknown>).Image = class PreviewImg {
+            onload: (() => void) | null = null;
+            onerror: (() => void) | null = null;
+            set src(_v: string) {lastImg = this;}
+        };
+        const prevEfp = document.elementsFromPoint;
+        document.elementsFromPoint = () => [img];
+        try {
+        handleImagePreviewClick({isTrusted: true, button: 0, target: host, clientX: 10, clientY: 10} as unknown as MouseEvent);
+        expect(runtimeStore.pendingPreview).not.toBeNull();
+        await vi.waitFor(() => expect(lastImg).not.toBeNull());
+        lastImg!.onload?.();
+        await tick(6);
+        expect(runtimeStore.pendingPreview?.bitmap).toBeDefined();
+        clearPendingPreview();
+
+        // Stale resolve after clearPendingPreview revokes objectUrl
+        let resolveBlob!: (b: Blob) => void;
+        exportMock.mockImplementationOnce(() => new Promise<Blob>((r) => {resolveBlob = r;}));
+        handleImagePreviewClick({isTrusted: true, button: 0, target: host, clientX: 10, clientY: 10} as unknown as MouseEvent);
+        clearPendingPreview();
+        resolveBlob(new Blob([new Uint8Array([1])]));
+        await tick(4);
+
+        // Stale loadImage resolve after clearPendingPreview revokes objectUrl
+        lastImg = null;
+        handleImagePreviewClick({isTrusted: true, button: 0, target: host, clientX: 10, clientY: 10} as unknown as MouseEvent);
+        await vi.waitFor(() => expect(lastImg).not.toBeNull());
+        lastImg!.onload?.();
+        clearPendingPreview();
+        await tick(6);
+        expect(revokeSpy).toHaveBeenCalledWith('blob:preview-1');
+
+        // Rejection after createObjectURL revokes objectUrl and clears pending preview
+        lastImg = null;
+        revokeSpy.mockClear();
+        handleImagePreviewClick({isTrusted: true, button: 0, target: host, clientX: 10, clientY: 10} as unknown as MouseEvent);
+        await vi.waitFor(() => expect(lastImg).not.toBeNull());
+        lastImg!.onerror?.();
+        await tick(6);
+        expect(revokeSpy).toHaveBeenCalledWith('blob:preview-1');
+        expect(runtimeStore.pendingPreview).toBeNull();
+
+        // Rejection before createObjectURL clears pending preview without calling revokeObjectURL
+        revokeSpy.mockClear();
+        exportMock.mockRejectedValueOnce(new Error('export-fail'));
+        handleImagePreviewClick({isTrusted: true, button: 0, target: host, clientX: 10, clientY: 10} as unknown as MouseEvent);
+        await tick(6);
+        expect(revokeSpy).not.toHaveBeenCalled();
+        expect(runtimeStore.pendingPreview).toBeNull();
+
+        // Stale rejection after clearPendingPreview does not call clearPendingPreview again
+        let rejectBlob!: (err: Error) => void;
+        exportMock.mockImplementationOnce(() => new Promise<Blob>((_r, rej) => {rejectBlob = rej;}));
+        handleImagePreviewClick({isTrusted: true, button: 0, target: host, clientX: 10, clientY: 10} as unknown as MouseEvent);
+        clearPendingPreview();
+        rejectBlob(new Error('late-fail'));
+        await tick(4);
+        } finally {
+            document.elementsFromPoint = prevEfp;
+        }
+
+        (globalThis as unknown as Record<string, unknown>).Image = OrigImg;
+        Object.defineProperty(URL, 'createObjectURL', {value: origCreateUrl, configurable: true});
+        Object.defineProperty(URL, 'revokeObjectURL', {value: origRevokeUrl, configurable: true});
+        window.getSelection = origSel;
+    });
+
+    it('covers exportHybridCompositeBlob (canvasToPngBlob, SecurityError fallback, cross-origin bypass, abort, missing ctx) and non-SecurityError rethrow', async () => {
+        const origCreate = document.createElement.bind(document);
+        const origBitmap = (globalThis as unknown as Record<string, unknown>).createImageBitmap;
+        const origImg = globalThis.Image;
+        const prevBrowser = (globalThis as unknown as Record<string, unknown>).browser;
+        (globalThis as unknown as Record<string, unknown>).browser = {runtime: {id: 'test-id', onMessage: {addListener: vi.fn(), removeListener: vi.fn()}}};
+
+        let ctxMode: 'ok' | 'null' | 'security' | 'boom' = 'ok';
+        let blobMode: 'ok' | 'null' | 'missing' = 'ok';
+        const makeMockCanvas = () => {
+            const c = origCreate('canvas') as HTMLCanvasElement;
+            c.getContext = (() => {
+                if (ctxMode === 'null') return null;
+                return {
+                    setTransform: vi.fn(), clearRect: vi.fn(), fillRect: vi.fn(),
+                    drawImage: () => {
+                        if (ctxMode === 'security') {
+                            const err = new Error('tainted');
+                            err.name = 'SecurityError';
+                            throw err;
+                        }
+                        if (ctxMode === 'boom') throw new Error('draw-boom');
+                    },
+                    save: vi.fn(), restore: vi.fn(), beginPath: vi.fn(), rect: vi.fn(), clip: vi.fn(),
+                    measureText: (t: string) => ({width: t.length * 8}),
+                    strokeText: vi.fn(), fillText: vi.fn(),
+                    getImageData: () => ({data: new Uint8ClampedArray(32 * 32 * 4).fill(255)}),
+                    fillStyle: '', strokeStyle: '', font: '', textBaseline: 'top', textAlign: 'left', lineWidth: 1, lineJoin: 'round',
+                };
+            }) as unknown as HTMLCanvasElement['getContext'];
+            if (blobMode === 'missing') {
+                (c as unknown as {toBlob?: unknown}).toBlob = undefined;
+            } else {
+                c.toBlob = ((cb: BlobCallback) => {
+                    cb(blobMode === 'ok' ? new Blob([new Uint8Array([4, 2])], {type: 'image/png'}) : null);
+                }) as HTMLCanvasElement['toBlob'];
+            }
+            return c;
+        };
+
+        vi.spyOn(document, 'createElement').mockImplementation((tag: string) => {
+            if (tag === 'canvas') return makeMockCanvas();
+            const el = origCreate(tag);
+            if (tag === 'div' && typeof (el as HTMLElement).attachShadow !== 'function') {
+                (el as unknown as Record<string, unknown>).attachShadow = () => origCreate('div');
+            }
+            return el;
+        });
+        (globalThis as unknown as Record<string, unknown>).createImageBitmap = vi.fn(async () => ({width: 10, height: 10, close: vi.fn()}));
+        (globalThis as unknown as Record<string, unknown>).Image = class OkImg {
+            onload: (() => void) | null = null;
+            onerror: (() => void) | null = null;
+            set src(_v: string) {queueMicrotask(() => this.onload?.());}
+        };
+
+        try {
+            const img = makeImg(document, 'data:image/png;base64,AAAA', 200, 100);
+            document.body.appendChild(img);
+            const state = makeFakeState(img);
+            mocks.encodeCanvas.mockResolvedValue('data:image/png;base64,AAAA');
+            mocks.translate.mockResolvedValueOnce({image: '', lines: [], renderPlan: samplePlan()});
+            await translateImage(state);
+            const compositor = getHybridCompositor(state)!;
+
+            // 1. Normal PNG Blob export
+            const exported = await compositor.exportCompositeBlob();
+            expect(exported).toBeInstanceOf(Blob);
+
+            // 2. toBlob returning null
+            blobMode = 'null';
+            await expect(compositor.exportCompositeBlob()).rejects.toThrow('译图编码失败');
+
+            // 3. missing toBlob
+            blobMode = 'missing';
+            await expect(compositor.exportCompositeBlob()).rejects.toThrow('浏览器不支持图片导出');
+            blobMode = 'ok';
+
+            // 4. missing 2D context
+            ctxMode = 'null';
+            await expect(compositor.exportCompositeBlob()).rejects.toThrow('浏览器不支持图片导出');
+
+            // 5. non-SecurityError rethrown
+            ctxMode = 'boom';
+            await expect(compositor.exportCompositeBlob()).rejects.toThrow('draw-boom');
+
+            // 6. SecurityError falls back to readAuthorizedImage (without caller signal -> creates internal AbortController)
+            let calls = 0;
+            ctxMode = 'ok';
+            vi.spyOn(document, 'createElement').mockImplementation((tag: string) => {
+                if (tag === 'canvas') {
+                    calls += 1;
+                    ctxMode = calls === 1 ? 'security' : 'ok';
+                    return makeMockCanvas();
+                }
+                return origCreate(tag);
+            });
+            mocks.fetchInExt.mockResolvedValueOnce('data:image/png;base64,FALLBACK');
+            Object.defineProperty(img, 'src', {value: 'https://cdn.fixture.com/tainted.png', configurable: true});
+            Object.defineProperty(img, 'currentSrc', {value: 'https://cdn.fixture.com/tainted.png', configurable: true});
+            // First try with crossOrigin anonymous so shouldBypassCanvasForCrossOrigin returns false -> hits SecurityError catch!
+            img.setAttribute('crossorigin', 'anonymous');
+            const fallbackBlob = await compositor.exportCompositeBlob();
+            expect(fallbackBlob).toBeInstanceOf(Blob);
+            expect(mocks.fetchInExt).toHaveBeenCalled();
+
+            // 7. shouldBypassCanvasForCrossOrigin=true path (with AbortSignal aborted after fetch)
+            img.removeAttribute('crossorigin');
+            const ac = new AbortController();
+            mocks.fetchInExt.mockImplementationOnce(async () => {
+                ac.abort();
+                return 'data:image/png;base64,CORS';
+            });
+            ctxMode = 'ok';
+            await expect(compositor.exportCompositeBlob(ac.signal)).rejects.toThrow('图片翻译已取消');
+
+            // 8. shouldBypassCanvasForCrossOrigin=true success with signal
+            mocks.fetchInExt.mockResolvedValueOnce('data:image/png;base64,CORS2');
+            expect(await compositor.exportCompositeBlob(new AbortController().signal)).toBeInstanceOf(Blob);
+
+            // 9. Non-matching onAutoDestroy no-op + matching onAutoDestroy cleanup
+            const another = makeFakeState(makeImg(document, 'https://example.test/other.png'));
+            attachHybridCompositorToOverlay(another, compositor);
+            restoreImageTranslation(state);
+            expect(compositor.isDestroyed()).toBe(true);
+            clearMangaCache();
+        } finally {
+            (globalThis as unknown as Record<string, unknown>).browser = prevBrowser;
+            (globalThis as unknown as Record<string, unknown>).createImageBitmap = origBitmap;
+            (globalThis as unknown as Record<string, unknown>).Image = origImg;
+            vi.restoreAllMocks();
         }
     });
 });

@@ -53,7 +53,7 @@ function compare(before,after,input,check){
  const median=values=>[...values].sort((a,b)=>a-b)[Math.floor(values.length/2)];
  return {equal:true,medianBeforeMs:median(beforeMs),medianAfterMs:median(afterMs),speedup:median(beforeMs)/median(afterMs),beforeMs,afterMs};
 }
-const patchSources=sources('src/features/image-translation/services/mangaInpainting.ts');
+const patchSources=sources('src/features/image-translation/inpainting/mangaInpainting.ts');
 const maskSources=sources('src/features/image-translation/mangaPatchResult.ts');
 const beforePatch=load(patchSources.before,'createMangaPatch',{maskBoxes:load(maskSources.before,'mangaMaskBoxes')});
 const afterPatch=load(patchSources.after,'createMangaPatch',{maskBoxes:load(maskSources.after,'mangaMaskBoxes')});
@@ -75,7 +75,7 @@ for(const fixture of [
  });
  patchRows.push({...fixture,inputSha256:digest(pixels),...hashes,...measured});
 }
-const bubbleSources=sources('src/features/image-translation/services/mangaBubbles.ts');
+const bubbleSources=sources('src/features/image-translation/ocr/mangaBubbles.ts');
 patchSources.timedFunctionSha256={before:digest(Buffer.from(functionSource(patchSources.before,'createMangaPatch'))),after:digest(Buffer.from(functionSource(patchSources.after,'createMangaPatch')))};
 bubbleSources.timedFunctionSha256={before:digest(Buffer.from(functionSource(bubbleSources.before,'findMangaBubbles'))),after:digest(Buffer.from(functionSource(bubbleSources.after,'findMangaBubbles')))};
 const beforeBubbles=load(bubbleSources.before,'findMangaBubbles'),afterBubbles=load(bubbleSources.after,'findMangaBubbles');

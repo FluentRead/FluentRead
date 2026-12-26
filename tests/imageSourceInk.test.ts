@@ -1,8 +1,8 @@
 import {describe,it,expect} from 'vitest';
 import {readFileSync} from 'node:fs';
 import {gunzipSync} from 'node:zlib';
-import {matchesImageSourceInk,observeImageSourceInk} from '@/src/features/image-translation/services/sourceInk';
-import {observeImageSourceAppearances,expandImageTextBounds} from '@/src/features/image-translation/services/sourceAppearance';
+import {matchesImageSourceInk,observeImageSourceInk} from '@/src/features/image-translation/rendering/sourceInk';
+import {observeImageSourceAppearances,expandImageTextBounds} from '@/src/features/image-translation/rendering/sourceAppearance';
 
 const box=(x0=20,y0=20,x1=120,y1=60)=>({x0,y0,x1,y1});
 const W=160,H=100;

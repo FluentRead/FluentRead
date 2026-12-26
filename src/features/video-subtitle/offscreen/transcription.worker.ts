@@ -10,11 +10,13 @@ import { env, InterruptableStoppingCriteria, pipeline, Tensor } from '@huggingfa
 import {
   getVideoLocalTranscriptionModelId,
   getVideoLocalTranscriptionInferenceTimeoutMs,
+  isSenseVoiceSupportedLanguage,
   normalizeVideoLocalTranscriptionModel,
   isDegenerateVideoTranscript,
   prepareWhisperAudioWindow,
   type VideoAiModelDtype,
 } from '@/src/features/video-subtitle/transcription';
+import type {SenseVoiceSession} from './senseVoiceRunner';
 import {
   VIDEO_AI_MODEL_REMOTE_HOST,
   VIDEO_AI_MODEL_REMOTE_PATH_TEMPLATE,
@@ -72,6 +74,7 @@ class WasmThreadFallbackError extends Error {
 }
 
 let transcriberPromise: Promise<LocalTranscriber> | null = null;
+let senseVoicePromise: Promise<SenseVoiceSession> | null = null;
 let transcriberModelId = '';
 let transcriberBackend: LocalTranscriptionBackend | undefined;
 let transcriberGpuInfo = '';
@@ -204,23 +207,28 @@ async function createLocalTranscriber(
     let gpuTranscriber: LocalTranscriber | null = null;
     try {
       const useFp16 = webGpuF16Supported;
-      const gpuDtype: 'fp16' | 'q4' = useFp16 ? 'fp16' : 'q4';
+      // Apple M4 Metal WebGPU 下 encoder_model_fp16.onnx 会产生严重乱码；Small 统一用 fp32+q4，Tiny/Base 有 f16 用 fp32+fp16，无 f16 用 q4。
+      const useSmallGpu = model === 'small';
+      const gpuDtype: 'fp16' | 'q4' = useSmallGpu || !useFp16 ? 'q4' : 'fp16';
+      const encoderDtype: VideoAiModelDtype = useSmallGpu || useFp16 ? 'fp32' : 'q4';
       const createPipeline = () => pipeline('automatic-speech-recognition', modelId, {
         session_options: {
           enableCpuMemArena: false,
           enableMemPattern: false,
           executionMode: 'sequential',
-          // v4.2.0 session.js 仅对 decoder_model_merged 覆写 present.*；encoder_model 保留此 GPU-pin 设置，避免每 token 回传 encoder_hidden_states。
-          ...(!env.backends.onnx.wasm?.proxy ? {preferredOutputLocation: {last_hidden_state: 'gpu-buffer' as const}} : {}),
         },
         device: 'webgpu',
-        dtype: useFp16 ? 'fp16' : (model === 'small' ? {encoder_model: 'fp32', decoder_model_merged: 'q4'} : 'q4'),
+        dtype: useSmallGpu
+          ? {encoder_model: 'fp32', decoder_model_merged: 'q4'}
+          : useFp16
+            ? {encoder_model: 'fp32', decoder_model_merged: 'fp16'}
+            : 'q4',
         revision: VIDEO_AI_MODEL_REVISION,
       }) as unknown as Promise<LocalTranscriber>;
       gpuTranscriber = await initializeOnnxPipeline(createPipeline, true);
       transcriberBackend = 'webgpu';
       transcriberDtype = gpuDtype;
-      transcriberEncoderDtype = useFp16 ? 'fp16' : (model === 'small' ? 'fp32' : 'q4');
+      transcriberEncoderDtype = encoderDtype;
       transcriberGpuInfo = webGpuProbeInfo;
       transcriberThreads = 0;
       console.info(`[FluentRead] 本地视频 Worker 使用 WebGPU/${gpuDtype} 推理`, transcriberGpuInfo);
@@ -249,10 +257,63 @@ async function createLocalTranscriber(
   return transcriber;
 }
 
+function resolveEffectiveWorkerModel(
+  request: Pick<WorkerRequest, 'model' | 'sourceLanguage'>,
+): ReturnType<typeof normalizeVideoLocalTranscriptionModel> {
+  const requested = normalizeVideoLocalTranscriptionModel(request.model);
+  return requested === 'sensevoice-small' && !isSenseVoiceSupportedLanguage(request.sourceLanguage)
+    ? 'small'
+    : requested;
+}
+
+async function getLocalSenseVoiceSession(): Promise<SenseVoiceSession> {
+  const modelId = getVideoLocalTranscriptionModelId('sensevoice-small');
+  if (senseVoicePromise && transcriberModelId === modelId) return senseVoicePromise;
+  if (transcriberPromise) {
+    await disposeTranscriber();
+  }
+  transcriberModelId = modelId;
+  senseVoicePromise = (async () => {
+    assertOnnxWasmRuntimeSupported();
+    const configured = await createVideoAiModelCache();
+    const threads = configureWasmThreads('sensevoice-small');
+    const {createSenseVoiceSession} = await import('./senseVoiceRunner');
+    try {
+      const session = await initializeOnnxPipeline(() => createSenseVoiceSession({
+        cache: configured.cache,
+        numThreads: threads,
+        resolveWasmPaths: () => resolveOnnxWasmAssetPaths(extensionUrl),
+      }));
+      transcriberBackend = 'wasm';
+      transcriberGpuInfo = '';
+      transcriberDtype = 'q8';
+      transcriberEncoderDtype = 'q8';
+      transcriberThreads = session.threads;
+      return session;
+    } catch (error) {
+      if (transcriberThreads > 1) throw new WasmThreadFallbackError(error);
+      throw error;
+    }
+  })().catch((error) => {
+    senseVoicePromise = null;
+    transcriberModelId = '';
+    transcriberBackend = undefined;
+    transcriberGpuInfo = '';
+    transcriberDtype = undefined;
+    transcriberEncoderDtype = undefined;
+    throw error;
+  });
+  return senseVoicePromise;
+}
+
 async function getLocalTranscriber(model: unknown): Promise<LocalTranscriber> {
   const normalizedModel = normalizeVideoLocalTranscriptionModel(model);
   const modelId = getVideoLocalTranscriptionModelId(normalizedModel);
   if (transcriberPromise && transcriberModelId === modelId) return transcriberPromise;
+
+  if (senseVoicePromise) {
+    await disposeTranscriber();
+  }
 
   if (transcriberPromise && transcriberModelId !== modelId) {
     autoLanguageLock.reset();
@@ -285,6 +346,8 @@ async function runModelInference<T>(operation: () => Promise<T>): Promise<T> {
   try {
     return await operation();
   } catch (error) {
+    // 语种不支持属于请求参数错误，不能触发 WebGPU/WASM 线程降级或污染会话后端选择。
+    if (error instanceof Error && /^Language "[^"]+" is not supported/.test(error.message)) throw error;
     if (transcriberBackend === 'webgpu') throw new WebGpuFallbackError(error);
     if (transcriberBackend === 'wasm' && transcriberThreads > 1) throw new WasmThreadFallbackError(error);
     throw error;
@@ -501,7 +564,7 @@ async function transcribeAudioOnce(
   try {
     // 同一窗内的编码复用、语言检测与解码属于单次窗口任务，只在整窗外围安排一次
     // CPU 间歇（WebGPU 跳过人工休眠），避免子步骤之间被重复插入休眠。
-    const {output, languageDetection, interrupted, repetitionAborted} = await paceLocalInference(async () => {
+    const {output, languageDetection, encoderReused, interrupted, repetitionAborted} = await paceLocalInference(async () => {
       let detected: Awaited<ReturnType<typeof resolveWhisperSourceLanguage>> | undefined;
       let explicitWindow: Awaited<ReturnType<typeof prepareExplicitWindowReuse>> | undefined;
       if (!explicitSourceLanguage) {
@@ -556,6 +619,7 @@ async function transcribeAudioOnce(
             detectionMs: detected.detectionMs,
             encoderReuse: Boolean(detected.encoder),
           } : undefined,
+          encoderReused: Boolean(activeEncoder),
           interrupted: stoppingCriteria.interrupted,
           repetitionAborted: liveRepetitionCriteria.interrupted,
         };
@@ -627,7 +691,8 @@ async function transcribeAudioOnce(
       detectedLanguage: detectionMeta?.language,
       languageConfidence: detectionMeta?.confidence,
       languageDetectionMs: detectionMeta?.detectionMs,
-      encoderReuse: detectionMeta?.encoderReuse,
+      // 以本窗是否真实复用了编码器为准（显式语种/锁定语种/退化重试同样可能复用）。
+      encoderReuse: encoderReused,
     };
     return result;
   } finally {
@@ -637,7 +702,7 @@ async function transcribeAudioOnce(
 }
 
 async function transcribeAudio(request: WorkerRequest): Promise<WorkerTranscriptionResult> {
-  const model = normalizeVideoLocalTranscriptionModel(request.model);
+  const model = resolveEffectiveWorkerModel(request);
   const audio = request.audio || new Float32Array();
   const maxSamples = MAX_WHISPER_AUDIO_SECONDS * 16_000;
   const boundedAudio = audio.length > maxSamples ? audio.subarray(0, maxSamples) : audio;
@@ -650,8 +715,52 @@ async function transcribeAudio(request: WorkerRequest): Promise<WorkerTranscript
       backend: transcriberBackend,
       threads: transcriberBackend === 'wasm' ? transcriberThreads : undefined,
       dtype: transcriberDtype,
+      // 静音早返不加载模型：仅当当前常驻会话正是所请求模型时才附带其精度/GPU 诊断，
+      // 避免把其他模型（如 Base）的会话误归因到未加载的模型（如 Small）。
+      ...(transcriberModelId === getVideoLocalTranscriptionModelId(model) ? {
+        gpuInfo: transcriberGpuInfo || undefined,
+        encoderDtype: transcriberEncoderDtype,
+        decoderDtype: transcriberDtype,
+      } : {}),
       inferenceMs: 0,
       audioDurationMs: prepared.sourceDurationMs,
+    };
+  }
+
+  if (model === 'sensevoice-small') {
+    const session = await getLocalSenseVoiceSession();
+    const decoded = await paceLocalInference(
+      () => runModelInference(() => session.transcribe(prepared.audio, request.sourceLanguage)),
+      localCooperativePacerOptions(false),
+    );
+    const text = cleanTranscriptText(decoded.text);
+    const segments: LocalVideoTranscriptionSegment[] = decoded.segments.map(segment => ({
+      ...segment,
+      startMs: segment.startMs + prepared.offsetMs,
+      endMs: segment.endMs + prepared.offsetMs,
+      ...(segment.words ? {
+        words: segment.words.map(word => ({
+          ...word,
+          startMs: word.startMs + prepared.offsetMs,
+          endMs: word.endMs + prepared.offsetMs,
+        })),
+      } : {}),
+    }));
+    if (segments.length === 0 && text && prepared.audio.length !== boundedAudio.length) {
+      segments.push({startMs: prepared.offsetMs, endMs: prepared.offsetMs + prepared.audio.length / 16, text});
+    }
+    return {
+      text,
+      segments,
+      model,
+      backend: 'wasm',
+      inferenceMs: decoded.inferenceMs,
+      audioDurationMs: prepared.sourceDurationMs,
+      threads: session.threads,
+      dtype: 'q8',
+      encoderDtype: 'q8',
+      decoderDtype: 'q8',
+      detectedLanguage: decoded.detectedLanguage,
     };
   }
 
@@ -682,7 +791,9 @@ async function disposeTranscriber(): Promise<void> {
   autoLanguageLock.reset();
   activeLanguageSessionKey = '';
   const current = transcriberPromise;
+  const currentSenseVoice = senseVoicePromise;
   transcriberPromise = null;
+  senseVoicePromise = null;
   transcriberModelId = '';
   transcriberBackend = undefined;
   transcriberGpuInfo = '';
@@ -690,8 +801,14 @@ async function disposeTranscriber(): Promise<void> {
   transcriberEncoderDtype = undefined;
   transcriberThreads = wasmRuntimeThreads ?? 1;
   try {
-    const transcriber = current ? await current : null;
-    await transcriber?.dispose?.();
+    const [transcriber, senseVoice] = await Promise.all([
+      current ? current : null,
+      currentSenseVoice ? currentSenseVoice : null,
+    ]);
+    await Promise.all([
+      transcriber?.dispose?.(),
+      senseVoice?.dispose(),
+    ]);
   } catch (error) {
     console.warn('[FluentRead] Worker 释放本地视频模型失败', error);
   }
@@ -730,12 +847,14 @@ workerScope.onmessage = (event) => {
         if (hadGpuSession) await disposeTranscriber();
       }
       if (request.type === 'prepare') {
-        await getLocalTranscriber(request.model);
+        const effectiveModel = resolveEffectiveWorkerModel(request);
+        if (effectiveModel === 'sensevoice-small') await getLocalSenseVoiceSession();
+        else await getLocalTranscriber(effectiveModel);
         // 与转写相同的单消费者归属：成功初始化设置诊断值，后续 dispose 必须排队。
         post({
           requestId: request.requestId,
           success: true,
-          model: normalizeVideoLocalTranscriptionModel(request.model),
+          model: effectiveModel,
           backend: transcriberBackend,
           gpuInfo: transcriberGpuInfo || undefined,
           threads: transcriberBackend === 'wasm' ? transcriberThreads : undefined,

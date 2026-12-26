@@ -1,6 +1,6 @@
 import {describe, expect, it, vi} from 'vitest';
 import {createMangaOcrColorAdapter, withMangaOcrColorRead, MANGA_OCR_COLOR_CROP_PIXELS, MANGA_OCR_COLOR_PAGE_PIXELS,
-    type MangaOcrColorImage} from '@/src/features/image-translation/services/mangaOcrColor';
+    type MangaOcrColorImage} from '@/src/features/image-translation/ocr/mangaOcrColor';
 
 const WHITE = [255, 255, 255, 255], BLACK = [0, 0, 0, 255];
 function image(width = 8, height = 48, background = WHITE) {

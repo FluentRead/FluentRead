@@ -1,6 +1,6 @@
 import {describe,it,expect,vi} from 'vitest';
-import {planMangaTextFlow,MANGA_TEXT_FLOW_LIMITS,type MangaTextFlowBox,type MangaTextFlowMetrics,type MangaTextFlowReference} from '@/src/features/image-translation/services/mangaTextFlow';
-import {layoutMangaTranslationText,MANGA_TEXT_FONT} from '@/src/features/image-translation/services/mangaTypography';
+import {planMangaTextFlow,MANGA_TEXT_FLOW_LIMITS,type MangaTextFlowBox,type MangaTextFlowMetrics,type MangaTextFlowReference} from '@/src/features/image-translation/rendering/mangaTextFlow';
+import {layoutMangaTranslationText,MANGA_TEXT_FONT} from '@/src/features/image-translation/rendering/mangaTypography';
 const box={x0:0,y0:0,x1:200,y1:160};
 const metrics=(text:string):MangaTextFlowMetrics=>({width:Array.from(text).length*5,actualBoundingBoxLeft:0,actualBoundingBoxRight:Array.from(text).length*5,actualBoundingBoxAscent:6,actualBoundingBoxDescent:2});
 function reference(lines=['你好'],b:MangaTextFlowBox=box):MangaTextFlowReference{return{box:{...b},fontSize:10,lineWidth:1,family:MANGA_TEXT_FONT,style:'600',layout:{lines:[...lines],fontSize:10,lineHeight:12,ink:{height:10+Math.max(0,lines.length-1)*12,baselines:lines.map((_,i)=>7+i*12)}}};}
@@ -45,7 +45,7 @@ describe('漫画无孔水平流式规划',()=>{
     it('无字素分段器时复杂词界拒绝绕孔并保留可恢复的完整输入',async()=>{
         vi.resetModules();vi.stubGlobal('Intl',new Proxy(Intl,{get:(target,key)=>key==='Segmenter'?undefined:Reflect.get(target,key)}));
         try{
-            const {planMangaTextFlow:fallback}=await import('@/src/features/image-translation/services/mangaTextFlow');
+            const {planMangaTextFlow:fallback}=await import('@/src/features/image-translation/rendering/mangaTextFlow');
             const text='👩‍㊗️',r=fallback(text,reference([text]),[hole(102,103)],metrics);
             expectFailure(r,'grapheme-segmentation-unavailable');
             for(const [text,holes] of [['ABC（漢字）',[hole(105,115)]],['漢!HELLO',[hole(100,110)]],
@@ -65,7 +65,7 @@ describe('漫画无孔水平流式规划',()=>{
         vi.resetModules();vi.stubGlobal('Intl',new Proxy(Intl,{get:(target,key)=>key==='Segmenter'?undefined:Reflect.get(target,key)}));
         const createElement=vi.fn();vi.stubGlobal('document',{createElement});
         try{
-            const {drawMangaTranslations}=await import('@/src/features/image-translation/services/mangaRendering');
+            const {drawMangaTranslations}=await import('@/src/features/image-translation/rendering/mangaRendering');
             const text='👩‍㊗️',pixelWidth=200,pixelHeight=160,pixels=new Uint8ClampedArray(pixelWidth*pixelHeight*4).fill(255);
             const c={font:'',lineWidth:0,textAlign:'',save:vi.fn(),restore:vi.fn(),beginPath:vi.fn(),rect:vi.fn(),clip:vi.fn(),fillRect:vi.fn(),strokeText:vi.fn(),fillText:vi.fn(),drawImage:vi.fn(),
                 measureText:vi.fn(function(this:{font:string},value:string){const size=Number(this.font.match(/ ([\d.e+-]+)px/)![1]),width=Array.from(value).length*size*.6;
@@ -130,7 +130,7 @@ describe('漫画无孔水平流式规划',()=>{
         for(const noSegmenter of [false,true]){
             if(noSegmenter){vi.resetModules();vi.stubGlobal('Intl',new Proxy(Intl,{get:(target,key)=>key==='Segmenter'?undefined:Reflect.get(target,key)}));}
             try{
-                const {planMangaTextFlow:plan}=await import('@/src/features/image-translation/services/mangaTextFlow');
+                const {planMangaTextFlow:plan}=await import('@/src/features/image-translation/rendering/mangaTextFlow');
                 for(const text of ['「  !HELLO','「 \t ,ABC','「  !\uFE0FHELLO']){
                     const r=plan(text,reference([text]),[hole(100,110)],metrics);
                     if(r.accepted){expect(r.chunks.map(c=>c.text).join('')).toBe(text);expect(r.chunks.every(c=>!/^「[\s!,\uFE0F]+$/u.test(c.text))).toBe(true);}

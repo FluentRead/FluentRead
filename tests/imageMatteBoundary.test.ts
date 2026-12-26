@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { traceImageMatteBoundary, IMAGE_MATTE_BOUNDARY_STEPS } from '@/src/features/image-translation/services/imageMatteBoundary';
+import { traceImageMatteBoundary, IMAGE_MATTE_BOUNDARY_STEPS } from '@/src/features/image-translation/layout/imageMatteBoundary';
 function grid(width: number, height: number, inside: (x: number, y: number) => boolean) {
     const values = new Uint8Array(width * height);
     for (let y = 0; y < height; y++)

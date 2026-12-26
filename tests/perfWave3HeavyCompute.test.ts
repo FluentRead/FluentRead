@@ -20,8 +20,8 @@ import {
     type PdfWorkerPort,
 } from '@/src/features/document-translation/services/pdfLayoutWorkerPool';
 import {startPdfLayoutWorker} from '@/src/features/document-translation/services/pdfLayout.worker';
-import {preparePreprocessedOcrInputAsync} from '@/src/features/image-translation/services/ocrPreprocess';
-import {createMangaInferenceClient} from '@/src/features/image-translation/services/mangaInferenceClient';
+import {preparePreprocessedOcrInputAsync} from '@/src/features/image-translation/ocr/ocrPreprocess';
+import {createMangaInferenceClient} from '@/src/features/image-translation/runtime/offscreen/mangaInferenceClient';
 import {ProgressiveLocalTtsPlayer} from '@/src/app/offscreen/ttsPlayback';
 import {createTtsRoutes} from '@/src/app/offscreen/routes/ttsRoutes';
 import {OFFSCREEN_CANCEL_LOCAL_TTS_MESSAGE_TYPE} from '@/src/platform/offscreen/client';
@@ -41,7 +41,7 @@ import {
     createCachedJapaneseBuilder,
     createIdbDecompressedDictionaryCache,
 } from '@/src/features/video-subtitle/reading/cachedJapaneseTokenizer';
-import {createMangaPatch} from '@/src/features/image-translation/services/mangaInpainting';
+import {createMangaPatch} from '@/src/features/image-translation/inpainting/mangaInpainting';
 
 // Minimal valid WebAssembly module: \0asm\1\0\0\0
 const MINIMAL_WASM_BYTES = new Uint8Array([0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00]);
@@ -1055,7 +1055,7 @@ describe('Wave 2B-3 Heavy Compute: Manga Async ImageBitmap Preprocess & Worker P
         };
         vi.stubGlobal('self', scope);
         vi.stubGlobal('navigator', {});
-        const {startMangaInferenceWorker} = await import('@/src/features/image-translation/services/mangaInference.worker');
+        const {startMangaInferenceWorker} = await import('@/src/features/image-translation/runtime/offscreen/mangaInference.worker');
         startMangaInferenceWorker();
         const pixels = new Uint8ClampedArray(64 * 64 * 4).fill(255);
         const region = {text: 'Hi', bbox: {x0: 10, y0: 10, x1: 30, y1: 30}, fontSize: 12};

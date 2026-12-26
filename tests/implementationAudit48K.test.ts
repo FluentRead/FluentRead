@@ -69,8 +69,8 @@ import brandTaglines from '@/src/core/i18n/messages/brand-taglines.json';
 import {createLegacyCorrectionText, correctionRows} from '@/src/core/i18n/messages/legacy-corrections';
 import {useSettingsActionContext} from '@/src/features/settings/model/useSettingsActionContext';
 import {useActionContext} from '@/src/ui/composables/useActionContext';
-import {layoutMangaTranslationText} from '@/src/features/image-translation/services/mangaTypography';
-import {drawMangaTranslations} from '@/src/features/image-translation/services/mangaRendering';
+import {layoutMangaTranslationText} from '@/src/features/image-translation/rendering/mangaTypography';
+import {drawMangaTranslations} from '@/src/features/image-translation/rendering/mangaRendering';
 
 const ctx = {isInvalid: false} as ContentScriptContext;
 const measure = (text: string, size: number) => Array.from(text).length * size;
@@ -349,7 +349,7 @@ describe('48K 漫画排印的数值、Unicode 与操作边界', () => {
     it('无 Segmenter 的实际公开模块仍完整保留码点与标点', async () => {
         const intl = Intl; vi.resetModules(); vi.stubGlobal('Intl', new Proxy(intl, {get: (target, key) => key === 'Segmenter' ? undefined : Reflect.get(target, key)}));
         try {
-            const fallback = await import('@/src/features/image-translation/services/mangaTypography');
+            const fallback = await import('@/src/features/image-translation/rendering/mangaTypography');
             const layout = fallback.layoutMangaTranslationText('abc😊def。', 20, 100, measure, 10);
             expect(layout.lines.join('')).toBe('abc😊def。'); expect(layout.lines.every(line => measure(line, layout.fontSize) <= 20)).toBe(true);
         } finally {vi.stubGlobal('Intl', intl); vi.resetModules();}

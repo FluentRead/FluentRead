@@ -186,6 +186,8 @@ const WORD_DICTIONARY_SOURCE_LABELS = labelsFor(WORD_DICTIONARY_SOURCE_OPTIONS);
 const IMAGE_OCR_ENGINE_LABELS = new Map<unknown, string>([
     ['tesseract', 'Tesseract（轻量模型）'],
     ['paddle', 'PaddleOCR（标准模型）'],
+    ['hybrid', '智能混合（推荐）'],
+    ['vision', '云端视觉'],
 ]);
 const IMAGE_INFERENCE_BACKEND_LABELS = new Map<unknown, string>([
     ['auto', '自动'],

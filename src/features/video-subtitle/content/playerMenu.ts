@@ -1065,6 +1065,7 @@ const MODEL_NAME_KEYS: Record<VideoLocalTranscriptionModel, [name: string, hint:
     tiny: ['video.modelTinyName', 'video.modelTinyHint'],
     base: ['video.modelBaseName', 'video.modelBaseHint'],
     small: ['video.modelSmallName', 'video.modelSmallHint'],
+    'sensevoice-small': ['video.modelSenseVoiceName', 'video.modelSenseVoiceHint'],
 };
 
 /** 只呈现当前配置与是否可操作，不替用户选择模型或中断现有字幕。 */
@@ -1124,7 +1125,10 @@ function renderModelOption(option: VideoModelPromptOption, state: VideoModelProm
     button.dataset.modelChoice = option.value;
     const [nameKey, hintKey] = MODEL_NAME_KEYS[option.value];
     button.dataset.i18nTitleKey = hintKey;
-    button.title = translateVideoUi(hintKey, language);
+    const isSenseVoice = option.value === 'sensevoice-small';
+    button.title = isSenseVoice
+        ? `${translateVideoUi(hintKey, language)} · ${translateVideoUi('video.modelSenseVoiceLicense', language)}`
+        : translateVideoUi(hintKey, language);
     const radio = createTextElement('span', 'fluent-read-video-model-option-radio', '');
     radio.setAttribute('aria-hidden', 'true');
     const name = createTextElement('span', 'fluent-read-video-model-option-name', '');
@@ -1137,6 +1141,7 @@ function renderModelOption(option: VideoModelPromptOption, state: VideoModelProm
         ? keyedText('span', 'fluent-read-video-model-option-size is-downloaded', 'video.modelDownloaded', language)
         : keyedText('span', 'fluent-read-video-model-option-size', 'video.modelSize', language, {size: option.downloadSizeMb});
     button.append(radio, name, size, keyedText('span', 'fluent-read-video-model-option-hint', hintKey, language));
+    if (isSenseVoice) button.appendChild(keyedText('span', 'fluent-read-video-model-option-hint', 'video.modelSenseVoiceLicense', language));
     return button;
 }
 

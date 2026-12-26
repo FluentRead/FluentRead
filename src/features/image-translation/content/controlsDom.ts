@@ -13,6 +13,8 @@ export interface ImageControlsActions {
     onAction(): void;
     onPrepare(): void;
     onRetranslate?(): void;
+    onExportImage?(): void;
+    onCopyImage?(): void;
     onPeekOriginal?(peeking: boolean): void;
     onDismiss?(): void;
     onInspect?(): void;
@@ -37,6 +39,7 @@ export interface ImageControlsUpdateOptions {
     mangaActions?: boolean;
     mangaOriginalShown?: boolean;
     retranslate?: boolean;
+    exportable?: boolean;
     peekable?: boolean;
 }
 
@@ -64,6 +67,8 @@ export interface ControlsDomRefs {
     inspect: HTMLButtonElement;
     dismiss: HTMLButtonElement;
     retranslate: HTMLButtonElement;
+    exportImage: HTMLButtonElement;
+    copyImage: HTMLButtonElement;
     actionButtons: HTMLButtonElement[];
 }
 
@@ -83,6 +88,8 @@ export interface ControlsRuntimeState {
     peeking: boolean;
     suppressClick: boolean;
     peekTimer: ReturnType<typeof setTimeout> | null;
+    copyFeedback: 'idle' | 'copied' | 'failed';
+    copyTimer: ReturnType<typeof setTimeout> | null;
 }
 
 export const ISOLATED_CONTROL_EVENTS = [
@@ -165,12 +172,16 @@ export function createControlsDom(): ControlsDomRefs {
     const dismiss = createControlButton('fr-image-dismiss', '关闭');
     const retranslate = createControlButton('fr-image-retranslate');
     retranslate.hidden = true;
+    const exportImage = createControlButton('fr-image-export', '保存译图');
+    exportImage.hidden = true;
+    const copyImage = createControlButton('fr-image-copy', '复制译图');
+    copyImage.hidden = true;
     const actionButtons = [button, prepare, inspect, dismiss, modelSettings, serviceSettings];
     return {
         element, feedback, heading, status, spinner, statusText, warningButton,
         progressBar, progressFill, row, more, moreSummary, moreActions, button,
         prepare, modelSettings, serviceSettings, errorDetails, errorSummary,
-        errorText, inspect, dismiss, retranslate, actionButtons,
+        errorText, inspect, dismiss, retranslate, exportImage, copyImage, actionButtons,
     };
 }
 
@@ -210,6 +221,19 @@ export function refreshControlsLanguage(
     dom.retranslate.textContent = localize('重新翻译');
     dom.retranslate.title = `${brand} · ${localize('重新翻译')}`;
     dom.retranslate.setAttribute('aria-label', dom.retranslate.title);
+    dom.exportImage.textContent = localize('保存译图');
+    dom.exportImage.title = `${brand} · ${localize('保存译图')}`;
+    dom.exportImage.setAttribute('aria-label', dom.exportImage.title);
+    const copyLabel = state.copyFeedback === 'copied' ? '已复制' : state.copyFeedback === 'failed' ? '复制失败' : '复制译图';
+    const copyTitle = state.copyFeedback === 'copied'
+        ? localize('已复制')
+        : state.copyFeedback === 'failed'
+            ? localize('复制译图失败，请保存后重试')
+            : localize('复制译图');
+    dom.copyImage.textContent = localize(copyLabel);
+    dom.copyImage.title = `${brand} · ${copyTitle}`;
+    dom.copyImage.setAttribute('aria-label', dom.copyImage.title);
+    dom.copyImage.dataset.copyState = state.copyFeedback;
     const localizedMessage = localize(state.sourceMessage);
     dom.warningButton.textContent = manga ? localize('未绘制') : originalRetained ? dom.inspect.textContent : '!';
     dom.warningButton.title = manga || state.sourceMessage === '部分译文未绘制，请查看图片文字'
@@ -241,7 +265,12 @@ function layoutControlsActions(
     // 进度更新会频繁刷新状态；仅在状态容器变化时移动操作条，避免重挂载打断悬停与焦点。
     if (dom.row.parentElement !== actionsOwner) actionsOwner.insertBefore(dom.row, feedbackOwnsActions ? dom.errorDetails : null);
     dom.inspect.hidden = !readable || dom.feedback.dataset.manga === 'true';
+    const showExport = next === 'translated' && options.exportable === true;
+    dom.exportImage.hidden = !showExport;
+    dom.copyImage.hidden = !showExport;
     if (next === 'error') {
+        dom.exportImage.remove();
+        dom.copyImage.remove();
         const primary = !dom.prepare.hidden ? dom.prepare : !dom.modelSettings.hidden ? dom.modelSettings : !dom.serviceSettings.hidden ? dom.serviceSettings : dom.button;
         for (const control of dom.actionButtons) {
             const owner = control === primary || (control === dom.inspect && readable) ? dom.row : dom.moreActions;
@@ -252,8 +281,19 @@ function layoutControlsActions(
         dom.row.insertBefore(primary, dom.more);
         if (readable) dom.row.insertBefore(dom.inspect, dom.more);
     } else {
-        if (dom.moreActions.childElementCount) for (const control of dom.actionButtons) dom.row.insertBefore(control, dom.more);
-        dom.more.hidden = true;
+        if (dom.moreActions.querySelector('button') !== dom.exportImage || dom.row.firstElementChild !== dom.button) {
+            for (const control of dom.actionButtons) dom.row.insertBefore(control, dom.more);
+        }
+        if (showExport) {
+            if (dom.exportImage.parentElement !== dom.moreActions) dom.moreActions.append(dom.exportImage);
+            if (dom.copyImage.parentElement !== dom.moreActions) dom.moreActions.append(dom.copyImage);
+            dom.more.hidden = false;
+        } else {
+            dom.exportImage.remove();
+            dom.copyImage.remove();
+            dom.more.hidden = true;
+            dom.more.open = false;
+        }
     }
     if (!readable) {
         details.hidden = true;

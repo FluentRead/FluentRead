@@ -18,12 +18,37 @@ export function createExtensionDomClient(
     const hasBackgroundPage = (target.browser === 'firefox' || target.browser === 'safari') && target.manifestVersion === 2;
     if (!hasBackgroundPage) return chromeOffscreenClient;
     const host = createFirefoxBackgroundDocument(getDocument, path => getRuntime().getURL(path));
-    const runtime = target.browser === 'safari'
-        ? createExtensionPageRuntime(getRuntime, host.getMessageTarget, () => getDocument()!.URL)
-        : undefined;
+    const pageRuntime = createExtensionPageRuntime(getRuntime, host.getMessageTarget, () => getDocument()?.URL ?? '');
+    const hasSameOriginPageListener = (): boolean => {
+        try {
+            return typeof host.getMessageTarget()?.__fluentReadExtensionPageMessage === 'function';
+        } catch {
+            return false;
+        }
+    };
+    const runtime: OffscreenRuntimeApi = target.browser === 'safari'
+        ? pageRuntime
+        : {
+            get lastError() {
+                return pageRuntime.lastError ?? getRuntime().lastError;
+            },
+            sendMessage(message, callback) {
+                if (hasSameOriginPageListener()) {
+                    pageRuntime.sendMessage(message, callback);
+                    return;
+                }
+                getRuntime().sendMessage(message, callback);
+            },
+        };
     return createOffscreenClient({
-        getRuntime: () => runtime ?? getRuntime(),
-        getOffscreen: () => host,
+        getRuntime: () => runtime,
+        getOffscreen: () => ({
+            ...host,
+            async closeDocument() {
+                pageRuntime.dispose();
+                await host.closeDocument!();
+            },
+        }),
         getDocumentContexts: host.getContexts,
     });
 }

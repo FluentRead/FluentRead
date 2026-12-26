@@ -36,7 +36,17 @@ export const VIDEO_AI_FP16_MODEL_FILES = [
   'onnx/encoder_model_fp16.onnx',
   'onnx/decoder_model_merged_fp16.onnx',
 ] as const;
-/** 无 shader-f16 WebGPU 回退与历史缓存保留的 Small FP32 编码器 + q4 解码器清单。 */
+/** WebGPU + shader-f16 下 Tiny/Base 使用 FP32 编码器 + FP16 解码器，避开 Metal 上 encoder_fp16 乱码。 */
+export const VIDEO_AI_FP32_FP16_MODEL_FILES = [
+  'config.json',
+  'generation_config.json',
+  'preprocessor_config.json',
+  'tokenizer.json',
+  'tokenizer_config.json',
+  'onnx/encoder_model.onnx',
+  'onnx/decoder_model_merged_fp16.onnx',
+] as const;
+/** WebGPU 下 Small 统一使用的 FP32 编码器 + q4 解码器清单（亦保留给历史缓存识别）。 */
 export const VIDEO_AI_SMALL_MODEL_FILES = [
   'config.json',
   'generation_config.json',
@@ -47,12 +57,21 @@ export const VIDEO_AI_SMALL_MODEL_FILES = [
   'onnx/decoder_model_merged_q4.onnx',
 ] as const;
 
+export const VIDEO_AI_SENSEVOICE_MODEL_REVISION = 'main';
+export const VIDEO_AI_SENSEVOICE_MODEL_FILES = [
+  'model.int8.onnx',
+  'tokens.txt',
+] as const;
+
 export type VideoAiModelFile = typeof VIDEO_AI_Q4_MODEL_FILES[number]
   | typeof VIDEO_AI_Q8_MODEL_FILES[number]
   | typeof VIDEO_AI_FP16_MODEL_FILES[number]
-  | typeof VIDEO_AI_SMALL_MODEL_FILES[number];
+  | typeof VIDEO_AI_FP32_FP16_MODEL_FILES[number]
+  | typeof VIDEO_AI_SMALL_MODEL_FILES[number]
+  | typeof VIDEO_AI_SENSEVOICE_MODEL_FILES[number];
 
 export function getVideoAiModelFileSets(model: VideoLocalTranscriptionModel): readonly (readonly VideoAiModelFile[])[] {
+  if (model === 'sensevoice-small') return [VIDEO_AI_SENSEVOICE_MODEL_FILES];
   if (model === 'small') return [VIDEO_AI_Q8_MODEL_FILES, VIDEO_AI_FP16_MODEL_FILES, VIDEO_AI_SMALL_MODEL_FILES];
-  return [VIDEO_AI_Q8_MODEL_FILES, VIDEO_AI_FP16_MODEL_FILES, VIDEO_AI_Q4_MODEL_FILES];
+  return [VIDEO_AI_Q8_MODEL_FILES, VIDEO_AI_FP32_FP16_MODEL_FILES, VIDEO_AI_FP16_MODEL_FILES, VIDEO_AI_Q4_MODEL_FILES];
 }

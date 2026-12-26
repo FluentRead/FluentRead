@@ -38,6 +38,13 @@
       ],
       "scenario": "预加载共享、确认与晚到导入"
     },
+    "src/app/popup/PopupServiceAvatar.vue": {
+      "kind": "behavior",
+      "tests": [
+        "tests/popupScopedI18nAndAssets.test.ts"
+      ],
+      "scenario": "内置图标同步渲染、Lobe-Icons 动态按需加载与零 CLS 固定槽位"
+    },
     "src/app/popup/PopupServices.vue": {
       "kind": "behavior",
       "tests": [

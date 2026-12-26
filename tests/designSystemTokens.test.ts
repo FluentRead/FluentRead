@@ -435,7 +435,7 @@ describe('FluentRead Design System tokens & editorial guardrails', () => {
   })
 
   it('keeps popup drawers, craft skin dots, dark primary buttons, tooltips, and previews aligned', () => {
-    const popupCss = read('src/app/popup/popup.css')
+    const popupCss = `${read('src/app/popup/popup.css')}\n${read('src/app/popup/popup-drawer.css')}`
     const popupApp = `${read('src/app/popup/PopupApp.vue')}\n${read('src/app/popup/PopupDonationOverlay.vue')}`
     const popupServices = read('src/app/popup/PopupServices.vue')
     const skinBaseCss = read('src/ui/styles/interface-skins/popup-skins-base.css')

@@ -1780,6 +1780,7 @@ describe('extension manifest capability contract', () => {
             'vendor-element-plus',
             'vue-runtime',
             'domain-parser',
+            'popup-zh-cn-catalog',
             'zh-cn-catalog',
             'pdf-export',
             'pdf-reader',

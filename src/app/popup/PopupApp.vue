@@ -66,9 +66,9 @@
             @keydown.enter.prevent="popupActions.website"
           >
             <span v-if="activeInterfaceSkin === 'default'" class="popup-brand-wrap" data-brand-skin="default">
-              <img class="popup-brand-img" src="/icon/128.png" alt="" width="32" height="32" />
+              <img class="popup-brand-img" src="/icon/64.png" alt="" width="32" height="32" />
             </span>
-            <PopupBrandIcon v-else :skin="activeInterfaceSkin" src="/icon/128.png" />
+            <PopupBrandIcon v-else :skin="activeInterfaceSkin" src="/icon/64.png" />
           </a>
         </UiTooltip>
         <div class="brand-copy">
@@ -176,7 +176,7 @@
             </span>
             <span class="provider-summary-icons" aria-hidden="true">
               <span v-for="service in visibleAssignedProviders" :key="service" class="provider-avatar">
-                <ServiceIcon :service="service" :label="providerLabel(service)" size="small" />
+                <PopupServiceAvatar :service="service" :label="providerLabel(service)" />
               </span>
               <span v-if="overflowProviderCount > 0" class="provider-avatar provider-overflow">+{{ overflowProviderCount }}</span>
               <span class="provider-summary-chevron">›</span>
@@ -260,7 +260,7 @@
           <button class="plugin-disabled-settings-link" type="button" data-testid="popup-disabled-banner-settings" :onClick="popupActions.generalSettings">{{ translateLegacy('去设置') }}</button>
         </span>
       </div>
-      <p v-if="thunderbirdPageNotice" class="notice error" data-testid="thunderbird-page-notice" role="alert">{{ notice }}</p>
+      <p v-if="thunderbirdPageNotice" class="notice error" data-testid="thunderbird-page-notice" role="alert">{{ translateLegacy(notice) }}</p>
       <PopupSafariSiteAccessCard
         v-if="safariSiteAccessPromptVisible"
         :origin-pattern="safariSiteOriginPattern"
@@ -423,7 +423,7 @@
         href="https://github.com/Bistutu/FluentRead"
         target="_blank"
         rel="noreferrer"
-        aria-label="在 GitHub 查看流畅阅读开源项目"
+        :aria-label="translateLegacy('在 GitHub 查看流畅阅读开源项目')"
         :title="t('popup.openSourceProject')"
       >
         <svg viewBox="0 0 24 24" aria-hidden="true">
@@ -488,7 +488,7 @@
             <p v-if="activeDrawer === 'hover' && quickHoverProfiles.length" class="independent-profile-note">{{ t('popup.quickTranslation.defaultOnly', {count: quickHoverProfiles.length}) }}</p>
           </div>
         </div>
-        <button type="button" aria-label="关闭" :onClick="drawerActions.close">×</button>
+        <button type="button" :aria-label="t('common.close')" :onClick="drawerActions.close">×</button>
         </header>
 
       <div v-if="activeDrawer === 'services'" class="drawer-content provider-drawer-content">
@@ -512,7 +512,7 @@
         :on-open-site-settings="popupActions.siteSettings"
       />
 
-        <p v-if="notice && noticeType === 'error'" class="notice error" role="alert">{{ notice }}</p>
+        <p v-if="notice && noticeType === 'error'" class="notice error" role="alert">{{ translateLegacy(notice) }}</p>
         <button v-if="activeDrawer !== 'services'" class="drawer-settings-link" type="button" data-i18n-ignore :onClick="drawerActions.options">
           <span><strong>{{ t('popup.quickSettings.moreSettings') }}</strong></span>
           <span aria-hidden="true">↗</span>
@@ -597,7 +597,7 @@ import {
   type PopupCacheClearPhase,
 } from './cache';
 import {TranslationCacheRequestTimeoutError} from '@/src/services/translation/cacheRequest';
-import ServiceIcon from '@/src/ui/components/ServiceIcon.vue';
+import PopupServiceAvatar, {ensurePopupServiceBrandIconsLoaded} from './PopupServiceAvatar.vue';
 import {popupQuickFeatureIconPaths, popupQuickFeatureIconTones, type PopupQuickFeatureIconTone} from '@/src/ui/popupQuickFeatureIcons';
 import {useUiI18n} from '@/src/ui/i18n';
 import {getThunderbirdPopupMessages} from '@/src/core/i18n/messages/thunderbirdPopup';
@@ -654,7 +654,7 @@ const ElDrawer = defineAsyncComponent(() => import('./PopupDrawer'));
 const defaultBrandIconFallback = {
   render() {
     return h('span', {class: 'popup-brand-wrap', 'data-brand-skin': 'default'}, [
-      h('img', {class: 'popup-brand-img', src: '/icon/128.png', alt: '', width: 32, height: 32}),
+      h('img', {class: 'popup-brand-img', src: '/icon/64.png', alt: '', width: 32, height: 32}),
     ]);
   },
 };
@@ -665,7 +665,10 @@ const PopupBrandIcon = defineAsyncComponent({
   errorComponent: defaultBrandIconFallback,
   onError(_error, _retry, fail) { fail(); },
 });
-const UiLanguageOnboarding = defineAsyncComponent(() => import('@/src/ui/components/UiLanguageOnboarding.vue'));
+const UiLanguageOnboarding = defineAsyncComponent(() => Promise.all([
+  import('@/src/ui/components/UiLanguageOnboarding.vue'),
+  import('./popup-onboarding.css'),
+]).then(([mod]) => mod.default));
 const {language, t, translateLegacy} = useUiI18n();
 const diagnosticNoticeFallback = {
   setup() {
@@ -939,8 +942,8 @@ const siteSwitchLabels = computed(() => buildPopupSiteSwitchLabels({
   autoTranslate: config.value.autoTranslate,
   siteRuleEnabled: currentSiteRuleEnabled.value,
 }));
-const currentSiteSwitchLabel = computed(() => siteSwitchLabels.value.alwaysLabel);
-const currentSiteExtensionSwitchLabel = computed(() => siteSwitchLabels.value.disableLabel);
+const currentSiteSwitchLabel = computed(() => translateLegacy(siteSwitchLabels.value.alwaysLabel));
+const currentSiteExtensionSwitchLabel = computed(() => translateLegacy(siteSwitchLabels.value.disableLabel));
 const siteRuleModuleProps = computed(() => ({
   active: popupContext.active.value,
   context: pageContext.revision.value,
@@ -955,10 +958,10 @@ const siteRuleModuleProps = computed(() => ({
   switchLabel: currentSiteSwitchLabel.value,
   extensionSwitchLabel: currentSiteExtensionSwitchLabel.value,
 }));
-const styleLabel = computed(() => config.value.styleLabel || '默认样式');
+const styleLabel = computed(() => translateLegacy(config.value.styleLabel || '默认样式'));
 const defaultHoverHotkey = computed(() => resolveConfiguredHotkey(config.value.hotkey, config.value.customHotkey));
 const defaultHoverEnabled = computed(() => Boolean(defaultHoverHotkey.value && defaultHoverHotkey.value !== 'none'));
-const hoverKey = computed(() => defaultHoverEnabled.value ? defaultHoverHotkey.value : '未设置');
+const hoverKey = computed(() => defaultHoverEnabled.value ? defaultHoverHotkey.value : translateLegacy('未设置'));
 const quickHoverProfiles = computed(() => config.value.quickTranslationProfiles
   .filter((profile) => profile.enabled && profile.action === 'hover' && profile.serviceAvailable));
 const hoverProfileCount = computed(() => quickHoverProfiles.value.length + (defaultHoverEnabled.value ? 1 : 0));
@@ -967,26 +970,26 @@ const hoverPreviewKey = computed(() => resolveConfiguredHotkey(defaultHoverEnabl
   !defaultHoverEnabled.value && quickHoverProfiles.value.length ? quickHoverProfiles.value[0].hotkey : config.value.customHotkey) || t('common.notSet'));
 const hoverSummary = computed(() => quickHoverProfiles.value.length
   ? t('popup.quickTranslation.profileCount', {count: hoverProfileCount.value})
-  : defaultHoverEnabled.value ? hoverKey.value.replace('Control', 'Ctrl') : '已关闭');
+  : defaultHoverEnabled.value ? hoverKey.value.replace('Control', 'Ctrl') : translateLegacy('已关闭'));
 function quickProfileSummary(profile: PopupQuickTranslationProfileSummary): string {
   const service = profile.service || config.value.service;
   const serviceName = providerLabel(service);
   return profile.model ? `${serviceName} · ${profile.model}` : serviceName;
 }
 const selectionSummary = computed(() => config.value.selectionTranslatorMode === 'disabled'
-  ? '已关闭' : config.value.selectionTranslatorTrigger === 'contextMenu'
+  ? translateLegacy('已关闭') : config.value.selectionTranslatorTrigger === 'contextMenu'
     ? t('selectionTrigger.contextMenu')
-    : config.value.selectionTriggerLabel || '显示图标');
-const displaySummary = computed(() => currentPageDisplay.value === 1 ? `双语 · ${styleLabel.value}` : '仅显示译文');
+    : translateLegacy(config.value.selectionTriggerLabel || '显示图标'));
+const displaySummary = computed(() => currentPageDisplay.value === 1 ? `${translateLegacy('双语')} · ${styleLabel.value}` : translateLegacy('仅显示译文'));
 const imageTranslationSummary = computed(() => !browserCapabilities.imageTranslation
-  ? '当前浏览器不可用'
-  : config.value.selectionAreaEnabled ? areaHotkeyDisplayName.value : config.value.disableImageTranslator ? '已关闭' : '悬停图片');
+  ? translateLegacy('当前浏览器不可用')
+  : config.value.selectionAreaEnabled ? areaHotkeyDisplayName.value : config.value.disableImageTranslator ? translateLegacy('已关闭') : translateLegacy('悬停图片'));
 const popupQuickFeatureViewModels = computed<Record<PopupQuickFeatureId, PopupQuickFeatureViewModel>>(() => {
   const current = popupContext.capture();
   return {
   hover: {
     id: 'hover',
-    label: '鼠标悬停翻译',
+    label: translateLegacy('鼠标悬停翻译'),
     summary: hoverSummary.value,
     iconTone: popupQuickFeatureIconTones.hover,
     showStatus: true,
@@ -995,7 +998,7 @@ const popupQuickFeatureViewModels = computed<Record<PopupQuickFeatureId, PopupQu
   },
   selection: {
     id: 'selection',
-    label: '划词翻译',
+    label: translateLegacy('划词翻译'),
     summary: selectionSummary.value,
     iconTone: popupQuickFeatureIconTones.selection,
     showStatus: true,
@@ -1004,7 +1007,7 @@ const popupQuickFeatureViewModels = computed<Record<PopupQuickFeatureId, PopupQu
   },
   appearance: {
     id: 'appearance',
-    label: '译文显示',
+    label: translateLegacy('译文显示'),
     summary: displaySummary.value,
     iconTone: popupQuickFeatureIconTones.appearance,
     showStatus: false,
@@ -1012,7 +1015,7 @@ const popupQuickFeatureViewModels = computed<Record<PopupQuickFeatureId, PopupQu
   },
   image: {
     id: 'image',
-    label: '图片翻译',
+    label: translateLegacy('图片翻译'),
     summary: imageTranslationSummary.value,
     iconTone: popupQuickFeatureIconTones.image,
     showStatus: true,
@@ -1021,20 +1024,20 @@ const popupQuickFeatureViewModels = computed<Record<PopupQuickFeatureId, PopupQu
   },
   document: {
     id: 'document',
-    label: '文档翻译',
+    label: translateLegacy('文档翻译'),
     summary: 'PDF/Word/MD',
     iconTone: popupQuickFeatureIconTones.document,
     showStatus: false,
     className: 'document-feature-card',
     dataFeature: 'document-translation',
-    ariaLabel: '打开文档翻译',
+    ariaLabel: translateLegacy('打开文档翻译'),
     open: () => {if (current()) return openDocumentTranslation()},
   },
 };});
 const visiblePopupQuickFeatures = computed(() => visiblePopupQuickFeatureIds.value
   .map((featureId) => popupQuickFeatureViewModels.value[featureId])
   .filter((feature): feature is PopupQuickFeatureViewModel => Boolean(feature)));
-const drawerTitle = computed(() => ({ services: t('popup.providers.title'), hover: t('popup.quickTranslation.defaultHoverShortcut'), selection: t('popup.selectionTranslation'), appearance: '译文显示设置', image: '图片翻译' }[activeDrawer.value]));
+const drawerTitle = computed(() => ({ services: t('popup.providers.title'), hover: t('popup.quickTranslation.defaultHoverShortcut'), selection: t('popup.selectionTranslation'), appearance: translateLegacy('译文显示设置'), image: translateLegacy('图片翻译') }[activeDrawer.value]));
 const selectionModes = [
   { value: 'bilingual', label: '双语显示' },
   { value: 'translation-only', label: '仅译文' },
@@ -1335,11 +1338,11 @@ const drawerActions = computed(() => {
 });
 const drawerSelectionModes = computed(() => {
   const current = drawerContext.capture();
-  return selectionModes.map(item => ({...item, choose: () => {if (current() && config.value.on && config.value.selectionTranslatorMode !== 'disabled') setSelectionMode(item.value)}}));
+  return selectionModes.map(item => ({...item, label: translateLegacy(item.label), choose: () => {if (current() && config.value.on && config.value.selectionTranslatorMode !== 'disabled') setSelectionMode(item.value)}}));
 });
 const drawerDisplayModes = computed(() => {
   const current = drawerContext.capture();
-  return POPUP_DISPLAY_OPTIONS.map(item => ({...item, disabled: !config.value.on,
+  return POPUP_DISPLAY_OPTIONS.map(item => ({...item, label: translateLegacy(item.label), disabled: !config.value.on,
     choose: () => {if (current() && config.value.on) config.value.display = item.value}}));
 });
 watch(popupContext.active, enabled => {if (!enabled) {drawerVisible.value = false;donationVisible.value = false;clearNotice()}}, {flush: 'sync'});
@@ -1578,6 +1581,17 @@ function handleInitialSafariFocusIn(event: FocusEvent): void {
   if (!isSafari.value || userInteractedWithPopup) return;
   if (isInitialSafariSelectInput(event.target)) event.target.blur();
 }
+let brandIconsIdleHandle: number | undefined;
+let brandIconsIdleUsesRic = false;
+function cancelBrandIconsPrefetch(): void {
+  if (brandIconsIdleHandle === undefined) return;
+  if (brandIconsIdleUsesRic && typeof window.cancelIdleCallback === 'function') {
+    window.cancelIdleCallback(brandIconsIdleHandle);
+  } else {
+    clearTimeout(brandIconsIdleHandle);
+  }
+  brandIconsIdleHandle = undefined;
+}
 onMounted(() => {
   browser.runtime.onMessage.addListener(handlePageResultMessage);
   document.addEventListener('keydown', handlePopupKeydown);
@@ -1590,8 +1604,20 @@ onMounted(() => {
     document.addEventListener('focusin', handleInitialSafariFocusIn, true);
     blurInitialSafariSelectFocus();
   }
+  const prefetch = () => {
+    brandIconsIdleHandle = undefined;
+    if (!pageExited.value) void ensurePopupServiceBrandIconsLoaded();
+  };
+  if (typeof window.requestIdleCallback === 'function') {
+    brandIconsIdleUsesRic = true;
+    brandIconsIdleHandle = window.requestIdleCallback(prefetch, {timeout: 300});
+  } else {
+    brandIconsIdleUsesRic = false;
+    brandIconsIdleHandle = window.setTimeout(prefetch, 120);
+  }
 });
 onUnmounted(() => {
+  cancelBrandIconsPrefetch();
   releaseDrawerViewport?.();
   releaseDrawerViewport = undefined;
   persistOnPageExit();

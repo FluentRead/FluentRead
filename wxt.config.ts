@@ -12,6 +12,7 @@ import {kokoroPhonemizerBuildPlugin} from './scripts/wasm/kokoro-phonemizer-buil
 import {kokoroTransformersBuildPlugin} from './scripts/wasm/kokoro-transformers-build';
 import {transformersV3SlimBuildPlugin} from './scripts/wasm/transformers-v3-slim-build';
 import {compactChineseCatalogBuildPlugin} from './scripts/i18n/scopedChineseCatalogPlugin';
+import {getPopupScopeCatalog} from './scripts/i18n/popupScopedCatalog';
 import {workerPreloadBuildPlugin} from './scripts/wasm/worker-preload-build';
 import {prepareStrippedWasmFile} from './scripts/wasm/wasm-section-strip';
 import {packageOverrideOnnxDiagnostics, packageWasmDiagnostics} from './scripts/wasm/package-diagnostics';
@@ -360,7 +361,14 @@ export default defineConfig({
             extendSubframeSiteRulesBuildConfig(entrypoints, viteConfig as {plugins?: unknown[]});
             extendScopedChineseCatalogBuildConfig(entrypoints, viteConfig as {plugins?: unknown[]});
             if (hasExtensionUiPages(entrypoints)) {
-                viteConfig.plugins = [...(viteConfig.plugins ?? []), compactChineseCatalogBuildPlugin()];
+                viteConfig.plugins = [
+                    ...(viteConfig.plugins ?? []),
+                    compactChineseCatalogBuildPlugin({
+                        splitPopup: true,
+                        root: __dirname,
+                        getPopupCatalog: () => getPopupScopeCatalog(__dirname).zhCNMessages,
+                    }),
+                ];
             }
             pruneEntrypointVitePlugins(entrypoints, viteConfig as {plugins?: unknown[]});
             configureContentScriptVuePlugin(entrypoints, viteConfig as {plugins?: unknown[]});

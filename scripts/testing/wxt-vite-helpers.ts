@@ -174,8 +174,9 @@ const ROLLDOWN_HOOK_FILTERS: Readonly<Record<string, RolldownHookFilters>> = {
         load: {id: /^\0fluentread-safari-about-images-stub$/},
     },
     'fluentread-compact-chinese-catalog': {
-        resolveId: {id: /(?:[\\/]src[\\/]core[\\/]i18n[\\/]messages[\\/]zh-CN(?:\.ts)?$|^\.\/messages\/zh-CN(?:\.ts)?$)/},
-        load: {id: /^\0fluentread-compact-zh-cn$/},
+        resolveId: {id: /(?:[\\/]src[\\/]core[\\/]i18n[\\/]messages[\\/]zh-CN(?:\.ts)?$|^\.\/messages\/zh-CN(?:\.ts)?$|^\0fluentread-(?:compact|popup)-zh-cn$)/},
+        load: {id: /^\0fluentread-(?:compact|popup|deferred)-zh-cn$/},
+        transform: {id: /[\\/]entrypoints[\\/](?:popup|options|sidepanel|document|selection|offscreen)[\\/]main\.ts$/},
     },
     'fluentread-scoped-chinese-catalog': {
         resolveId: {id: /(?:[\\/]src[\\/]core[\\/]i18n[\\/]messages[\\/]zh-CN(?:\.ts)?$|^\.\/messages\/zh-CN(?:\.ts)?$)/},
@@ -2097,6 +2098,7 @@ export function configureExtensionUiChunks(
                 {name: 'vendor-element-plus', priority: 32, test: /[\\/]node_modules[\\/](?:element-plus|@element-plus[\\/][^\\/]+)[\\/]/u},
                 {name: 'vue-runtime', priority: 30, test: /[\\/]node_modules[\\/](?:@vue[\\/](?:reactivity|runtime-core|runtime-dom|shared)|vue)[\\/]/u},
                 {name: 'domain-parser', priority: 30, test: /[\\/]node_modules[\\/](?:tldts|tldts-core)[\\/]/u},
+                {name: 'popup-zh-cn-catalog', priority: 31, test: /fluentread-popup-zh-cn/u},
                 {name: 'zh-cn-catalog', priority: 30, test: /(?:[\\/]src[\\/]core[\\/]i18n[\\/]messages[\\/](?!(?:pdfWorkspace|siteRulesWorkspace|glossaryWorkspace|fluentreadCloud|learningCenter|settingsUxPolish|thunderbirdPopup|onboarding)(?:\.[jt]s)?$|(?:pdf-workspace|site-rules-workspace|glossary-workspace|fluentread-cloud|learning-center|settings-ux-polish|image-ocr|thunderbird-popup)[\\/])|fluentread-compact-zh-cn)/u},
                 {name: 'pdf-export', priority: 30, test: /[\\/]node_modules[\\/](?:pdf-lib|@pdf-lib[\\/][^\\/]+)[\\/]/u},
                 {name: 'pdf-reader', priority: 30, test: /[\\/]node_modules[\\/]pdfjs-dist[\\/](?!.*\?url$)(?!build[\\/]pdf\.worker\.min\.mjs$)/u},

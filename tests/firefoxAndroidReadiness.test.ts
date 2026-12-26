@@ -511,6 +511,8 @@ describe('Firefox for Android (Fenix) runtime readiness closure', () => {
         vi.doMock('@/src/platform/i18n/uiLanguageBundles', () => ({
             ensureUiLanguageBundle: vi.fn(async () => true),
             prepareUiLanguageBundleForBoot: vi.fn(async () => undefined),
+            ensurePopupUiLanguageBundle: vi.fn(async () => true),
+            preparePopupUiLanguageBundleForBoot: vi.fn(async () => undefined),
         }));
         vi.doMock('@/src/ui/interfaceAppearance', () => ({
             applyInterfaceSkin: vi.fn(),

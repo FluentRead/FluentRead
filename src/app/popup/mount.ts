@@ -44,8 +44,8 @@ function ensurePopupUiPortsRegistered(): void {
     requestConfigPatch: (patch, sendMessage) => requestPopupPatch(patch, sendMessage),
     ensureUiLanguageBundle: async (language) => {
       if (language === DEFAULT_UI_LANGUAGE) return true;
-      const {ensureUiLanguageBundle} = await import('@/src/platform/i18n/uiLanguageBundles');
-      return ensureUiLanguageBundle(language);
+      const {ensurePopupUiLanguageBundle} = await import('@/src/platform/i18n/uiLanguageBundles');
+      return ensurePopupUiLanguageBundle(language);
     },
   });
   configureThemeConfigSource({
@@ -56,8 +56,8 @@ function ensurePopupUiPortsRegistered(): void {
 
 async function prepareLanguageBundleIfNeeded(language: UiLanguage): Promise<void> {
   if (language === DEFAULT_UI_LANGUAGE) return;
-  const {prepareUiLanguageBundleForBoot} = await import('@/src/platform/i18n/uiLanguageBundles');
-  await prepareUiLanguageBundleForBoot(language);
+  const {preparePopupUiLanguageBundleForBoot} = await import('@/src/platform/i18n/uiLanguageBundles');
+  await preparePopupUiLanguageBundleForBoot(language);
 }
 
 /** Popup 的唯一组装入口：视图模型就绪后才创建界面，首绘后再按需加载自定义界面字体。 */
@@ -250,7 +250,7 @@ export async function mountPreparedPopupApp(selector: string): Promise<void> {
       || preparedSkin !== activeSkin);
     applyPreMountAppearance();
     const app = createApp(App);
-    app.use(createUiI18nPlugin({documentRoot: document.body, documentTitleKey: 'metadata.popupTitle'}));
+    app.use(createUiI18nPlugin({documentRoot: document.body, uiRoot: null, documentTitleKey: 'metadata.popupTitle'}));
     app.onUnmount(releaseContainer);
     // 由唯一的 WXT 启动入口提供挂载目标，避免 app 层假定页面结构。
     app.mount(selector);

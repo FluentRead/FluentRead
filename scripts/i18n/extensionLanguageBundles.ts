@@ -10,6 +10,7 @@ import {mkdirSync, readFileSync, renameSync, rmSync, writeFileSync} from 'node:f
 import {resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {createUiLanguageBundleFiles} from '../../src/core/i18n/bundles';
+import {filterPopupUiLanguageBundle, getPopupScopeCatalog} from './popupScopedCatalog';
 import {
     createDeltaUiLanguageBundle,
     expandCompactUiLanguageBundle,
@@ -430,6 +431,44 @@ export function createExtensionUiLanguageBundleFiles(root: string): Array<{relat
         return {
             relativeDest,
             contents: JSON.stringify(nestedDelta),
+        };
+    });
+
+    writeCachedUiLanguageBundleFiles(cacheDir, cacheFile, cacheKey, generated);
+    return generated;
+}
+
+const POPUP_UI_LANGUAGE_BUNDLE_CACHE_VERSION = 'popup-ui-lang-bundles-cache-v1';
+
+/** 生成 Popup 专属的离线紧凑语言包 i18n/popup/*.json（全部 7 语均为独立 compact-v1，无需远程基线合并）。 */
+export function createPopupUiLanguageBundleFiles(root: string): Array<{relativeDest: string; contents: string}> {
+    const rawFiles = createUiLanguageBundleFiles();
+    const scope = getPopupScopeCatalog(root);
+    const expectedDests = rawFiles.map(({relativeDest}) => `i18n/popup/${relativeDest.slice('i18n/'.length)}`);
+    const hasher = createHash('sha256')
+        .update(POPUP_UI_LANGUAGE_BUNDLE_CACHE_VERSION)
+        .update('\0')
+        .update(SELF_SOURCE_DIGEST)
+        .update('\0')
+        .update(scope.sourceDigest);
+    for (const {relativeDest, contents} of rawFiles) {
+        hasher.update('\0').update(relativeDest).update('\0').update(contents);
+    }
+
+    const cacheKey = hasher.digest('hex');
+    const cacheDir = resolve(root, '.wxt/cache/popup-ui-language-bundles');
+    const cacheFile = resolve(cacheDir, `${cacheKey.slice(0, 24)}.json`);
+    const cached = readCachedUiLanguageBundleFiles(cacheFile, cacheKey, expectedDests);
+    if (cached) return cached;
+
+    const generated = rawFiles.map(({relativeDest, contents}) => {
+        const language = relativeDest.slice('i18n/'.length, -'.json'.length);
+        const full = JSON.parse(contents) as UiLanguageBundle;
+        const scoped = filterPopupUiLanguageBundle(full, scope);
+        const compact = encodeOfflineCompactBundle(language, scoped);
+        return {
+            relativeDest: `i18n/popup/${language}.json`,
+            contents: JSON.stringify(compact),
         };
     });
 

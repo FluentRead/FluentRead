@@ -329,14 +329,14 @@ export function createChromeBatchTranslator(dependencies: ChromeTranslatorDepend
     };
 }
 
-const chromeTranslator = createChromeTranslator({
+const chromeTranslator = /* @__PURE__ */ createChromeTranslator({
     capabilities: browserCapabilities,
     offscreenClient: chromeOffscreenClient,
     createRequestId: createChromeTranslationRequestId,
     preparationStore: chromeTranslationPreparationStore,
 });
 
-export const translateChromeBatch = createChromeBatchTranslator({
+export const translateChromeBatch = /* @__PURE__ */ createChromeBatchTranslator({
     capabilities: browserCapabilities,
     offscreenClient: chromeOffscreenClient,
     createRequestId: createChromeTranslationRequestId,

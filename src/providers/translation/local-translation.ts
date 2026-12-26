@@ -48,10 +48,8 @@ interface LocalBatchOffscreenResponse {
     readonly error?: string;
 }
 
-function assertLocalTranslationSupported(): void {
-    if (import.meta.env.BROWSER === 'userscript' || !browserCapabilities.extensionDom) {
-        throw Object.assign(new Error('当前浏览器不支持本地模型翻译，请切换到其他翻译服务'), {localTranslationErrorKey: 'settings.localTranslation.error.browser'});
-    }
+function unsupportedBrowserError(): Error {
+    return Object.assign(new Error('当前浏览器不支持本地模型翻译，请切换到其他翻译服务'), {localTranslationErrorKey: 'settings.localTranslation.error.browser'});
 }
 
 function buildLocalTranslationPayload(message: TranslationProviderRequest<string>) {
@@ -114,7 +112,9 @@ function deriveChunkSignal(
 }
 
 async function localTranslation(message: TranslationProviderRequest<string>): Promise<string> {
-    assertLocalTranslationSupported();
+    if (import.meta.env.BROWSER === 'userscript' || !browserCapabilities.extensionDom) {
+        throw unsupportedBrowserError();
+    }
     const {uiLanguage, timeoutMs, payload} = buildLocalTranslationPayload(message);
     return localTranslationOffscreenAdapter.translate(payload, {
         signal: message.abortSignal,
@@ -130,7 +130,9 @@ export async function translateLocalTranslationBatch(
     options: LocalTranslationBatchOptions = {},
 ): Promise<LocalTranslationBatchItemResult[]> {
     if (messages.length === 0) return [];
-    assertLocalTranslationSupported();
+    if (import.meta.env.BROWSER === 'userscript' || !browserCapabilities.extensionDom) {
+        throw unsupportedBrowserError();
+    }
     const client = options.offscreenClient ?? chromeOffscreenClient;
     const createRequestId = options.createRequestId ?? (() => crypto.randomUUID());
     const chunkSize = Math.min(

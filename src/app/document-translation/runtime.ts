@@ -6,8 +6,7 @@
  * 模块边界：本文件是 app adapter，不解析源文件、不维护页面进度，也不直接引入 image-translation 内部 Worker 实现；业务算法归 document-translation 与 image-translation 各自 feature，网络请求归 translation client。
  */
 import {asArrayBufferBytes} from '@/src/shared/function/arrayBufferBytes';
-import {getTranslationTimeout, translateText, translateTextBatch, translateTextBatchStreaming} from '@/src/services/translation/client';
-import {bulkLookupTranslationCache} from '@/src/services/translation/cacheManagement';
+import {getTranslationTimeout, translateText, translateTextBatch} from '@/src/services/translation/client';
 import {resolveConfiguredModel, services, servicesType} from '@/src/core/config/catalog';
 import {buildGlossaryRevision} from '@/src/core/glossary';
 import {
@@ -108,6 +107,7 @@ export const translateDocumentSegments = createDocumentSegmentTranslator({
     },
     bulkLookupCache: async (origins, context, options) => {
         if (options.glossaryIds === null) return origins.map(() => null);
+        const {bulkLookupTranslationCache} = await import('@/src/services/translation/cacheManagement');
         return bulkLookupTranslationCache({
             origins,
             context,
@@ -126,7 +126,10 @@ export const translateDocumentSegments = createDocumentSegmentTranslator({
     },
     translateText,
     translateTextBatch,
-    translateTextBatchStream: translateTextBatchStreaming,
+    translateTextBatchStream: async (sources, context, options, onSegment) => {
+        const {translateTextBatchStreaming} = await import('@/src/services/translation/client');
+        return translateTextBatchStreaming(sources, context, options, onSegment);
+    },
 });
 
 /**

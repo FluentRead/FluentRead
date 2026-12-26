@@ -7,6 +7,8 @@
  */
 
 import {
+    hasAccessibleSplitHeading,
+    isAccessibleSplitHeadingLine,
     getActiveDomReadCache,
     getCachedComputedStyle,
     getComposedParent,
@@ -1231,7 +1233,7 @@ export function classifyGenericCandidate(
         (!skipStructuralAncestorCheck && hasStructuralAncestor(element, regionOptions) && !semanticHeading)))) {
         return null;
     }
-    if (shouldStayOriginal?.(element)) return null;
+    if (shouldStayOriginal?.(element) || isAccessibleSplitHeadingLine(element)) return null;
 
     // 按钮型 input 的标签写在 value 属性里，元素内部没有任何 Text 节点，因此必须先于
     // 表单文本保护判定，交由控件属性渲染路径处理。
@@ -1288,7 +1290,8 @@ export function classifyGenericCandidate(
     )) return null;
     // 含可读块级子节点的容器是结构边界，不是回退目标。若悬浮时选中它，实际命中位于
     // header/aside 子节点时可能误翻译整个应用外壳。
-    if (hasReadableBlockChild(element, shouldStayOriginal, protectionCache, protectionOptions)) return null;
+    if (!hasAccessibleSplitHeading(element) &&
+        hasReadableBlockChild(element, shouldStayOriginal, protectionCache, protectionOptions)) return null;
     return {
         kind: controlOwner ? 'control' : proseWrappingControl ? 'content' : scope === 'all' ? getAllScopeCandidateKind(element) : 'content',
         reason: controlOwner ? 'generic-control-label' : block ? 'generic-readable-block' : 'generic-readable-label',

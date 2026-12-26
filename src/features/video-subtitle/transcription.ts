@@ -54,8 +54,8 @@ export function normalizeVideoAiRecognitionMetadata(value: unknown): VideoAiReco
   if (typeof input.languageDetectionMs === 'number' && Number.isFinite(input.languageDetectionMs)
     && input.languageDetectionMs >= 0) result.languageDetectionMs = input.languageDetectionMs;
   if (typeof input.encoderReuse === 'boolean') result.encoderReuse = input.encoderReuse;
-  if (input.encoderDtype === 'fp32' || input.encoderDtype === 'q4' || input.encoderDtype === 'q8') result.encoderDtype = input.encoderDtype;
-  if (input.decoderDtype === 'fp32' || input.decoderDtype === 'q4' || input.decoderDtype === 'q8') result.decoderDtype = input.decoderDtype;
+  if (input.encoderDtype === 'fp32' || input.encoderDtype === 'fp16' || input.encoderDtype === 'q4' || input.encoderDtype === 'q8') result.encoderDtype = input.encoderDtype;
+  if (input.decoderDtype === 'fp32' || input.decoderDtype === 'fp16' || input.decoderDtype === 'q4' || input.decoderDtype === 'q8') result.decoderDtype = input.decoderDtype;
   return result;
 }
 

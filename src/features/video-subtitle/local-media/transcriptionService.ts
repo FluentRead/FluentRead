@@ -14,7 +14,7 @@ import {encodeVideoAiPcm16Base64} from '../content/video-ai/audioWindow';
 import {VideoAiRequestSession} from '../content/video-ai/requestSession';
 import {alignVideoAiSegmentsToSpeech} from '../content/video-ai/speechAlignment';
 import {VideoAiTranscriptStabilizer, type VideoAiStabilizedCue} from '../content/video-ai/streamingTranscript';
-import {mergeVideoAiSubtitleCues, normalizeVideoAiSubtitleTimeline} from '../content/video-ai/cueTimeline';
+import {createIncrementalCueMerger, mergeVideoAiSubtitleCues, normalizeVideoAiSubtitleTimeline} from '../content/video-ai/cueTimeline';
 import {consolidateVideoAiFullCues} from '../content/video-ai/fullCapture';
 import {isVideoSubtitleInTargetLanguage} from '../content/subtitleLanguage';
 import {serializeSubtitleFile, type SubtitleExportFormat} from '../content/subtitleExport';
@@ -202,11 +202,9 @@ function normalizeTranslationKey(text: string): string {
     return text.trim().replace(/\s+/gu, ' ');
 }
 
-function finalizeTranscriptCues(rawCues: readonly VideoAiStabilizedCue[], includePartial: boolean): VideoSubtitleCue[] {
-    const filtered = includePartial
-        ? rawCues.map(cue => ({...cue, partial: false, availableAtMs: 0, translationAvailableAtMs: 0}))
-        : rawCues.filter(cue => !cue.partial).map(cue => ({...cue}));
-    const merged = mergeVideoAiSubtitleCues(filtered) as VideoAiStabilizedCue[];
+function finalizeTranscriptCues(rawCues: readonly VideoAiStabilizedCue[]): VideoSubtitleCue[] {
+    const finalized = rawCues.map(cue => ({...cue, partial: false, availableAtMs: 0, translationAvailableAtMs: 0}));
+    const merged = mergeVideoAiSubtitleCues(finalized) as VideoAiStabilizedCue[];
     const consolidated = consolidateVideoAiFullCues(merged);
     return normalizeVideoAiSubtitleTimeline(consolidated).map(({startMs, durationMs, text}) => ({
         startMs,
@@ -348,10 +346,17 @@ export class LocalMediaTranscriptionSession {
 
             const stabilizer = new VideoAiTranscriptStabilizer({mode: 'complete'});
             const cueMap = new Map<string, VideoAiStabilizedCue>();
+            const stableMerger = createIncrementalCueMerger<VideoAiStabilizedCue>({
+                consolidate: consolidateVideoAiFullCues,
+            });
+            let dirtyFromMs = Infinity;
             let attributedEndMs = 0;
 
             const absorb = (incoming: VideoAiStabilizedCue[]) => {
                 for (const cue of incoming) {
+                    const existing = cueMap.get(cue.cueId!);
+                    if (existing) dirtyFromMs = Math.min(dirtyFromMs, existing.startMs);
+                    dirtyFromMs = Math.min(dirtyFromMs, cue.startMs);
                     cueMap.set(cue.cueId!, {...cue, availableAtMs: 0});
                 }
             };
@@ -417,7 +422,13 @@ export class LocalMediaTranscriptionSession {
 
                 this.windowIndex = index + 1;
                 this.progress = 0.2 + (this.windowIndex / Math.max(1, windows.length)) * 0.55;
-                const stable = finalizeTranscriptCues([...cueMap.values()], false);
+                const nonPartial: VideoAiStabilizedCue[] = [];
+                for (const cue of cueMap.values()) {
+                    if (!cue.partial) nonPartial.push(cue);
+                }
+                const stable = stableMerger.merge(nonPartial, dirtyFromMs)
+                    .map(({startMs, durationMs, text}) => ({startMs, durationMs, text}));
+                dirtyFromMs = Infinity;
                 if (stable.length > 0) this.cues = stable;
                 this.emit();
             }
@@ -426,7 +437,7 @@ export class LocalMediaTranscriptionSession {
             }
 
             absorb(stabilizer.flush(0, true));
-            const finalCues = finalizeTranscriptCues([...cueMap.values()], true);
+            const finalCues = finalizeTranscriptCues([...cueMap.values()]);
             this.cancelBackendStream(revision, 'complete');
             if (finalCues.length === 0) {
                 throw new Error('未识别出可读字幕，请确认媒体包含清晰人声或切换更大的本地模型后重试');

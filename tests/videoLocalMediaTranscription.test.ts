@@ -1198,4 +1198,54 @@ describe('本地音视频离线转写与导出会话', () => {
             residencyMod.sharedLocalModelResidency.reset();
         }
     });
+
+    it('增量合并过滤 partial cue 并在重叠窗口覆盖既有 cueId 时安全回滚', async () => {
+        const snapshots: number[] = [];
+        let callIndex = 0;
+        const session = new LocalMediaTranscriptionSession({
+            send: async (raw) => {
+                const message = raw as Record<string, unknown>;
+                if (message.type === 'fluentReadGetLocalVideoModelState') {
+                    return {success: true, models: ['base'], available: {tiny: false, base: true, small: false}};
+                }
+                if (message.type === 'fluentReadTranscribeLocalVideoAudio') {
+                    callIndex += 1;
+                    if (callIndex === 1) {
+                        return {
+                            success: true,
+                            text: 'First stable sentence is ready now. We opened the lab',
+                            segments: [
+                                {startMs: 0, endMs: 2_500, text: 'First stable sentence is ready now.'},
+                                {startMs: 10_000, endMs: 11_900, text: 'We opened the lab'},
+                            ],
+                        };
+                    }
+                    return {
+                        success: true,
+                        text: 'We opened the lab every morning',
+                        segments: [{startMs: 0, endMs: 2_200, text: 'We opened the lab every morning'}],
+                    };
+                }
+                return {success: true};
+            },
+            translate: async text => text,
+            getModel: () => 'base',
+            getSourceLanguage: () => 'en',
+            getTargetLanguage: () => 'zh-Hans',
+            getProvider: () => 'browser',
+            getNativeBaseUrl: () => '',
+            directBinary: null,
+            decode: {decodeAudioData: async () => makeAudioBuffer(makeSpeechPcm(24))},
+            onUpdate: (snapshot) => {
+                if (snapshot.phase === 'transcribing') snapshots.push(snapshot.cues.length);
+            },
+        });
+
+        expect(await session.transcribe({arrayBuffer: async () => new Uint8Array([1, 2, 3, 4]).buffer}, false)).toBe(true);
+        expect(callIndex).toBe(2);
+        const cues = session.getSnapshot().cues;
+        expect(cues.some(cue => cue.text.includes('every morning'))).toBe(true);
+        expect(cues.filter(cue => cue.text.includes('We opened the lab'))).toHaveLength(1);
+        expect(snapshots.length).toBeGreaterThan(0);
+    });
 });

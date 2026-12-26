@@ -22,7 +22,8 @@ import {
   type LocalMediaBinaryChannelMessage,
   type VideoLocalTranscriptionModel,
 } from '@/src/features/video-subtitle/transcription';
-import { cacheVideoAiQ4ModelFiles, removeVideoAiModelFiles } from './modelCache';
+import {probeWebGpuAdapter} from '@/src/shared/onnx/webgpu';
+import { cacheVideoAiModelFiles, removeVideoAiModelFiles } from './modelCache';
 import type {DownloadProgress} from '@/src/core/download/progress';
 import type {ModelSourcePreference} from '@/src/platform/http/modelDownloads';
 import type {VideoPreparationResult, VideoTranscriptionCancelReason, VideoTranscriptionResult, VideoTranscriptionSegment} from '@/src/core/messaging/video';
@@ -557,9 +558,17 @@ async function transcribeLocalVideoAudioNow(request: LocalVideoTranscriptionRequ
     inferenceMs: typeof response.inferenceMs === 'number' ? response.inferenceMs : undefined,
     audioDurationMs: typeof response.audioDurationMs === 'number' ? response.audioDurationMs : undefined,
     threads: typeof response.threads === 'number' ? response.threads : undefined,
-    dtype: response.dtype === 'q4' || response.dtype === 'q8' ? response.dtype : undefined,
+    dtype: response.dtype === 'fp16' || response.dtype === 'q4' || response.dtype === 'q8' ? response.dtype : undefined,
     ...normalizeVideoAiRecognitionMetadata(response),
   };
+}
+
+async function resolvePreferredDownloadDtype(): Promise<'fp16' | 'q8'> {
+  if (preferredDevice !== 'wasm') {
+    const gpu = await probeWebGpuAdapter();
+    if (gpu.available && gpu.f16) return 'fp16';
+  }
+  return 'q8';
 }
 
 async function prepareLocalVideoTranscriptionModelNow(
@@ -571,12 +580,13 @@ async function prepareLocalVideoTranscriptionModelNow(
   customMirrorUrl?: string,
 ): Promise<LocalVideoTranscriptionPreparation> {
   if (!keepWarm) {
-    await cacheVideoAiQ4ModelFiles(model, onProgress, {
+    const targetDtype = await resolvePreferredDownloadDtype();
+    await cacheVideoAiModelFiles(model, targetDtype, onProgress, {
       preference,
       signal,
       ...(customMirrorUrl ? {customMirrorUrl} : {}),
     });
-    return { model, dtype: 'q4' };
+    return { model, dtype: targetDtype };
   }
   const response = await requestWorkerWithCpuFallback({ type: 'prepare', model }, { type: 'prepare', model }, [], [], model === 'small' ? 600_000 : MODEL_PREPARE_TIMEOUT_MS);
   if (response.backend === 'wasm' && response.threads === 1) preferredDevice = 'wasm';
@@ -585,7 +595,7 @@ async function prepareLocalVideoTranscriptionModelNow(
     backend: response.backend === 'webgpu' || response.backend === 'wasm' ? response.backend : undefined,
     gpuInfo: typeof response.gpuInfo === 'string' ? response.gpuInfo : undefined,
     threads: typeof response.threads === 'number' ? response.threads : undefined,
-    dtype: response.dtype === 'q4' || response.dtype === 'q8' ? response.dtype : undefined,
+    dtype: response.dtype === 'fp16' || response.dtype === 'q4' || response.dtype === 'q8' ? response.dtype : undefined,
     ...normalizeVideoAiRecognitionMetadata(response),
   };
   return result;

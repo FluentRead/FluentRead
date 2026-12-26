@@ -60,8 +60,10 @@ describe('video AI benchmark tools', () => {
         ]) expect(knownModelFile(url)).toBeNull();
     });
 
-    it('bounds only canonical Small FP32 encoder at 384MiB and rejects alias/source drift', () => {
+    it('bounds canonical Small FP32 encoder and Small FP16 decoder at 384MiB and rejects alias/source drift', () => {
         expect(modelFileMaxBytes(smallScope + 'onnx/encoder_model.onnx')).toBe(384 * 1024 * 1024);
+        expect(modelFileMaxBytes(smallScope + 'onnx/decoder_model_merged_fp16.onnx')).toBe(384 * 1024 * 1024);
+        expect(modelFileMaxBytes(smallScope + 'onnx/encoder_model_fp16.onnx')).toBe(256 * 1024 * 1024);
         expect(modelFileMaxBytes(smallScope + 'onnx/decoder_model_merged_q4.onnx')).toBe(256 * 1024 * 1024);
         expect(modelFileMaxBytes(smallScope + 'onnx/encoder_model_q4.onnx')).toBe(256 * 1024 * 1024);
         expect(modelFileMaxBytes('https://modelscope.cn/models/onnx-community/whisper-base/resolve/master/onnx/encoder_model.onnx')).toBe(256 * 1024 * 1024);
@@ -102,6 +104,7 @@ describe('video AI benchmark tools', () => {
         });
         expect(modelResultMetadata('small', {model: 'base', dtype: 'q4'}).actualModelId).toBeNull();
         expect(modelResultMetadata('base', {model: 'base', dtype: 'q8', encoderDtype: 'q8', decoderDtype: 'q8'})).toMatchObject({encoderDtype: 'q8', decoderDtype: 'q8'});
+        expect(modelResultMetadata('small', {model: 'small', dtype: 'fp16', encoderDtype: 'fp16', decoderDtype: 'fp16'})).toMatchObject({encoderDtype: 'fp16', decoderDtype: 'fp16', precisionReportedComplete: true});
     });
 
     it('cancels cached export reads on oversized headers and during a pending body read', async () => {

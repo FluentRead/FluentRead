@@ -91,11 +91,11 @@ describe('视频 AI 字幕转写配置', () => {
   it('分模块精度只透传真实枚举，不从 legacy dtype 或模型名猜造', () => {
     expect(normalizeVideoAiRecognitionMetadata({encoderDtype: 'fp32', decoderDtype: 'q4', dtype: 'q4'}))
       .toEqual({encoderDtype: 'fp32', decoderDtype: 'q4'});
-    for (const dtype of ['fp32', 'q4', 'q8']) {
+    for (const dtype of ['fp32', 'fp16', 'q4', 'q8']) {
       expect(normalizeVideoAiRecognitionMetadata({encoderDtype: dtype, decoderDtype: dtype}))
         .toEqual({encoderDtype: dtype, decoderDtype: dtype});
     }
-    for (const dtype of [undefined, null, 4, 'Q4', 'fp16', 'quantized', {}]) {
+    for (const dtype of [undefined, null, 4, 'Q4', 'bf16', 'quantized', {}]) {
       expect(normalizeVideoAiRecognitionMetadata({encoderDtype: dtype, decoderDtype: dtype})).toEqual({});
     }
     expect(normalizeVideoAiRecognitionMetadata({model: 'small', dtype: 'q4'})).toEqual({});

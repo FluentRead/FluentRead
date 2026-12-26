@@ -18,6 +18,7 @@ import {
 import {getVideoLocalTranscriptionModelId, type VideoLocalTranscriptionModel} from './transcription';
 import {
   getVideoAiModelFileSets,
+  VIDEO_AI_FP16_MODEL_FILES,
   VIDEO_AI_MODEL_REVISION,
   VIDEO_AI_Q4_MODEL_FILES,
   VIDEO_AI_Q8_MODEL_FILES,
@@ -44,6 +45,7 @@ const DEFAULT_WHISPER_FILE_MAX_BYTES = 256 * 1024 * 1024;
 const ALLOWED_FILES = new Set<string>([
   ...VIDEO_AI_Q4_MODEL_FILES,
   ...VIDEO_AI_Q8_MODEL_FILES,
+  ...VIDEO_AI_FP16_MODEL_FILES,
   ...VIDEO_AI_SMALL_MODEL_FILES,
 ]);
 
@@ -90,7 +92,9 @@ function parseModelFileIdentity(request: RequestInfo | URL): SharedModelEntryIde
     revision,
     file: file as VideoAiModelFile,
     folder: `whisper-${model}`,
-    maxBytes: file === 'onnx/encoder_model.onnx' ? DEFAULT_MAX_SHARED_MODEL_FILE_BYTES : DEFAULT_WHISPER_FILE_MAX_BYTES,
+    maxBytes: (file === 'onnx/encoder_model.onnx' || file === 'onnx/decoder_model_merged_fp16.onnx')
+      ? DEFAULT_MAX_SHARED_MODEL_FILE_BYTES
+      : DEFAULT_WHISPER_FILE_MAX_BYTES,
   };
 }
 

@@ -440,4 +440,35 @@ describe('VideoTranslationCache', () => {
       nowSpy.mockRestore();
     }
   });
+
+  it('向调度器透传 prefetch 与 translateBatch 并支持单句回退及逐句写入缓存', async () => {
+    const singleCalls: Array<{text: string; prefetch?: boolean}> = [];
+    const batchCalls: Array<{texts: string[]; prefetch: boolean}> = [];
+    const cache = new VideoTranslationCache(
+      async (text, _signal, prefetch) => {
+        singleCalls.push({text, prefetch});
+        return `单:${text}`;
+      },
+      {
+        translateBatch: async (texts, _signal, prefetch) => {
+          batchCalls.push({texts, prefetch});
+          return texts.map(t => `批:${t}`);
+        },
+        minBatchSize: 2,
+        maxBatchSize: 4,
+      },
+    );
+    await expect(cache.request('active', false)).resolves.toBe('单:active');
+    const prefetched = await Promise.all([
+      cache.request('p1', true),
+      cache.request('p2', true),
+      cache.request('p3', true),
+    ]);
+    expect(prefetched).toEqual(['批:p1', '批:p2', '批:p3']);
+    expect(singleCalls).toEqual([{text: 'active', prefetch: false}]);
+    expect(batchCalls).toEqual([{texts: ['p1', 'p2', 'p3'], prefetch: true}]);
+    expect(cache.peek('p1')).toBe('批:p1');
+    expect(cache.peek('p2')).toBe('批:p2');
+    expect(cache.peek('p3')).toBe('批:p3');
+  });
 });

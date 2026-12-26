@@ -25,7 +25,11 @@ vi.mock('@/src/services/config/store', () => ({
     for (const listener of [...ports.subscribers]) listener(ports.config);
   },
 }));
-vi.mock('@/src/services/translation/client', () => ({translateVideoText: ports.translate}));
+vi.mock('@/src/services/translation/client', () => ({
+  translateVideoText: ports.translate,
+  translateVideoTextBatch: (texts: string[], signal?: AbortSignal, sourceLanguage?: string, options?: unknown) =>
+    Promise.all(texts.map(text => ports.translate(text, signal, sourceLanguage, options))),
+}));
 vi.mock('@/src/features/video-subtitle/content/readingAnnotationClient', () => ({annotateVideoReading: ports.annotate}));
 vi.mock('@/src/platform/browser/runtimeMessages', () => ({sendRuntimeMessage: ports.send}));
 vi.mock('webextension-polyfill', () => ({default: {runtime: {getURL: (path: string) => 'chrome-extension://fixture/' + path}}}));
@@ -352,7 +356,7 @@ describe('public mounted reading annotation integration', () => {
     await vi.advanceTimersByTimeAsync(300);
     pendingTranslation.resolve(translation(source));
     await vi.advanceTimersByTimeAsync(0);
-    expect(ports.translate).toHaveBeenCalledWith(source, expect.any(AbortSignal), undefined);
+    expect(ports.translate).toHaveBeenCalledWith(source, expect.any(AbortSignal), undefined, {prefetch: false});
     expect(f.callsFor(source)).toBe(1); expect(f.displayed()).toMatchObject({source, translated: translation(source), active: true});
     expect(f.document.getElementById('fluent-read-video-subtitle-reading')).toBe(reading);
     expect(reading.textContent).toBe('Reading: ' + source); expect(ports.annotate).toHaveBeenCalledOnce();
@@ -1081,6 +1085,7 @@ describe('public mounted X subtitle track priority and lifecycle', () => {
       return {success: true};
     });
     const f = fixture();f.video.src = 'blob:hidden-scan';f.video.poster = '';
+    const article = f.document.createElement('article');f.player.before(article);article.appendChild(f.player);
     Object.defineProperties(f.video, {duration: {configurable: true, value: 3}, playbackRate: {configurable: true, value: 1.5}, muted: {configurable: true, value: false}, volume: {configurable: true, value: .4}});
     const mainPlay = vi.fn(async () => {Object.defineProperty(f.video, 'paused', {configurable: true, writable: true, value: false});f.emitVideo('play');}), mainPause = vi.fn(() => {Object.defineProperty(f.video, 'paused', {configurable: true, writable: true, value: true});f.emitVideo('pause');});
     Object.assign(f.video, {play: mainPlay, pause: mainPause});f.video.currentTime = 1.2;
@@ -2734,6 +2739,31 @@ describe('standard HTML media through the public subtitle mount', () => {
     expect(f.displayed().active).toBe(false);
 
     f.document.removeEventListener(YOUTUBE_BRIDGE_REPLAY_EVENT, onReplay);
+    dispose();
+  });
+
+  it('discovers native HLS #EXT-X-MEDIA:TYPE=SUBTITLES and WebVTT sidecars on non-X HTML media pages before ASR', async () => {
+    const f = fixture(undefined, 'html-video');
+    f.video.src = 'https://www.coursera.org/hls/master.m3u8';
+    ports.fetch.mockImplementation(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.endsWith('/master.m3u8')) {
+        return new Response('#EXTM3U\n#EXT-X-MEDIA:TYPE=SUBTITLES,GROUP-ID="subs",LANGUAGE="en",URI="subs/en.m3u8"\n');
+      }
+      if (url.endsWith('/subs/en.m3u8')) {
+        return new Response('#EXTM3U\n#EXTINF:5.0,\npart-0.vtt\n');
+      }
+      if (url.endsWith('/subs/part-0.vtt')) {
+        return new Response('WEBVTT\n\n00:00:00.000 --> 00:00:10.000\nNative HLS caption.\n');
+      }
+      throw new Error('Unexpected URL: ' + url);
+    });
+    const dispose = f.start();
+    await settle();
+    await vi.waitFor(() => expect(f.displayed().source).toBe('Native HLS caption.'));
+    expect(ports.fetch).toHaveBeenCalledWith('https://www.coursera.org/hls/master.m3u8', expect.objectContaining({credentials: 'include'}));
+    expect(ports.fetch).toHaveBeenCalledWith('https://www.coursera.org/hls/subs/en.m3u8', expect.objectContaining({credentials: 'include'}));
+    expect(ports.fetch).toHaveBeenCalledWith('https://www.coursera.org/hls/subs/part-0.vtt', expect.objectContaining({credentials: 'include'}));
     dispose();
   });
 });

@@ -24,7 +24,7 @@ export interface VideoRecognitionMetadata {
 export interface VideoTranscriptionSegment {startMs: number; endMs: number; text: string}
 export interface VideoTranscriptionResult extends VideoRecognitionMetadata {
     provider?: VideoTranscriptionProvider;
-    timingSource?: 'audio-window';
+    timingSource?: 'audio-window' | 'model';
     text: string;
     segments?: VideoTranscriptionSegment[];
     model?: string;
@@ -68,7 +68,7 @@ const metadata = {
     encoderDtype: optional(oneOf('fp32', 'fp16', 'q4', 'q8')), decoderDtype: optional(oneOf('fp32', 'fp16', 'q4', 'q8')),
 };
 export const isVideoTranscriptionResult = shape<VideoTranscriptionResult>({
-    provider: optional(oneOf('browser', 'native-qwen')), timingSource: optional(oneOf('audio-window')),
+    provider: optional(oneOf('browser', 'native-qwen')), timingSource: optional(oneOf('audio-window', 'model')),
     ...metadata, text: isString, segments: optional(arrayOf(shape<VideoTranscriptionSegment>({startMs: isFiniteNumber, endMs: isFiniteNumber, text: isString}))),
     model: optional(isString), backend: optional(backend), gpuInfo: optional(isString), skipped: optional(isBoolean), decodeMs: optional(isFiniteNumber), inferenceMs: optional(isFiniteNumber),
     audioDurationMs: optional(isFiniteNumber), threads: optional(isFiniteNumber), dtype: optional(oneOf('fp16', 'q4', 'q8')),

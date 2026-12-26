@@ -18,4 +18,5 @@ export interface PersonalCorrectionMessage {
     label?: unknown;
     materialId?: unknown;
     projectId?: unknown;
+    exactOnly?: unknown;
 }

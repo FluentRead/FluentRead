@@ -1454,3 +1454,346 @@ describe('Chrome 中文字形与语言包保持独立', () => {
         expect(environment.Translator!.create).not.toHaveBeenCalled();
     });
 });
+
+describe('Chrome 批量翻译与有界并发', () => {
+    it('按 hardwareConcurrency/2 并限制在 [1, 4] 计算批量并发上限', async () => {
+        const {resolveChromeBatchConcurrency} = await import('@/src/app/offscreen/translation');
+        expect(resolveChromeBatchConcurrency(undefined, 1)).toBe(1);
+        expect(resolveChromeBatchConcurrency(undefined, 2)).toBe(1);
+        expect(resolveChromeBatchConcurrency(undefined, 4)).toBe(2);
+        expect(resolveChromeBatchConcurrency(undefined, 8)).toBe(4);
+        expect(resolveChromeBatchConcurrency(undefined, 16)).toBe(4);
+        expect(resolveChromeBatchConcurrency(2, 8)).toBe(2);
+        expect(resolveChromeBatchConcurrency(10, 8)).toBe(4);
+        expect(resolveChromeBatchConcurrency(0, 8)).toBe(4);
+        expect(resolveChromeBatchConcurrency(undefined, Number.NaN)).toBe(1);
+    });
+
+    it('现代 API 在单次缓存租约内有界并发执行、保序返回，并隔离单项取消、配额超限与模型失效', async () => {
+        const {translateBatchWithChromeApi} = await import('@/src/app/offscreen/translation');
+        vi.stubGlobal('navigator', {hardwareConcurrency: 8});
+        const gate = deferred<void>();
+        let inFlight = 0;
+        let maxInFlight = 0;
+        const destroy = vi.fn();
+        const translate = vi.fn(async (text: string, options?: {signal?: AbortSignal}) => {
+            inFlight += 1;
+            maxInFlight = Math.max(maxInFlight, inFlight);
+            if (text === 'abort-me') {
+                return await new Promise<string>((_resolve, reject) => {
+                    options?.signal?.addEventListener('abort', () => {
+                        inFlight -= 1;
+                        reject(new DOMException('aborted', 'AbortError'));
+                    }, {once: true});
+                });
+            }
+            if (text === 'quota') {
+                inFlight -= 1;
+                throw Object.assign(new Error('too long'), {name: 'QuotaExceededError'});
+            }
+            if (text === 'op-error') {
+                inFlight -= 1;
+                throw Object.assign(new Error('broken'), {name: 'OperationError'});
+            }
+            await gate.promise;
+            inFlight -= 1;
+            return `ja:${text}`;
+        });
+        const environment: ChromeTranslationEnvironment = {
+            ...modernTranslator({translate, destroy}),
+            LanguageDetector: {create: vi.fn(async () => ({detect: vi.fn(async () => [{detectedLanguage: 'en', confidence: 0.99}])}))},
+        };
+
+        expect(await translateBatchWithChromeApi([], environment)).toEqual([]);
+
+        const preAborted = new AbortController();
+        preAborted.abort();
+        const midAbort = new AbortController();
+        const pending = translateBatchWithChromeApi([
+            {id: 'blank', data: {text: '   ', from: 'en', to: 'ja'}},
+            {id: 'same', data: {text: '你好', from: 'zh-Hans', to: 'zh-Hant'}},
+            {id: 'pre', data: {text: 'skip', from: 'en', to: 'ja'}, signal: preAborted.signal},
+            {id: 'bad', data: null},
+            {id: 'auto-1', data: {text: 'one', from: 'auto', to: 'ja'}},
+            {id: 't2', data: {text: 'two', from: 'en', to: 'ja'}},
+            {id: 't3', data: {text: 'three', from: 'en', to: 'ja'}},
+            {id: 't4', data: {text: 'four', from: 'en', to: 'ja'}},
+            {id: 'mid', data: {text: 'abort-me', from: 'en', to: 'ja'}, signal: midAbort.signal},
+            {id: 'quota', data: {text: 'quota', from: 'en', to: 'ja'}},
+        ], environment, undefined, {maxConcurrency: 4});
+
+        await vi.waitFor(() => expect(maxInFlight).toBeGreaterThanOrEqual(2));
+        midAbort.abort();
+        gate.resolve();
+        const results = await pending;
+        expect(environment.Translator!.create).toHaveBeenCalledTimes(2);
+        expect(results[0]).toEqual({index: 0, id: 'blank', success: true, result: ''});
+        expect(results[1]).toEqual({index: 1, id: 'same', success: true, result: 'ja:你好'});
+        expect(results[2]).toMatchObject({index: 2, id: 'pre', success: false, cancelled: true});
+        expect(results[3]).toMatchObject({index: 3, id: 'bad', success: false});
+        expect(results[4]).toEqual({index: 4, id: 'auto-1', success: true, result: 'ja:one'});
+        expect(results[5]).toEqual({index: 5, id: 't2', success: true, result: 'ja:two'});
+        expect(results[6]).toEqual({index: 6, id: 't3', success: true, result: 'ja:three'});
+        expect(results[7]).toEqual({index: 7, id: 't4', success: true, result: 'ja:four'});
+        expect(results[8]).toMatchObject({index: 8, id: 'mid', success: false, cancelled: true});
+        expect(results[9]).toMatchObject({index: 9, id: 'quota', success: false});
+        expect(destroy).not.toHaveBeenCalled();
+
+        // Same-language short-circuit + OperationError retires the instance cleanly on lease release.
+        const opResults = await translateBatchWithChromeApi([
+            {id: 'same-ok', data: {text: 'hello', from: 'en', to: 'en'}},
+            {id: 'op', data: {text: 'op-error', from: 'en', to: 'ja'}},
+        ], environment);
+        expect(opResults[0]).toEqual({index: 0, id: 'same-ok', success: true, result: 'hello'});
+        expect(opResults[1]).toMatchObject({index: 1, id: 'op', success: false});
+        expect(destroy).toHaveBeenCalledOnce();
+        disposeChromeTranslationModels(environment);
+    });
+
+    it('隔离语言对创建失败、整批取消、无 API 环境与 legacy 并行批处理', async () => {
+        const {translateBatchWithChromeApi} = await import('@/src/app/offscreen/translation');
+        vi.stubGlobal('navigator', {hardwareConcurrency: 8});
+
+        // Empty environment reports API unavailable per non-blank item.
+        const unavailableRes = await translateBatchWithChromeApi([{data: {text: 'hello', from: 'en', to: 'ja'}}], {});
+        expect(unavailableRes[0]).toMatchObject({success: false, error: {name: 'BrowserTranslationApiUnavailableError'}});
+
+        // One failing language pair does not fail another pair in the same batch.
+        const pairEnv: ChromeTranslationEnvironment = {
+            Translator: {
+                create: vi.fn(async (opts: {targetLanguage: string}) => {
+                    if (opts.targetLanguage === 'fr') throw Object.assign(new Error('denied'), {name: 'NotAllowedError'});
+                    return {translate: vi.fn(async (text: string) => `ja:${text}`), destroy: vi.fn()};
+                }),
+            },
+        };
+        const pairRes = await translateBatchWithChromeApi([
+            {data: {text: 'a', from: 'en', to: 'fr'}},
+            {data: {text: 'b', from: 'en', to: 'ja'}},
+        ], pairEnv);
+        expect(pairRes[0]).toMatchObject({success: false, error: {code: 'preparation-required'}});
+        expect(pairRes[1]).toEqual({index: 1, success: true, result: 'ja:b'});
+
+        // Whole-batch abort rejects cleanly.
+        const batchAbort = new AbortController();
+        const hang = new Promise<string>(() => {});
+        const hangEnv = modernTranslator({translate: vi.fn(() => hang), destroy: vi.fn()});
+        const hanging = translateBatchWithChromeApi([
+            {data: {text: 'a', from: 'en', to: 'ja'}},
+            {data: {text: 'b', from: 'en', to: 'ja'}},
+        ], hangEnv, batchAbort.signal);
+        await Promise.resolve();
+        batchAbort.abort();
+        await expect(hanging).rejects.toMatchObject({name: 'AbortError'});
+        disposeChromeTranslationModels(pairEnv);
+        disposeChromeTranslationModels(hangEnv);
+
+        // Legacy API runs bounded parallel workers and isolates errors/pre-aborts.
+        const pre = new AbortController();
+        pre.abort();
+        const legacyEnv: ChromeTranslationEnvironment = {
+            translation: {
+                createTranslator: vi.fn(async () => ({
+                    translate: vi.fn(async (text: string) => {
+                        if (text === 'bad') throw new Error('legacy fail');
+                        return `legacy:${text}`;
+                    }),
+                    destroy: vi.fn(),
+                })),
+            },
+        };
+        const legacyRes = await translateBatchWithChromeApi([
+            {id: 'l1', data: {text: 'ok', from: 'en', to: 'ja'}},
+            {id: 'l2', data: {text: 'bad', from: 'en', to: 'ja'}},
+            {id: 'l3', data: {text: 'skip', from: 'en', to: 'ja'}, signal: pre.signal},
+        ], legacyEnv);
+        expect(legacyRes[0]).toEqual({index: 0, id: 'l1', success: true, result: 'legacy:ok'});
+        expect(legacyRes[1]).toMatchObject({index: 1, id: 'l2', success: false});
+        expect(legacyRes[2]).toMatchObject({index: 2, id: 'l3', success: false, cancelled: true});
+
+        // Legacy abort rejects cleanly.
+        const legacyAbort = new AbortController();
+        const legacyHang = translateBatchWithChromeApi([
+            {data: {text: 'wait', from: 'en', to: 'ja'}},
+        ], {
+            translation: {createTranslator: vi.fn(async () => ({translate: vi.fn(() => hang), destroy: vi.fn()}))},
+        }, legacyAbort.signal);
+        await Promise.resolve();
+        legacyAbort.abort();
+        await expect(legacyHang).rejects.toMatchObject({name: 'AbortError'});
+
+        // Parse phase abort rejects cleanly.
+        const parseAbort = new AbortController();
+        const parseHang = translateBatchWithChromeApi([
+            {data: {text: 'wait', from: 'auto', to: 'ja'}},
+        ], {
+            LanguageDetector: {create: vi.fn(async () => ({detect: vi.fn(() => hang), destroy: vi.fn()}))},
+            ...modernTranslator({translate: vi.fn(async (t: string) => t)}),
+        }, parseAbort.signal);
+        await Promise.resolve();
+        parseAbort.abort();
+        await expect(parseHang).rejects.toMatchObject({name: 'AbortError'});
+
+        // Default cores fallback, no-id blank/same/pre-aborted/unavailable slots, and queued item/batch aborts.
+        const {resolveChromeBatchConcurrency} = await import('@/src/app/offscreen/translation');
+        vi.stubGlobal('navigator', undefined);
+        expect(resolveChromeBatchConcurrency()).toBe(1);
+        expect(resolveChromeBatchConcurrency(2)).toBe(1);
+        vi.stubGlobal('navigator', {hardwareConcurrency: 8});
+
+        const noIdPre = new AbortController();
+        noIdPre.abort();
+        const noIdEnv = modernTranslator({translate: vi.fn(async (t: string) => t)});
+        expect(await translateBatchWithChromeApi([
+            {data: {text: ' ', from: 'en', to: 'ja'}},
+            {data: {text: 'same', from: 'en', to: 'en'}},
+            {data: {text: 'pre', from: 'en', to: 'ja'}, signal: noIdPre.signal},
+        ], noIdEnv)).toMatchObject([
+            {index: 0, success: true, result: ''},
+            {index: 1, success: true, result: 'same'},
+            {index: 2, success: false, cancelled: true},
+        ]);
+        expect(await translateBatchWithChromeApi([
+            {id: 'no-api', data: {text: 'bad', from: 'en', to: 'ja'}},
+        ], {})).toMatchObject([
+            {index: 0, id: 'no-api', success: false, error: {name: 'BrowserTranslationApiUnavailableError'}},
+        ]);
+        disposeChromeTranslationModels(noIdEnv);
+
+        // Parse phase abort between items (microtask gap after blank item) & batch abort inside linkBatchSignals.
+        const pBatch = new AbortController();
+        const pPromise = translateBatchWithChromeApi([
+            {data: {get text() { pBatch.abort(); return ' '; }, from: 'en', to: 'ja'}},
+            {data: {text: 'second', from: 'en', to: 'ja'}},
+        ], modernTranslator({translate: vi.fn(async (t: string) => t)}), pBatch.signal, {maxConcurrency: 1});
+        await expect(pPromise).rejects.toMatchObject({name: 'AbortError'});
+
+        // Modern queued item abort & batch abort while item 0 is in flight (maxConcurrency: 1).
+        const mGate = deferred<void>();
+        const mBatch = new AbortController();
+        const mItem1 = new AbortController();
+        const mItem2 = new AbortController();
+        const mEnv = modernTranslator({
+            translate: vi.fn(async (text: string) => {
+                if (text === 'first') await mGate.promise;
+                return `ok:${text}`;
+            }),
+            destroy: vi.fn(),
+        });
+        const mPromise = translateBatchWithChromeApi([
+            {data: {text: 'first', from: 'en', to: 'ja'}, signal: mItem1.signal},
+            {data: {text: 'second', from: 'en', to: 'ja'}, signal: mItem2.signal},
+        ], mEnv, mBatch.signal, {maxConcurrency: 1});
+        await vi.waitFor(() => expect((mEnv.Translator!.create as any)).toHaveBeenCalledOnce());
+        mItem2.abort();
+        mGate.resolve();
+        expect(await mPromise).toMatchObject([
+            {index: 0, success: true, result: 'ok:first'},
+            {index: 1, success: false, cancelled: true},
+        ]);
+        const mGate2 = deferred<void>();
+        const mBatch2 = new AbortController();
+        const mEnv2 = modernTranslator({
+            translate: vi.fn(async (text: string) => {
+                if (text === 'first') {
+                    await mGate2.promise;
+                    throw new Error('after-abort');
+                }
+                return text;
+            }),
+            destroy: vi.fn(),
+        });
+        const mAbortAfterThrow = translateBatchWithChromeApi([
+            {data: {text: 'first', from: 'en', to: 'ja'}},
+            {data: {text: 'second', from: 'en', to: 'ja'}},
+        ], mEnv2, mBatch2.signal, {maxConcurrency: 1});
+        await vi.waitFor(() => expect((mEnv2.Translator!.create as any)).toHaveBeenCalledOnce());
+        mBatch2.abort();
+        mGate2.resolve();
+        await expect(mAbortAfterThrow).rejects.toMatchObject({name: 'AbortError'});
+        const mBatch3 = new AbortController();
+        const mItem3 = new AbortController();
+        let enteredTranslate = false;
+        const mEnv3 = modernTranslator({
+            translate: vi.fn(async (text: string) => {
+                if (text === 'first') {
+                    enteredTranslate = true;
+                    return 'ok';
+                }
+                return text;
+            }),
+            destroy: vi.fn(),
+        });
+        const origRemove = mItem3.signal.removeEventListener.bind(mItem3.signal);
+        mItem3.signal.removeEventListener = (...args: Parameters<AbortSignal['removeEventListener']>) => {
+            origRemove(...args);
+            // Fire after entry 0 translates & cleans up its linked listener, right before entry 1 starts.
+            if (enteredTranslate && args[0] === 'abort' && !mBatch3.signal.aborted) mBatch3.abort();
+        };
+        const mAbortBetween = translateBatchWithChromeApi([
+            {data: {text: 'first', from: 'en', to: 'ja'}, signal: mItem3.signal},
+            {data: {text: 'second', from: 'en', to: 'ja'}},
+        ], mEnv3, mBatch3.signal, {maxConcurrency: 1});
+        await expect(mAbortBetween).rejects.toMatchObject({name: 'AbortError'});
+        const mAbortLink = new AbortController();
+        const mItemLink = new AbortController();
+        const mEnvLink = modernTranslator({translate: vi.fn(() => new Promise<string>(() => {})), destroy: vi.fn()});
+        const mLinkPromise = translateBatchWithChromeApi([
+            {data: {text: 'hang', from: 'en', to: 'ja'}, signal: mItemLink.signal},
+        ], mEnvLink, mAbortLink.signal, {maxConcurrency: 1});
+        await vi.waitFor(() => expect((mEnvLink.Translator!.create as any)).toHaveBeenCalledOnce());
+        mAbortLink.abort();
+        await expect(mLinkPromise).rejects.toMatchObject({name: 'AbortError'});
+        disposeChromeTranslationModels(mEnvLink);
+        disposeChromeTranslationModels(mEnv);
+        disposeChromeTranslationModels(mEnv2);
+        disposeChromeTranslationModels(mEnv3);
+
+        // Legacy queued item abort & no-id success & batch abort after item error.
+        const lGate = deferred<void>();
+        const lItem2 = new AbortController();
+        const lBatch = new AbortController();
+        const lPromise = translateBatchWithChromeApi([
+            {data: {text: 'first', from: 'en', to: 'ja'}},
+            {data: {text: 'second', from: 'en', to: 'ja'}, signal: lItem2.signal},
+        ], {
+            translation: {
+                createTranslator: vi.fn(async () => ({
+                    translate: vi.fn(async (text: string) => {
+                        await lGate.promise;
+                        return `legacy:${text}`;
+                    }),
+                    destroy: vi.fn(),
+                })),
+            },
+        }, lBatch.signal, {maxConcurrency: 1});
+        await Promise.resolve();
+        lItem2.abort();
+        lGate.resolve();
+        expect(await lPromise).toMatchObject([
+            {index: 0, success: true, result: 'legacy:first'},
+            {index: 1, success: false, cancelled: true},
+        ]);
+
+        const lGate2 = deferred<void>();
+        const lBatch2 = new AbortController();
+        const legacyTranslate = vi.fn(async () => {
+            await lGate2.promise;
+            throw new Error('legacy-after-abort');
+        });
+        const lAbortAfterThrow = translateBatchWithChromeApi([
+            {data: {text: 'first', from: 'en', to: 'ja'}},
+        ], {
+            translation: {
+                createTranslator: vi.fn(async () => ({
+                    translate: legacyTranslate,
+                    destroy: vi.fn(),
+                })),
+            },
+        }, lBatch2.signal, {maxConcurrency: 1});
+        await vi.waitFor(() => expect(legacyTranslate).toHaveBeenCalledOnce());
+        lBatch2.abort();
+        lGate2.resolve();
+        await expect(lAbortAfterThrow).rejects.toMatchObject({name: 'AbortError'});
+    });
+});

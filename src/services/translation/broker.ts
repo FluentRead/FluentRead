@@ -167,6 +167,27 @@ export function createTranslationBroker(deps: TranslationBrokerDependencies): Tr
         providerTransport,
         recoveryPipeline,
     });
+    const resolvedDocumentSummaries = new Map<string, {context: string; summarized: boolean}>();
+    const pendingDocumentSummaries = new Set<string>();
+    const rememberSummary = (key: string, value: {context: string; summarized: boolean}) => {
+        resolvedDocumentSummaries.delete(key);
+        resolvedDocumentSummaries.set(key, value);
+        if (resolvedDocumentSummaries.size > 16) resolvedDocumentSummaries.delete(resolvedDocumentSummaries.keys().next().value!);
+    };
+    const createTrace = (privacyActivityGeneration: number): TranslationRequestTrace => (
+        {cachedSegments: 0, shared: false, upstreamCalls: 0, upstreamMs: 0, routeAttempts: [], privacyActivityGeneration}
+    );
+    const mergeChildTrace = (target: TranslationRequestTrace, child: TranslationRequestTrace) => {
+        target.upstreamCalls += child.upstreamCalls;
+        target.upstreamMs += child.upstreamMs;
+        for (const attempt of child.routeAttempts) telemetry.collectRouteAttempt(target, attempt);
+    };
+    const applyChildTrace = (target: TranslationRequestTrace, child: TranslationRequestTrace, serviceId?: string) => {
+        if (serviceId !== undefined) target.serviceId = serviceId;
+        target.model = child.model;
+        target.cachedSegments = child.cachedSegments;
+        target.shared = child.shared;
+    };
 
     async function translateWithCache(message: TranslationRequestMessage): Promise<string | string[]> {
         validatePublicTranslationRequest(message);
@@ -174,15 +195,7 @@ export function createTranslationBroker(deps: TranslationBrokerDependencies): Tr
         if (emptyResult !== null) return emptyResult;
 
         message = createTranslationRequestSnapshot(message);
-
-        const trace: TranslationRequestTrace = {
-            cachedSegments: 0,
-            shared: false,
-            upstreamCalls: 0,
-            upstreamMs: 0,
-            routeAttempts: [],
-            privacyActivityGeneration: deps.capturePrivacyActivityGeneration?.() ?? 0,
-        };
+        const trace = createTrace(deps.capturePrivacyActivityGeneration?.() ?? 0);
         const startedAt = startTranslationRequest(message, now);
         const statsGeneration = deps.captureTranslationStatsGeneration?.() ?? 0;
         try {
@@ -269,10 +282,7 @@ export function createTranslationBroker(deps: TranslationBrokerDependencies): Tr
                 delete child.thinkingOverride;
                 delete child.enableNativeBatch;
                 if (requestControl) attachTranslationRequestControl(child, requestControl);
-                const memberTrace: TranslationRequestTrace = {
-                    cachedSegments: 0, shared: false, upstreamCalls: 0, upstreamMs: 0, routeAttempts: [],
-                    privacyActivityGeneration: trace.privacyActivityGeneration,
-                };
+                const memberTrace = createTrace(trace.privacyActivityGeneration);
                 try {
                     const result = await executeTranslation(child, memberTrace, startedAt, true);
                     throwIfRequestAborted(requestControl?.signal);
@@ -280,9 +290,7 @@ export function createTranslationBroker(deps: TranslationBrokerDependencies): Tr
                     if (memberTrace.upstreamCalls > 0 && !memberTrace.shared) {
                         compositeRouting.record(profile.id, member, true, now() - startedAt);
                     }
-                    trace.cachedSegments = memberTrace.cachedSegments;
-                    trace.shared = memberTrace.shared;
-                    trace.model = memberTrace.model;
+                    applyChildTrace(trace, memberTrace);
                     telemetry.collectRouteAttempt(trace, {route: member, outcome: 'success',
                         durationMs: now() - startedAt, chars: measureTranslationText(message.origin).chars});
                     return result;
@@ -295,9 +303,7 @@ export function createTranslationBroker(deps: TranslationBrokerDependencies): Tr
                     telemetry.collectRouteAttempt(trace, {route: member, outcome: modelUsageOutcome(error),
                         durationMs: now() - startedAt, chars: measureTranslationText(message.origin).chars});
                 } finally {
-                    trace.upstreamCalls += memberTrace.upstreamCalls;
-                    trace.upstreamMs += memberTrace.upstreamMs;
-                    for (const attempt of memberTrace.routeAttempts) telemetry.collectRouteAttempt(trace, attempt);
+                    mergeChildTrace(trace, memberTrace);
                 }
             }
             throw lastError ?? new Error('组合翻译没有可用的成员服务');
@@ -475,37 +481,19 @@ export function createTranslationBroker(deps: TranslationBrokerDependencies): Tr
             delete routedChild.modelOverride;
             delete routedChild.enableNativeBatch;
             if (requestControl) attachTranslationRequestControl(routedChild, requestControl);
-            const routedTrace: TranslationRequestTrace = {
-                cachedSegments: 0,
-                shared: false,
-                upstreamCalls: 0,
-                upstreamMs: 0,
-                routeAttempts: [],
-                privacyActivityGeneration: trace.privacyActivityGeneration,
-            };
+            const routedTrace = createTrace(trace.privacyActivityGeneration);
             const measuredChars = measureTranslationText(message.origin).chars;
             try {
                 const routedResult = await executeTranslation(routedChild, routedTrace, routedStartedAt, true);
                 throwIfRequestAborted(requestControl?.signal);
-                trace.serviceId = smartRoutingPlan.service;
-                trace.model = routedTrace.model;
-                trace.cachedSegments = routedTrace.cachedSegments;
-                trace.shared = routedTrace.shared;
-                telemetry.collectRouteAttempt(trace, {
-                    route: smartRoutingPlan.routeTag,
-                    outcome: 'success',
-                    durationMs: now() - routedStartedAt,
-                    chars: measuredChars,
-                });
+                applyChildTrace(trace, routedTrace, smartRoutingPlan.service);
+                telemetry.collectRouteAttempt(trace, {route: smartRoutingPlan.routeTag, outcome: 'success',
+                    durationMs: now() - routedStartedAt, chars: measuredChars});
                 return routedResult;
             } catch (error) {
                 throwIfRequestAborted(requestControl?.signal);
-                telemetry.collectRouteAttempt(trace, {
-                    route: smartRoutingPlan.routeTag,
-                    outcome: modelUsageOutcome(error),
-                    durationMs: now() - routedStartedAt,
-                    chars: measuredChars,
-                });
+                telemetry.collectRouteAttempt(trace, {route: smartRoutingPlan.routeTag, outcome: modelUsageOutcome(error),
+                    durationMs: now() - routedStartedAt, chars: measuredChars});
                 if (!smartRoutingPlan.fallbackToPrimary
                     || error instanceof GlossaryRevisionChangedError
                     || error instanceof PrivacyProtectionError
@@ -521,45 +509,24 @@ export function createTranslationBroker(deps: TranslationBrokerDependencies): Tr
                 }, current);
                 delete fallbackChild.allowSmartRouting;
                 if (requestControl) attachTranslationRequestControl(fallbackChild, requestControl);
-                const fallbackTrace: TranslationRequestTrace = {
-                    cachedSegments: 0,
-                    shared: false,
-                    upstreamCalls: 0,
-                    upstreamMs: 0,
-                    routeAttempts: [],
-                    privacyActivityGeneration: trace.privacyActivityGeneration,
-                };
+                const fallbackTrace = createTrace(trace.privacyActivityGeneration);
+                const fallbackRoute = `smart:fallback:${smartRoutingPlan.primaryService}`;
                 try {
                     const fallbackResult = await executeTranslation(fallbackChild, fallbackTrace, fallbackStartedAt, true);
                     throwIfRequestAborted(requestControl?.signal);
-                    trace.serviceId = smartRoutingPlan.primaryService;
-                    trace.model = fallbackTrace.model;
-                    trace.cachedSegments = fallbackTrace.cachedSegments;
-                    trace.shared = fallbackTrace.shared;
-                    telemetry.collectRouteAttempt(trace, {
-                        route: `smart:fallback:${smartRoutingPlan.primaryService}`,
-                        outcome: 'success',
-                        durationMs: now() - fallbackStartedAt,
-                        chars: measuredChars,
-                    });
+                    applyChildTrace(trace, fallbackTrace, smartRoutingPlan.primaryService);
+                    telemetry.collectRouteAttempt(trace, {route: fallbackRoute, outcome: 'success',
+                        durationMs: now() - fallbackStartedAt, chars: measuredChars});
                     return fallbackResult;
                 } catch (fallbackError) {
-                    telemetry.collectRouteAttempt(trace, {
-                        route: `smart:fallback:${smartRoutingPlan.primaryService}`,
-                        outcome: modelUsageOutcome(fallbackError),
-                        durationMs: now() - fallbackStartedAt,
-                        chars: measuredChars,
-                    });
+                    telemetry.collectRouteAttempt(trace, {route: fallbackRoute, outcome: modelUsageOutcome(fallbackError),
+                        durationMs: now() - fallbackStartedAt, chars: measuredChars});
                     throw fallbackError;
                 } finally {
-                    trace.upstreamCalls += fallbackTrace.upstreamCalls;
-                    trace.upstreamMs += fallbackTrace.upstreamMs;
-                    for (const attempt of fallbackTrace.routeAttempts) telemetry.collectRouteAttempt(trace, attempt);
+                    mergeChildTrace(trace, fallbackTrace);
                 }
             } finally {
-                trace.upstreamCalls += routedTrace.upstreamCalls;
-                trace.upstreamMs += routedTrace.upstreamMs;
-                for (const attempt of routedTrace.routeAttempts) telemetry.collectRouteAttempt(trace, attempt);
+                mergeChildTrace(trace, routedTrace);
             }
         }
         const execution: TranslationRequestExecution = {
@@ -623,17 +590,29 @@ export function createTranslationBroker(deps: TranslationBrokerDependencies): Tr
             await cacheStore.waitForCacheClearBarrier(providerDeadline, requestControl?.signal);
         }
         const requestGeneration = cacheStore.getCacheGeneration();
-        // 步骤 2：摘要是 AI 上下文增强，只拿 provider deadline 的一小段预算。
+        // 步骤 2：摘要是 AI 上下文增强，只拿 provider deadline 的一小段预算；文档批量首包不等待冷摘要。
         const summaryBudget = Math.min(10_000, Math.max(1_000, Math.floor(providerBudget / 4)));
-        const sharedPageSummary = await addPageSummary(
-            execution,
-            imageInput ? '' : rawPageContext,
-            useCache,
-            requestGeneration,
-            providerDeadline,
-            message.modelOverride,
-            summaryBudget,
-        );
+        const rawSummaryContext = imageInput ? '' : rawPageContext;
+        let sharedPageSummary: {context: string; summarized: boolean};
+        if (message.documentBatch === true && rawSummaryContext.trim().length > 240 && isAIContextEnabled(execution, message.modelOverride)) {
+            const summaryCacheKey = `${cacheStore.buildPageSummaryCacheKey(execution, rawSummaryContext, message.modelOverride)}:gen:${requestGeneration}:cache:${useCache ? 1 : 0}`;
+            const cachedSummary = resolvedDocumentSummaries.get(summaryCacheKey);
+            if (cachedSummary) {
+                sharedPageSummary = cachedSummary;
+            } else {
+                sharedPageSummary = {context: rawSummaryContext.trim().slice(0, 1_600), summarized: false};
+                if (!pendingDocumentSummaries.has(summaryCacheKey) && pendingDocumentSummaries.size < 16) {
+                    pendingDocumentSummaries.add(summaryCacheKey);
+                    const bgExecution: TranslationRequestExecution = {...execution, abortSignal: undefined, ownershipKey: undefined};
+                    void addPageSummary(bgExecution, rawSummaryContext, useCache, requestGeneration, providerStartedAt + summaryBudget, message.modelOverride, summaryBudget)
+                        .then(result => { if (result.summarized && requestGeneration === cacheStore.getCacheGeneration()) rememberSummary(summaryCacheKey, result); },
+                            error => warn('[FluentRead] background document summary failed:', error))
+                        .finally(() => pendingDocumentSummaries.delete(summaryCacheKey));
+                }
+            }
+        } else {
+            sharedPageSummary = await addPageSummary(execution, rawSummaryContext, useCache, requestGeneration, providerDeadline, message.modelOverride, summaryBudget);
+        }
         const summarizedPageContext = sharedPageSummary.summarized
             ? buildPageSummaryReference(sharedPageSummary.context, rawPageContext, Array.isArray(message.origin) ? message.origin : [message.origin])
             : sharedPageSummary.context;

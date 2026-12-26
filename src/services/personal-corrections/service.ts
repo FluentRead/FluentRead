@@ -7,6 +7,7 @@
 import {correctionId, correctionMaterialId, correctionRevision, correctionText, lookupPersonalCorrection, lookupPersonalCorrectionBatch, PERSONAL_CORRECTION_LIMIT,
     PERSONAL_CORRECTION_PROJECT_LIMIT, PERSONAL_CORRECTION_UNDO_LIMIT, PersonalCorrectionError, validateCorrectionInput,
     type CorrectionQuery, type PersonalCorrectionInput, type PersonalCorrectionRecord, type PersonalCorrectionSaveResult} from '@/src/core/personal-corrections/public';
+import type {PersonalCorrectionLookupOptions} from '@/src/core/personal-corrections/matching';
 import type {PersonalCorrectionSnapshot, PersonalCorrectionStore} from '@/src/core/personal-corrections/store';
 const same = (a: unknown, b: unknown): boolean => JSON.stringify(a) === JSON.stringify(b);
 export class PersonalCorrectionService {
@@ -39,7 +40,12 @@ export class PersonalCorrectionService {
         return this.store.readCached ? this.store.readCached() : (await this.store.read()).value;
     }
     async lookup(query: CorrectionQuery) {return lookupPersonalCorrection((await this.readForQuery()).state, query);}
-    async lookupBatch(queries: readonly CorrectionQuery[]) {return lookupPersonalCorrectionBatch((await this.readForQuery()).state, queries);}
+    async lookupBatch(queries: readonly CorrectionQuery[], options?: PersonalCorrectionLookupOptions) {
+        const matches = lookupPersonalCorrectionBatch((await this.readForQuery()).state, queries, options);
+        if (!options?.exactOnly) return matches;
+        // 仅精确查询场景只保留 exact 结果，避免跨进程序列化会被丢弃的近似建议和冲突列表。
+        return matches.map(match => (match.exact ? {exact: match.exact, suggestions: [], conflicts: []} : {suggestions: [], conflicts: []}));
+    }
     async list() {return (await this.readForQuery()).state;}
     async save(value: PersonalCorrectionInput): Promise<PersonalCorrectionSaveResult> {
         const input = validateCorrectionInput(value);

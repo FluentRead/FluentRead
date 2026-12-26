@@ -546,6 +546,7 @@ function captureTextRequest(options: TranslateOptions, batch = false) {
       ...(options.discourseContext ? {discourseContext: options.discourseContext.slice(0, 2400)} : {}),
       ...(options.subtitleContext ? {subtitleContext: options.subtitleContext.slice(0, SUBTITLE_CONTEXT_LIMIT)} : {}),
       ...(options.enableAIContext !== undefined ? {enableAIContext: options.enableAIContext} : {}),
+      ...(options.maxRetries !== undefined ? {maxRetries: normalizeTranslationMaxRetries(options.maxRetries)} : {}),
     },
   };
 }
@@ -805,6 +806,7 @@ export async function translateTextBatchStreaming(
     context,
     ...pageContextWire,
     origin: pendingOrigins,
+    ...(import.meta.env.BROWSER !== 'userscript' && opts.documentBatch === true ? {documentBatch: true} : {}),
     aiMultiSegment: true,
     requestTimeoutMs: Math.max(1_000, timeout - TRANSLATION_RESPONSE_GRACE_MS),
   };

@@ -47,7 +47,16 @@ vi.mock('@/src/services/config/store', async () => {
     const config = new Config(); ports.config = config;
     return {config, configReady: Promise.resolve(), getConfigRevision: () => 0, subscribeConfig: (observer: any) => {ports.observer = observer; return ports.unsubscribe;}, requestConfigPatch: (patch: any, send: any) => send({patch})};
 });
-vi.mock('@/src/services/translation/client', async original => ({...await original<typeof import('@/src/services/translation/client')>(), translateText: ports.translate, translateTextBatch: ports.batch}));
+vi.mock('@/src/services/translation/client', async original => ({
+    ...await original<typeof import('@/src/services/translation/client')>(),
+    translateText: ports.translate,
+    translateTextBatch: ports.batch,
+    translateTextBatchStreaming: async (origins: string[], context: string, options: object, onSegment?: (index: number, text: string) => void) => {
+        const result = await ports.batch(origins, context, options);
+        if (Array.isArray(result) && onSegment) result.forEach((text, index) => onSegment(index, text));
+        return result;
+    },
+}));
 vi.mock('@/src/ui/i18n', () => ({configureUiI18nRuntimePorts: vi.fn(), createUiI18nPlugin: (options: unknown) => options, useUiI18n: () => ({language: ref('zh-CN'), t: (key: string, values?: unknown) => {ports.i18n(key, values); return key;}, translateLegacy: (text: string) => text})}));
 vi.mock('@/src/ui/components/UiSelect.vue', () => ({default: {
     props: ['modelValue'], emits: ['update:modelValue'],
@@ -1449,9 +1458,9 @@ describe('documentbinaryAudit actual DocumentApp SFC ownership', () => {
         ports.translate.mockImplementation(async (source: string) => `译 ${source}`);
         await state.startTranslation(); await flush();
 
-        expect(ports.translate).toHaveBeenCalledOnce();
-        const requestOptions = ports.translate.mock.calls[0][2];
-        expect(requestOptions).toMatchObject({enableAIContext: true, glossaryIds: ['book-terms'], glossaryContext: 'document'});
+        expect(ports.batch).toHaveBeenCalledOnce();
+        const requestOptions = ports.batch.mock.calls[0][2];
+        expect(requestOptions).toMatchObject({enableAIContext: true, aiMultiSegment: true, documentBatch: true, glossaryIds: ['book-terms'], glossaryContext: 'document'});
         const sentContext = JSON.parse(requestOptions.discourseContext);
         expect(sentContext.evidence).toEqual(expect.arrayContaining([expect.objectContaining({kind: 'user_confirmed', translation: 'Helios 引擎（已确认）'})]));
         expect(state.requestEvidence).toMatchObject({segmentCount: 1, contextEnabled: true, glossaryOccurrences: 1, glossaryTermCount: 1, glossaryLibraryCount: 1});
@@ -2656,19 +2665,14 @@ describe('documentbinaryAudit actual DocumentApp SFC ownership', () => {
         }};
         recognizing.resolve(recognized); await running; await flush();
         const frozenSettings = {serviceOverride: 'openai', modelOverride: 'document-before', sourceLanguage: 'en', targetLanguage: 'zh-CN', enableAIContext};
-        if (enableAIContext) {
-            expect(ports.batch).not.toHaveBeenCalled();
-            expect(ports.translate).toHaveBeenCalledTimes(2);
-            for (const [source, context, options] of ports.translate.mock.calls) {
-                expect(sources).toContain(source);
-                expect(context).toBe('scanned.pdf');
-                expect(options).toEqual(expect.objectContaining({...frozenSettings, discourseContext: expect.any(String)}));
-            }
-        } else {
-            expect(ports.batch).toHaveBeenCalledOnce();
-            expect(ports.batch).toHaveBeenCalledWith(sources, 'scanned.pdf', expect.objectContaining({...frozenSettings, aiMultiSegment: true}));
-            expect(ports.translate).not.toHaveBeenCalled();
-        }
+        expect(ports.batch).toHaveBeenCalledOnce();
+        expect(ports.batch).toHaveBeenCalledWith(sources, 'scanned.pdf', expect.objectContaining({
+            ...frozenSettings,
+            aiMultiSegment: true,
+            documentBatch: true,
+            ...(enableAIContext ? {discourseContext: expect.any(String)} : {}),
+        }));
+        expect(ports.translate).not.toHaveBeenCalled();
         expect(state.translationComplete).toBe(true);
         expect(state.translatedSegments).toEqual(sources.map(source => `译 ${source}`));
         expect(state.taskFingerprint).toBe(fingerprint);

@@ -150,7 +150,8 @@ describe('个人校订的网页所有权端口', () => {
             const first = pair(true, 'saved');
             const container = document.createElement('div');
             document.body.append(container);
-            for (let index = 0; index < 64; index += 1) {
+            const {PERSONAL_CORRECTION_LOOKUP_BATCH_LIMIT} = await import('@/src/core/personal-corrections/public');
+            for (let index = 0; index < PERSONAL_CORRECTION_LOOKUP_BATCH_LIMIT; index += 1) {
                 const clone = first.node.cloneNode(true) as HTMLElement;
                 container.append(clone);
                 const cloneContent = clone.querySelector<HTMLElement>('.fluent-read-bilingual-content')!;
@@ -164,7 +165,7 @@ describe('个人校订的网页所有权端口', () => {
             fixture.lookupBatch.mockReturnValueOnce(new Promise((_resolve, reject) => {rejectOld = reject;}));
             const oldRefresh = refreshVisiblePersonalCorrections();
             expect(fixture.lookupBatch).toHaveBeenCalledTimes(1);
-            expect(fixture.lookupBatch.mock.calls[0]![0]).toHaveLength(64);
+            expect(fixture.lookupBatch.mock.calls[0]![0]).toHaveLength(PERSONAL_CORRECTION_LOOKUP_BATCH_LIMIT);
             if (scenario === 'new-refresh') await refreshVisiblePersonalCorrections();
             if (scenario === 'disable') disableVisiblePersonalCorrections();
             const callsBeforeReject = fixture.lookupBatch.mock.calls.length;

@@ -123,7 +123,7 @@ vi.mock('@/src/features/document-translation/services/pdfOcr', async (importOrig
 import {useDocumentMaterialSync, type MaterialPdfReaderHandle} from '@/src/app/document-translation/composables/useDocumentMaterialSync';
 import {useDocumentReadingMemory} from '@/src/app/document-translation/composables/useDocumentReadingMemory';
 import {useDocumentPdfFigures} from '@/src/app/document-translation/composables/useDocumentPdfFigures';
-import {executeDocumentTranslation, type DocumentTranslationRunnerContext} from '@/src/app/document-translation/composables/useDocumentTranslationRunner';
+import {executeDocumentTranslation, type DocumentTranslationRunnerContext, type RecognitionStreamHooks} from '@/src/app/document-translation/composables/useDocumentTranslationRunner';
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -2437,5 +2437,72 @@ describe('executeDocumentTranslation (useDocumentTranslationRunner)', () => {
       return pdfB;
     });
     await executeDocumentTranslation(abortedHybridCtx);
+  });
+
+  it('streams the final OCR page immediately and runs PDF figure translation concurrently with text translation', async () => {
+    const pdfDoc1 = {
+      fileName: 'overlap.pdf',
+      format: 'pdf',
+      segments: [{id: 0, source: 'Text A'}],
+      binary: {kind: 'pdf', bytes: new Uint8Array([1]), pages: [{pageNumber: 1, width: 100, height: 100, items: [], blocks: [], ocrRecognized: false, segmentIndexes: [0]}]},
+    } as unknown as ParsedDocument;
+    const pdfDoc2 = {
+      ...pdfDoc1,
+      segments: [{id: 0, source: 'Text A'}, {id: 1, source: 'Final page text'}],
+      binary: {kind: 'pdf', bytes: new Uint8Array([1]), pages: [{pageNumber: 1, width: 100, height: 100, items: [], blocks: [], ocrRecognized: true, segmentIndexes: [0, 1]}]},
+    } as unknown as ParsedDocument;
+
+    // 1. Final OCR page (completedPages === totalPages) must trigger streamed translation
+    let hooks: RecognitionStreamHooks | null = null;
+    const streamedSets: number[][] = [];
+    mocks.pdfPagesNeedingOcr.mockReturnValueOnce([]);
+    mocks.translateDocumentSegments.mockImplementationOnce(async (_s, opts) => {
+      streamedSets.push([...(opts.segmentIds ?? [])]);
+    });
+    mocks.translateDocumentSegments.mockResolvedValueOnce(undefined);
+    const ocrCtx = makeCtx({
+      isPdfDocument: () => true,
+      needsOcr: () => true,
+      parsedDocument: ref<ParsedDocument | null>(pdfDoc1),
+      activeSegments: () => pdfDoc1.segments,
+      setActiveRecognitionStreamHooks: (next: RecognitionStreamHooks | null) => { hooks = next; },
+      recognizePdf: vi.fn(async () => {
+        hooks?.onPageRecognized?.({pageNumber: 1, document: pdfDoc2, newSegmentIds: [1], completedPages: 1, totalPages: 1});
+        return pdfDoc2;
+      }),
+    });
+    await executeDocumentTranslation(ocrCtx);
+    expect(streamedSets).toEqual([[1]]);
+
+    // 2. Figure translation starts before text translation resolves and aborts cleanly if text fails
+    let figureStarted = false;
+    let figureAborted = false;
+    let releaseText!: () => void;
+    let rejectText!: (error: Error) => void;
+    mocks.collectPdfFigureImageTargets.mockReturnValueOnce([{key: 'fig1', pageNumber: 1, regionId: 'r1'}]);
+    mocks.translateDocumentSegments.mockImplementationOnce(() => new Promise<void>((resolve, reject) => {
+      releaseText = resolve;
+      rejectText = reject;
+    }));
+    const figCtx = makeCtx({
+      isPdfDocument: () => true,
+      parsedDocument: ref<ParsedDocument | null>(pdfDoc2),
+      activeSegments: () => pdfDoc2.segments,
+      pdfFigureTranslateAll: vi.fn(async (_doc, opts: Record<string, unknown>) => {
+        figureStarted = true;
+        const signal = opts.signal as AbortSignal;
+        await new Promise<void>((_resolve, reject) => {
+          signal.addEventListener('abort', () => { figureAborted = true; reject(new Error('fig aborted')); }, {once: true});
+          queueMicrotask(() => rejectText(new Error('text boom')));
+        });
+      }),
+    });
+    figCtx.config.documentTranslateImages = true;
+    await executeDocumentTranslation(figCtx);
+    expect(figureStarted).toBe(true);
+    expect(figureAborted).toBe(true);
+    expect(figCtx.translating.value).toBe(false);
+    expect(figCtx.showError).toHaveBeenCalledWith('text boom');
+    releaseText?.();
   });
 });

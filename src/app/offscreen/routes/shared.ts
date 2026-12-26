@@ -7,7 +7,7 @@
  */
 
 import {getErrorMessage as errorMessage, isRecord} from '@/src/shared/function/guards';
-import type {OffscreenRequestMap, VideoTranscriptionResult, VideoPreparationResult, LocalTtsPreparation, LocalTtsStatus, LocalTranslationStatus} from '@/src/core/messaging/offscreen';
+import type {OffscreenRequestMap, VideoTranscriptionResult, VideoPreparationResult, LocalTtsPreparation, LocalTtsStatus, LocalTranslationStatus, LocalTranslationInput, LocalTranslationPriority} from '@/src/core/messaging/offscreen';
 import type {Validator} from '@/src/core/messaging/validation';
 import type {ImageViewport} from '@/src/shared/image/types';
 import type {ReadingAnnotationInput, VideoReadingAnnotation} from '@/src/core/messaging/readingAnnotation';
@@ -71,6 +71,14 @@ export interface OffscreenMessageDependencies {
     /** 生产组合根注入自身扩展 ID，Offscreen 路由器全局校验同扩展且无 tab 的发送方。 */
     readonly runtimeId?: string;
     readonly translate: (data: unknown, signal: AbortSignal) => Promise<string>;
+    readonly translateBatch?: (
+        items: ReadonlyArray<{readonly id?: string; readonly data: unknown; readonly signal?: AbortSignal}>,
+        signal: AbortSignal,
+        options?: {readonly maxConcurrency?: number},
+    ) => Promise<Array<
+        | {readonly index: number; readonly id?: string; readonly success: true; readonly result: string}
+        | {readonly index: number; readonly id?: string; readonly success: false; readonly cancelled?: true; readonly error: Error}
+    >>;
     readonly ttsPlayer: Pick<SelectionTtsPlayer, 'play' | 'stop' | 'seek'>
         & Partial<Pick<SelectionTtsPlayer, 'pause' | 'resume' | 'setRate' | 'playStream'>>;
     readonly readAlongPlayer?: Pick<ReadAlongStreamPlayer, 'enqueue' | 'control'>;
@@ -115,6 +123,13 @@ export interface OffscreenMessageDependencies {
     };
     readonly localTranslation?: {
         translate(request: OffscreenRequestMap['LOCAL_TRANSLATION_TRANSLATE'], signal: AbortSignal, onModelLoad: (ms: number) => void): Promise<string>;
+        translateBatch?(
+            items: ReadonlyArray<LocalTranslationInput & {readonly id?: string; readonly signal?: AbortSignal}>,
+            options: {readonly signal: AbortSignal; readonly priority?: LocalTranslationPriority; readonly onModelLoad?: (ms: number) => void},
+        ): Promise<Array<
+            | {readonly index: number; readonly id?: string; readonly success: true; readonly result: string; readonly loadMs?: number}
+            | {readonly index: number; readonly id?: string; readonly success: false; readonly cancelled?: true; readonly error: string}
+        >>;
         prepare(request: OffscreenRequestMap['LOCAL_TRANSLATION_PREPARE']): Promise<LocalTranslationDownloadSnapshot>;
         status(): Promise<LocalTranslationStatus>;
         pause?(request: OffscreenRequestMap['LOCAL_TRANSLATION_PAUSE']): Promise<LocalTranslationDownloadSnapshot>;

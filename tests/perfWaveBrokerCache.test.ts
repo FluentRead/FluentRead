@@ -1650,4 +1650,178 @@ describe('Wave 0/1 Broker, Cache, Config & Batch Performance', () => {
             vi.useRealTimers();
         }
     });
+
+    it('bulkLookupTranslationCache matches broker cache keys across batch, ai-multi-segment, glossary, summary, and short-circuits', async () => {
+        vi.resetModules();
+        const cfg = normalizeConfig({
+            service: 'openai',
+            from: 'en',
+            to: 'zh-Hans',
+            useCache: true,
+            enableAIContext: false,
+            apiKeys: {openai: ['sk-test-key']},
+            glossaryEnabled: true,
+            glossaryLibraries: [{
+                id: 'lib-doc',
+                name: 'Doc Glossary',
+                enabled: true,
+                sourceLanguage: 'en',
+                targetLanguage: 'zh-Hans',
+                domains: [],
+                entries: [{id: 'e1', source: 'Transformer', target: '变换器', caseSensitive: false}],
+            }],
+            documentGlossaryIds: ['lib-doc'],
+        });
+        const store = new Map<string, string>();
+        const fakeCache = {
+            get: vi.fn(async (key: string) => store.get(key) ?? null),
+            getMany: vi.fn(async (keys: readonly string[]) => keys.map(key => store.get(key) ?? null)),
+            set: vi.fn(async (key: string, value: string) => { store.set(key, value); return true; }),
+            setMany: vi.fn(async (entries: readonly {key: string; value: string}[]) => {
+                entries.forEach(({key, value}) => { store.set(key, value); });
+                return entries.length;
+            }),
+            setDeferred: vi.fn(async (key: string, value: string) => { store.set(key, value); return true; }),
+            setManyDeferred: vi.fn(async (entries: readonly {key: string; value: string}[]) => {
+                entries.forEach(({key, value}) => { store.set(key, value); });
+                return true;
+            }),
+            clear: vi.fn(async () => { store.clear(); }),
+            cleanup: vi.fn(async () => undefined),
+            getStats: vi.fn(async () => ({bytes: 0, entries: store.size, maxBytes: 1024, maxEntries: 100})),
+            setLimits: vi.fn(async () => undefined),
+        };
+        vi.doMock('@/src/services/config/store', () => ({
+            config: cfg,
+            configReady: Promise.resolve(),
+            subscribeConfig: () => () => undefined,
+        }));
+        vi.doMock('@/src/services/translation/cache', async (importOriginal) => {
+            const actual = await importOriginal<typeof import('@/src/services/translation/cache')>();
+            return {...actual, translationCache: fakeCache};
+        });
+        vi.doMock('@/src/providers/translation/registry', () => ({
+            translationProviderRegistry: {
+                openai: vi.fn(async (req: {origin: string; summaryPrompt?: string}) => {
+                    if (req.summaryPrompt) return '这是一篇关于变换器与注意力机制的技术文档摘要。';
+                    return req.origin
+                        .replace(/is a very long architecture paragraph that exceeds thirty two characters easily\./gu, '是一个非常长的架构段落，长度轻松超过三十二个字符。')
+                        .replace(/Another long Paragraph explaining attention mechanisms across many tokens\./gu, '另一个长段落解释了跨多个词元的注意力机制。')
+                        .replace(/Short/gu, '短句');
+                }),
+                microsoft: vi.fn(async (req: {origin: string[]}) => req.origin.map(item => `微:${item}`)),
+            },
+        }));
+        try {
+            const rt = await import('@/src/app/translation/runtime');
+            // Empty origins
+            expect(await rt.bulkLookupTranslationCache({origins: []})).toEqual([]);
+            // Whitespace-only origins
+            expect(await rt.bulkLookupTranslationCache({origins: ['  ', '\n']})).toEqual(['  ', '\n']);
+
+            // Batch mode (microsoft native batch) parity with translateWithCache
+            const batchOrigins = ['First sentence', 'First sentence', '   ', 'Second sentence'];
+            await rt.translateWithCache({
+                origin: batchOrigins,
+                serviceOverride: 'microsoft',
+                sourceLanguage: 'en',
+                targetLanguage: 'zh-Hans',
+                glossaryContext: 'document',
+                documentBatch: true,
+            } as never);
+            const batchHits = await rt.bulkLookupTranslationCache({
+                origins: batchOrigins,
+                serviceOverride: 'microsoft',
+                sourceLanguage: 'en',
+                targetLanguage: 'zh-Hans',
+                documentBatch: true,
+            });
+            expect(batchHits).toEqual(['微:First sentence', '微:First sentence', '   ', '微:Second sentence']);
+
+            // AI multi-segment with short, long, duplicate, glossary, and short direct pageContext
+            const aiOrigins = [
+                'Transformer is a very long architecture paragraph that exceeds thirty two characters easily.',
+                'Short',
+                'Short',
+                'Another long Paragraph explaining attention mechanisms across many tokens.',
+            ];
+            await rt.translateWithCache({
+                origin: aiOrigins,
+                serviceOverride: 'openai',
+                sourceLanguage: 'en',
+                targetLanguage: 'zh-Hans',
+                enableAIContext: true,
+                pageContext: 'Brief reference.',
+                subtitleContext: 'Nearby subtitle.',
+                glossaryContext: 'document',
+                aiMultiSegment: true,
+                documentBatch: true,
+            } as never);
+            const aiHits = await rt.bulkLookupTranslationCache({
+                origins: [...aiOrigins, 'Uncached long Paragraph that was never translated before now.'],
+                serviceOverride: 'openai',
+                sourceLanguage: 'en',
+                targetLanguage: 'zh-Hans',
+                enableAIContext: true,
+                pageContext: 'Brief reference.',
+                subtitleContext: 'Nearby subtitle.',
+                aiMultiSegment: true,
+                documentBatch: true,
+            });
+            expect(aiHits[0]).toContain('变换器');
+            expect(aiHits[1]).toBe('短句');
+            expect(aiHits[2]).toBe('短句');
+            expect(aiHits[3]).toContain('段落');
+            expect(aiHits[4]).toBeNull();
+
+            // Long pageContext (>240 chars): miss when summary not cached, hit once broker populates summary + translation
+            const longPageContext = 'A'.repeat(300);
+            expect(await rt.bulkLookupTranslationCache({
+                origins: [aiOrigins[3]!],
+                serviceOverride: 'openai',
+                enableAIContext: true,
+                pageContext: longPageContext,
+                documentBatch: true,
+            })).toEqual([null]);
+            await rt.translateWithCache({
+                origin: [aiOrigins[0]!, aiOrigins[3]!],
+                serviceOverride: 'openai',
+                sourceLanguage: 'en',
+                targetLanguage: 'zh-Hans',
+                enableAIContext: true,
+                pageContext: longPageContext,
+                glossaryContext: 'document',
+                aiMultiSegment: true,
+                documentBatch: true,
+            } as never);
+            const summaryHits = await rt.bulkLookupTranslationCache({
+                origins: [aiOrigins[0]!, aiOrigins[3]!],
+                serviceOverride: 'openai',
+                sourceLanguage: 'en',
+                targetLanguage: 'zh-Hans',
+                enableAIContext: true,
+                pageContext: longPageContext,
+                aiMultiSegment: true,
+                documentBatch: true,
+            });
+            expect(summaryHits[0]).toContain('变换器');
+            expect(summaryHits[1]).toContain('段落');
+
+            // Short-circuits: useCache=false, privacy enabled, disabled service, composite service
+            cfg.useCache = false;
+            expect(await rt.bulkLookupTranslationCache({origins: ['First sentence'], serviceOverride: 'microsoft'})).toEqual([null]);
+            cfg.useCache = true;
+            cfg.disabledTranslationServices = ['microsoft'];
+            expect(await rt.bulkLookupTranslationCache({origins: ['First sentence'], serviceOverride: 'microsoft'})).toEqual([null]);
+            cfg.disabledTranslationServices = [];
+            expect(await rt.bulkLookupTranslationCache({origins: ['First sentence'], serviceOverride: 'composite-1'})).toEqual([null]);
+            cfg.privacyProtection = {...cfg.privacyProtection, enabled: true};
+            expect(await rt.bulkLookupTranslationCache({origins: ['First sentence'], serviceOverride: 'microsoft'})).toEqual([null]);
+        } finally {
+            vi.doUnmock('@/src/services/config/store');
+            vi.doUnmock('@/src/services/translation/cache');
+            vi.doUnmock('@/src/providers/translation/registry');
+            vi.resetModules();
+        }
+    });
 });

@@ -270,7 +270,7 @@ describe('background personalCorrectionRuntime server-side video guard and looku
         const oversized = await handler.handle({
             type: PERSONAL_CORRECTIONS_MESSAGE,
             action: 'lookupBatch',
-            queries: Array.from({length: 65}, () => ({source: 'A', sourceLanguage: 'en', targetLanguage: 'zh-Hans', context: '', materialId: ytVideoId})),
+            queries: Array.from({length: PERSONAL_CORRECTION_LOOKUP_BATCH_LIMIT + 1}, () => ({source: 'A', sourceLanguage: 'en', targetLanguage: 'zh-Hans', context: '', materialId: ytVideoId})),
         }, ytSender);
         expect(oversized).toMatchObject({success: false});
 
@@ -449,16 +449,18 @@ describe('shared reading-memory service: lookup, glossary promotion, and discour
         toggle = true;
         expect(await resolvePersonalCorrectionBatch([query, query], {client: lateDisableClient, enabled: () => toggle, privateContext: () => false})).toEqual([undefined, undefined]);
 
-        // Empty batch, disabled batch, and multi-chunk (>64) batch
+        // Empty batch, disabled batch, and multi-chunk (>512) batch
         expect(await resolvePersonalCorrectionBatch([], {client, enabled: () => true, privateContext: () => false})).toEqual([]);
         expect(await resolvePersonalCorrectionBatch([query], {client, enabled: () => false, privateContext: () => false})).toEqual([undefined]);
-        const manyQueries = Array.from({length: 70}, (_, index) => ({...query, source: index === 68 ? 'Hit' : `Miss ${index}`}));
+        const manySize = PERSONAL_CORRECTION_LOOKUP_BATCH_LIMIT + 6;
+        const hitIndex = PERSONAL_CORRECTION_LOOKUP_BATCH_LIMIT + 4;
+        const manyQueries = Array.from({length: manySize}, (_, index) => ({...query, source: index === hitIndex ? 'Hit' : `Miss ${index}`}));
         const chunked = await resolvePersonalCorrectionBatch(manyQueries, {client, enabled: () => true, privateContext: () => false});
         expect(lookupBatch).toHaveBeenCalledTimes(2);
-        expect(chunked).toHaveLength(70);
-        expect(chunked[68]?.exact?.translation).toBe('命中');
+        expect(chunked).toHaveLength(manySize);
+        expect(chunked[hitIndex]?.exact?.translation).toBe('命中');
 
-        // Abort between chunks & mid-chunk disable before second chunk
+        // Abort between chunks & mid-chunk disable across >4 chunks
         let chunkToggle = true;
         const twoChunkAbort = new AbortController();
         const chunkAbortClient = {
@@ -477,7 +479,7 @@ describe('shared reading-memory service: lookup, glossary promotion, and discour
             }),
         };
         const disabledChunked = await resolvePersonalCorrectionBatch(manyQueries, {client: chunkDisableClient, enabled: () => chunkToggle, privateContext: () => false});
-        expect(disabledChunked).toHaveLength(70);
+        expect(disabledChunked).toHaveLength(manySize);
         expect(disabledChunked.every(item => item === undefined)).toBe(true);
 
         const secondChunkFailAbort = new AbortController();
@@ -491,6 +493,48 @@ describe('shared reading-memory service: lookup, glossary promotion, and discour
             }),
         };
         await expect(resolvePersonalCorrectionBatch(manyQueries, {client: secondFailClient, enabled: () => true, privateContext: () => false, signal: secondChunkFailAbort.signal})).rejects.toMatchObject({name: 'AbortError'});
+
+        // exactOnly forwarding & bounded 4-way concurrent IPC chunking across 5 chunks
+        expect(PERSONAL_CORRECTION_LOOKUP_BATCH_LIMIT).toBe(512);
+        const fiveChunks = Array.from({length: PERSONAL_CORRECTION_LOOKUP_BATCH_LIMIT * 4 + 1}, (_, index) => ({
+            ...query, source: `Q-${index}`,
+        }));
+        let active = 0;
+        let maxActive = 0;
+        const resolvers: Array<() => void> = [];
+        const concurrentClient = {
+            lookup,
+            lookupBatch: vi.fn((slice: readonly CorrectionQuery[], opts?: {exactOnly?: boolean}) => {
+                expect(opts).toEqual({exactOnly: true});
+                active += 1;
+                maxActive = Math.max(maxActive, active);
+                return new Promise<Array<{exact?: {id: string; scope: {kind: 'material'; id: string; label: string}; source: string; translation: string; sourceLanguage: string; targetLanguage: string; context: string; revision: number}; suggestions: []; conflicts: []}>>(resolve => {
+                    resolvers.push(() => {
+                        active -= 1;
+                        resolve(slice.map(item => ({suggestions: [], conflicts: [], ...(item.source === 'Q-2048' ? {exact: {id: 'id-1', scope: {kind: 'material' as const, id: item.materialId, label: 'Doc'}, source: item.source, translation: '末尾命中', sourceLanguage: 'en', targetLanguage: 'zh-Hans', context: '', revision: 1}} : {})})));
+                    });
+                });
+            }),
+        };
+        const concurrentPromise = resolvePersonalCorrectionBatch(fiveChunks, {
+            client: concurrentClient,
+            enabled: () => true,
+            privateContext: () => false,
+            exactOnly: true,
+        });
+        await Promise.resolve();
+        expect(maxActive).toBe(4);
+        while (resolvers.length > 0) {
+            const batch = resolvers.splice(0, resolvers.length);
+            batch.forEach(done => done());
+            await Promise.resolve();
+            await Promise.resolve();
+        }
+        const concurrentResult = await concurrentPromise;
+        expect(concurrentClient.lookupBatch).toHaveBeenCalledTimes(5);
+        expect(concurrentResult).toHaveLength(fiveChunks.length);
+        expect(concurrentResult[2048]?.exact?.translation).toBe('末尾命中');
+        expect(maxActive).toBe(4);
     });
 
     it('plans and commits cross-surface glossary promotions cleanly', async () => {
@@ -1024,8 +1068,8 @@ describe('cross-surface integrations: document gateway, controller promotion, an
             {enabled: () => true, privateContext: () => false, isUserscript: false},
         )).toEqual([{suggestions: [], conflicts: []}]);
 
-        // Chunked batch (>64): abort before chunk 2, and disable before chunk 2
-        const bigQueries = Array.from({length: 65}, (_, i) => ({
+        // Chunked batch (>512): abort before chunk 2, and disable before chunk 2
+        const bigQueries = Array.from({length: PERSONAL_CORRECTION_LOOKUP_BATCH_LIMIT + 1}, (_, i) => ({
             source: `S${i}`, sourceLanguage: 'en', targetLanguage: 'zh-Hans', context: '', materialId: ytId,
         }));
         const abortCtrl = new AbortController();
@@ -1042,8 +1086,10 @@ describe('cross-surface integrations: document gateway, controller promotion, an
             enabled: () => true, privateContext: () => false, isUserscript: false, signal: abortCtrl.signal, client: abortClient,
         })).rejects.toThrow();
 
-        // Abort inside loop header before chunk 2 (signal aborted after chunk 1 returns -> actually line 157 catches after chunk 1;
-        // to hit line 149 & 150 at top of iteration 2, flip enabled/abort via getter on canUseReadingMemory / signal!)
+        // Abort/disable in worker header when 5th chunk is pulled (4 workers run chunks 0..3 first)
+        const fiveBigQueries = Array.from({length: PERSONAL_CORRECTION_LOOKUP_BATCH_LIMIT * 4 + 1}, (_, i) => ({
+            source: `F${i}`, sourceLanguage: 'en', targetLanguage: 'zh-Hans', context: '', materialId: ytId,
+        }));
         let checks = 0;
         let fakeAborted = false;
         const fakeSignal = {get aborted() {return fakeAborted;}} as AbortSignal;
@@ -1051,10 +1097,10 @@ describe('cross-surface integrations: document gateway, controller promotion, an
             lookup: vi.fn(),
             lookupBatch: vi.fn(async (slice: readonly CorrectionQuery[]) => slice.map(() => ({suggestions: [], conflicts: []}))),
         };
-        await expect(resolvePersonalCorrectionBatch(bigQueries, {
+        await expect(resolvePersonalCorrectionBatch(fiveBigQueries, {
             enabled: () => {
                 checks += 1;
-                if (checks === 3) fakeAborted = true; // check 1: entry, check 2: loop 1 header, check 3: after chunk 1 -> triggers line 149 on loop 2!
+                if (checks === 6) fakeAborted = true;
                 return true;
             },
             privateContext: () => false,
@@ -1064,17 +1110,74 @@ describe('cross-surface integrations: document gateway, controller promotion, an
         })).rejects.toThrow();
 
         let enabledChecks = 0;
-        const disableOnLoop2 = await resolvePersonalCorrectionBatch(bigQueries, {
+        const disableOnLoop2 = await resolvePersonalCorrectionBatch(fiveBigQueries, {
             enabled: () => {
                 enabledChecks += 1;
-                return enabledChecks <= 3; // entry(1), loop1(2), afterChunk1(3) true -> loop2 header(4) false -> hits line 150!
+                return enabledChecks <= 6;
             },
             privateContext: () => false,
             isUserscript: false,
             client: abortOnNextLoopClient,
         });
-        expect(disableOnLoop2).toHaveLength(65);
-        expect(disableOnLoop2[64]).toBeUndefined();
+        expect(disableOnLoop2).toHaveLength(fiveBigQueries.length);
+        expect(disableOnLoop2.every(item => item === undefined)).toBe(true);
+
+        // End-to-end exactOnly through client -> personalCorrectionRuntime -> service strips discarded suggestions/conflicts
+        const exactStore = createMemoryStore();
+        const exactService = new PersonalCorrectionService(exactStore);
+        await exactService.save({
+            scope: {kind: 'material', id: ytId, label: 'Video'},
+            source: 'The quick brown fox jumps over the lazy dog',
+            translation: '敏捷的棕色狐狸跳过懒狗',
+            sourceLanguage: 'en',
+            targetLanguage: 'zh-Hans',
+            context: '',
+        });
+        await exactService.save({
+            scope: {kind: 'material', id: ytId, label: 'Video'},
+            source: 'Conflict sentence',
+            translation: '译法一',
+            sourceLanguage: 'en',
+            targetLanguage: 'zh-Hans',
+            context: '',
+        });
+        await exactService.save({
+            scope: {kind: 'material', id: ytId, label: 'Video'},
+            source: 'Conflict sentence',
+            translation: '译法二',
+            sourceLanguage: 'en',
+            targetLanguage: 'zh-Hans',
+            context: '',
+        });
+        const ipcHandler = createPersonalCorrectionHandler({
+            service: exactService,
+            extensionId: 'ext-exact',
+            isExtensionUrl: url => url.startsWith('chrome-extension://ext-exact/'),
+            privateContext: () => false,
+            enabled: () => true,
+            changed: async () => undefined,
+        });
+        const exactClient = createPersonalCorrectionsClient(() => ({
+            sendMessage: (message) => Promise.resolve(ipcHandler.handle(message as never, {
+                sender: {id: 'ext-exact', url: 'chrome-extension://ext-exact/document-translation.html'},
+            })),
+            onMessage: {addListener: vi.fn(), removeListener: vi.fn()},
+        }));
+        const exactBatch = await exactClient.lookupBatch([
+            {source: 'The quick brown fox jumps over the lazy dog', sourceLanguage: 'en', targetLanguage: 'zh-Hans', context: '', materialId: ytId},
+            {source: 'The quick brown fox jumps over the lazy dog!', sourceLanguage: 'en', targetLanguage: 'zh-Hans', context: '', materialId: ytId},
+            {source: 'Conflict sentence', sourceLanguage: 'en', targetLanguage: 'zh-Hans', context: '', materialId: ytId},
+        ], {exactOnly: true});
+        expect(exactBatch[0]?.exact?.translation).toBe('敏捷的棕色狐狸跳过懒狗');
+        expect(exactBatch[0]?.suggestions).toEqual([]);
+        expect(exactBatch[1]).toEqual({suggestions: [], conflicts: []});
+        expect(exactBatch[2]).toEqual({suggestions: [], conflicts: []});
+        const fullBatch = await exactClient.lookupBatch([
+            {source: 'The quick brown fox jumps over the lazy dog!', sourceLanguage: 'en', targetLanguage: 'zh-Hans', context: '', materialId: ytId},
+            {source: 'Conflict sentence', sourceLanguage: 'en', targetLanguage: 'zh-Hans', context: '', materialId: ytId},
+        ]);
+        expect(fullBatch[0]?.suggestions.length).toBeGreaterThan(0);
+        expect(fullBatch[1]?.conflicts).toHaveLength(2);
 
         // promoteTermToGlossary default isUserscript, getConfig, and patchConfig (runtimeMessages)
         vi.mocked(browserMock.runtime.sendMessage).mockResolvedValue({success: true});

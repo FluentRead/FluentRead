@@ -95,7 +95,8 @@ export function createPersonalCorrectionHandler<TContext extends PersonalCorrect
                         const empty = queries.map(() => ({suggestions: [], conflicts: []}));
                         data = empty;
                         if (dependencies.enabled() && queries.length > 0) {
-                            const matches = await dependencies.service.lookupBatch(queries);
+                            const exactOnly = message.exactOnly === true;
+                            const matches = await dependencies.service.lookupBatch(queries, exactOnly ? {exactOnly: true} : undefined);
                             if (dependencies.enabled()) data = matches;
                         }
                         break;

@@ -246,3 +246,127 @@ it('Chrome provider 请求级简繁体互译不被全局目标覆盖', async () 
     await expect(chromeTranslator(withProviderSnapshot({origin: '简体中文', sourceLanguage: 'zh-Hans', targetLanguage: 'zh-Hant'}, mocks.config))).resolves.toBe('繁體譯文');
     expect(mocks.send).toHaveBeenLastCalledWith(expect.objectContaining({data: {text: '简体中文', from: 'zh-Hans', to: 'zh-Hant'}}), expect.any(Object));
 });
+
+it('Chrome 批量翻译通过 CHROME_TRANSLATE_BATCH 单次往返并覆盖分块、取消、错误、旧端回退与原生批封装', async () => {
+    const {CHROME_TRANSLATE_BATCH_MESSAGE_TYPE, createChromeBatchTranslator} = await import('@/src/providers/translation/chrome-translator');
+    const set = vi.fn(async () => undefined);
+    let seq = 0;
+    const batchTranslator = createChromeBatchTranslator({
+        capabilities: {browserTranslation: true},
+        offscreenClient: {send: mocks.send},
+        createRequestId: () => `batch-${++seq}`,
+        preparationStore: {set},
+    });
+    const makeMsg = (origin: unknown, extra: Record<string, unknown> = {}) =>
+        withProviderSnapshot({origin, sourceLanguage: 'en', targetLanguage: 'ja', ...extra}, mocks.config);
+
+    expect(await batchTranslator([])).toEqual([]);
+    const disabled = createChromeBatchTranslator({
+        capabilities: {browserTranslation: false},
+        offscreenClient: {send: mocks.send},
+        createRequestId: () => 'x',
+    });
+    await expect(disabled([makeMsg('hi')])).rejects.toThrow('当前环境无法使用浏览器内置翻译');
+
+    const preAborted = new AbortController();
+    preAborted.abort();
+    const midAborted = new AbortController();
+    mocks.send
+        .mockImplementationOnce(async (msg: any, opts: any) => {
+            expect(msg.type).toBe(CHROME_TRANSLATE_BATCH_MESSAGE_TYPE);
+            expect(opts.timeoutMs).toBe(4_321);
+            midAborted.abort();
+            return {
+                success: true,
+                requestId: msg.requestId,
+                results: msg.items.map((item: any) => ({success: true, result: `tr:${item.data.text}`})),
+            };
+        })
+        .mockImplementationOnce(async (msg: any) => ({
+            success: true,
+            requestId: msg.requestId,
+            results: [
+                {success: false, errorCode: 'preparation-required', sourceLanguage: 'en', targetLanguage: 'ja', error: 'prep'},
+                {success: false, cancelled: true, error: 'stopped'},
+            ],
+        }));
+
+    const outcomes = await batchTranslator([
+        makeMsg('   '),
+        makeMsg('pre', {abortSignal: preAborted.signal}),
+        makeMsg('bad', {sourceLanguageDetectionText: 123}),
+        makeMsg('mid', {abortSignal: midAborted.signal, requestTimeoutMs: 4_321}),
+        makeMsg('ok'),
+        makeMsg('prep'),
+        makeMsg('cancelled-slot'),
+    ], {maxItems: 2, maxConcurrency: 3});
+
+    expect(outcomes[0]).toMatchObject({success: false});
+    expect(outcomes[1]).toMatchObject({success: false, cancelled: true, error: {name: 'AbortError'}});
+    expect(outcomes[2]).toMatchObject({success: false});
+    expect(outcomes[3]).toMatchObject({success: false, cancelled: true, error: {name: 'AbortError'}});
+    expect(outcomes[4]).toEqual({success: true, result: 'tr:ok'});
+    expect(outcomes[5]).toMatchObject({success: false, error: {code: 'browser-translation-preparation-required', retryable: false}});
+    expect(outcomes[6]).toMatchObject({success: false, cancelled: true});
+    expect(set).toHaveBeenCalledWith({sourceLanguage: 'en', targetLanguage: 'ja'});
+
+    // Distinct signals vs mixed undefined/defined signal.
+    const sigA = new AbortController();
+    const sigB = new AbortController();
+    mocks.send.mockImplementationOnce(async (msg: any, opts: any) => {
+        sigA.abort();
+        expect(opts.signal.aborted).toBe(false);
+        sigB.abort();
+        expect(opts.signal.aborted).toBe(true);
+        return {success: true, requestId: msg.requestId, results: msg.items.map(() => ({success: true, result: 'done'}))};
+    });
+    await batchTranslator([makeMsg('a', {abortSignal: sigA.signal}), makeMsg('b', {abortSignal: sigB.signal})]);
+
+    // Legacy undefined response fallback (success, abort, generic error).
+    mocks.send
+        .mockResolvedValueOnce(undefined)
+        .mockImplementationOnce(async (msg: any) => ({success: true, requestId: msg.requestId, result: 'fallback-1'}))
+        .mockRejectedValueOnce(Object.assign(new Error('cancelled'), {name: 'AbortError'}))
+        .mockRejectedValueOnce(new Error('boom'));
+    const fallbackRes = await batchTranslator([makeMsg('f1'), makeMsg('f2'), makeMsg('f3')]);
+    expect(fallbackRes[0]).toEqual({success: true, result: 'fallback-1'});
+    expect(fallbackRes[1]).toMatchObject({success: false, cancelled: true});
+    expect(fallbackRes[2]).toMatchObject({success: false, error: {message: '浏览器内置翻译失败：boom'}});
+
+    // requestId mismatch & malformed batch response & send abort error.
+    mocks.send.mockResolvedValueOnce({success: true, requestId: 'wrong', results: []});
+    expect((await batchTranslator([makeMsg('bad-id')]))[0]).toMatchObject({success: false});
+    mocks.send.mockImplementationOnce(async (msg: any) => ({success: false, requestId: msg.requestId, errorCode: 'model-unavailable', error: 'no model'}));
+    expect((await batchTranslator([makeMsg('no-model')]))[0]).toMatchObject({success: false, error: {code: 'browser-translation-unavailable', retryable: false}});
+    mocks.send.mockRejectedValueOnce(Object.assign(new Error('aborted'), {name: 'AbortError'}));
+    expect((await batchTranslator([makeMsg('ab')]))[0]).toMatchObject({success: false, cancelled: true});
+
+    // translateChromeTextBatch (via fresh module with browserTranslation enabled).
+    vi.stubGlobal('crypto', {randomUUID: vi.fn(() => 'batch-uuid')});
+    vi.resetModules();
+    vi.doMock('@/src/platform/browser/capabilities', async (importOriginal) => {
+        const actual = await importOriginal<typeof import('@/src/platform/browser/capabilities')>();
+        return {...actual, browserCapabilities: {...actual.browserCapabilities, browserTranslation: true}};
+    });
+    try {
+        const fresh = await import('@/src/providers/translation/chrome-translator');
+        const {withProviderSnapshot: freshSnapshot} = await import('./helpers/providerSnapshot');
+        const freshClient = (await import('@/src/platform/offscreen/client')).chromeOffscreenClient;
+        const freshSpy = vi.spyOn(freshClient, 'send').mockResolvedValueOnce({
+            success: true, requestId: 'batch-uuid', results: [{success: true, result: 'hello-ja'}],
+        });
+        await expect(fresh.translateChromeTextBatch(
+            freshSnapshot({origin: ['hello', '   '], sourceLanguage: 'en', targetLanguage: 'ja'}, mocks.config),
+        )).resolves.toEqual(['hello-ja', '   ']);
+        freshSpy.mockResolvedValueOnce({
+            success: true, requestId: 'batch-uuid', results: [{success: false, error: 'failed-item'}],
+        });
+        await expect(fresh.translateChromeTextBatch(
+            freshSnapshot({origin: ['hello'], sourceLanguage: 'en', targetLanguage: 'ja'}, mocks.config),
+        )).rejects.toThrow('failed-item');
+        freshSpy.mockRestore();
+    } finally {
+        vi.doUnmock('@/src/platform/browser/capabilities');
+        vi.resetModules();
+    }
+});

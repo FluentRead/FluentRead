@@ -25,6 +25,7 @@ import {
     TRANSLATION_SEGMENT_OBSERVER,
 } from '@/src/services/translation/types';
 import {isModelThinkingPreference} from '@/src/core/config/modelThinking';
+import {MAX_TRANSLATION_MAX_RETRIES, MIN_TRANSLATION_MAX_RETRIES} from '@/src/core/config/scheduling';
 import {isValidInlineCodeSource} from '@/src/core/translation/inlineCodeMarkers';
 import {SUBTITLE_CONTEXT_LIMIT} from '@/src/core/translation/subtitleContext';
 
@@ -337,6 +338,13 @@ export function parseTranslationRequest(candidate: TranslationRequestCandidate):
             throw new TypeError('翻译请求字段 requestTimeoutMs 必须是有限数字');
         }
         base.requestTimeoutMs = candidate.requestTimeoutMs;
+    }
+    if (candidate.maxRetries !== undefined) {
+        if (typeof candidate.maxRetries !== 'number' || !Number.isInteger(candidate.maxRetries)
+            || candidate.maxRetries < MIN_TRANSLATION_MAX_RETRIES || candidate.maxRetries > MAX_TRANSLATION_MAX_RETRIES) {
+            throw new TypeError(`翻译请求字段 maxRetries 必须是 ${MIN_TRANSLATION_MAX_RETRIES} 到 ${MAX_TRANSLATION_MAX_RETRIES} 的整数`);
+        }
+        base.maxRetries = candidate.maxRetries;
     }
     return typeof origin === 'string' ? {...base, origin} : {...base, origin};
 }

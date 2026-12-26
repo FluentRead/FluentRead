@@ -92,11 +92,11 @@ export function classifyLocalMediaKind(file: Pick<LocalMediaFileLike, 'name' | '
     return null;
 }
 
-export function validateLocalMediaFile(file: LocalMediaFileLike): LocalMediaValidationResult {
+function validateLocalMediaInternal(file: LocalMediaFileLike, enforceSizeLimit: boolean): LocalMediaValidationResult {
     if (!Number.isFinite(file.size) || file.size <= 0) {
         return {ok: false, code: 'empty', maxBytes: MAX_LOCAL_MEDIA_FILE_BYTES};
     }
-    if (file.size > MAX_LOCAL_MEDIA_FILE_BYTES) {
+    if (enforceSizeLimit && file.size > MAX_LOCAL_MEDIA_FILE_BYTES) {
         return {ok: false, code: 'tooLarge', maxBytes: MAX_LOCAL_MEDIA_FILE_BYTES};
     }
     const kind = classifyLocalMediaKind(file);
@@ -113,6 +113,16 @@ export function validateLocalMediaFile(file: LocalMediaFileLike): LocalMediaVali
         extension,
         baseName: extractBaseName(file.name),
     };
+}
+
+/** 校验整文件解码路径（保留 200 MiB 体积安全上限）。 */
+export function validateLocalMediaFile(file: LocalMediaFileLike): LocalMediaValidationResult {
+    return validateLocalMediaInternal(file, true);
+}
+
+/** 校验流式解封装路径（BlobSource 按需切片读取，不设 200 MiB / 20 分钟硬上限）。 */
+export function validateLocalMediaForStreaming(file: LocalMediaFileLike): LocalMediaValidationResult {
+    return validateLocalMediaInternal(file, false);
 }
 
 export function formatMediaBytes(bytes: number): string {

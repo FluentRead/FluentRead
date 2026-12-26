@@ -13,6 +13,8 @@ import type {OffscreenClient} from '@/src/platform/offscreen/client';
 import {VIDEO_LOCAL_TRANSCRIPTION_MODELS, VIDEO_LOCAL_TRANSCRIPTION_STATE_KEY, VIDEO_LOCAL_TRANSCRIPTION_STATE_MESSAGE, getVideoLocalTranscriptionRequestTimeoutMs, normalizeVideoLocalTranscriptionModels, normalizeVideoLocalTranscriptionModel} from '@/src/features/video-subtitle/transcription';
 import {VideoAiCanceledGenerationRegistry} from '@/src/features/video-subtitle/content/video-ai/generationRegistry';
 import {readCachedVideoAiModelState} from '@/src/features/video-subtitle/offscreen/modelCache';
+import {cancelUnreadResponseBody} from '@/src/platform/http/runtime';
+import {canUseBilibiliAudioReferrer, isEligibleBilibiliAudioUrl, withBilibiliAudioReferrer} from './bilibiliReferrer';
 import type {BackgroundMessageHandler} from '@/src/services/messaging/backgroundRouter';
 
 type Owner = {tabId: number; streamId: string; generation: number};
@@ -27,6 +29,9 @@ export interface VideoSubtitleBackgroundDependencies {
     readonly closeWhenIdle?: () => Promise<void>;
     readonly readNativeSettings?: () => {enabled: boolean; provider: VideoTranscriptionProvider; baseUrl: string; sourceLanguage: string};
     readonly nativeTranscribe?: typeof transcribeNativeQwenPcm16;
+    readonly bilibiliReferrer?: typeof withBilibiliAudioReferrer;
+    readonly hasBilibiliReferrerSupport?: () => boolean;
+    readonly fetch?: typeof fetch;
 }
 
 function tabId(context: Context): number { return typeof context.sender?.tab?.id === 'number' ? context.sender.tab.id : -1; }
@@ -418,7 +423,124 @@ export function createVideoSubtitleBackgroundHandlers(dependencies: VideoSubtitl
             finally { activeModelRequests -= 1; }
         },
     });
-    return [guardModelRequest(transcribe), guardModelRequest(prepare), cancel, cancelPrepare, activeDownloads, modelState, removeModel, moveModelToShared];
+    const MAX_BILIBILI_CHUNK_BYTES = 4 * 1024 * 1024;
+    const isDnrAvailable = () => (dependencies.hasBilibiliReferrerSupport ? dependencies.hasBilibiliReferrerSupport() : canUseBilibiliAudioReferrer());
+    const runWithBilibiliReferrer = dependencies.bilibiliReferrer ?? withBilibiliAudioReferrer;
+    const fetchImpl = dependencies.fetch ?? fetch;
+    const encodeBase64 = (bytes: Uint8Array): string => {
+        let binary = '';
+        for (let offset = 0; offset < bytes.length; offset += 0x8000) {
+            binary += String.fromCharCode(...bytes.subarray(offset, Math.min(bytes.length, offset + 0x8000)));
+        }
+        return btoa(binary);
+    };
+    const fetchBilibiliAudioChunk: BackgroundMessageHandler<Context> = {
+        type: 'fluentReadFetchBilibiliAudioChunk',
+        async handle(input: unknown) {
+            const payload = (input && typeof input === 'object' ? input : {}) as {
+                url?: unknown;
+                rangeStart?: unknown;
+                rangeEnd?: unknown;
+                maxBytes?: unknown;
+            };
+            const url = typeof payload.url === 'string' ? payload.url : '';
+            if (!isEligibleBilibiliAudioUrl(url)) throw new Error('无效的 B 站官方音频地址');
+            if (!isDnrAvailable()) {
+                return {success: true, fallback: 'content-script-range', reason: 'dnr-unavailable'};
+            }
+            const headers: Record<string, string> = {};
+            if (payload.rangeStart !== undefined) {
+                const start = payload.rangeStart;
+                const end = payload.rangeEnd;
+                if (typeof start !== 'number' || !Number.isSafeInteger(start) || start < 0
+                    || (end !== undefined && (typeof end !== 'number' || !Number.isSafeInteger(end) || end < start))) {
+                    throw new Error('无效的 B 站音轨字节范围');
+                }
+                headers.Range = `bytes=${start}-${end === undefined ? '' : end}`;
+            }
+            const rawMax = typeof payload.maxBytes === 'number' && Number.isSafeInteger(payload.maxBytes) && payload.maxBytes > 0
+                ? payload.maxBytes
+                : MAX_BILIBILI_CHUNK_BYTES;
+            const limit = Math.min(MAX_BILIBILI_CHUNK_BYTES, rawMax);
+            const response = await runWithBilibiliReferrer(url, () => fetchImpl(url, {
+                method: 'GET',
+                credentials: 'omit',
+                redirect: 'error',
+                headers,
+            }));
+            if (response.status === 401 || response.status === 403) {
+                cancelUnreadResponseBody(response);
+                return {success: true, fallback: 'content-script-range', reason: 'http-auth-required', status: response.status};
+            }
+            if (!response.ok || Number(response.headers.get('content-length')) > limit) {
+                cancelUnreadResponseBody(response);
+                throw new Error('视频音轨响应无效或过大');
+            }
+            const contentRange = response.headers.get('content-range');
+            const totalMatch = contentRange?.match(/\/(\d+)\s*$/);
+            const totalBytes = totalMatch && Number.isSafeInteger(Number(totalMatch[1])) ? Number(totalMatch[1]) : undefined;
+            const buffer = new Uint8Array(await response.arrayBuffer());
+            if (buffer.byteLength > limit) throw new Error('视频音轨超过读取上限');
+            return {
+                success: true,
+                status: response.status,
+                ...(totalBytes !== undefined ? {totalBytes} : {}),
+                audioBase64: encodeBase64(buffer),
+            };
+        },
+    };
+    const prepareDirectMediaStream: BackgroundMessageHandler<Context> = {
+        type: 'fluentReadPrepareDirectMediaStream',
+        async handle(input: unknown) {
+            const payload = (input && typeof input === 'object' ? input : {}) as {
+                kind?: unknown;
+                url?: unknown;
+                candidateUrls?: unknown;
+            };
+            if (payload.kind === 'bilibili-dash') {
+                const rawCandidates = Array.isArray(payload.candidateUrls) ? payload.candidateUrls : [];
+                const candidateUrls = rawCandidates.filter((item): item is string => typeof item === 'string' && isEligibleBilibiliAudioUrl(item));
+                if (!isDnrAvailable()) {
+                    return {success: true, mode: 'content-script-range', reason: 'dnr-unavailable', candidateUrls};
+                }
+                if (candidateUrls.length === 0) {
+                    return {success: true, mode: 'content-script-range', reason: 'no-valid-candidate-url', candidateUrls: []};
+                }
+                return {success: true, mode: 'offscreen', dnrAvailable: true, candidateUrls};
+            }
+            if (payload.kind === 'url' || payload.kind === 'hls') {
+                const url = typeof payload.url === 'string' ? payload.url : '';
+                if (!url || /^(?:blob|data):/i.test(url)) {
+                    return {success: true, mode: 'playback', reason: 'ephemeral-url'};
+                }
+                try {
+                    const parsed = new URL(url);
+                    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
+                        return {success: true, mode: 'playback', reason: 'unsupported-protocol'};
+                    }
+                } catch {
+                    return {success: true, mode: 'playback', reason: 'invalid-url'};
+                }
+                const candidateUrls = Array.isArray(payload.candidateUrls)
+                    ? payload.candidateUrls.filter((item): item is string => typeof item === 'string' && /^https?:/i.test(item))
+                    : [];
+                return {success: true, mode: 'offscreen', dnrAvailable: false, url, candidateUrls};
+            }
+            throw new Error('无效的直连媒体流描述符');
+        },
+    };
+    return [
+        guardModelRequest(transcribe),
+        guardModelRequest(prepare),
+        cancel,
+        cancelPrepare,
+        activeDownloads,
+        modelState,
+        removeModel,
+        moveModelToShared,
+        fetchBilibiliAudioChunk,
+        prepareDirectMediaStream,
+    ];
 }
 
 export function releaseVideoSubtitleOwnerForTab(tabId: number): void {

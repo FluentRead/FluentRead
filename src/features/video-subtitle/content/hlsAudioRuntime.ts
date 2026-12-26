@@ -16,6 +16,46 @@ const X_MEDIA_ID_PATTERN = /(?:ext_tw_video|amplify_video|tweet_video)(?:_thumb)
 const MAX_MANIFEST_CACHE = 48;
 const MAX_MEDIA_CACHE = 256;
 
+export interface XHlsAudioStreamDescriptor {
+    readonly platform: 'x';
+    readonly sourceId?: string;
+    readonly durationSeconds: number;
+    readonly candidates: readonly {readonly url: string; readonly manifestText: string | null}[];
+}
+
+export interface XMediaRangeChunk {
+    readonly bytes: Uint8Array<ArrayBuffer>;
+    readonly totalBytes?: number;
+    readonly status: number;
+}
+
+const DEFAULT_X_RANGE_MAX_BYTES = 4 * 1024 * 1024;
+
+/** 为 X 媒体 CDN 提供有界匿名 Range 分片读取回退，拒绝非 X 域名或非法字节范围。 */
+export async function readXMediaRangeChunk(
+    url: string,
+    range: {readonly start: number; readonly end?: number},
+    signal: AbortSignal,
+    fetchFn: typeof fetch = fetch,
+    maxBytes: number = DEFAULT_X_RANGE_MAX_BYTES,
+): Promise<XMediaRangeChunk> {
+    if (!isXMediaUrl(url)) throw new Error('视频音轨地址不属于 X');
+    if (!Number.isSafeInteger(range.start) || range.start < 0
+        || (range.end !== undefined && (!Number.isSafeInteger(range.end) || range.end < range.start))) {
+        throw new Error('无效的视频音轨字节范围');
+    }
+    const response = await fetchFn(url, {
+        signal,
+        credentials: 'omit',
+        headers: {Range: `bytes=${range.start}-${range.end === undefined ? '' : range.end}`},
+    });
+    const contentRange = response.headers.get('content-range');
+    const match = contentRange?.match(/\/(\d+)\s*$/);
+    const totalBytes = match && Number.isSafeInteger(Number(match[1])) ? Number(match[1]) : undefined;
+    const bytes = await readBoundedMediaResponse(response, maxBytes, signal);
+    return {bytes, ...(totalBytes !== undefined ? {totalBytes} : {}), status: response.status};
+}
+
 function extractXMediaId(url: string): string | undefined {
     return url.match(X_MEDIA_ID_PATTERN)?.[1];
 }
@@ -163,7 +203,11 @@ export class XHlsAudioReader {
         }
     }
 
-    async read(video: HTMLMediaElement, signal: AbortSignal, identity?: VideoAiSubtitleCacheSource): Promise<Float32Array | null> {
+    private async collectCandidates(
+        video: HTMLMediaElement,
+        signal: AbortSignal,
+        identity?: VideoAiSubtitleCacheSource,
+    ): Promise<{sourceId?: string; candidates: [string, string | null][]} | null> {
         const identityKey = identity ? buildVideoAiSubtitleVideoKey(identity) : null;
         const tweetId = extractTweetId(identity?.tweetId) || extractTweetId(identity?.statusUrl)
             || extractTweetId(identity?.tweetUrl) || resolveDomTweetId(video);
@@ -210,6 +254,29 @@ export class XHlsAudioReader {
         const candidates = [...(firstHls ? [firstHls] : []), ...(firstMp4 ? [firstMp4] : []), ...hlsCandidates, ...mp4Candidates].slice(0, 6);
         const ids = new Set(candidates.map(([url]) => extractXMediaId(url) || new URL(url).pathname.split('/').slice(0, -1).join('/')));
         if (ids.size !== 1 || signal.aborted) return null;
+        return {sourceId, candidates};
+    }
+
+    /** 返回轻量媒体流描述符，供 Offscreen 直接以匿名 CORS 流式读取，避免在内容脚本整文件下载。 */
+    async resolveDescriptor(
+        video: HTMLMediaElement,
+        signal: AbortSignal,
+        identity?: VideoAiSubtitleCacheSource,
+    ): Promise<XHlsAudioStreamDescriptor | null> {
+        const resolved = await this.collectCandidates(video, signal, identity);
+        if (!resolved) return null;
+        return {
+            platform: 'x',
+            ...(resolved.sourceId ? {sourceId: resolved.sourceId} : {}),
+            durationSeconds: Number.isFinite(video.duration) && video.duration > 0 ? video.duration : 0,
+            candidates: resolved.candidates.map(([url, manifestText]) => ({url, manifestText})),
+        };
+    }
+
+    async read(video: HTMLMediaElement, signal: AbortSignal, identity?: VideoAiSubtitleCacheSource): Promise<Float32Array | null> {
+        const resolved = await this.collectCandidates(video, signal, identity);
+        if (!resolved) return null;
+        const {candidates} = resolved;
         // 主清单提供音频 rendition；不能因为高清纯视频子清单更新更晚就优先选择它。
         // 同类清单保留新版本优先，读取或解码失败后继续尝试同媒体的其他清单。
         const scope = new AbortController();

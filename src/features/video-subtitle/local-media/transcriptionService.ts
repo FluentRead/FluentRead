@@ -33,6 +33,57 @@ import {
 } from '../transcription';
 import type {VideoTranscriptionResult} from '@/src/core/messaging/video';
 
+export const LOCAL_MEDIA_DIRECT_MEDIA_CHANNEL_NAME = 'fluentread-direct-media-stream-v1' as const;
+
+export interface LocalMediaBlobStreamWindow {
+    readonly startMs: number;
+    readonly endMs: number;
+    readonly pcm: Float32Array;
+    readonly sequence: number;
+}
+
+export interface LocalMediaBlobStreamRequest {
+    readonly streamId: string;
+    readonly file: Blob;
+    readonly model: string;
+    readonly sourceLanguage: string;
+    readonly seekToMs?: number;
+    readonly signal: AbortSignal;
+    readonly onWindow?: (window: LocalMediaBlobStreamWindow) => Promise<void> | void;
+}
+
+export interface LocalMediaBlobStreamResult {
+    readonly handled: boolean;
+    readonly subtitles?: readonly {readonly startMs: number; readonly endMs: number; readonly text: string}[];
+    readonly language?: string;
+    readonly fallback?: 'whole-file' | 'pcm16';
+    readonly fallbackReason?: string;
+    readonly durationMs?: number;
+}
+
+export type LocalMediaDirectBlobChannelMessage =
+    | {readonly kind: 'stream-blob-ping'; readonly requestId: string}
+    | {readonly kind: 'stream-blob-pong'; readonly requestId: string}
+    | {
+        readonly kind: 'stream-blob';
+        readonly requestId: string;
+        readonly streamId: string;
+        readonly file: Blob;
+        readonly model: string;
+        readonly sourceLanguage: string;
+        readonly seekToMs?: number;
+    }
+    | {
+        readonly kind: 'stream-blob-window';
+        readonly requestId: string;
+        readonly window: LocalMediaBlobStreamWindow;
+    }
+    | {
+        readonly kind: 'stream-blob-result';
+        readonly requestId: string;
+        readonly result: LocalMediaBlobStreamResult;
+    };
+
 export interface LocalMediaDirectBinaryTransport {
     transcribePcm16(request: {
         streamId: string;
@@ -41,7 +92,124 @@ export interface LocalMediaDirectBinaryTransport {
         pcm16: Int16Array;
         signal: AbortSignal;
     }): Promise<VideoTranscriptionResult | null>;
+    streamBlob?(request: LocalMediaBlobStreamRequest): Promise<LocalMediaBlobStreamResult | null>;
     close(): void;
+}
+
+interface BlobStreamEndpoint {
+    onmessage: ((event: MessageEvent<unknown>) => void) | null;
+    postMessage(message: unknown): void;
+    close(): void;
+}
+
+/**
+ * 基于 MessagePort 或同源 BroadcastChannel 发送零拷贝 File/Blob 引用，
+ * 供 Offscreen BlobSource 按需 slice() 流式解封装；未握手成功时返回 null 供上层回退 Int16Array 路径。
+ */
+export function createBlobStreamClient(
+    endpoint: BlobStreamEndpoint,
+    handshakeTimeoutMs: number = 120,
+    requestTimeoutMs: number = 120_000,
+): {streamBlob(request: LocalMediaBlobStreamRequest): Promise<LocalMediaBlobStreamResult | null>; close(): void} {
+    const pending = new Map<string, {
+        resolve: (value: LocalMediaBlobStreamResult | null) => void;
+        onWindow?: (window: LocalMediaBlobStreamWindow) => Promise<void> | void;
+        windowChain: Promise<void>;
+        timer: ReturnType<typeof setTimeout>;
+    }>();
+    let readyPromise: Promise<boolean> | null = null;
+    let closed = false;
+
+    endpoint.onmessage = (event: MessageEvent<unknown>) => {
+        const data = event.data as LocalMediaDirectBlobChannelMessage | null;
+        if (!data || typeof data !== 'object' || typeof data.requestId !== 'string') return;
+        const entry = pending.get(data.requestId);
+        if (!entry) return;
+        if (data.kind === 'stream-blob-pong') {
+            clearTimeout(entry.timer);
+            pending.delete(data.requestId);
+            entry.resolve({handled: true});
+            return;
+        }
+        if (data.kind === 'stream-blob-window') {
+            if (entry.onWindow) {
+                entry.windowChain = entry.windowChain.then(() => entry.onWindow!(data.window)).catch(() => undefined);
+            }
+            return;
+        }
+        if (data.kind !== 'stream-blob-result') return;
+        clearTimeout(entry.timer);
+        pending.delete(data.requestId);
+        void entry.windowChain.then(() => entry.resolve(data.result));
+    };
+
+    const ensureHandshake = (): Promise<boolean> => {
+        if (readyPromise) return readyPromise;
+        const pendingHandshake = new Promise<boolean>((resolve) => {
+            const requestId = `blob-ping:${crypto.randomUUID()}`;
+            const timer = setTimeout(() => {
+                pending.delete(requestId);
+                resolve(false);
+            }, handshakeTimeoutMs);
+            pending.set(requestId, {
+                resolve: () => resolve(true),
+                windowChain: Promise.resolve(),
+                timer,
+            });
+            endpoint.postMessage({kind: 'stream-blob-ping', requestId} satisfies LocalMediaDirectBlobChannelMessage);
+        }).then((ok) => {
+            if (!ok && readyPromise === pendingHandshake) readyPromise = null;
+            return ok;
+        });
+        readyPromise = pendingHandshake;
+        return pendingHandshake;
+    };
+
+    return {
+        async streamBlob(request): Promise<LocalMediaBlobStreamResult | null> {
+            if (closed || request.signal.aborted) return null;
+            const available = await ensureHandshake();
+            if (!available || closed || request.signal.aborted) return null;
+            const requestId = `blob:${crypto.randomUUID()}`;
+            return new Promise<LocalMediaBlobStreamResult | null>((resolve) => {
+                const finish = (value: LocalMediaBlobStreamResult | null) => {
+                    clearTimeout(timer);
+                    request.signal.removeEventListener('abort', onAbort);
+                    pending.delete(requestId);
+                    resolve(value);
+                };
+                const onAbort = () => finish(null);
+                const timer = setTimeout(() => finish(null), requestTimeoutMs);
+                request.signal.addEventListener('abort', onAbort, {once: true});
+                pending.set(requestId, {
+                    resolve: finish,
+                    onWindow: request.onWindow,
+                    windowChain: Promise.resolve(),
+                    timer,
+                });
+                endpoint.postMessage({
+                    kind: 'stream-blob',
+                    requestId,
+                    streamId: request.streamId,
+                    file: request.file,
+                    model: request.model,
+                    sourceLanguage: request.sourceLanguage,
+                    ...(request.seekToMs !== undefined ? {seekToMs: request.seekToMs} : {}),
+                } satisfies LocalMediaDirectBlobChannelMessage);
+            });
+        },
+        close(): void {
+            if (closed) return;
+            closed = true;
+            for (const entry of pending.values()) {
+                clearTimeout(entry.timer);
+                entry.resolve(null);
+            }
+            pending.clear();
+            endpoint.onmessage = null;
+            endpoint.close();
+        },
+    };
 }
 
 /** 将归一化 Float32 PCM 量化为 Int16Array，供同源二进制通道零 Base64 直传。 */
@@ -112,6 +280,8 @@ export function createDirectBinaryTranscriptionTransport(
         return pendingHandshake;
     };
 
+    let blobClient: ReturnType<typeof createBlobStreamClient> | null = null;
+
     return {
         async transcribePcm16(request): Promise<VideoTranscriptionResult | null> {
             if (closed || request.signal.aborted) return null;
@@ -147,9 +317,20 @@ export function createDirectBinaryTranscriptionTransport(
                 } satisfies LocalMediaBinaryChannelMessage);
             });
         },
+        async streamBlob(request): Promise<LocalMediaBlobStreamResult | null> {
+            if (closed || request.signal.aborted) return null;
+            blobClient ??= createBlobStreamClient(
+                new BroadcastChannel(LOCAL_MEDIA_DIRECT_MEDIA_CHANNEL_NAME),
+                handshakeTimeoutMs,
+                requestTimeoutMs,
+            );
+            return blobClient.streamBlob(request);
+        },
         close(): void {
             if (closed) return;
             closed = true;
+            blobClient?.close();
+            blobClient = null;
             for (const entry of pending.values()) {
                 entry.resolve(null);
             }
@@ -421,18 +602,89 @@ export class LocalMediaTranscriptionSession {
                 () => undefined,
             );
 
+            const ownedDirectTransport = this.ports.directBinary === undefined
+                && provider !== 'native-qwen'
+                && typeof window !== 'undefined'
+                && window.location?.protocol?.endsWith('-extension:')
+                ? createDirectBinaryTranscriptionTransport()
+                : null;
+            const directTransport = this.ports.directBinary !== undefined ? this.ports.directBinary : ownedDirectTransport;
+
+            const finalizeAndTranslate = async (
+                finalCues: LocalMediaCue[],
+                pipelineResults?: Map<string, string>,
+                pipelineErrors?: Map<string, string>,
+                waitForDrain?: () => Promise<void>,
+            ): Promise<boolean> => {
+                if (finalCues.length === 0) {
+                    throw new Error('未识别出可读字幕，请确认媒体包含清晰人声或切换更大的本地模型后重试');
+                }
+                if (cacheRequest) {
+                    void Promise.resolve(this.ports.send({
+                        type: VIDEO_AI_SUBTITLE_CACHE_SET_MESSAGE,
+                        ...cacheRequest,
+                        cues: finalCues,
+                    })).catch(() => undefined);
+                }
+                this.cues = finalCues;
+                const shouldTranslate = typeof translateAfter === 'function' ? translateAfter() : translateAfter;
+                if (shouldTranslate) {
+                    if (waitForDrain) await waitForDrain();
+                    if (!this.isCurrent(revision, controller.signal)) return false;
+                    if (pipelineResults && pipelineErrors) {
+                        for (const cue of this.cues) {
+                            const key = normalizeTranslationKey(cue.text);
+                            if (pipelineResults.has(key)) cue.translation = pipelineResults.get(key)!;
+                            else if (pipelineErrors.has(key)) cue.translationError = pipelineErrors.get(key)!;
+                        }
+                    }
+                    await this.runTranslationPass(revision, controller.signal, Boolean(pipelineResults));
+                    if (!this.isCurrent(revision, controller.signal)) return false;
+                }
+                this.phase = 'ready';
+                this.progress = 1;
+                this.controller = null;
+                this.emit();
+                return true;
+            };
+
+            const transcribeWindowPcm = async (
+                pcm: Float32Array,
+                directStreamId: string,
+            ) => {
+                const directResult = directTransport && provider !== 'native-qwen'
+                    ? await directTransport.transcribePcm16({
+                        streamId: directStreamId,
+                        model: identity.model,
+                        sourceLanguage: identity.sourceLanguage,
+                        pcm16: encodePcmFloat32ToInt16(pcm),
+                        signal: controller.signal,
+                    })
+                    : null;
+                const response = directResult
+                    ? {success: true as const, text: directResult.text, segments: directResult.segments, skipped: false}
+                    : await sendVideoSubtitleRequest(this.ports.send, {
+                        type: 'fluentReadTranscribeLocalVideoAudio',
+                        ...identity,
+                        audioPcm16Base64: encodeVideoAiPcm16Base64(pcm),
+                    });
+                if (!this.isCurrent(revision, controller.signal)) return null;
+                if (!response.success) throw new Error(response.error || '本地离线识别失败');
+                if (response.skipped) throw new Error('本地识别请求被新任务打断，请重试');
+                return response;
+            };
+
             this.phase = 'decoding';
             this.progress = 0.08;
             this.emit();
 
-            const decoded = await decodeLocalMediaToPcm16k(source, controller.signal, this.ports.decode);
-            this.durationMs = decoded.durationMs;
-
-            const windows = sliceLocalMediaWindows(decoded.pcm, model);
-            this.windowCount = windows.length;
-            this.phase = 'transcribing';
-            this.progress = 0.2;
-            this.emit();
+            try {
+            let directStreamId = identity.streamId;
+            if (directTransport && provider !== 'native-qwen') {
+                const canonicalStreamId = await preparePromise;
+                if (!this.isCurrent(revision, controller.signal)) return false;
+                if (canonicalStreamId) directStreamId = canonicalStreamId;
+            }
 
             const stabilizer = new VideoAiTranscriptStabilizer({mode: 'complete'});
             const cueMap = new Map<string, VideoAiStabilizedCue>();
@@ -450,6 +702,7 @@ export class LocalMediaTranscriptionSession {
             const pipelineQueue: string[] = [];
             let pipelineActive = 0;
             let pipelineWaiters: Array<() => void> = [];
+            let allowPipeline = false;
             const notifyPipelineIdle = () => {
                 if (pipelineActive === 0 && pipelineQueue.length === 0) {
                     const waiters = pipelineWaiters;
@@ -488,7 +741,7 @@ export class LocalMediaTranscriptionSession {
                 }
             };
             const enqueuePipelineCues = (cues: readonly VideoSubtitleCue[]) => {
-                if (windows.length <= 1 || phaseSeparate) return;
+                if (!allowPipeline || phaseSeparate) return;
                 const allowNow = typeof translateAfter === 'function' ? translateAfter() : translateAfter;
                 if (!allowNow) return;
                 for (const cue of cues) {
@@ -514,48 +767,12 @@ export class LocalMediaTranscriptionSession {
                 }
             };
 
-            const ownedDirectTransport = this.ports.directBinary === undefined
-                && provider !== 'native-qwen'
-                && typeof window !== 'undefined'
-                && window.location?.protocol?.endsWith('-extension:')
-                ? createDirectBinaryTranscriptionTransport()
-                : null;
-            const directTransport = this.ports.directBinary !== undefined ? this.ports.directBinary : ownedDirectTransport;
-
-            try {
-            let directStreamId = identity.streamId;
-            if (directTransport && provider !== 'native-qwen') {
-                const canonicalStreamId = await preparePromise;
-                if (!this.isCurrent(revision, controller.signal)) return false;
-                if (canonicalStreamId) directStreamId = canonicalStreamId;
-            }
-            for (let index = 0; index < windows.length; index += 1) {
-                if (!this.isCurrent(revision, controller.signal)) return false;
-                const item = windows[index];
-                if (item.overlapMs === 0 && index > 0) {
-                    absorb(stabilizer.flush(0, true));
-                    stabilizer.reset(true);
-                }
-                const directResult = directTransport && provider !== 'native-qwen'
-                    ? await directTransport.transcribePcm16({
-                        streamId: directStreamId,
-                        model: identity.model,
-                        sourceLanguage: identity.sourceLanguage,
-                        pcm16: encodePcmFloat32ToInt16(item.pcm),
-                        signal: controller.signal,
-                    })
-                    : null;
-                const response = directResult
-                    ? {success: true as const, text: directResult.text, segments: directResult.segments, skipped: false}
-                    : await sendVideoSubtitleRequest(this.ports.send, {
-                        type: 'fluentReadTranscribeLocalVideoAudio',
-                        ...identity,
-                        audioPcm16Base64: encodeVideoAiPcm16Base64(item.pcm),
-                    });
-                if (!this.isCurrent(revision, controller.signal)) return false;
-                if (!response.success) throw new Error(response.error || '本地离线识别失败');
-                if (response.skipped) throw new Error('本地识别请求被新任务打断，请重试');
-
+            const ingestWindowResponse = (
+                item: {readonly startMs: number; readonly endMs: number; readonly pcm: Float32Array},
+                response: {text: string; segments?: {startMs: number; endMs: number; text: string}[]},
+                windowNum: number,
+                progressValue: number,
+            ): void => {
                 const durationMs = item.endMs - item.startMs;
                 const segments = alignVideoAiSegmentsToSpeech(
                     item.pcm,
@@ -572,9 +789,8 @@ export class LocalMediaTranscriptionSession {
                     text: response.text,
                     segments,
                 }));
-
-                this.windowIndex = index + 1;
-                this.progress = 0.2 + (this.windowIndex / Math.max(1, windows.length)) * 0.55;
+                this.windowIndex = windowNum;
+                this.progress = progressValue;
                 const nonPartial: VideoAiStabilizedCue[] = [];
                 for (const cue of cueMap.values()) {
                     if (!cue.partial) nonPartial.push(cue);
@@ -587,44 +803,104 @@ export class LocalMediaTranscriptionSession {
                     enqueuePipelineCues(stable);
                 }
                 this.emit();
+            };
+
+            if (directTransport?.streamBlob && provider !== 'native-qwen' && typeof Blob !== 'undefined' && source instanceof Blob) {
+                let streamedError: unknown;
+                let streamedWindowCount = 0;
+                const streamResult = await directTransport.streamBlob({
+                    streamId: directStreamId,
+                    file: source,
+                    model: identity.model,
+                    sourceLanguage: identity.sourceLanguage,
+                    signal: controller.signal,
+                    onWindow: async (item) => {
+                        if (streamedError || !this.isCurrent(revision, controller.signal)) return;
+                        try {
+                            if (streamedWindowCount === 0) {
+                                this.phase = 'transcribing';
+                                this.progress = 0.2;
+                            }
+                            streamedWindowCount += 1;
+                            this.windowCount = Math.max(this.windowCount, streamedWindowCount);
+                            this.durationMs = Math.max(this.durationMs, item.endMs);
+                            allowPipeline = streamedWindowCount > 1;
+                            const response = await transcribeWindowPcm(item.pcm, directStreamId);
+                            if (!response) return;
+                            ingestWindowResponse(
+                                item,
+                                response,
+                                streamedWindowCount,
+                                Math.min(0.75, 0.2 + streamedWindowCount * 0.05),
+                            );
+                        } catch (error) {
+                            streamedError = error;
+                        }
+                    },
+                });
+                if (!this.isCurrent(revision, controller.signal)) return false;
+                if (streamedError) throw streamedError;
+                if (streamResult?.handled) {
+                    if (streamResult.subtitles && streamResult.subtitles.length > 0) {
+                        const subtitleCues: LocalMediaCue[] = streamResult.subtitles.map(cue => ({
+                            startMs: cue.startMs,
+                            durationMs: Math.max(100, cue.endMs - cue.startMs),
+                            text: cue.text,
+                        }));
+                        const last = subtitleCues[subtitleCues.length - 1]!;
+                        this.durationMs = streamResult.durationMs ?? Math.max(0, last.startMs + last.durationMs);
+                        this.cancelBackendStream(revision, 'complete');
+                        return await finalizeAndTranslate(subtitleCues);
+                    }
+                    absorb(stabilizer.flush(0, true));
+                    const finalCues: LocalMediaCue[] = finalizeTranscriptCues([...cueMap.values()]);
+                    if (streamResult.durationMs !== undefined) this.durationMs = streamResult.durationMs;
+                    this.cancelBackendStream(revision, 'complete');
+                    return await finalizeAndTranslate(finalCues, pipelineResults, pipelineErrors, waitForPipelineDrain);
+                }
+                stabilizer.reset();
+                cueMap.clear();
+                dirtyFromMs = Infinity;
+                attributedEndMs = 0;
+                this.windowIndex = 0;
+                this.windowCount = 0;
+                this.cues = [];
             }
-            } finally {
-                ownedDirectTransport?.close();
+
+            const decoded = await decodeLocalMediaToPcm16k(source, controller.signal, this.ports.decode);
+            this.durationMs = decoded.durationMs;
+
+            const windows = sliceLocalMediaWindows(decoded.pcm, model);
+            this.windowCount = windows.length;
+            this.phase = 'transcribing';
+            this.progress = 0.2;
+            this.emit();
+            allowPipeline = windows.length > 1;
+
+            for (let index = 0; index < windows.length; index += 1) {
+                if (!this.isCurrent(revision, controller.signal)) return false;
+                const item = windows[index];
+                if (item.overlapMs === 0 && index > 0) {
+                    absorb(stabilizer.flush(0, true));
+                    stabilizer.reset(true);
+                }
+                const response = await transcribeWindowPcm(item.pcm, directStreamId);
+                if (!response) return false;
+                ingestWindowResponse(
+                    item,
+                    response,
+                    index + 1,
+                    0.2 + ((index + 1) / Math.max(1, windows.length)) * 0.55,
+                );
             }
 
             absorb(stabilizer.flush(0, true));
             const finalCues: LocalMediaCue[] = finalizeTranscriptCues([...cueMap.values()]);
             this.cancelBackendStream(revision, 'complete');
-            if (finalCues.length === 0) {
-                throw new Error('未识别出可读字幕，请确认媒体包含清晰人声或切换更大的本地模型后重试');
+            return await finalizeAndTranslate(finalCues, pipelineResults, pipelineErrors, waitForPipelineDrain);
+            } finally {
+                ownedDirectTransport?.close();
             }
-            if (cacheRequest) {
-                void Promise.resolve(this.ports.send({
-                    type: VIDEO_AI_SUBTITLE_CACHE_SET_MESSAGE,
-                    ...cacheRequest,
-                    cues: finalCues,
-                })).catch(() => undefined);
-            }
-            this.cues = finalCues;
-
-            const shouldTranslate = typeof translateAfter === 'function' ? translateAfter() : translateAfter;
-            if (shouldTranslate) {
-                await waitForPipelineDrain();
-                if (!this.isCurrent(revision, controller.signal)) return false;
-                for (const cue of this.cues) {
-                    const key = normalizeTranslationKey(cue.text);
-                    if (pipelineResults.has(key)) cue.translation = pipelineResults.get(key)!;
-                    else if (pipelineErrors.has(key)) cue.translationError = pipelineErrors.get(key)!;
-                }
-                await this.runTranslationPass(revision, controller.signal, true);
-                if (!this.isCurrent(revision, controller.signal)) return false;
-            }
-
-            this.phase = 'ready';
-            this.progress = 1;
-            this.controller = null;
-            this.emit();
-            return true;
         } catch (error) {
             if (!this.isCurrent(revision, controller.signal) || isAbortError(error)) return false;
             this.cancelBackendStream(revision, 'cancel');

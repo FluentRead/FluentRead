@@ -12,13 +12,22 @@ const mocks = vi.hoisted(() => ({
     resolveWasmPaths: vi.fn(),
     paceLocalInference: vi.fn((operation: () => Promise<unknown>, _options?: unknown) => operation()),
     paceLocalInitialization: vi.fn((operation: () => Promise<unknown>, _options?: unknown) => operation()),
+    localHighThroughputWasmThreads: vi.fn(),
 }));
 
-vi.mock('@/src/shared/onnx/resources', async original => ({
-    ...await original<typeof import('@/src/shared/onnx/resources')>(),
-    paceLocalInference: (operation: () => Promise<unknown>, options?: unknown) => mocks.paceLocalInference(operation, options),
-    paceLocalInitialization: (operation: () => Promise<unknown>, options?: unknown) => mocks.paceLocalInitialization(operation, options),
-}));
+vi.mock('@/src/shared/onnx/resources', async original => {
+    const actual = await original<typeof import('@/src/shared/onnx/resources')>();
+    return {
+        ...actual,
+        paceLocalInference: (operation: () => Promise<unknown>, options?: unknown) => mocks.paceLocalInference(operation, options),
+        paceLocalInitialization: (operation: () => Promise<unknown>, options?: unknown) => mocks.paceLocalInitialization(operation, options),
+        localHighThroughputWasmThreads: () => (
+            mocks.localHighThroughputWasmThreads.getMockImplementation()
+                ? mocks.localHighThroughputWasmThreads()
+                : actual.localHighThroughputWasmThreads()
+        ),
+    };
+});
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 import {getLocalTtsModelFileUrl, getLocalTtsModelLoaderUrl, getLocalTtsVoiceCacheUrl} from '@/src/features/local-tts/offscreen/modelCache';
 import {LOCAL_TTS_MODEL_CACHE_NAME, LOCAL_TTS_VOICE_CACHE_NAME} from '@/src/core/config/localTts';
@@ -118,6 +127,7 @@ beforeEach(() => {
     mocks.resolveWasmPaths.mockReset();
     mocks.paceLocalInference.mockClear().mockImplementation((operation: () => Promise<unknown>) => operation());
     mocks.paceLocalInitialization.mockClear().mockImplementation((operation: () => Promise<unknown>) => operation());
+    mocks.localHighThroughputWasmThreads.mockReset();
 });
 
 describe('local TTS worker audio and timing integrity', () => {
@@ -640,8 +650,10 @@ describe('local TTS worker device fallback', () => {
         expect(nanRes).toMatchObject({requestId: 82, success: false, retryWithCpu: true});
     });
 
-    it('uses cooperative 16ms pacer cap on >=6 cores and avoids cloning owned full-buffer stream PCM while slicing subarrays', async () => {
-        vi.stubGlobal('navigator', {hardwareConcurrency: 8});
+    it('uses cooperative 16ms pacer cap on >=6 cores, skips rest on chunk 0, and avoids cloning owned full-buffer stream PCM while slicing subarrays', async () => {
+        vi.stubGlobal('navigator', {hardwareConcurrency: 8, deviceMemory: 8});
+        vi.stubGlobal('crossOriginIsolated', true);
+        vi.stubGlobal('SharedArrayBuffer', ArrayBuffer);
         const backing = new Float32Array([0.125, 0.25, 0.5, 0.75]);
         const owned = new Float32Array([0.5, -0.5]);
         const sub = backing.subarray(1, 3);
@@ -658,11 +670,83 @@ describe('local TTS worker device fallback', () => {
         } as MessageEvent);
         await vi.waitFor(() => expect(workerScope.postMessage).toHaveBeenCalledTimes(3));
         expect(mocks.paceLocalInitialization).toHaveBeenCalledWith(expect.any(Function), {maxRestMs: 16});
-        expect(mocks.paceLocalInference.mock.calls[0][1]).toEqual({maxRestMs: 16});
+        expect(mocks.paceLocalInference.mock.calls[0][1]).toEqual({skipRest: true});
+        expect(mocks.paceLocalInference.mock.calls[1][1]).toEqual({maxRestMs: 16});
         const chunk0 = workerScope.postMessage.mock.calls[0][0] as {pcm: Float32Array};
         const chunk1 = workerScope.postMessage.mock.calls[1][0] as {pcm: Float32Array};
         expect(chunk0.pcm.buffer).toBe(ownedBuf);
         expect(chunk1.pcm.buffer).not.toBe(subBuf);
         expect(Array.from(chunk1.pcm)).toEqual([0.25, 0.5]);
+    });
+
+    it('uses high-throughput WASM threads on multicore isolated devices', async () => {
+        mocks.localHighThroughputWasmThreads.mockReturnValue(4);
+        const {env} = await import('@huggingface/transformers-kokoro');
+        mocks.probeWebGpu.mockResolvedValueOnce({available: false, info: ''});
+        mocks.fromPretrained.mockResolvedValueOnce(modelFrom(() => audioChunks([0.5])));
+        const workerScope = await start();
+        const ready = await send(workerScope, {requestId: 91, type: 'prepare'}, 1);
+        expect(ready).toMatchObject({requestId: 91, success: true, backend: 'wasm'});
+        expect(mocks.localHighThroughputWasmThreads).toHaveBeenCalled();
+        expect(env.backends.onnx.wasm?.numThreads).toBe(4);
+    });
+
+    it('splits adaptive first chunk in synthesize-stream with skipRest on chunk 0 only', async () => {
+        vi.stubGlobal('navigator', {hardwareConcurrency: 8});
+        const longSentence = '这是第一句非常清晰的中文内容！”后面紧跟着第二句非常长非常长的段落，用来验证流式朗读超过七十二个字符时会先切出首句以降低首音延迟，同时确保整段文字长度远超七十二个字符阈值。';
+        const workerMod = await import('@/src/features/local-tts/offscreen/tts.worker');
+        const [firstPart, secondPart] = workerMod.splitAdaptiveFirstChunk(longSentence);
+        expect(secondPart).toBeTruthy();
+
+        const model = modelFrom(async function* (segText?: string) {
+            if (segText === firstPart) {
+                yield {text: firstPart, audio: {audio: new Float32Array([0.5, -0.5]), sampling_rate: 24_000}};
+                return;
+            }
+            yield {text: secondPart, audio: {audio: new Float32Array([0.25, -0.25]), sampling_rate: 24_000}};
+        });
+        mocks.fromPretrained.mockResolvedValueOnce(model);
+        const workerScope = await start();
+        workerScope.onmessage?.({
+            data: {requestId: 92, type: 'synthesize-stream', device: 'wasm', text: longSentence, voice: 'zf_001', speed: 1, immediateFirstChunk: true},
+        } as MessageEvent);
+        await vi.waitFor(() => expect(workerScope.postMessage).toHaveBeenCalledTimes(3));
+        expect(model.stream).toHaveBeenNthCalledWith(1, firstPart, {voice: 'zf_001', speed: 1, maxChunkLength: 88});
+        expect(model.stream).toHaveBeenNthCalledWith(2, secondPart, {voice: 'zf_001', speed: 1, maxChunkLength: 180});
+        expect(mocks.paceLocalInference.mock.calls[0][1]).toEqual({skipRest: true});
+        expect(mocks.paceLocalInference.mock.calls[1][1]).toEqual({maxRestMs: 16});
+        expect(mocks.paceLocalInference.mock.calls[2][1]).toEqual({maxRestMs: 16});
+    });
+
+    it('caches validated voice .bin bytes in worker memory with bounded LRU eviction', async () => {
+        const match = vi.fn(async (url: string) => new Response(`bytes:${url}`, {
+            headers: {'X-FluentRead-Model-Source': url},
+        }));
+        vi.stubGlobal('caches', {open: vi.fn(async () => ({match}))});
+        mocks.fromPretrained.mockImplementationOnce(async () => {
+            const {env} = await import('@huggingface/transformers-kokoro');
+            const v0 = getLocalTtsVoiceCacheUrl('v0');
+            expect(await (await env.fetch(v0)).text()).toBe(`bytes:${v0}`);
+            expect(await (await env.fetch(v0)).text()).toBe(`bytes:${v0}`);
+            expect(match).toHaveBeenCalledTimes(1);
+
+            for (let index = 1; index <= 16; index += 1) {
+                const url = getLocalTtsVoiceCacheUrl(`v${index}`);
+                expect(await (await env.fetch(url)).text()).toBe(`bytes:${url}`);
+            }
+            expect(match).toHaveBeenCalledTimes(17);
+
+            // v0 was evicted at capacity 16 so it misses memory cache and calls cache.match again.
+            expect(await (await env.fetch(v0)).text()).toBe(`bytes:${v0}`);
+            expect(match).toHaveBeenCalledTimes(18);
+            // v16 is still resident in memory cache.
+            const v16 = getLocalTtsVoiceCacheUrl('v16');
+            expect(await (await env.fetch(v16)).text()).toBe(`bytes:${v16}`);
+            expect(match).toHaveBeenCalledTimes(18);
+            return modelFrom(() => audioChunks([0.5]));
+        });
+        const workerScope = await start();
+        const ready = await send(workerScope, {requestId: 93, type: 'prepare', device: 'wasm'}, 1);
+        expect(ready).toMatchObject({requestId: 93, success: true, backend: 'wasm'});
     });
 });

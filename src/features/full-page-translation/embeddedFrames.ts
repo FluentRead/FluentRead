@@ -144,7 +144,7 @@ export function isSupportedEmbeddedFrameUrl(value: unknown): value is string {
     return Boolean(url && (
         url.hostname === 'disqus.com' && url.pathname === '/embed/comments/' && url.searchParams.get('f') === 'omgubuntu' ||
         url.hostname === 'www.kaggleusercontent.com' && /^\/kf\/[^/]+\/[^/]+\/__results__\.html$/u.test(url.pathname) ||
-        /^[a-z\d]+(?:-[a-z\d]+)*\.hf\.space$/u.test(url.hostname) ||
+        /^[a-z\d]+(?:-[a-z\d]+)*(?:\.static)?\.hf\.space$/u.test(url.hostname) ||
         isYouTubeLiveChatFrame(url)
     ));
 }
@@ -162,7 +162,7 @@ export function isSupportedEmbeddedFramePair(topValue: unknown, frameValue: unkn
         return article.href === top.href;
     }
     const spaceHost = huggingFaceSpaceHost(top);
-    if (spaceHost) return frame.hostname === spaceHost;
+    if (spaceHost) return frame.hostname === spaceHost || frame.hostname === spaceHost.replace(/\.hf\.space$/u, '.static.hf.space');
     if (isYouTubeLiveChatTop(top)) return isYouTubeLiveChatFrame(frame);
     return isKaggleNotebook(top) && frame.hostname === 'www.kaggleusercontent.com';
 }

@@ -788,7 +788,9 @@
       "tests/videoWhisperFastHotpaths.test.ts",
       "tests/wave1StreamingEngine.test.ts",
       "tests/videoDirectMediaSource.test.ts",
-      "tests/videoStreamingAudioDecoder.test.ts"
+      "tests/videoStreamingAudioDecoder.test.ts",
+      "tests/videoSileroVadAndPacker.test.ts",
+      "tests/videoStreamingPipeline.test.ts"
     ],
     "functional": [
       "tests/affectedTests.test.ts",

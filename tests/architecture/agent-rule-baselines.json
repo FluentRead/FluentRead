@@ -13,8 +13,6 @@
   "legacyInterFontFiles": [],
   "legacySub11pxMaxByFile": {},
   "legacyRawHexMaxByFile": {
-    "src/features/document-translation/ui/PdfAnnotations.vue": 1,
-    "src/features/document-translation/ui/pdf-reader.css": 48,
     "src/features/floating-ball/ui/FloatingBall.vue": 3,
     "src/features/full-page-translation/ui/TranslationProgressPanel.vue": 3,
     "src/features/reading-assistant/ui/ReadingEvidence.vue": 4,
@@ -61,7 +59,6 @@
     "src/features/translation-center/ui/TranslationCenter.vue": 2,
     "src/ui/components/DownloadProgress.vue": 3,
     "src/ui/components/FeatureEnableCard.vue": 12,
-    "src/ui/components/GlossaryLibrarySelect.vue": 6,
     "src/ui/components/PopupBrandIcon.vue": 1,
     "src/ui/components/ServiceIcon.vue": 49,
     "src/ui/components/UiSelect.vue": 22,
@@ -99,7 +96,6 @@
     "src/core/i18n/messages/videoSubtitleShortcut.ts"
   ],
   "legacyNonStandardFontWeightFiles": [
-    "src/features/document-translation/ui/pdf-reader.css",
     "src/features/full-page-translation/ui/TranslationProgressPanel.vue",
     "src/features/glossary/ui/glossary-settings.css",
     "src/features/model-usage/ui/model-usage-dashboard.css",

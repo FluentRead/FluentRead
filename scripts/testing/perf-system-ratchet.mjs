@@ -10,7 +10,8 @@
  *   synthesizeCompositeCanvas）在 src/ 中均至少存在 1 个生产调用点；
  * - 原生 shim 与卫生棘轮：校验 src/ 与 entrypoints/ 中 @ctrl/tinycolor、x-fetch、crypto-js 均为 0 导入；
  *   src/providers/translation/gemini.ts 中 0 JSON.parse(；src/ui/components/UiSelectLite.vue 中 0 原始 #hex 颜色；
- *   PopupDrawer.ts、PopupLanguageSelect.vue、sidepanel/index.ts、TranslationCenter.vue 中 0 element-plus 导入；
+ *   PopupDrawer.ts、PopupLanguageSelect.vue、sidepanel/index.ts、TranslationCenter.vue、GlossaryLibrarySelect.vue 以及
+ *   src/app/document-translation 与 src/features/document-translation/ui 全目录均 0 element-plus 导入；
  * - 图片翻译专项棘轮：校验 src/features/image-translation/services 与已退役的 inpainting.ts / backgroundRepairPipeline.ts 均已移除、
  *   handlers.ts 无 renderSkipped: true 死胡同、offscreenAdapter.ts 在 createImageMirrorStateSync 的 EDGE_AI_SYNC_MIRROR_STATE 前
  *   存在摘要/纪元去重守卫且使用 getDocumentEpoch、handlers.ts 的 IMAGE_CANCEL_MESSAGE_TYPE 通过 cancelOperation 转发且
@@ -19,7 +20,9 @@
  *   src/features/image-translation/ 对 area-translation 零值/类型反向导入；
  * - 构建产物棘轮（当 --output-dir 或默认 .output/chrome-mv3 存在时执行）：
  *   content-scripts/content.css 与 neteaseMailFrame.css 不存在（0 B）；content-scripts 下零 onnxruntime-web 引用；
- *   content.esm.js 静态 JS 闭包 <= 15,000 B；popup.html（含动态 PopupApp）与 sidepanel.html（含动态 SidepanelApp）闭包无 vendor-element-plus；
+ *   content.esm.js 静态 JS 闭包 <= 15,000 B；popup.html（含动态 PopupApp）、sidepanel.html（含动态 SidepanelApp）与
+ *   document.html（含动态 DocumentLanding/DocumentWorkspace/DocumentSegmentEditor/DocumentConfigPopover）闭包无 vendor-element-plus；
+ *   document.html 静态 JS 闭包 <= 520,000 B 且无重型冷启动泄漏；
  *   PopupDrawer-*.js <= 4,000 B；FloatingBall、WritingPanel、editors 保持动态分包且不被 startContentApp 静态拉入。
  * 模块边界：纯 Node ESM 只读静态与产物检查，不安装依赖、不修改源码或产物、不启动浏览器。
  */
@@ -56,6 +59,25 @@ export const ELEMENT_PLUS_FREE_FILES = Object.freeze([
     'src/app/popup/PopupLanguageSelect.vue',
     'src/app/sidepanel/index.ts',
     'src/features/translation-center/ui/TranslationCenter.vue',
+    'src/ui/components/GlossaryLibrarySelect.vue',
+]);
+export const ELEMENT_PLUS_FREE_DIRS = Object.freeze([
+    'src/app/document-translation',
+    'src/features/document-translation/ui',
+]);
+export const DOCUMENT_ASYNC_CHUNK_PATTERNS = Object.freeze([
+    /^DocumentLanding-.*\.js$/u,
+    /^DocumentWorkspace-.*\.js$/u,
+    /^DocumentSegmentEditor-.*\.js$/u,
+    /^DocumentConfigPopover-.*\.js$/u,
+]);
+export const DOCUMENT_COLD_START_FORBIDDEN_PATTERNS = Object.freeze([
+    {label: 'vendor-jszip', pattern: /vendor-jszip/iu},
+    {label: 'vendor-saxes', pattern: /vendor-saxes/iu},
+    {label: 'pdfPageClassifier', pattern: /pdfPageClassifier/iu},
+    {label: 'pdfParse', pattern: /pdfParse/iu},
+    {label: 'DocumentWorkspace', pattern: /DocumentWorkspace/iu},
+    {label: 'workspaceApi', pattern: /workspaceApi/iu},
 ]);
 export const LAZY_CONTENT_CHUNKS = Object.freeze([
     {label: 'FloatingBall', pattern: /^FloatingBall-.*\.js$/u},
@@ -66,6 +88,7 @@ export const LAZY_CONTENT_CHUNKS = Object.freeze([
 export const BUNDLE_LIMITS = Object.freeze({
     contentEsmMaxBytes: 15_000,
     popupDrawerMaxBytes: 4_000,
+    documentHtmlMaxBytes: 520_000,
 });
 
 export const MAX_REC_OUTPUT_BYTES = 64 * 1024 * 1024;
@@ -332,6 +355,31 @@ export function checkNativeShimsAndHygiene(root, cache = new Map()) {
             found.length,
             '== 0 element-plus imports',
             {file: rel, matches: found},
+        ));
+    }
+
+    for (const dirRel of ELEMENT_PLUS_FREE_DIRS) {
+        const dirSources = loadRawSources(root, [dirRel], cache);
+        if (dirSources.length === 0) {
+            checks.push(makeCheck(`no-element-plus-dir:${dirRel}`, 'hygiene', false, 'missing', 'directory has source files', {dir: dirRel}));
+            continue;
+        }
+        const hits = [];
+        for (const entry of dirSources) {
+            if (!entry.raw.includes('element-plus')) continue;
+            const found = collectImportsForPackage(getStrippedCode(entry), 'element-plus');
+            if (found.length > 0) {
+                hits.push({file: entry.rel, count: found.length, matches: found});
+            }
+        }
+        const total = hits.reduce((sum, h) => sum + h.count, 0);
+        checks.push(makeCheck(
+            `no-element-plus-dir:${dirRel}`,
+            'hygiene',
+            total === 0,
+            total,
+            '== 0 element-plus imports',
+            {dir: dirRel, checkedFiles: dirSources.length, hits},
         ));
     }
 
@@ -872,6 +920,63 @@ export function checkBuiltBundle(outputDir, limits = BUNDLE_LIMITS) {
             elHits.length,
             '== 0 vendor-element-plus chunks',
             {hits: elHits, staticFileCount: closure.files.length},
+        ));
+    }
+    const documentEntries = extractHtmlJsEntries(outputDir, 'document.html');
+    if (!documentEntries) {
+        checks.push(makeCheck('bundle:no-element-plus:document.html', 'bundle', false, 'missing', 'no vendor-element-plus chunk', {htmlFile: 'document.html'}));
+        checks.push(makeCheck('bundle:document-html-size', 'bundle', false, 'missing', `<= ${limits.documentHtmlMaxBytes} B`, {htmlFile: 'document.html'}));
+        checks.push(makeCheck('bundle:document-cold-start-leaks', 'bundle', false, 'missing', '== 0 cold-start leaks', {htmlFile: 'document.html'}));
+    } else {
+        const closure = traceStaticJsClosure(outputDir, documentEntries);
+        let extraCheckedFiles = [];
+        const checkedAsyncChunks = [];
+        const chunksDir = path.join(outputDir, 'chunks');
+        if (existsSync(chunksDir)) {
+            const chunkNames = readdirSync(chunksDir);
+            const documentAsyncChunks = chunkNames
+                .filter(name => DOCUMENT_ASYNC_CHUNK_PATTERNS.some(pattern => pattern.test(name)))
+                .sort()
+                .map(name => `chunks/${name}`);
+            if (documentAsyncChunks.length > 0) {
+                checkedAsyncChunks.push(...documentAsyncChunks);
+                extraCheckedFiles = traceStaticJsClosure(outputDir, documentAsyncChunks).files;
+            }
+        }
+        const allFiles = [...new Set([...closure.files, ...extraCheckedFiles])].sort();
+        const elHits = allFiles.filter(f => /vendor-element-plus/iu.test(f));
+        const leakHits = [];
+        for (const forbidden of DOCUMENT_COLD_START_FORBIDDEN_PATTERNS) {
+            const matchedFiles = closure.files.filter(f => forbidden.pattern.test(f));
+            if (matchedFiles.length > 0) {
+                leakHits.push({label: forbidden.label, files: matchedFiles});
+            }
+        }
+        telemetry['document.htmlStaticJsBytes'] = closure.bytes;
+        telemetry['document.htmlStaticChunkCount'] = closure.files.length;
+        checks.push(makeCheck(
+            'bundle:no-element-plus:document.html',
+            'bundle',
+            elHits.length === 0,
+            elHits.length,
+            '== 0 vendor-element-plus chunks',
+            {hits: elHits, staticFileCount: closure.files.length, checkedAsyncChunks},
+        ));
+        checks.push(makeCheck(
+            'bundle:document-html-size',
+            'bundle',
+            closure.bytes <= limits.documentHtmlMaxBytes,
+            closure.bytes,
+            `<= ${limits.documentHtmlMaxBytes} B`,
+            {staticFileCount: closure.files.length},
+        ));
+        checks.push(makeCheck(
+            'bundle:document-cold-start-leaks',
+            'bundle',
+            leakHits.length === 0,
+            leakHits.length,
+            '== 0 cold-start leaks',
+            {hits: leakHits, staticFileCount: closure.files.length},
         ));
     }
 

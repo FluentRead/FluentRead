@@ -181,13 +181,14 @@ export function createBlobStreamClient(
         if (readyPromise) return readyPromise;
         const pendingHandshake = new Promise<boolean>((resolve) => {
             const requestId = `blob-ping:${crypto.randomUUID()}`;
-            const timer = setTimeout(() => {
+            const onTimeout = () => {
                 pending.delete(requestId);
                 resolve(false);
-            }, handshakeTimeoutMs);
+            };
+            const timer = setTimeout(onTimeout, handshakeTimeoutMs);
             pending.set(requestId, {
                 resolve: () => resolve(true),
-                onTimeout: () => resolve(false),
+                onTimeout,
                 windowChain: Promise.resolve(),
                 timer,
             });
@@ -221,9 +222,7 @@ export function createBlobStreamClient(
                     resolve(value);
                 };
                 const onAbort = () => {
-                    if (!closed) {
-                        endpoint.postMessage({kind: 'stream-blob-cancel', requestId} satisfies LocalMediaDirectBlobChannelMessage);
-                    }
+                    endpoint.postMessage({kind: 'stream-blob-cancel', requestId} satisfies LocalMediaDirectBlobChannelMessage);
                     finish(null);
                 };
                 entry.timer = setTimeout(entry.onTimeout, requestTimeoutMs);

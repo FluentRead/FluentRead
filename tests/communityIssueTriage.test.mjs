@@ -224,7 +224,7 @@ test('site-adaptation lookup matches built-in established/websites rules and dra
     assert.deepEqual(unknownSiteAnalysis.siteAdaptation.starterPack.rules[0].match.hosts, ['docs.example-site.dev']);
     assert.ok(Array.isArray(unknownSiteAnalysis.siteAdaptation.starterPack.rules[0].exclude));
     assert.ok(unknownSiteAnalysis.comment.startsWith(TRIAGE_MARKER));
-    assert.match(unknownSiteAnalysis.comment, /Disable extension on this website/);
+    assert.match(unknownSiteAnalysis.comment, /Disable on this site/);
 });
 
 test('applyTriage respects --dry-run, applies via REST API with idempotency, and never double-comments', async () => {

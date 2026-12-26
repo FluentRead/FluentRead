@@ -6,8 +6,8 @@ body:
   - type: markdown
     attributes:
       value: |
-        请提供具体网页链接和问题类型。如果是需要临时整站关闭翻译，可在扩展弹窗中直接开启「在此网站禁用扩展」。
-        Please include the affected public URL and issue type. To immediately disable translation on a domain, use **Disable extension on this website** in the popup.
+        请提供具体网页链接和问题类型。如果是需要临时整站关闭翻译，可在扩展弹窗中直接开启「此网站禁用」。
+        Please include the affected public URL and issue type. To immediately disable translation on a domain, use **Disable on this site** in the popup.
 
   - type: input
     id: target_url

@@ -37,7 +37,7 @@ const t = (zh: string, en: string) => (props.en ? en : zh)
 
         <div class="adv-sr-row adv-srr-3">
           <code class="adv-sr-domain">internal.corp</code>
-          <span class="adv-sr-badge adv-srb-warn">{{ t('在此网站禁用扩展', 'Disable extension') }}</span>
+          <span class="adv-sr-badge adv-srb-warn">{{ t('此网站禁用', 'Disable on this site') }}</span>
           <span class="adv-sr-sw adv-sw-3" aria-hidden="true">
             <i></i>
             <span class="adv-ripple adv-sr-r3"></span>

@@ -175,7 +175,7 @@ const t = (zh: string, en: string) => (props.en ? en : zh)
           <div class="ld-pop-meta">
             <div class="ld-pop-site-pills">
               <span>{{ t('始终翻译此网站', 'Always translate') }}</span>
-              <span>{{ t('在此网站禁用扩展', 'Disable here') }}</span>
+              <span>{{ t('此网站禁用', 'Disable on this site') }}</span>
             </div>
             <div class="ld-pop-tools" aria-hidden="true">
               <span class="ld-pop-tool-aa">Aa</span>

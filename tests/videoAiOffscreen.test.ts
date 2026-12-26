@@ -935,11 +935,16 @@ describe('模型预热的有界首音频租期', () => {
         await pending;
         expect(worker.terminated).toBe(false);
 
-        // 转写完成进入空闲后，新重型引擎抢占单槽位时按 LRU 立刻终止空闲 Whisper Worker
+        // 同一流尚未结束（窗间空闲）时持有流级租约，其他引擎不得驱逐活跃 Whisper 流
+        const releaseDuringStream = sharedLocalModelResidency.acquire('local-translation');
+        expect(worker.terminated).toBe(false);
+        releaseDuringStream();
+
+        // 流结束后释放租约进入空闲，新重型引擎抢占单槽位时按 LRU 立刻终止空闲 Whisper Worker
+        await cancelLocalVideoTranscription('lru-residency', 'complete');
         const releaseOther = sharedLocalModelResidency.acquire('local-translation');
         expect(worker.terminated).toBe(true);
         releaseOther();
-        await cancelLocalVideoTranscription('lru-residency');
     });
 
     it('单线程 WASM 确认后锁定会话偏好并跳过冗余 retryAudio 副本，多线程 WASM 保留回退，dispose 后复位', async () => {
@@ -1107,6 +1112,87 @@ describe('模型预热的有界首音频租期', () => {
             cacheSpy.mockRestore();
         }
         await cancelLocalVideoTranscription('stream-a-preempt');
+        disposeLocalVideoTranscriber();
+    });
+
+    it('B1 decouples WebGPU fallback from 1T WASM lock and only locks singleThreadWasm on thread errors', async () => {
+        installWorker();
+        const gpuPrep = prepareLocalVideoTranscriptionModel('base', {keepWarm: true, streamId: 'b1-gpu'});
+        await drain();
+        const w1 = FakeWorker.instances[0]!;
+        expect(w1.messages[0]).toMatchObject({singleThreadWasm: false});
+        w1.reply({requestId: w1.messages[0].requestId, success: false, retryWithCpu: true, error: 'WebGPU device lost'});
+        await drain();
+        const w2 = FakeWorker.instances[1]!;
+        expect(w2.messages[0]).toMatchObject({device: 'wasm', singleThreadWasm: false});
+        w2.reply({requestId: w2.messages[0].requestId, success: true, model: 'base', backend: 'wasm', threads: 4, dtype: 'q4'});
+        await expect(gpuPrep).resolves.toMatchObject({backend: 'wasm', threads: 4});
+
+        // 真正的多线程 WASM 故障（singleThreadWasm: true 或 pthread 错误文案）才锁定 singleThreadWasm = true。
+        const t1 = transcribeLocalVideoAudio({streamId: 'b1-gpu', audioPcm16Base64: audio, model: 'base'});
+        const t1Rejected = expect(t1).rejects.toThrow('pthread');
+        await drain();
+        w2.reply({requestId: w2.messages[1].requestId, success: false, retryWithCpu: true, singleThreadWasm: true, error: 'pthread spawn failed'});
+        await t1Rejected;
+
+        const locked = prepareLocalVideoTranscriptionModel('base', {keepWarm: true, streamId: 'b1-locked'});
+        await drain();
+        const w3 = FakeWorker.instances[2]!;
+        expect(w3.messages[0]).toMatchObject({device: 'wasm', singleThreadWasm: true});
+        w3.reply({requestId: w3.messages[0].requestId, success: true, model: 'base', backend: 'wasm', threads: 1, dtype: 'q4'});
+        await expect(locked).resolves.toMatchObject({backend: 'wasm', threads: 1});
+
+        // 首次 auto 路径收到 SharedArrayBuffer 错误也会在重试时锁定 singleThreadWasm = true。
+        disposeLocalVideoTranscriber();
+        const retryThread = prepareLocalVideoTranscriptionModel('base', {keepWarm: true, streamId: 'b1-sab'});
+        await drain();
+        const w4 = FakeWorker.instances[3]!;
+        w4.reply({requestId: w4.messages[0].requestId, success: false, retryWithCpu: true, error: 'SharedArrayBuffer is not defined'});
+        await drain();
+        const w5 = FakeWorker.instances[4]!;
+        expect(w5.messages[0]).toMatchObject({device: 'wasm', singleThreadWasm: true});
+        w5.reply({requestId: w5.messages[0].requestId, success: true, model: 'base', backend: 'wasm', threads: 1, dtype: 'q4'});
+        await expect(retryThread).resolves.toMatchObject({backend: 'wasm', threads: 1});
+
+        // CPU 重试阶段本身命中 pthread 错误时同样锁定 singleThreadWasm = true。
+        disposeLocalVideoTranscriber();
+        const retryStagePrep = prepareLocalVideoTranscriptionModel('base', {keepWarm: true, streamId: 'b1-retry-stage'});
+        const retryStageRejected = expect(retryStagePrep).rejects.toThrow('pthread');
+        await drain();
+        const w6 = FakeWorker.instances[5]!;
+        w6.reply({requestId: w6.messages[0].requestId, success: false, retryWithCpu: true, error: 'WebGPU device lost'});
+        await drain();
+        const w7 = FakeWorker.instances[6]!;
+        expect(w7.messages[0]).toMatchObject({device: 'wasm', singleThreadWasm: false});
+        w7.reply({requestId: w7.messages[0].requestId, success: false, retryWithCpu: true, singleThreadWasm: true, error: 'pthread retry crash'});
+        await retryStageRejected;
+        const afterRetryLock = prepareLocalVideoTranscriptionModel('base', {keepWarm: true, streamId: 'b1-after-retry'});
+        await drain();
+        const w8 = FakeWorker.instances[7]!;
+        expect(w8.messages[0]).toMatchObject({device: 'wasm', singleThreadWasm: true});
+        w8.reply({requestId: w8.messages[0].requestId, success: true, model: 'base', backend: 'wasm', threads: 1, dtype: 'q4'});
+        await expect(afterRetryLock).resolves.toMatchObject({backend: 'wasm', threads: 1});
+        disposeLocalVideoTranscriber();
+    });
+
+    it('B2 runs WASM ASR with interactive priority and bypasses the CPU budget once WebGPU is confirmed', async () => {
+        installWorker();
+        const gpuPrep = prepareLocalVideoTranscriptionModel('base', {keepWarm: true, streamId: 'b2-gpu'});
+        await drain();
+        expect(budgetMocks.run).toHaveBeenCalledTimes(1);
+        expect(budgetMocks.run.mock.calls[0]?.[2]).toBe('interactive');
+        const worker = FakeWorker.instances[0]!;
+        worker.reply({requestId: worker.messages[0].requestId, success: true, model: 'base', backend: 'webgpu', dtype: 'q4'});
+        await expect(gpuPrep).resolves.toMatchObject({backend: 'webgpu'});
+
+        // 确认 WebGPU 后，后续转写不再占用 CPU-only withLocalInferenceBudget 槽位。
+        budgetMocks.run.mockClear();
+        const gpuWindow = transcribeLocalVideoAudio({streamId: 'b2-gpu', audioPcm16Base64: audio, model: 'base'});
+        await drain();
+        expect(budgetMocks.run).not.toHaveBeenCalled();
+        worker.reply({requestId: worker.messages[1].requestId, success: true, text: 'gpu ok', segments: [], model: 'base', backend: 'webgpu'});
+        await expect(gpuWindow).resolves.toMatchObject({text: 'gpu ok', backend: 'webgpu'});
+        await cancelLocalVideoTranscription('b2-gpu', 'complete');
         disposeLocalVideoTranscriber();
     });
 });

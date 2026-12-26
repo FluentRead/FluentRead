@@ -259,4 +259,56 @@ describe('Offscreen cross-engine residency integration', () => {
         expect(evictIdleOffscreenModels()).toBe(1);
         expect(getOffscreenModelResidencySnapshot().residentCount).toBe(0);
     });
+
+    it('manages session-scoped leases with renewal, safety expiry, idempotent release, and cleanup', () => {
+        vi.useFakeTimers();
+        const evicted: string[] = [];
+        const coordinator = createLocalModelResidencyCoordinator({capacity: 1});
+
+        const unregisterA = coordinator.register({id: 'asr', evict: () => { evicted.push('asr'); }});
+        coordinator.acquireLease('asr', 'stream-1', {timeoutMs: 5_000});
+        // 续租同 leaseId 会重置旧超时而不累加 activeCount。
+        coordinator.acquireLease('asr', 'stream-1', {timeoutMs: 5_000});
+        expect(coordinator.getSnapshot().entries.find(e => e.id === 'asr')?.activeCount).toBe(1);
+        // 活跃租约期间其他引擎抢占也不得驱逐 asr；tts 释放后空闲超限立即被回收。
+        const releaseB = coordinator.acquire('tts', () => { evicted.push('tts'); });
+        expect(evicted).toEqual([]);
+        releaseB();
+        expect(evicted).toEqual(['tts']);
+
+        // 再让另一个引擎进入常驻（仍保持 capacity=1），asr 在租约到期前受保护，到期自动释放租约并按 LRU 驱逐更旧的空闲引擎 c。
+        coordinator.markResident('c', () => { evicted.push('c'); });
+        expect(evicted).toEqual(['tts']);
+        vi.advanceTimersByTime(4_999);
+        expect(evicted).toEqual(['tts']);
+        vi.advanceTimersByTime(1);
+        expect(evicted).toEqual(['tts', 'c']);
+        expect(coordinator.getSnapshot().entries.find(e => e.id === 'asr')?.activeCount).toBe(0);
+
+        // 对不存在引擎或不存在 leaseId 调用 releaseLease 保持幂等安全。
+        coordinator.releaseLease('missing', 's');
+        coordinator.releaseLease('asr', 'missing-lease');
+
+        // timeoutMs: 0 不创建定时器；unregister / reset / markDisposed 均清理已登记租约与定时器。
+        coordinator.acquireLease('asr', 'no-timer', {timeoutMs: 0});
+        expect(vi.getTimerCount()).toBe(0);
+        coordinator.releaseLease('asr', 'no-timer');
+        expect(vi.getTimerCount()).toBe(0);
+
+        coordinator.acquireLease('asr', 'timer-unregister', {timeoutMs: 10_000});
+        expect(vi.getTimerCount()).toBe(1);
+        unregisterA();
+        unregisterA();
+        expect(vi.getTimerCount()).toBe(0);
+
+        coordinator.acquireLease('other', 'timer-reset');
+        expect(vi.getTimerCount()).toBe(1);
+        coordinator.reset();
+        expect(vi.getTimerCount()).toBe(0);
+
+        coordinator.acquireLease('other', 'timer-dispose', {timeoutMs: 10_000});
+        expect(vi.getTimerCount()).toBe(1);
+        coordinator.markDisposed('other');
+        expect(vi.getTimerCount()).toBe(0);
+    });
 });

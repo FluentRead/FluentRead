@@ -264,7 +264,7 @@ describe('视频 AI Worker timestamp parser', () => {
         try {
             scope.onmessage({data: {requestId: 1, type: 'prepare'}});
             await waitForWorkerMessages(scope, 1);
-            expect(scope.postMessage).toHaveBeenLastCalledWith({requestId: 1, success: false, error: 'CPU initialization failed', retryWithCpu: true});
+            expect(scope.postMessage).toHaveBeenLastCalledWith({requestId: 1, success: false, error: 'CPU initialization failed', retryWithCpu: true, singleThreadWasm: true});
         } finally {vi.unstubAllGlobals();}
 
         const singleScope = await loadProtocolWorker(vi.fn());
@@ -782,8 +782,51 @@ describe('视频 AI Worker timestamp parser', () => {
             transcriber.mockRejectedValueOnce(new Error('WASM pthread runtime failed'));
             scope.onmessage({data: {requestId: 2, type: 'transcribe', model: 'tiny', sourceLanguage: 'zh', audio: new Float32Array(64_000).fill(0.04)}});
             await waitForWorkerMessages(scope, 2);
-            expect(scope.postMessage).toHaveBeenLastCalledWith({requestId: 2, success: false, error: 'WASM pthread runtime failed', retryWithCpu: true});
+            expect(scope.postMessage).toHaveBeenLastCalledWith({requestId: 2, success: false, error: 'WASM pthread runtime failed', retryWithCpu: true, singleThreadWasm: true});
         } finally {vi.unstubAllGlobals();}
+    });
+
+    it('解耦 device wasm 与单线程锁，并按模型使用 localHighThroughputWasmThreads（仅 tiny 封顶 2 线程）', async () => {
+        const prevSab = globalThis.SharedArrayBuffer;
+        try {
+            if (typeof globalThis.SharedArrayBuffer === 'undefined') {
+                vi.stubGlobal('SharedArrayBuffer', ArrayBuffer);
+            }
+            // 1. base 模型 prepare 在 8 核 / 8GB / COI+SAB 下使用 4 线程；传 device:'wasm'（不带 singleThreadWasm）不锁定单线程。
+            const baseScope = await loadProtocolWorker(vi.fn(async () => ({text: 'ok', chunks: []})));
+            vi.stubGlobal('navigator', {hardwareConcurrency: 8, deviceMemory: 8});
+            vi.stubGlobal('crossOriginIsolated', true);
+            baseScope.onmessage({data: {requestId: 1, type: 'prepare', model: 'base', device: 'wasm'}});
+            await waitForWorkerMessages(baseScope, 1);
+            expect(baseScope.postMessage).toHaveBeenLastCalledWith(expect.objectContaining({success: true, backend: 'wasm', threads: 4}));
+
+            // 2. Whisper 编码器始终跑固定 30s，base 即使首窗 4s 也保持 4 线程而非永久锁定 2 线程。
+            const shortScope = await loadProtocolWorker(vi.fn(async () => ({text: 'ok', chunks: []})));
+            vi.stubGlobal('navigator', {hardwareConcurrency: 8, deviceMemory: 8});
+            vi.stubGlobal('crossOriginIsolated', true);
+            shortScope.onmessage({data: {requestId: 1, type: 'transcribe', model: 'base', sourceLanguage: 'en', audio: new Float32Array(4 * 16_000).fill(0.04)}});
+            await waitForWorkerMessages(shortScope, 1);
+            expect(shortScope.postMessage).toHaveBeenLastCalledWith(expect.objectContaining({success: true, backend: 'wasm', threads: 4}));
+
+            // 3. tiny 模型保守封顶为 2 线程。
+            const tinyScope = await loadProtocolWorker(vi.fn(async () => ({text: 'ok', chunks: []})));
+            vi.stubGlobal('navigator', {hardwareConcurrency: 8, deviceMemory: 8});
+            vi.stubGlobal('crossOriginIsolated', true);
+            tinyScope.onmessage({data: {requestId: 1, type: 'prepare', model: 'tiny'}});
+            await waitForWorkerMessages(tinyScope, 1);
+            expect(tinyScope.postMessage).toHaveBeenLastCalledWith(expect.objectContaining({success: true, backend: 'wasm', threads: 2}));
+
+            // 4. 显式 singleThreadWasm: true 才触发 forceSingleThreadInference() 锁定为 1 线程。
+            const lockedScope = await loadProtocolWorker(vi.fn(async () => ({text: 'ok', chunks: []})));
+            vi.stubGlobal('navigator', {hardwareConcurrency: 8, deviceMemory: 8});
+            vi.stubGlobal('crossOriginIsolated', true);
+            lockedScope.onmessage({data: {requestId: 1, type: 'prepare', model: 'base', device: 'wasm', singleThreadWasm: true}});
+            await waitForWorkerMessages(lockedScope, 1);
+            expect(lockedScope.postMessage).toHaveBeenLastCalledWith(expect.objectContaining({success: true, backend: 'wasm', threads: 1}));
+        } finally {
+            if (prevSab === undefined) vi.unstubAllGlobals();
+            else vi.unstubAllGlobals();
+        }
     });
 
     it.each([false, true])('长串中文重复只重试一次，失败给出恢复提示而不提交错误字幕（继续重复：%s）', async stillRepeated => {

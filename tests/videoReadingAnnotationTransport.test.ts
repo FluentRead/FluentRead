@@ -6,7 +6,7 @@ import {parseOffscreenRequest, parseOffscreenResponse} from '@/src/core/messagin
 import {createOffscreenMessageListener, type OffscreenMessageDependencies} from '@/src/app/offscreen/messageRouter';
 import type {OffscreenClient} from '@/src/platform/offscreen/client';
 import {READING_ANNOTATION_REQUEST_TIMEOUT_MS, READING_ANNOTATION_WORKER_TIMEOUT_MS} from '@/src/core/readingAnnotation';
-import {localModelIdleMs} from '@/src/shared/onnx/modelResidency';
+import {localModelIdleMs, sharedLocalModelResidency} from '@/src/shared/onnx/modelResidency';
 
 type AnnotateReading = NonNullable<OffscreenMessageDependencies['readingAnnotation']>['annotate'];
 
@@ -20,7 +20,7 @@ function fakeWorker() {
     fail: () => instance.onerror?.call(instance, {} as ErrorEvent)};
 }
 
-afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); });
+afterEach(() => { sharedLocalModelResidency.reset(); vi.useRealTimers(); vi.unstubAllGlobals(); });
 
 describe('读音标注消息边界', () => {
   it('严格限制请求文本、语言、请求标识及Worker回包，允许明确无需标注结果', () => {
@@ -173,6 +173,34 @@ describe('离屏读音Worker资源归属', () => {
     const first = other.annotate(input); otherWorker.reply({id: 1, ok: true, result: null}); await first;
     vi.advanceTimersByTime(10); const second = other.annotate(input); vi.advanceTimersByTime(10); expect(otherWorker.instance.terminate).not.toHaveBeenCalled();
     otherWorker.reply({id: 2, ok: true, result: null}); await second; other.dispose();
+  });
+
+  it('向共享常驻 LRU 总闸登记并在空闲时可被其他引擎驱逐、再次请求时重建', async () => {
+    vi.stubGlobal('navigator', {deviceMemory: 4});
+    const firstWorker = fakeWorker(), recreatedWorker = fakeWorker();
+    const createWorker = vi.fn().mockReturnValueOnce(firstWorker.instance).mockReturnValueOnce(recreatedWorker.instance);
+    const runtime = createReadingAnnotationRuntime({createWorker, idleMs: 60_000});
+
+    const activeJob = runtime.annotate(input);
+    // 活跃标注期间其他重型引擎进入常驻总闸，不得驱逐在途词典 Worker。
+    const releaseBusy = sharedLocalModelResidency.acquire('local-tts');
+    expect(firstWorker.instance.terminate).not.toHaveBeenCalled();
+    releaseBusy();
+
+    firstWorker.reply({id: 1, ok: true, result: reading});
+    await expect(activeJob).resolves.toEqual(reading);
+    expect(firstWorker.instance.terminate).not.toHaveBeenCalled();
+
+    // 完成后处于空闲保温态，4GB 单槽位被其他引擎抢占时立即驱逐读音 Worker。
+    const releaseOther = sharedLocalModelResidency.acquire('video-transcription');
+    expect(firstWorker.instance.terminate).toHaveBeenCalledOnce();
+    releaseOther();
+
+    const retryJob = runtime.annotate(input);
+    recreatedWorker.reply({id: 2, ok: true, result: reading});
+    await expect(retryJob).resolves.toEqual(reading);
+    expect(createWorker).toHaveBeenCalledTimes(2);
+    runtime.dispose();
   });
 });
 

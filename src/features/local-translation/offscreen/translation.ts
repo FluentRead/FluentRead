@@ -170,7 +170,7 @@ function getWorker(): Worker {
     return worker;
 }
 
-function requestWorker(message: WorkerCommand, timeoutMs: number, signal?: AbortSignal): Promise<WorkerResponse> {
+function requestWorker(message: Extract<WorkerCommand, {type: 'translate'}>, timeoutMs: number, signal?: AbortSignal): Promise<WorkerResponse> {
     clearIdleDispose();
     const generation = workerGeneration;
     const cancellation = cancellationGeneration;
@@ -185,7 +185,7 @@ function requestWorker(message: WorkerCommand, timeoutMs: number, signal?: Abort
         }
         terminateWorker();
         return requestWorkerNow({...message,singleThread:true},Math.max(1,deadline-Date.now()),signal);
-    }, signal);
+    }, signal, message.priority ?? 'interactive');
 }
 
 function requestWorkerNow(

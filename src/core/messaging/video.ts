@@ -49,6 +49,7 @@ export interface VideoBackgroundPreparationResult extends Omit<VideoPreparationR
     models?: VideoTranscriptionModel[];
     provider?: VideoTranscriptionProvider;
     preparation?: 'client-only';
+    workerStreamId?: string;
 }
 export interface VideoTranscriptionInput {
     streamId?: string;
@@ -78,6 +79,7 @@ export interface VideoBackgroundInput {
     provider?: VideoTranscriptionProvider;
     nativeBaseUrl?: string;
     streamId?: string;
+    workerStreamId?: string;
     generation?: number;
     model?: string;
     sourceLanguage?: string;
@@ -89,13 +91,13 @@ export interface VideoBackgroundInput {
 }
 export const isVideoBackgroundInput = shape<VideoBackgroundInput>({
     provider: optional(oneOf('browser', 'native-qwen')), nativeBaseUrl: optional(isString),
-    streamId: optional(isString), generation: optional(isFiniteNumber), model: optional(isString), sourceLanguage: optional(isString),
+    streamId: optional(isString), workerStreamId: optional(isString), generation: optional(isFiniteNumber), model: optional(isString), sourceLanguage: optional(isString),
     audioPcm16Base64: optional(isString), audioBase64: optional(isString), keepWarm: optional(isBoolean), preference: optional(isString), reason: optional(isString),
 });
 export interface VideoBackgroundRequestMap {
     fluentReadTranscribeLocalVideoAudio: Omit<VideoTranscriptionInput, 'model'> & {model?: string; streamId: string; generation: number; provider?: VideoTranscriptionProvider; nativeBaseUrl?: string};
     fluentReadPrepareLocalVideoModel: Omit<VideoPrepareInput, 'model'> & {model?: string; generation?: number; provider?: VideoTranscriptionProvider; nativeBaseUrl?: string; sourceLanguage?: string};
-    fluentReadCancelLocalVideoTranscription: {streamId: string; generation: number; reason?: string};
+    fluentReadCancelLocalVideoTranscription: {streamId: string; workerStreamId?: string; generation: number; reason?: string};
     fluentReadGetLocalVideoModelState: object;
     fluentReadRemoveLocalVideoModel: {model: VideoTranscriptionModel};
     fluentReadMoveLocalVideoModelToShared: {model: VideoTranscriptionModel};
@@ -117,10 +119,11 @@ export type VideoBackgroundRequestType = keyof VideoBackgroundRequestMap;
 const videoResponses: {[K in VideoBackgroundRequestType]: Validator<VideoBackgroundResponseMap[K]>} = {
     fluentReadTranscribeLocalVideoAudio: response(isVideoTranscriptionResult),
     fluentReadPrepareLocalVideoModel: response((value): value is VideoBackgroundPreparationResult =>
-        (isVideoPreparationResult(value) && shape({models: optional(arrayOf(videoModel)), provider: optional(oneOf('browser')), preparation: (item): item is undefined => item === undefined})(value))
+        (isVideoPreparationResult(value) && shape({models: optional(arrayOf(videoModel)), provider: optional(oneOf('browser')), preparation: (item): item is undefined => item === undefined, workerStreamId: optional(isNonEmptyString)})(value))
         || shape<VideoBackgroundPreparationResult>({...metadata, model: oneOf(NATIVE_QWEN_ASR_MODEL), provider: oneOf('native-qwen'), preparation: oneOf('client-only'),
             models: (item): item is undefined => item === undefined, backend: (item): item is undefined => item === undefined,
-            gpuInfo: (item): item is undefined => item === undefined, threads: (item): item is undefined => item === undefined, dtype: (item): item is undefined => item === undefined})(value)),
+            gpuInfo: (item): item is undefined => item === undefined, threads: (item): item is undefined => item === undefined, dtype: (item): item is undefined => item === undefined,
+            workerStreamId: (item): item is undefined => item === undefined})(value)),
     fluentReadCancelLocalVideoTranscription: response(shape<object>({})),
     fluentReadGetLocalVideoModelState: response(shape<{
         models: VideoTranscriptionModel[];

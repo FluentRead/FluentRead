@@ -2374,6 +2374,20 @@ describe('document-only mixed free-pool batching', () => {
         resolveScalar('迟到首槽');
         await aborted;
     });
+
+    it('rejects an injected slot marker in non-document mixed-native packFreeGroupTranslations and falls back cleanly', async () => {
+        mockConfig.freeTranslationOrder = ['microsoft', 'alibabaFree'];
+        const originals = sources(9);
+        microsoftMock.mockImplementationOnce(async (texts: string[]) => {
+            const values = valid(texts);
+            values[1] = serializeTranslationSlots(texts).starts[0]!;
+            return values;
+        }).mockImplementation(async (texts: string[]) => valid(texts));
+        officialMock.mockImplementation(async (_id, request) => `译:${request.origin}`);
+        await expect(settle(freeTranslation(withProviderSnapshot({origin: originals}, mockConfig))))
+            .resolves.toEqual(valid(originals));
+        expect(microsoftMock.mock.calls.length).toBeGreaterThanOrEqual(2);
+    });
 });
 
 

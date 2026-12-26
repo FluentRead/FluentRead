@@ -1139,6 +1139,126 @@ describe('实际 Popup 缓存模板与页面操作',()=>{
       }
     }finally{error.mockRestore();schedules.mockRestore();releases.mockRestore()}
   })
+  it('[cache-feedback] 快速清理补足最小旋转节拍、去重期间重复点击并展示完成态后自动复位',async()=>{
+    vi.useFakeTimers({toFake:['setTimeout','clearTimeout','performance']});localized=true;await mount()
+    runtimeSend.mockResolvedValue({success:true})
+    const btn=()=>document.querySelector<HTMLButtonElement>('[data-testid="popup-clear-cache"]')!
+    const liveStatus=()=>document.querySelector('[data-testid="popup-cache-status"]')!
+    expect(btn().getAttribute('data-cache-state')).toBe('idle')
+    expect(btn().getAttribute('data-i18n-ignore')).not.toBeNull()
+    expect(btn().textContent?.trim()).toBe('清除缓存')
+    await eventOf(btn())();await drain()
+    expect(state.clearingCache).toBe(false)
+    expect(btn().getAttribute('data-cache-state')).toBe('clearing')
+    expect(btn().hasAttribute('disabled')).toBe(true)
+    expect(btn().getAttribute('aria-busy')).toBe('true')
+    expect(btn().querySelector('.cache-clear-spinner')).not.toBeNull()
+    expect(btn().textContent?.trim()).toBe('清理中…')
+    expect(liveStatus().textContent).toBe('')
+    await eventOf(btn())();await drain()
+    expect(runtimeSend).toHaveBeenCalledOnce()
+    await vi.advanceTimersByTimeAsync(319);await drain()
+    expect(btn().getAttribute('data-cache-state')).toBe('clearing')
+    await vi.advanceTimersByTimeAsync(1);await drain()
+    expect(btn().getAttribute('data-cache-state')).toBe('cleared')
+    expect(btn().hasAttribute('disabled')).toBe(false)
+    expect(btn().getAttribute('aria-busy')).toBe('false')
+    expect(btn().querySelector('.cache-clear-icon.is-check')).not.toBeNull()
+    expect(btn().textContent?.trim()).toBe('已清除')
+    expect(btn().getAttribute('title')).toBe('翻译缓存已清空')
+    expect(liveStatus().textContent).toBe('翻译缓存已清空')
+    // 停留期内再次点击取消旧复位定时器并立即开始新一轮清理
+    await vi.advanceTimersByTimeAsync(1000);await drain()
+    await eventOf(btn())();await drain()
+    expect(runtimeSend).toHaveBeenCalledTimes(2)
+    expect(btn().getAttribute('data-cache-state')).toBe('clearing')
+    await vi.advanceTimersByTimeAsync(320);await drain()
+    expect(btn().getAttribute('data-cache-state')).toBe('cleared')
+    await vi.advanceTimersByTimeAsync(2199);await drain()
+    expect(btn().getAttribute('data-cache-state')).toBe('cleared')
+    await vi.advanceTimersByTimeAsync(1);await drain()
+    expect(btn().getAttribute('data-cache-state')).toBe('idle')
+    expect(btn().textContent?.trim()).toBe('清除缓存')
+    expect(liveStatus().textContent).toBe('')
+  })
+  it.each(['config','media'] as const)('[cache-feedback] 减少动效（%s）跳过最小旋转延迟直接显示完成态',async source=>{
+    vi.useFakeTimers({toFake:['setTimeout','clearTimeout','performance']});localized=true
+    if(source==='config')config.animations=false
+    else win.matchMedia=(query:string)=>query.includes('prefers-reduced-motion')?{matches:true,onchange:null}:fixture.darkMode
+    await mount();runtimeSend.mockResolvedValueOnce({success:true})
+    const btn=()=>document.querySelector<HTMLButtonElement>('[data-testid="popup-clear-cache"]')!
+    await eventOf(btn())();await drain()
+    expect(btn().getAttribute('data-cache-state')).toBe('cleared')
+    expect(btn().textContent?.trim()).toBe('已清除')
+    await vi.advanceTimersByTimeAsync(2200);await drain()
+    expect(btn().getAttribute('data-cache-state')).toBe('idle')
+  })
+  it('[cache-feedback] 部分页面同步未完成时显示 cleared-pending 并在 3000ms 后复位',async()=>{
+    vi.useFakeTimers({toFake:['setTimeout','clearTimeout','performance']});localized=true;await mount()
+    runtimeSend.mockResolvedValueOnce({success:true,invalidationPending:true})
+    const btn=()=>document.querySelector<HTMLButtonElement>('[data-testid="popup-clear-cache"]')!
+    await eventOf(btn())();await vi.advanceTimersByTimeAsync(320);await drain()
+    expect(btn().getAttribute('data-cache-state')).toBe('cleared-pending')
+    expect(btn().textContent?.trim()).toBe('已清除')
+    expect(btn().getAttribute('title')).toBe('后台缓存已清除，部分页面仍在同步')
+    expect(document.querySelector('[data-testid="popup-cache-status"]')?.textContent).toBe('后台缓存已清除，部分页面仍在同步')
+    await vi.advanceTimersByTimeAsync(2999);await drain()
+    expect(btn().getAttribute('data-cache-state')).toBe('cleared-pending')
+    await vi.advanceTimersByTimeAsync(1);await drain()
+    expect(btn().getAttribute('data-cache-state')).toBe('idle')
+  })
+  it('[cache-feedback] 失败与超时 0ms 呈现原位提示且可立即重试，未重试时 4000ms 复位',async()=>{
+    vi.useFakeTimers({toFake:['setTimeout','clearTimeout','performance']});localized=true;await mount()
+    const error=vi.spyOn(console,'error').mockImplementation(()=>{})
+    const btn=()=>document.querySelector<HTMLButtonElement>('[data-testid="popup-clear-cache"]')!
+    try{
+      runtimeSend.mockResolvedValueOnce({success:false,error:'fixture'})
+      await eventOf(btn())();await drain()
+      expect(btn().getAttribute('data-cache-state')).toBe('error')
+      expect(btn().hasAttribute('disabled')).toBe(false)
+      expect(btn().textContent?.trim()).toBe('清理失败')
+      expect(btn().getAttribute('title')).toBe('缓存清理失败，请点击“清除缓存”重试')
+      expect(document.querySelector('[data-testid="popup-cache-status"]')?.textContent).toBe('缓存清理失败，请点击“清除缓存”重试')
+      await vi.advanceTimersByTimeAsync(3999);await drain()
+      expect(btn().getAttribute('data-cache-state')).toBe('error')
+      await vi.advanceTimersByTimeAsync(1);await drain()
+      expect(btn().getAttribute('data-cache-state')).toBe('idle')
+
+      // 超时 0ms 进入 unconfirmed 且可直接重试成功
+      const hung=deferred()
+      runtimeSend.mockReturnValueOnce(hung.promise).mockResolvedValueOnce({success:true})
+      const pending=eventOf(btn())()
+      await vi.advanceTimersByTimeAsync(15000);await pending;await drain()
+      expect(btn().getAttribute('data-cache-state')).toBe('unconfirmed')
+      expect(btn().hasAttribute('disabled')).toBe(false)
+      expect(btn().textContent?.trim()).toBe('未确认')
+      expect(btn().getAttribute('title')).toBe('暂未确认清除结果，请稍后刷新')
+      await eventOf(btn())();await vi.advanceTimersByTimeAsync(320);await drain()
+      expect(btn().getAttribute('data-cache-state')).toBe('cleared')
+      await vi.advanceTimersByTimeAsync(2200);await drain()
+      expect(btn().getAttribute('data-cache-state')).toBe('idle')
+    }finally{error.mockRestore()}
+  })
+  it.each(['cached','pagehide','unmount'] as const)('[cache-feedback] %s 立即释放反馈定时器且重开不跳回旧状态',async reason=>{
+    vi.useFakeTimers({toFake:['setTimeout','clearTimeout','performance']});localized=true;await mount()
+    const schedules=vi.spyOn(globalThis,'setTimeout'),releases=vi.spyOn(globalThis,'clearTimeout')
+    runtimeSend.mockResolvedValue({success:true})
+    try{
+      await eventOf(document.querySelector('[data-testid="popup-clear-cache"]')!)();await drain()
+      const feedbackTimers=schedules.mock.results.filter((_,index)=>schedules.mock.calls[index][1]===320)
+      expect(feedbackTimers).toHaveLength(1)
+      const feedbackTimer=feedbackTimers[0].value
+      if(reason==='cached')shown.value=false;else if(reason==='pagehide')win.dispatchEvent(new win.Event('pagehide'));else app.unmount()
+      await drain();expect(releases).toHaveBeenCalledWith(feedbackTimer)
+      expect(state.cacheClearPhase).toBe('idle')
+      if(reason==='cached'){shown.value=true;await drain()}else if(reason==='pagehide'){win.dispatchEvent(new win.Event('pageshow'));await drain()}
+      if(reason!=='unmount'){
+        await vi.advanceTimersByTimeAsync(4000);await drain()
+        expect(state.cacheClearPhase).toBe('idle')
+        expect(document.querySelector('[data-testid="popup-clear-cache"]')?.getAttribute('data-cache-state')).toBe('idle')
+      }
+    }finally{schedules.mockRestore();releases.mockRestore()}
+  })
   it('赞赏打开不抢新焦点，旧遮罩不能关闭新弹窗；Tab/Escape 保持焦点归属',async()=>{
     await mount();const outsider=document.createElement('button');document.body.appendChild(outsider);const pending=eventOf(document.querySelector('.donation-button')!)();focused=outsider;await pending;expect(focused).toBe(outsider);const oldOverlay=eventOf(document.querySelector('.donation-overlay')!),oldClose=eventOf(document.querySelector('.donation-close')!);oldClose();expect(focused).toBe(outsider);await drain();await eventOf(document.querySelector('.donation-button')!)();await drain();const qr=document.querySelector('.donation-qr-frame')!;eventOf(qr)();await drain();expect(qr.getAttribute('aria-pressed')).toBe('true');eventOf(qr)();await drain();expect(qr.getAttribute('aria-pressed')).toBe('false');const overlay=document.querySelector('.donation-overlay')!;oldOverlay({target:overlay,currentTarget:overlay});expect(state.donationVisible).toBe(true);focused=outsider;const tab=new win.Event('keydown',{cancelable:true});Object.assign(tab,{key:'Tab',shiftKey:false});document.dispatchEvent(tab);expect(focused).toBe(document.querySelector('.donation-close'));const reverse=new win.Event('keydown',{cancelable:true});Object.assign(reverse,{key:'Tab',shiftKey:true});document.dispatchEvent(reverse);expect(focused).toBe(document.querySelector('.donation-kofi'));const escape=new win.Event('keydown',{cancelable:true});Object.assign(escape,{key:'Escape'});document.dispatchEvent(escape);expect(state.donationVisible).toBe(false);expect(focused).toBe(document.querySelector('.donation-button'))
   })

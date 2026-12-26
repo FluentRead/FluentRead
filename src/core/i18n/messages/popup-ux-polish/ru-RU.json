@@ -6,5 +6,9 @@
   "popup.services.configureAction": "Настроить",
   "popup.commandPalette.title": "Палитра команд",
   "popup.commandPalette.openWithShortcut": "Открыть палитру команд ({shortcut})",
-  "popup.onboarding.shortcutHint": "Палитра команд · Ctrl при наведении для перевода"
+  "popup.onboarding.shortcutHint": "Палитра команд · Ctrl при наведении для перевода",
+  "popup.cacheClear.cleared": "Очищено",
+  "popup.cacheClear.unconfirmed": "Не подтверждено",
+  "popup.cacheClear.failed": "Ошибка",
+  "popup.cacheClear.failedHint": "Не удалось очистить кэш переводов. Нажмите, чтобы повторить попытку."
 }

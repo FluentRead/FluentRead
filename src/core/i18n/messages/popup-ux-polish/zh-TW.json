@@ -6,5 +6,9 @@
   "popup.services.configureAction": "去設定",
   "popup.commandPalette.title": "命令面板",
   "popup.commandPalette.openWithShortcut": "開啟命令面板 ({shortcut})",
-  "popup.onboarding.shortcutHint": "開啟命令面板 · 懸停按 Ctrl 即時譯"
+  "popup.onboarding.shortcutHint": "開啟命令面板 · 懸停按 Ctrl 即時譯",
+  "popup.cacheClear.cleared": "已清除",
+  "popup.cacheClear.unconfirmed": "未確認",
+  "popup.cacheClear.failed": "清理失敗",
+  "popup.cacheClear.failedHint": "快取清理失敗，請點擊「清除快取」重試"
 }

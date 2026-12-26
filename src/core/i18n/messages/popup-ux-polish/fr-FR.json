@@ -6,5 +6,9 @@
   "popup.services.configureAction": "Configurer",
   "popup.commandPalette.title": "Palette de commandes",
   "popup.commandPalette.openWithShortcut": "Ouvrir la palette de commandes ({shortcut})",
-  "popup.onboarding.shortcutHint": "Palette de commandes · Ctrl au survol pour traduire"
+  "popup.onboarding.shortcutHint": "Palette de commandes · Ctrl au survol pour traduire",
+  "popup.cacheClear.cleared": "Vidé",
+  "popup.cacheClear.unconfirmed": "Non confirmé",
+  "popup.cacheClear.failed": "Échec",
+  "popup.cacheClear.failedHint": "Impossible de vider le cache de traduction. Cliquez pour réessayer."
 }

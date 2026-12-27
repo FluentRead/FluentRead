@@ -11,7 +11,7 @@ import {
     isVideoTranscriptionResult,
     parseOffscreenRequest,
 } from '@/src/core/messaging/offscreen';
-import {isReadingAnnotationResult} from '@/src/core/messaging/readingAnnotation';
+import {isReadingAnnotationBatchResults, isReadingAnnotationResult} from '@/src/core/messaging/readingAnnotation';
 import type {DirectMediaStreamingAsrRequest} from '@/src/features/video-subtitle/offscreen/streamingAsrOrchestrator';
 import {
     bindRouteDisposer,
@@ -125,6 +125,47 @@ export function createMediaAndHighlightRoutes(dependencies: OffscreenMessageDepe
                     result => {
                         if (!isReadingAnnotationResult(result)) throw new Error('读音标注结果无效');
                         return {success: true, result};
+                    },
+                    error => ({success: false, error: errorMessage(error)}),
+                );
+            } catch (error) {
+                sendResponse({success: false, error: errorMessage(error)});
+            }
+            return true;
+        }),
+        READING_ANNOTATION_BATCH: readingAnnotationGuard((message, _sender, sendResponse) => {
+            try {
+                const request = parseOffscreenRequest('READING_ANNOTATION_BATCH', message);
+                if (readingRequests.consumeCancellation(request.requestId)) {
+                    sendResponse({success: false, error: '读音标注已取消'});
+                    return true;
+                }
+                if (activeReadingAnnotations.has(request.requestId)) throw new Error('读音标注请求标识重复');
+                runCancellableRequest(
+                    activeReadingAnnotations,
+                    request.requestId,
+                    sendResponse,
+                    '读音标注已取消',
+                    async signal => {
+                        const runtime = dependencies.readingAnnotation!;
+                        if (runtime.annotateBatch) return runtime.annotateBatch(request.items, signal);
+                        const results = [];
+                        for (const item of request.items) {
+                            if (signal.aborted) throw Object.assign(new Error('读音标注已取消'), {name: 'AbortError'});
+                            try {
+                                const result = await runtime.annotate(item, signal);
+                                results.push(isReadingAnnotationResult(result) ? {ok: true as const, result} : {ok: false as const, error: '读音标注结果无效'});
+                            } catch (error) {
+                                results.push({ok: false as const, error: errorMessage(error)});
+                            }
+                        }
+                        return results;
+                    },
+                    results => {
+                        if (!isReadingAnnotationBatchResults(results) || results.length !== request.items.length) {
+                            throw new Error('批量读音标注结果无效');
+                        }
+                        return {success: true, results};
                     },
                     error => ({success: false, error: errorMessage(error)}),
                 );

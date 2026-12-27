@@ -334,7 +334,12 @@ const body = ref<HTMLElement>();
 const panel = ref<HTMLElement>();
 const readingText = ref(''); const readingLanguage = ref(''); const readingError = ref(false);
 const readingEnabled = ref(browserCapabilities.extensionDom && config.videoSubtitleAppearance.readingAnnotation === true && config.on && config.videoTranslationEnabled && config.videoSubtitleVisible);
-const readingSession = new VideoReadingAnnotationSession(annotateVideoReading);
+let fallbackReadingSession: VideoReadingAnnotationSession | undefined;
+const getReadingSession = (): VideoReadingAnnotationSession => {
+  if (props.readingSession) return props.readingSession;
+  fallbackReadingSession ??= new VideoReadingAnnotationSession(annotateVideoReading);
+  return fallbackReadingSession;
+};
 let readingGeneration = 0;
 const savedSnapshot = ref('');
 const snapshot = () => JSON.stringify([sentence.value?.id, translation.value.trim(), explanation.value.trim()]);
@@ -397,21 +402,22 @@ function returnToCurrent(): void { controller?.stop(); pinned.value = false; edi
 function stopExplanation(): void { cancelExplanation(); explanationFailed.value = false; explanationStopped.value = true; notice.value = t('video.learning.stopped'); }
 function loadReadingAnnotation(): void {
   const current = ++readingGeneration;
-  readingSession.cancelPending();
+  if (!props.readingSession) fallbackReadingSession?.cancelPending();
   readingText.value = ''; readingLanguage.value = ''; readingError.value = false;
   if (!active || !expanded.value || !readingEnabled.value || !sentence.value) return;
   const source = sentence.value.text;
   const readingLang = getReadingAnnotationLanguage(source, props.sourceLanguage || config.from || 'auto');
   if (!readingLang) return;
-  const shared = props.readingSession?.peek(source, readingLang);
-  if (shared !== undefined) {
-    if (shared?.text) {
-      readingText.value = shared.text;
-      readingLanguage.value = shared.language.split('-')[0];
+  const session = getReadingSession();
+  const cached = session.peek(source, readingLang);
+  if (cached !== undefined) {
+    if (cached?.text) {
+      readingText.value = cached.text;
+      readingLanguage.value = cached.language.split('-')[0];
     }
     return;
   }
-  void readingSession.request(source, readingLang).then(result => {
+  void session.request(source, readingLang).then(result => {
     if (!active || current !== readingGeneration || !expanded.value || !readingEnabled.value || !result?.text) return;
     readingText.value = result.text; readingLanguage.value = result.language.split('-')[0];
   }).catch(() => {
@@ -420,7 +426,7 @@ function loadReadingAnnotation(): void {
   });
 }
 watch([() => sentence.value?.id, () => props.sourceLanguage, expanded, readingEnabled, () => props.video, () => props.sourceUrl], (next, previous) => {
-  if (previous && (next[4] !== previous[4] || next[5] !== previous[5])) readingSession.clear();
+  if (previous && (next[4] !== previous[4] || next[5] !== previous[5]) && !props.readingSession) fallbackReadingSession?.clear();
   loadReadingAnnotation();
 }, {immediate: true});
 watch(() => props.video, (video, previous) => {
@@ -676,7 +682,7 @@ const unsubscribe = subscribeConfig(() => {
   if (wasExplaining) explanationStopped.value = true;
   scheduleTranslation(); notice.value = t('video.learning.settingsChanged');
 });
-onBeforeUnmount(() => { active = false; savedTermsGeneration++; stopVocabularyChanged(); readingGeneration++; readingError.value = false; cancelTranscriptScrollFrame(); readingSession.destroy(); cancelPending(); controller?.destroy(); unsubscribe();
+onBeforeUnmount(() => { active = false; savedTermsGeneration++; stopVocabularyChanged(); readingGeneration++; readingError.value = false; cancelTranscriptScrollFrame(); fallbackReadingSession?.destroy(); fallbackReadingSession = undefined; cancelPending(); controller?.destroy(); unsubscribe();
   (props.video.ownerDocument?.defaultView ?? props.video.ownerDocument)?.removeEventListener('keydown', onPlayerKeydown, true);
   props.video.removeEventListener('timeupdate', followPlayback); props.video.removeEventListener('seeking', onSeeking); });
 </script>

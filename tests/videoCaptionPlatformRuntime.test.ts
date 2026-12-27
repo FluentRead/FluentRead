@@ -10,7 +10,17 @@ import {registerAllUiLanguageBundles} from './helpers/uiLanguageBundles';
 registerAllUiLanguageBundles();
 
 const readingPort = vi.hoisted(() => ({annotate: vi.fn()}));
-vi.mock('@/src/features/video-subtitle/content/readingAnnotationClient', () => ({annotateVideoReading: readingPort.annotate}));
+vi.mock('@/src/features/video-subtitle/content/readingAnnotationClient', () => ({
+    annotateVideoReading: readingPort.annotate,
+    annotateVideoReadingBatch: (items: ReadonlyArray<{text: string; language: string}>, signal: AbortSignal) =>
+        Promise.all(items.map(async item => {
+            try {
+                return {ok: true as const, result: await readingPort.annotate(item.text, item.language, signal)};
+            } catch (error) {
+                return {ok: false as const, error: error instanceof Error ? error.message : String(error)};
+            }
+        })),
+}));
 vi.mock('@/src/platform/browser/capabilities', () => ({browserCapabilities: {extensionDom: true}}));
 vi.mock('@/src/services/config/store', () => ({config: {uiLanguage: 'zh-CN'}}));
 const bilibiliCapture = vi.hoisted(() => ({options: null as VideoAiFullCaptureOptions | null, start: vi.fn(), cancel: vi.fn(), destroy: vi.fn()}));
@@ -1710,7 +1720,7 @@ describe('平台运行时可靠性、低延迟与跨浏览器增强', () => {
         const dispose = f.start();
         await vi.advanceTimersByTimeAsync(100);
 
-        // 当前句一番目先执行；结算后串行预取后续 3 条非空字幕（二番目、三番目、四番目），不包含五番目
+        // 当前句一番目先执行；结算后将后续 3 条非空字幕（二番目、三番目、四番目）合并为单次批量预取，不包含五番目
         expect(readingPort.annotate.mock.calls.map(c => c[0])).toEqual(['一番目']);
         resolvers.get('一番目')!({text: 'ichibanme', language: 'ja', scheme: 'fixture'});
         await vi.advanceTimersByTimeAsync(0);
@@ -1718,14 +1728,10 @@ describe('平台运行时可靠性、低延迟与跨浏览器增强', () => {
         expect(readingEl.hidden).toBe(false);
         expect(readingEl.textContent).toBe('ichibanme');
 
-        // 依次结算预取：二番目成功、三番目返回 null（明确无需读音）、四番目失败（被安全吞掉不影响当前显示）
-        expect(readingPort.annotate.mock.calls.map(c => c[0])).toEqual(['一番目', '二番目']);
-        resolvers.get('二番目')!({text: 'nibanme', language: 'ja', scheme: 'fixture'});
-        await vi.advanceTimersByTimeAsync(0);
-        expect(readingPort.annotate.mock.calls.map(c => c[0])).toEqual(['一番目', '二番目', '三番目']);
-        resolvers.get('三番目')!(null);
-        await vi.advanceTimersByTimeAsync(0);
+        // 批量预取同时发出二番目、三番目、四番目：二番目成功、三番目返回 null、四番目失败（被隔离不影响其余结果与当前显示）
         expect(readingPort.annotate.mock.calls.map(c => c[0])).toEqual(['一番目', '二番目', '三番目', '四番目']);
+        resolvers.get('二番目')!({text: 'nibanme', language: 'ja', scheme: 'fixture'});
+        resolvers.get('三番目')!(null);
         rejectors.get('四番目')!(new Error('prefetch failed'));
         await vi.advanceTimersByTimeAsync(0);
         expect(readingEl.textContent).toBe('ichibanme');
@@ -1739,8 +1745,8 @@ describe('平台运行时可靠性、低延迟与跨浏览器增强', () => {
         expect(readingEl.textContent).toBe('nibanme');
         expect(readingEl.lang).toBe('ja-Latn');
         await vi.advanceTimersByTimeAsync(0);
-        // 后续预取跳过已缓存的三番目，启动未缓存的四番目（失败未入缓存）并排队五番目
-        expect(readingPort.annotate.mock.calls.slice(callsBeforeSecond).map(c => c[0])).toEqual(['四番目']);
+        // 后续批量预取跳过已缓存的三番目，合并发起未缓存的四番目（失败未入缓存）与五番目
+        expect(readingPort.annotate.mock.calls.slice(callsBeforeSecond).map(c => c[0])).toEqual(['四番目', '五番目']);
 
         // 切到缓存为 null 的三番目：同步隐藏读音行，不再请求三番目，同时 retainPrefetches 保留窗口内预取
         f.video.currentTime = 6.5;

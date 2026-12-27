@@ -5,11 +5,11 @@ import {createVideoReadingPlayer} from '@/src/features/video-subtitle/content/re
 import type {VideoSubtitleCue} from '@/src/features/video-subtitle/content/youtubeSubtitleData';
 
 const mocks = vi.hoisted(() => ({config: {} as Config, capabilities: {extensionDom: true}, youtube: true,
-  annotate: vi.fn(), patch: vi.fn(), send: vi.fn(), choose: vi.fn(), caption: vi.fn(), reading: vi.fn()}));
+  annotate: vi.fn(), annotateBatch: vi.fn(), patch: vi.fn(), send: vi.fn(), choose: vi.fn(), caption: vi.fn(), reading: vi.fn()}));
 vi.mock('@/src/services/config/store', () => ({config: mocks.config, requestConfigPatch: mocks.patch}));
 vi.mock('@/src/platform/browser/capabilities', () => ({browserCapabilities: mocks.capabilities}));
 vi.mock('@/src/platform/browser/runtimeMessages', () => ({sendRuntimeMessage: mocks.send}));
-vi.mock('@/src/features/video-subtitle/content/readingAnnotationClient', () => ({annotateVideoReading: mocks.annotate}));
+vi.mock('@/src/features/video-subtitle/content/readingAnnotationClient', () => ({annotateVideoReading: mocks.annotate, annotateVideoReadingBatch: mocks.annotateBatch}));
 vi.mock('@/src/features/video-subtitle/content/youtubeSubtitleData', () => ({chooseYoutubeCaptionTrackForLocation: mocks.choose}));
 vi.mock('@/src/features/video-subtitle/content/ui', () => ({
   isYouTubeVideoPage: () => mocks.youtube, isOriginalTimedTextUrl: (url: string) => !new URL(url).searchParams.has('tlang'),
@@ -23,7 +23,10 @@ const instances: Array<ReturnType<typeof createVideoReadingPlayer>> = [];
 beforeEach(() => {
   Object.assign(mocks.config, new Config(), {on: true, videoTranslationEnabled: true, videoSubtitleVisible: true, from: 'ja'});
   mocks.capabilities.extensionDom = true; mocks.youtube = true;
-  mocks.annotate.mockReset().mockResolvedValue(result); mocks.patch.mockReset().mockResolvedValue(undefined);
+  mocks.annotate.mockReset().mockResolvedValue(result); mocks.annotateBatch.mockReset().mockImplementation(async (items: Array<{text: string; language: string}>) => (
+    Promise.all(items.map(async item => ({ok: true as const, result: await mocks.annotate(item.text, item.language, new AbortController().signal)})))
+  ));
+  mocks.patch.mockReset().mockResolvedValue(undefined);
   mocks.choose.mockReset().mockReturnValue({languageCode: 'ja'}); mocks.caption.mockReset(); mocks.reading.mockReset().mockReturnValue(true);
 });
 afterEach(() => {instances.splice(0).forEach(instance => instance.destroy()); vi.unstubAllGlobals(); vi.restoreAllMocks();});
@@ -232,9 +235,10 @@ describe('播放器读音与原轨上下文所有权', () => {
     mocks.annotate.mockImplementation(async (text: string, language: string) => ({text: `R:${text}`, language, scheme: 'fixture'}));
     expect(f.reading.session).toBeTruthy();
 
-    // 渲染首句时自动预取后续 3 条字幕。
+    // 渲染首句时自动预取后续 3 条字幕并合并为单次 batch 调用。
     f.render('こんにちは');
     await flush();
+    expect(mocks.annotateBatch).toHaveBeenCalledTimes(1);
     expect(mocks.annotate.mock.calls.map(call => call[0])).toEqual(['こんにちは', 'おはよう', 'ありがとう', 'こんばんは']);
 
     // 切到已预取的下一句时状态仍为 ready，不重复调用 updateMenu。
@@ -296,5 +300,120 @@ describe('播放器读音与原轨上下文所有权', () => {
     await flush();
     expect(f.reading.session.peek('六番目', 'ja')?.text).toBe('R:六番目');
     expect(f.reading.session.peek('七番目', 'ja')?.text).toBe('R:七番目');
+  });
+
+  it('重复句按播放时间、连续位置与回拖 seek 正确消歧并预取对应后续字幕', async () => {
+    const cues: VideoSubtitleCue[] = [
+      {startMs: 0, durationMs: 1000, text: 'はい'},
+      {startMs: 1000, durationMs: 1000, text: '一番目'},
+      {startMs: 2000, durationMs: 1000, text: '二番目'},
+      {startMs: 3000, durationMs: 1000, text: 'はい'},
+      {startMs: 4000, durationMs: 1000, text: 'はい'},
+      {startMs: 5000, durationMs: 1000, text: '三番目'},
+      {startMs: 6000, durationMs: 1000, text: '四番目'},
+    ];
+    let currentTimeMs = 4500;
+    const {document, window} = parseHTML('<html><body><div id="player"></div><div id="caption"></div></body></html>');
+    vi.stubGlobal('location', new URL('https://www.youtube.com/watch?v=dup'));
+    Object.defineProperty(document, 'visibilityState', {configurable: true, get: () => 'visible'});
+    vi.stubGlobal('window', window); vi.stubGlobal('document', document);
+    const player = document.getElementById('player')!, caption = document.getElementById('caption')!;
+    const ports = {
+      getPlayer: () => player,
+      canRead: () => true,
+      getSourceContext: () => ({key: 'track', cues}),
+      getCurrentTimeMs: () => currentTimeMs,
+      nativeSync: vi.fn(),
+      scheduleLayout: vi.fn(),
+      updateMenu: vi.fn(),
+      updateCaption: vi.fn(),
+      resetCaption: vi.fn(),
+    };
+    mocks.config.videoSubtitleAppearance.readingAnnotation = true;
+    mocks.annotate.mockImplementation(async (text: string, language: string) => ({text: `R:${text}`, language, scheme: 'fixture'}));
+    const reader = createVideoReadingPlayer(ports);
+    instances.push(reader);
+
+    // 播放到 4500ms 的连续重复句「はい」(index 4)，应预取 index 5..6 而非跳回 index 1。
+    reader.renderCaption(player, caption, 'はい', '是');
+    await flush();
+    expect(reader.session.peek('三番目', 'ja')?.text).toBe('R:三番目');
+    expect(reader.session.peek('四番目', 'ja')?.text).toBe('R:四番目');
+    expect(reader.session.peek('一番目', 'ja')).toBeUndefined();
+
+    // 切换文本后回拖 seek 到 200ms 再渲染「はい」，应重新定位到 index 0 并预取 index 1..2。
+    currentTimeMs = 200;
+    reader.renderCaption(player, caption, '二番目', '第二', 2500);
+    await flush();
+    reader.renderCaption(player, caption, 'はい', '是');
+    await flush();
+    expect(reader.session.peek('一番目', 'ja')?.text).toBe('R:一番目');
+
+    // 无 getCurrentTimeMs 时依赖 lastCueIndex 前向单调消歧，避免错误回跳。
+    const f = fixture();
+    f.context.cues = cues;
+    f.render('二番目');
+    await flush();
+    f.reading.session.clear();
+    f.render('はい');
+    await flush();
+    // index 2 后最近的「はい」是 index 3（前向优先），应预取 index 5 «三番目» 而非 index 1。
+    expect(f.reading.session.peek('三番目', 'ja')?.text).toBe('R:三番目');
+    expect(f.reading.session.peek('一番目', 'ja')).toBeUndefined();
+
+    // 等距平局时优先 >= lastCueIndex（例如 cues=[はい, A, はい, B]，从 A(1) 选 2）。
+    f.reading.reset();
+    f.context.cues = [
+      {startMs: 0, durationMs: 1000, text: 'はい'},
+      {startMs: 1000, durationMs: 1000, text: '中'},
+      {startMs: 2000, durationMs: 1000, text: 'はい'},
+      {startMs: 3000, durationMs: 1000, text: '後'},
+      {startMs: 4000, durationMs: 1000, text: '前'},
+    ];
+    f.render('中');
+    await flush();
+    f.reading.session.clear();
+    f.render('はい');
+    await flush();
+    expect(f.reading.session.peek('後', 'ja')?.text).toBe('R:後');
+
+    // hintMs 落在两段重复句之间或之前/之后时选取最近时间间隔。
+    f.reading.reset();
+    f.reading.prefetchUpcoming(f.context.cues, -100);
+    await flush();
+    f.reading.renderCaption(f.player, f.caption, 'はい', '是', -500);
+    await flush();
+    expect(f.reading.session.peek('中', 'ja')?.text).toBe('R:中');
+    f.reading.renderCaption(f.player, f.caption, '中', '中', 1200);
+    await flush();
+    f.reading.session.clear();
+    f.reading.renderCaption(f.player, f.caption, 'はい', '是', 9000);
+    await flush();
+    expect(f.reading.session.peek('後', 'ja')?.text).toBe('R:後');
+
+    // 当 lastCueIndex 已有效且两条重叠重复句距离均为 0 时，优先靠近 lastCueIndex 的条目；字幕列表缩短后安全重置 lastCueIndex。
+    f.context.cues = [
+      {startMs: 0, durationMs: 2000, text: 'はい'},
+      {startMs: 500, durationMs: 2000, text: '中'},
+      {startMs: 0, durationMs: 2000, text: 'はい'},
+      {startMs: 2000, durationMs: 1000, text: '後'},
+    ];
+    f.reading.renderCaption(f.player, f.caption, '中', '中', 1000);
+    await flush();
+    f.reading.session.clear();
+    f.reading.renderCaption(f.player, f.caption, 'はい', '是', 1000);
+    await flush();
+    expect(f.reading.session.peek('後', 'ja')?.text).toBe('R:後');
+
+    f.reading.renderCaption(f.player, f.caption, '後', '後', 2500);
+    await flush();
+    f.context.cues = [
+      {startMs: 0, durationMs: 1000, text: 'はい'},
+      {startMs: 1000, durationMs: 1000, text: '新'},
+    ];
+    f.reading.session.clear();
+    f.reading.renderCaption(f.player, f.caption, 'はい', '是');
+    await flush();
+    expect(f.reading.session.peek('新', 'ja')?.text).toBe('R:新');
   });
 });

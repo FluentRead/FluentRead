@@ -44,7 +44,13 @@ async function computeSha256(bytes: Uint8Array<ArrayBuffer>): Promise<Uint8Array
     return sha256(bytes);
 }
 
-async function readVerified(response: Response, file: ReadingAssetFile, signal: AbortSignal, received: () => void = () => undefined): Promise<ArrayBuffer> {
+async function readVerified(
+    response: Response,
+    file: ReadingAssetFile,
+    signal: AbortSignal,
+    options: {received?: () => void; verifyDigest?: boolean} = {},
+): Promise<ArrayBuffer> {
+    const {received = () => undefined, verifyDigest = true} = options;
     const body = response.body;
     const contentType = response.headers.get('Content-Type') || '';
     const contentEncoding = response.headers.get('Content-Encoding');
@@ -71,10 +77,12 @@ async function readVerified(response: Response, file: ReadingAssetFile, signal: 
     if (offset !== file.size) {
         throw new Error(`Reading data integrity mismatch: ${file.name}`);
     }
-    const digest = await computeSha256(bytes);
-    active(signal);
-    if (Array.from(digest, value => value.toString(16).padStart(2, '0')).join('') !== file.sha256) {
-        throw new Error(`Reading data integrity mismatch: ${file.name}`);
+    if (verifyDigest) {
+        const digest = await computeSha256(bytes);
+        active(signal);
+        if (Array.from(digest, value => value.toString(16).padStart(2, '0')).join('') !== file.sha256) {
+            throw new Error(`Reading data integrity mismatch: ${file.name}`);
+        }
     }
     return bytes.buffer;
 }
@@ -98,10 +106,12 @@ export function createReadingAssetStore(options: ReadingAssetStoreOptions) {
 
     const load = async (cache: AssetCache, file: ReadingAssetFile, signal: AbortSignal): Promise<ArrayBuffer> => {
         active(signal);
-        for (const candidateKey of [key(file), legacyKey(file)]) {
+        const canonicalKey = key(file);
+        // 规范键仅在流式大小与 SHA-256 双重校验通过后写入，命中时跳过冗余摘要以节省冷启动耗时；旧版键仍执行完整校验。
+        for (const [candidateKey, verifyDigest] of [[canonicalKey, false], [legacyKey(file), true]] as const) {
             const cached = await cache.match(candidateKey);
             if (!cached) continue;
-            try {return await readVerified(cached, file, signal);}
+            try {return await readVerified(cached, file, signal, {verifyDigest});}
             catch {active(signal); await cache.delete(candidateKey);}
         }
         let failure: unknown;
@@ -119,7 +129,7 @@ export function createReadingAssetStore(options: ReadingAssetStoreOptions) {
             try {
                 const operation = async () => {
                     const response = await fetchData(url, {credentials: 'omit', referrerPolicy: 'no-referrer', cache: 'no-store', signal: source.signal});
-                    const bytes = await readVerified(response, file, source.signal, arm);
+                    const bytes = await readVerified(response, file, source.signal, {received: arm, verifyDigest: true});
                     active(signal); active(source.signal);
                     return bytes;
                 };
@@ -127,7 +137,7 @@ export function createReadingAssetStore(options: ReadingAssetStoreOptions) {
                 clearTimeout(timer);
                 rememberPreferredMirrorOrigin(url);
                 active(signal);
-                await cache.put(key(file), new Response(bytes, {headers: {'Content-Length': String(file.size)}}));
+                await cache.put(canonicalKey, new Response(bytes, {headers: {'Content-Length': String(file.size)}}));
                 active(signal);
                 return bytes;
             } catch (error) {active(signal); demoteMirrorOrigin(url); failure = error;}

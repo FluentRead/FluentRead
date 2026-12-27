@@ -6,7 +6,18 @@
  */
 import {inferenceResponse as response, type InferenceBackend, type InferenceResponse} from './inference';
 import {isVideoTranscriptionInput, isVideoPreparationResult, isVideoTranscriptionResult, type VideoTranscriptionModel, type VideoTranscriptionCancelReason, type VideoTranscriptionInput, type VideoPrepareInput, type VideoTranscriptionResult, type VideoPreparationResult} from './video';
-import {isReadingAnnotationRequest, isReadingAnnotationCancellation, isReadingAnnotationResponse, type ReadingAnnotationRequest, type ReadingAnnotationCancellation, type ReadingAnnotationResponse} from './readingAnnotation';
+import {
+    isReadingAnnotationRequest,
+    isReadingAnnotationBatchRequest,
+    isReadingAnnotationCancellation,
+    isReadingAnnotationResponse,
+    isReadingAnnotationBatchResponse,
+    type ReadingAnnotationRequest,
+    type ReadingAnnotationBatchRequest,
+    type ReadingAnnotationCancellation,
+    type ReadingAnnotationResponse,
+    type ReadingAnnotationBatchResponse,
+} from './readingAnnotation';
 export type {InferenceBackend, InferenceFailure, InferenceSuccess} from './inference';
 export type {VideoTranscriptionModel, VideoTranscriptionResult, VideoPreparationResult} from './video';
 export {isVideoPreparationResult, isVideoTranscriptionResult} from './video';
@@ -75,6 +86,7 @@ export type LocalTranslationPriority = 'interactive' | 'batch';
 export interface LocalTranslationInput {model: LocalTranslationModelId; text: string; sourceLanguage: string; targetLanguage: string; sourceLanguageDetectionText?: string; format?: LocalTranslationFormat; priority?: LocalTranslationPriority}
 export interface OffscreenRequestMap {
     READING_ANNOTATION: ReadingAnnotationRequest;
+    READING_ANNOTATION_BATCH: ReadingAnnotationBatchRequest;
     READING_ANNOTATION_CANCEL: ReadingAnnotationCancellation;
     VIDEO_AI_TRANSCRIBE: VideoTranscriptionInput;
     VIDEO_AI_PREPARE: VideoPrepareInput;
@@ -99,6 +111,7 @@ export interface OffscreenRequestMap {
 }
 export interface OffscreenResponseMap {
     READING_ANNOTATION: ReadingAnnotationResponse;
+    READING_ANNOTATION_BATCH: ReadingAnnotationBatchResponse;
     READING_ANNOTATION_CANCEL: InferenceResponse<{cancelled: boolean}>;
     VIDEO_AI_TRANSCRIBE: InferenceResponse<VideoTranscriptionResult>;
     VIDEO_AI_PREPARE: InferenceResponse<VideoPreparationResult>;
@@ -212,6 +225,7 @@ const localTtsSerializedAudio: Validator<LocalTtsSerializedAudio & {requestId?: 
     localTtsSerializedAudioShape(value) && (typeof value.audioBase64 === 'string' || typeof value.offscreenAudioId === 'string');
 const responses: {[K in OffscreenRequestType]: Validator<OffscreenResponseMap[K]>} = {
     READING_ANNOTATION: isReadingAnnotationResponse,
+    READING_ANNOTATION_BATCH: isReadingAnnotationBatchResponse,
     READING_ANNOTATION_CANCEL: response(shape<{cancelled: boolean}>({cancelled: isBoolean})),
     VIDEO_AI_TRANSCRIBE: response(isVideoTranscriptionResult), VIDEO_AI_PREPARE: response(isVideoPreparationResult), VIDEO_AI_CANCEL: response(noFields), VIDEO_AI_REMOVE_MODEL: response(noFields), VIDEO_AI_SHARE_MODEL: response(noFields),
     LOCAL_TRANSLATION_TRANSLATE: response(shape<{result: string; requestId?: string; loadMs?: number}>({result: isString, requestId: optional(requestId), loadMs: optional(isFiniteNumber)})),
@@ -227,6 +241,7 @@ const responses: {[K in OffscreenRequestType]: Validator<OffscreenResponseMap[K]
 };
 const requests: {[K in OffscreenRequestType]: Validator<OffscreenRequestMap[K]>} = {
     READING_ANNOTATION: isReadingAnnotationRequest,
+    READING_ANNOTATION_BATCH: isReadingAnnotationBatchRequest,
     READING_ANNOTATION_CANCEL: isReadingAnnotationCancellation,
     VIDEO_AI_TRANSCRIBE: isVideoTranscriptionInput,
     VIDEO_AI_PREPARE: shape<VideoPrepareInput>({

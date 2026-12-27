@@ -21,7 +21,8 @@
  * - 视频字幕专项棘轮：校验 PR-1（Bilibili 分 P 隔离与 youtubeTrackHelpers 拆分）、
  *   PR-2（批译块大小/流式回退与直播有界防抖）、PR-3（2048 分片批量缓存预查）、
  *   PR-4（12000 条有界时间轴与作用域化 DOM 观察器）、
- *   PR-5（SenseVoice->small 就绪守卫、60ms 词级时间戳到 locateVideoKaraokeWordPosition 的单调对齐，以及 content 零 offscreen 反向导入）；
+ *   PR-5（SenseVoice->small 就绪守卫、60ms 词级时间戳到 locateVideoKaraokeWordPosition 的单调对齐，以及 content 零 offscreen 反向导入）、
+ *   PR-6（runtime.ts 懒加载 platformRuntimeLoader/bilibiliAiLauncher 与 videoAiCaptureFactory，platformRuntime.ts 拆分控制菜单/浮层/媒体发现子模块）；
  * - 构建产物棘轮（当 --output-dir 或默认 .output/chrome-mv3 存在时执行）：
  *   content-scripts/content.css 与 neteaseMailFrame.css 不存在（0 B）；content-scripts 下零 onnxruntime-web 引用；
  *   content.esm.js 静态 JS 闭包 <= 15,000 B；popup.html（含动态 PopupApp）、sidepanel.html（含动态 SidepanelApp）与
@@ -944,6 +945,65 @@ export function checkVideoSubtitleRatchets(root, cache = new Map()) {
         offscreenTotal,
         '== 0 value/type imports',
         {checkedFiles: videoContentSources.length, hits: offscreenHits},
+    ));
+
+    // PR-6: lazy platform runtime loader & Bilibili AI adapter split
+    const platformLoaderRel = 'src/features/video-subtitle/content/platformRuntimeLoader.ts';
+    const bilibiliLauncherRel = 'src/features/video-subtitle/content/bilibiliAiLauncher.ts';
+    const platformLoaderExists = existsSync(path.join(root, platformLoaderRel));
+    const bilibiliLauncherExists = existsSync(path.join(root, bilibiliLauncherRel));
+    const hasStaticPlatformImport = ytRuntimeCode !== null
+        && /\bfrom\s+["']\.\/(?:platformRuntime|bilibiliAiSource|bilibiliAudio|bilibiliCaptionBridge)["']/u.test(ytRuntimeCode);
+    const hasLazyPlatformImport = ytRuntimeCode !== null
+        && /\bimport\s*\(\s*["']\.\/platformRuntimeLoader["']\s*\)/u.test(ytRuntimeCode);
+    const platformLazySplitOk = platformLoaderExists && bilibiliLauncherExists && hasLazyPlatformImport && !hasStaticPlatformImport;
+    checks.push(makeCheck(
+        'video:lazy-platform-runtime-split',
+        'video-subtitle',
+        platformLazySplitOk,
+        {platformLoaderExists, bilibiliLauncherExists, hasLazyPlatformImport, hasStaticPlatformImport},
+        'runtime.ts dynamically imports ./platformRuntimeLoader with 0 static platformRuntime/bilibili imports',
+        {loaderFile: platformLoaderRel, bilibiliFile: bilibiliLauncherRel},
+    ));
+
+    // PR-6: lazy AI capture factory split out of runtime.ts and runtimeAiController.ts
+    const aiFactoryRel = 'src/features/video-subtitle/content/videoAiCaptureFactory.ts';
+    const aiControllerRel = 'src/features/video-subtitle/content/runtimeAiController.ts';
+    const aiFactoryExists = existsSync(path.join(root, aiFactoryRel));
+    const aiControllerCode = readRel(aiControllerRel);
+    const heavyAiStaticRe = /\bimport\s+(?!type\s)(?:[^;]{0,600}?\s+from\s+)?["']\.\/video-ai\/(?:fullCapture|webStreamAudio|cueTimeline|audioWindow)["']/u;
+    const runtimeImportsHeavyAi = ytRuntimeCode !== null && heavyAiStaticRe.test(ytRuntimeCode);
+    const aiControllerImportsHeavyAi = aiControllerCode !== null && heavyAiStaticRe.test(aiControllerCode);
+    const aiControllerLazyFactory = aiControllerCode !== null
+        && /\bimport\s*\(\s*["']\.\/videoAiCaptureFactory["']\s*\)/u.test(aiControllerCode);
+    const aiLazySplitOk = aiFactoryExists && aiControllerLazyFactory && !runtimeImportsHeavyAi && !aiControllerImportsHeavyAi;
+    checks.push(makeCheck(
+        'video:lazy-ai-capture-split',
+        'video-subtitle',
+        aiLazySplitOk,
+        {aiFactoryExists, aiControllerLazyFactory, runtimeImportsHeavyAi, aiControllerImportsHeavyAi},
+        'runtimeAiController.ts dynamically imports ./videoAiCaptureFactory with 0 eager heavy video-ai imports',
+        {factoryFile: aiFactoryRel, controllerFile: aiControllerRel},
+    ));
+
+    // PR-6: platformRuntime.ts modular split (control menu, overlay, media discovery)
+    const platformSplitModules = [
+        {rel: 'src/features/video-subtitle/content/platformControlMenu.ts', spec: './platformControlMenu'},
+        {rel: 'src/features/video-subtitle/content/platformCaptionOverlay.ts', spec: './platformCaptionOverlay'},
+        {rel: 'src/features/video-subtitle/content/platformMediaDiscovery.ts', spec: './platformMediaDiscovery'},
+    ];
+    const missingModules = platformSplitModules
+        .filter(({rel, spec}) => !existsSync(path.join(root, rel))
+            || platformRuntimeCode === null
+            || !new RegExp(`from\\s+["']${spec.replace('.', '\\.')}["']`, 'u').test(platformRuntimeCode))
+        .map(({spec}) => spec);
+    checks.push(makeCheck(
+        'video:platform-runtime-modular-split',
+        'video-subtitle',
+        missingModules.length === 0,
+        missingModules.length === 0 ? 'split' : missingModules.join(','),
+        'platformRuntime.ts imports ./platformControlMenu, ./platformCaptionOverlay, and ./platformMediaDiscovery',
+        {consumer: platformRuntimeRel, missingModules},
     ));
 
     return checks;

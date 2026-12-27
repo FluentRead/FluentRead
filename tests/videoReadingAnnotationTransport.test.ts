@@ -1,7 +1,22 @@
 import {afterEach, describe, expect, it, vi, type Mock} from 'vitest';
-import {createReadingAnnotationRuntime} from '@/src/features/video-subtitle/offscreen/readingAnnotation';
+import {createReadingAnnotationRuntime, readingAnnotationResidency} from '@/src/features/video-subtitle/offscreen/readingAnnotation';
 import {createVideoReadingAnnotationHandlers} from '@/src/features/video-subtitle/background/readingAnnotation';
-import {isReadingAnnotationWorkerRequest, isReadingAnnotationWorkerResponse, parseReadingAnnotationResponse, type ReadingAnnotationInput, type ReadingAnnotationRequest} from '@/src/core/messaging/readingAnnotation';
+import {
+  isReadingAnnotationBatchItemOutcome,
+  isReadingAnnotationBatchResults,
+  isReadingAnnotationWorkerBatchRequest,
+  isReadingAnnotationWorkerBatchResponse,
+  isReadingAnnotationWorkerRequest,
+  isReadingAnnotationWorkerResponse,
+  parseReadingAnnotationBatchResponse,
+  parseReadingAnnotationResponse,
+  READING_ANNOTATION_BATCH_MAX_ITEMS,
+  READING_ANNOTATION_BATCH_MAX_TOTAL_CHARACTERS,
+  type ReadingAnnotationBatchItemOutcome,
+  type ReadingAnnotationBatchRequest,
+  type ReadingAnnotationInput,
+  type ReadingAnnotationRequest,
+} from '@/src/core/messaging/readingAnnotation';
 import {parseOffscreenRequest, parseOffscreenResponse} from '@/src/core/messaging/offscreen';
 import {createOffscreenMessageListener, type OffscreenMessageDependencies} from '@/src/app/offscreen/messageRouter';
 import type {OffscreenClient} from '@/src/platform/offscreen/client';
@@ -9,6 +24,7 @@ import {READING_ANNOTATION_REQUEST_TIMEOUT_MS, READING_ANNOTATION_WORKER_TIMEOUT
 import {localModelIdleMs, sharedLocalModelResidency} from '@/src/shared/onnx/modelResidency';
 
 type AnnotateReading = NonNullable<OffscreenMessageDependencies['readingAnnotation']>['annotate'];
+type AnnotateReadingBatch = NonNullable<NonNullable<OffscreenMessageDependencies['readingAnnotation']>['annotateBatch']>;
 
 const reading = {text: 'konnichiwa', language: 'ja', scheme: 'hepburn'};
 const input = {text: 'こんにちは', language: 'ja'};
@@ -20,7 +36,7 @@ function fakeWorker() {
     fail: () => instance.onerror?.call(instance, {} as ErrorEvent)};
 }
 
-afterEach(() => { sharedLocalModelResidency.reset(); vi.useRealTimers(); vi.unstubAllGlobals(); });
+afterEach(() => { sharedLocalModelResidency.reset(); readingAnnotationResidency.reset(); vi.useRealTimers(); vi.unstubAllGlobals(); });
 
 describe('读音标注消息边界', () => {
   it('严格限制请求文本、语言、请求标识及Worker回包，允许明确无需标注结果', () => {
@@ -44,6 +60,40 @@ describe('读音标注消息边界', () => {
     for (const reply of [null, {}, {id: 0, ok: true, result: reading}, {id: 1, ok: false}, {id: 1, ok: 'yes'}, {id: 1, ok: true, result: {}}]) expect(isReadingAnnotationWorkerResponse(reply)).toBe(false);
     expect(isReadingAnnotationWorkerResponse({id: 1, ok: true, result: null})).toBe(true);
     expect(isReadingAnnotationWorkerResponse({id: 1, ok: false, error: 'offline'})).toBe(true);
+
+    // 批量协议校验：条数上限 16、总字符上限 12000、条目级成功/空/失败结果。
+    expect(READING_ANNOTATION_BATCH_MAX_ITEMS).toBe(16);
+    expect(READING_ANNOTATION_BATCH_MAX_TOTAL_CHARACTERS).toBe(12_000);
+    const batchReq = {items: [input, {text: '次', language: 'ja'}], requestId: 'reading:batch:1'};
+    expect(parseOffscreenRequest('READING_ANNOTATION_BATCH', batchReq)).toEqual(batchReq);
+    for (const badBatch of [
+      {items: [], requestId: 'b:1'},
+      {items: Array.from({length: 17}, () => input), requestId: 'b:2'},
+      {items: [{...input, text: ''}], requestId: 'b:3'},
+      {items: Array.from({length: 5}, () => ({text: 'あ'.repeat(2_500), language: 'ja'})), requestId: 'b:4'},
+      {items: 'not-array', requestId: 'b:5'},
+      {items: [input], requestId: '../bad'},
+    ]) {
+      expect(() => parseOffscreenRequest('READING_ANNOTATION_BATCH', badBatch)).toThrow();
+    }
+    const outcomes: ReadingAnnotationBatchItemOutcome[] = [
+      {ok: true, result: reading},
+      {ok: true, result: null},
+      {ok: false, error: 'item error'},
+    ];
+    expect(isReadingAnnotationBatchResults(outcomes)).toBe(true);
+    expect(isReadingAnnotationBatchItemOutcome({ok: false, error: 123})).toBe(false);
+    expect(isReadingAnnotationBatchItemOutcome({ok: true, result: {}})).toBe(false);
+    expect(parseReadingAnnotationBatchResponse({success: true, results: outcomes})).toEqual({success: true, results: outcomes});
+    expect(parseOffscreenResponse('READING_ANNOTATION_BATCH', {success: true, results: outcomes})).toEqual({success: true, results: outcomes});
+    expect(parseReadingAnnotationBatchResponse({success: false, error: 'failed'})).toEqual({success: false, error: 'failed'});
+    expect(isReadingAnnotationWorkerBatchRequest({id: 1, items: [input]})).toBe(true);
+    expect(isReadingAnnotationWorkerBatchRequest({id: 0, items: [input]})).toBe(false);
+    expect(isReadingAnnotationWorkerBatchResponse({id: 1, ok: true, results: outcomes})).toBe(true);
+    expect(isReadingAnnotationWorkerBatchResponse({id: 1, ok: false, error: 'offline'})).toBe(true);
+    expect(isReadingAnnotationWorkerBatchResponse({id: 1, ok: true, results: [{}]})).toBe(false);
+    expect(isReadingAnnotationWorkerBatchResponse(null)).toBe(false);
+    expect(isReadingAnnotationWorkerBatchResponse({id: 1, ok: 'nope'})).toBe(false);
   });
 });
 
@@ -175,32 +225,85 @@ describe('离屏读音Worker资源归属', () => {
     otherWorker.reply({id: 2, ok: true, result: null}); await second; other.dispose();
   });
 
-  it('向共享常驻 LRU 总闸登记并在空闲时可被其他引擎驱逐、再次请求时重建', async () => {
+  it('读音 Worker 常驻协调器完全隔离于 sharedLocalModelResidency，不被重型 ONNX 驱逐也不驱逐大模型', async () => {
     vi.stubGlobal('navigator', {deviceMemory: 4});
+    const heavyEvict = vi.fn();
     const firstWorker = fakeWorker(), recreatedWorker = fakeWorker();
     const createWorker = vi.fn().mockReturnValueOnce(firstWorker.instance).mockReturnValueOnce(recreatedWorker.instance);
     const runtime = createReadingAnnotationRuntime({createWorker, idleMs: 60_000});
 
+    // 重型引擎常驻在 sharedLocalModelResidency，读音 Worker 启动不应驱逐它，也不应出现在 shared 快照中。
+    sharedLocalModelResidency.markResident('whisper-asr', heavyEvict);
     const activeJob = runtime.annotate(input);
-    // 活跃标注期间其他重型引擎进入常驻总闸，不得驱逐在途词典 Worker。
-    const releaseBusy = sharedLocalModelResidency.acquire('local-tts');
-    expect(firstWorker.instance.terminate).not.toHaveBeenCalled();
-    releaseBusy();
+    expect(heavyEvict).not.toHaveBeenCalled();
+    expect(sharedLocalModelResidency.getSnapshot().entries.find(entry => entry.id === 'reading-annotation')).toBeUndefined();
+    expect(readingAnnotationResidency.getSnapshot().entries.find(entry => entry.id === 'reading-annotation')?.activeCount).toBe(1);
 
     firstWorker.reply({id: 1, ok: true, result: reading});
     await expect(activeJob).resolves.toEqual(reading);
-    expect(firstWorker.instance.terminate).not.toHaveBeenCalled();
 
-    // 完成后处于空闲保温态，4GB 单槽位被其他引擎抢占时立即驱逐读音 Worker。
+    // 4GB 单槽位下重型引擎进入 sharedLocalModelResidency，空闲读音 Worker 绝不会被驱逐。
     const releaseOther = sharedLocalModelResidency.acquire('video-transcription');
-    expect(firstWorker.instance.terminate).toHaveBeenCalledOnce();
+    expect(firstWorker.instance.terminate).not.toHaveBeenCalled();
     releaseOther();
+
+    // 独立协调器自身仍保持容量 1：其内部有新引擎占用时可驱逐空闲读音 Worker，再次请求时重建。
+    const releasePeer = readingAnnotationResidency.acquire('other-reading-slot');
+    expect(firstWorker.instance.terminate).toHaveBeenCalledOnce();
+    releasePeer();
 
     const retryJob = runtime.annotate(input);
     recreatedWorker.reply({id: 2, ok: true, result: reading});
     await expect(retryJob).resolves.toEqual(reading);
     expect(createWorker).toHaveBeenCalledTimes(2);
     runtime.dispose();
+  });
+
+  it('annotateBatch 单次 postMessage 派发并严格校验回包、长度、语言与取消边界', async () => {
+    const workers = Array.from({length: 5}, () => fakeWorker());
+    let index = 0;
+    const runtime = createReadingAnnotationRuntime({createWorker: () => workers[index++].instance, idleMs: 60_000});
+
+    await expect(runtime.annotateBatch([])).resolves.toEqual([]);
+    await expect(runtime.annotateBatch(Array.from({length: 17}, () => input))).rejects.toThrow('数量超限');
+    const preAborted = new AbortController();
+    preAborted.abort();
+    await expect(runtime.annotateBatch([input], preAborted.signal)).rejects.toMatchObject({name: 'AbortError'});
+
+    const items: ReadingAnnotationInput[] = [input, {text: '次', language: 'ja'}, {text: '失敗', language: 'ja'}];
+    const batch = runtime.annotateBatch(items);
+    expect(workers[0].instance.postMessage).toHaveBeenCalledTimes(1);
+    expect(workers[0].instance.postMessage).toHaveBeenCalledWith({id: 1, items});
+    const outcomes: ReadingAnnotationBatchItemOutcome[] = [
+      {ok: true, result: reading},
+      {ok: true, result: null},
+      {ok: false, error: '读音暂不可用'},
+    ];
+    workers[0].reply({id: 1, ok: true, results: outcomes});
+    await expect(batch).resolves.toEqual(outcomes);
+
+    const badFormat = runtime.annotateBatch(items);
+    const badFormatErr = expect(badFormat).rejects.toThrow('格式');
+    workers[0].reply({id: 2, ok: true, results: 'bad'});
+    await badFormatErr;
+
+    const failedEnvelope = runtime.annotateBatch(items);
+    const failedEnvelopeErr = expect(failedEnvelope).rejects.toThrow('worker boom');
+    workers[1].reply({id: 3, ok: false, error: 'worker boom'});
+    await failedEnvelopeErr;
+
+    const wrongLen = runtime.annotateBatch(items);
+    const wrongLenErr = expect(wrongLen).rejects.toThrow('格式');
+    workers[1].reply({id: 4, ok: true, results: [{ok: true, result: reading}]});
+    await wrongLenErr;
+
+    const wrongLang = runtime.annotateBatch([input]);
+    const wrongLangErr = expect(wrongLang).rejects.toThrow('语言');
+    workers[2].reply({id: 5, ok: true, results: [{ok: true, result: {...reading, language: 'ko'}}]});
+    await wrongLangErr;
+
+    runtime.dispose();
+    await expect(runtime.annotateBatch([input])).rejects.toMatchObject({name: 'AbortError'});
   });
 });
 
@@ -238,11 +341,11 @@ describe('后台读音发送方与取消隔离', () => {
     const handlers = createVideoReadingAnnotationHandlers({runtimeId: 'extension', offscreen: {send} as unknown as OffscreenClient, createRequestId: () => 'offscreen:unique'});
     const request: ReadingAnnotationRequest & {type: 'fluentReadAnnotateVideoReading'} = {type: 'fluentReadAnnotateVideoReading', ...input, requestId: 'page:1'};
     const pending = handlers[0].handle(request as never, owner()); await flush();
-    expect(await handlers[1].handle({requestId: 'page:1'} as never, owner(2))).toMatchObject({cancelled: false});
-    expect(await handlers[1].handle({requestId: 'page:1'} as never, owner(1, 1))).toMatchObject({cancelled: false});
-    expect(await handlers[1].handle({requestId: 'page:1'} as never, owner(1, 0, 'new-document'))).toMatchObject({cancelled: false});
+    expect(await handlers[2].handle({requestId: 'page:1'} as never, owner(2))).toMatchObject({cancelled: false});
+    expect(await handlers[2].handle({requestId: 'page:1'} as never, owner(1, 1))).toMatchObject({cancelled: false});
+    expect(await handlers[2].handle({requestId: 'page:1'} as never, owner(1, 0, 'new-document'))).toMatchObject({cancelled: false});
     expect(send.mock.calls[0][1].signal.aborted).toBe(false);
-    expect(await handlers[1].handle({requestId: 'page:1'} as never, owner())).toMatchObject({cancelled: true});
+    expect(await handlers[2].handle({requestId: 'page:1'} as never, owner())).toMatchObject({cancelled: true});
     expect(send.mock.calls[0][1].signal.aborted).toBe(true);
     expect(send.mock.calls[0][0]).toEqual({type: 'READING_ANNOTATION', ...input, requestId: 'offscreen:unique'});
     complete({success: true, result: reading}); await expect(pending).resolves.toMatchObject({success: false, error: '读音标注已取消'});
@@ -254,9 +357,9 @@ describe('后台读音发送方与取消隔离', () => {
     const request = {...input, requestId: 'page:1'};
     for (const context of [{}, {sender: {id: 'extension'}}, {sender: {id: 'other', tab: {id: 1}}}, owner(-1)]) await expect(handlers[0].handle(request as never, context)).rejects.toThrow('发送方');
     await expect(handlers[0].handle({...request, text: ''} as never, owner())).rejects.toThrow('格式');
-    expect(() => handlers[1].handle({requestId: '../bad'} as never, owner())).toThrow('格式');
-    expect(() => handlers[1].handle({requestId: 'valid'} as never, {})).toThrow('发送方');
-    await handlers[1].handle({requestId: 'page:1'} as never, owner());
+    expect(() => handlers[2].handle({requestId: '../bad'} as never, owner())).toThrow('格式');
+    expect(() => handlers[2].handle({requestId: 'valid'} as never, {})).toThrow('发送方');
+    await handlers[2].handle({requestId: 'page:1'} as never, owner());
     await expect(handlers[0].handle(request as never, owner())).resolves.toMatchObject({success: false}); expect(send).not.toHaveBeenCalled();
     const first = handlers[0].handle(request as never, owner());
     await expect(handlers[0].handle(request as never, owner())).rejects.toThrow('重复'); await first;
@@ -266,11 +369,39 @@ describe('后台读音发送方与取消隔离', () => {
     await expect(handlers[0].handle(request as never, owner())).resolves.toMatchObject({success: true});
   });
 
+  it('批量读音处理器完整路由至离屏 Worker，剥离额外字段并共享取消隔离与队列上限', async () => {
+    const worker = fakeWorker();
+    const runtime = createReadingAnnotationRuntime({createWorker: () => worker.instance});
+    const dependencies = {runtimeId: 'extension', readingAnnotation: runtime,
+      translate: vi.fn(), ttsPlayer: {play: vi.fn(), stop: vi.fn(), seek: vi.fn()}, fetchImage: vi.fn(), translateImage: vi.fn(), translateArea: vi.fn(), downloadOcrLanguages: vi.fn()} as OffscreenMessageDependencies;
+    const listener = createOffscreenMessageListener(dependencies);
+    const send = vi.fn((message: object) => new Promise(resolve => listener({...message, target: 'offscreen'}, {id: 'extension'}, resolve)));
+    const handlers = createVideoReadingAnnotationHandlers({runtimeId: 'extension', offscreen: {send} as unknown as OffscreenClient, createRequestId: () => 'offscreen:batch'});
+    const batchHandler = handlers[1];
+    expect(batchHandler.type).toBe('fluentReadAnnotateVideoReadingBatch');
+    const envelope: ReadingAnnotationBatchRequest & {type: 'fluentReadAnnotateVideoReadingBatch'; items: Array<ReadingAnnotationInput & {extra?: string}>} = {
+      type: 'fluentReadAnnotateVideoReadingBatch',
+      items: [{...input, extra: 'drop'}, {text: '次', language: 'ja'}],
+      requestId: 'page:batch:1',
+    };
+    const pending = batchHandler.handle(envelope, owner());
+    await flush();
+    expect(send).toHaveBeenCalledWith(
+      {type: 'READING_ANNOTATION_BATCH', items: [input, {text: '次', language: 'ja'}], requestId: 'offscreen:batch'},
+      expect.objectContaining({signal: expect.any(AbortSignal), timeoutMs: READING_ANNOTATION_REQUEST_TIMEOUT_MS}),
+    );
+    expect(worker.instance.postMessage).toHaveBeenCalledWith({id: 1, items: [input, {text: '次', language: 'ja'}]});
+    const results: ReadingAnnotationBatchItemOutcome[] = [{ok: true, result: reading}, {ok: true, result: null}];
+    worker.reply({id: 1, ok: true, results});
+    await expect(pending).resolves.toEqual({success: true, results});
+    runtime.dispose();
+  });
+
   it('同时挂起和先取消记录都有上限，未带frame/document的发送方仍使用稳定隔离键', async () => {
     const send = vi.fn().mockImplementation(() => new Promise(() => undefined));
     const handlers = createVideoReadingAnnotationHandlers({runtimeId: 'extension', offscreen: {send} as unknown as OffscreenClient, createRequestId: () => 'unique'});
     const minimalOwner = {sender: {id: 'extension', tab: {id: 1}}};
-    for (let index = 0; index < 257; index += 1) await handlers[1].handle({requestId: `cancel:${index}`} as never, minimalOwner);
+    for (let index = 0; index < 257; index += 1) await handlers[2].handle({requestId: `cancel:${index}`} as never, minimalOwner);
     void handlers[0].handle({...input, requestId: 'cancel:0'} as never, minimalOwner);
     await expect(handlers[0].handle({...input, requestId: 'cancel:256'} as never, minimalOwner)).resolves.toMatchObject({success: false});
     for (let index = 0; index < 31; index += 1) void handlers[0].handle({...input, requestId: `pending:${index}`} as never, minimalOwner);
@@ -313,5 +444,61 @@ describe('离屏读音路由', () => {
     await expect(dispatch({type: 'READING_ANNOTATION_CANCEL', requestId: '../bad'})).resolves.toMatchObject({success: false});
     for (let index = 0; index < 257; index += 1) await dispatch({type: 'READING_ANNOTATION_CANCEL', requestId: `cancel:${index}`});
     await expect(dispatch({...request, requestId: 'cancel:256'})).resolves.toMatchObject({success: false});
+  });
+
+  it('READING_ANNOTATION_BATCH 支持直接批量、先取消、重复标识、结果校验与单条回退', async () => {
+    const annotateBatch = vi.fn<AnnotateReadingBatch>(async () => [{ok: true, result: reading}, {ok: true, result: null}]);
+    const annotate = vi.fn<AnnotateReading>(async () => reading);
+    const dependencies = {runtimeId: 'extension', readingAnnotation: {annotate, annotateBatch},
+      translate: vi.fn(), ttsPlayer: {play: vi.fn(), stop: vi.fn(), seek: vi.fn()}, fetchImage: vi.fn(), translateImage: vi.fn(), translateArea: vi.fn(), downloadOcrLanguages: vi.fn()} as OffscreenMessageDependencies;
+    const listener = createOffscreenMessageListener(dependencies);
+    const dispatch = (message: object) => new Promise<any>(resolve => listener({target: 'offscreen', ...message}, {id: 'extension'}, resolve));
+    const batchReq = {type: 'READING_ANNOTATION_BATCH', items: [input, {text: '次', language: 'ja'}], requestId: 'batch:1'};
+
+    await expect(dispatch({...batchReq, items: []})).resolves.toMatchObject({success: false});
+    await dispatch({type: 'READING_ANNOTATION_CANCEL', requestId: 'batch:1'});
+    await expect(dispatch(batchReq)).resolves.toMatchObject({success: false, error: '读音标注已取消'});
+    expect(annotateBatch).not.toHaveBeenCalled();
+
+    let resolvePending!: (value: ReadingAnnotationBatchItemOutcome[]) => void;
+    annotateBatch.mockImplementationOnce(() => new Promise(resolve => { resolvePending = resolve; }));
+    const pending = dispatch({...batchReq, requestId: 'batch:dup'});
+    await flush();
+    await expect(dispatch({...batchReq, requestId: 'batch:dup'})).resolves.toMatchObject({success: false, error: '读音标注请求标识重复'});
+    resolvePending([{ok: true, result: reading}, {ok: true, result: null}]);
+    await expect(pending).resolves.toEqual({success: true, results: [{ok: true, result: reading}, {ok: true, result: null}]});
+
+    annotateBatch.mockResolvedValueOnce([{ok: true, result: reading}]);
+    await expect(dispatch({...batchReq, requestId: 'batch:badlen'})).resolves.toMatchObject({success: false, error: '批量读音标注结果无效'});
+    annotateBatch.mockRejectedValueOnce(new Error('batch failed'));
+    await expect(dispatch({...batchReq, requestId: 'batch:err'})).resolves.toMatchObject({success: false, error: 'batch failed'});
+
+    // 未实现 annotateBatch 时按条回退：隔离坏结果与抛错，并在取消时中止后续条目。
+    const fallbackAnnotate = vi.fn<AnnotateReading>()
+      .mockResolvedValueOnce(reading)
+      .mockResolvedValueOnce({text: ''} as never)
+      .mockRejectedValueOnce(new Error('single fail'));
+    const fallback = setup(fallbackAnnotate);
+    await expect(fallback.dispatch({
+      type: 'READING_ANNOTATION_BATCH',
+      items: [input, {text: '坏', language: 'ja'}, {text: '错', language: 'ja'}],
+      requestId: 'batch:fallback',
+    })).resolves.toEqual({
+      success: true,
+      results: [
+        {ok: true, result: reading},
+        {ok: false, error: '读音标注结果无效'},
+        {ok: false, error: 'single fail'},
+      ],
+    });
+
+    let resolveFirst!: (value: typeof reading) => void;
+    fallbackAnnotate.mockReset().mockImplementationOnce((_item, _signal) => new Promise(resolve => { resolveFirst = resolve; }));
+    const cancelPending = fallback.dispatch({type: 'READING_ANNOTATION_BATCH', items: [input, {text: '次', language: 'ja'}], requestId: 'batch:cancel'});
+    await flush();
+    await fallback.dispatch({type: 'READING_ANNOTATION_CANCEL', requestId: 'batch:cancel'});
+    resolveFirst(reading);
+    await expect(cancelPending).resolves.toMatchObject({success: false, cancelled: true});
+    expect(fallbackAnnotate).toHaveBeenCalledTimes(1);
   });
 });

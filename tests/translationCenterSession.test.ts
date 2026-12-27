@@ -1,5 +1,5 @@
 import {describe, expect, it, vi} from 'vitest';
-import {createComparisonSession, isComparisonStale, MAX_COMPARISON_TEXT_LENGTH, type ComparisonCard, type ComparisonInput, type ComparisonState} from '@/src/features/translation-center/model/comparison';
+import {createComparisonSession, isComparisonStale, LONG_COMPARISON_HINT_LENGTH, MAX_AI_COMPARISON_TEXT_LENGTH, MAX_COMPARISON_TEXT_LENGTH, type ComparisonCard, type ComparisonInput, type ComparisonState} from '@/src/features/translation-center/model/comparison';
 
 const input = (text = 'Original'): ComparisonInput => ({text, sourceLanguage: 'en', targetLanguage: 'zh-Hans', model: 'model-a'});
 const deferred = () => {
@@ -105,5 +105,24 @@ describe('translation center independent comparison sessions', () => {
     for (const change of [{text: 'new'}, {sourceLanguage: 'auto'}, {targetLanguage: 'ja'}, {model: 'b'}, {connectionFingerprint: 'composite-v1:changed'}]) {
       expect(isComparisonStale(card, {...input(), ...change})).toBe(true);
     }
+  });
+  it('enforces custom per-service text limits so AI runs long text while traditional services are skipped', async () => {
+    expect(MAX_COMPARISON_TEXT_LENGTH).toBe(5000);
+    expect(LONG_COMPARISON_HINT_LENGTH).toBe(15_000);
+    expect(MAX_AI_COMPARISON_TEXT_LENGTH).toBe(50_000);
+    const {state, session, calls, translate} = setup();
+    const limitFor = (service: string) => service === 'a' ? MAX_AI_COMPARISON_TEXT_LENGTH : MAX_COMPARISON_TEXT_LENGTH;
+    await session.run(['a'], () => input('x'.repeat(MAX_AI_COMPARISON_TEXT_LENGTH + 1)), limitFor);
+    expect(translate).not.toHaveBeenCalled();
+    expect(state.run).toBe(0);
+
+    const mixedRun = session.run(['a', 'b'], () => input('x'.repeat(MAX_AI_COMPARISON_TEXT_LENGTH)), limitFor);
+    expect(translate).toHaveBeenCalledOnce();
+    expect(calls[0].service).toBe('a');
+    expect(state.cards.map(card => card.status)).toEqual(['loading', 'idle']);
+    calls[0].task.resolve('long ok');
+    await mixedRun;
+    expect(state.cards[0]).toMatchObject({status: 'success', result: 'long ok'});
+    expect(state.cards[1].status).toBe('idle');
   });
 });

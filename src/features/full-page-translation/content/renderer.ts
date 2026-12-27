@@ -31,6 +31,7 @@ import {resolveTranslationFontFamily} from "@/src/core/translation/font";
 import {prepareTranslationStyleRoot} from './styleRoots';
 import {prepareTranslationFontStyleRoot} from './fontStyleRoots';
 import {registerVisibleTranslationRoot} from './visibleTranslation';
+import {registerSingleSlotCopyRoot} from './singleSlotCopy';
 import {
     enableBilingualRenderingContainment,
     enableBilingualRenderingContainmentBatch,
@@ -331,14 +332,15 @@ export function appendSingleTranslationSlots(
             );
             shadow.appendChild(translated);
             if (import.meta.env.BROWSER !== 'userscript') prepareTranslationFontStyleRoot(shadow);
-            return {slot, parent, host};
+            return {slot, parent, host, shadow};
         }),
     );
     // 阶段 2：集中执行 DOM 写入，消除同段内读写交错。
     const hosts: HTMLElement[] = [];
-    for (const {slot, parent, host} of prepared) {
+    for (const {slot, parent, host, shadow} of prepared) {
         parent.insertBefore(host, slot.node);
         host.appendChild(slot.node);
+        registerSingleSlotCopyRoot(host, shadow);
         hosts.push(host);
     }
     return hosts;

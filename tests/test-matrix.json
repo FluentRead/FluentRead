@@ -804,7 +804,8 @@
       "tests/videoBatchTranslateAndDebounce.test.ts",
       "tests/trackCacheHydration.test.ts",
       "tests/platformCaptionLifecycle.test.ts",
-      "tests/videoBundleSplitModules.test.ts"
+      "tests/videoBundleSplitModules.test.ts",
+      "tests/singleSlotCopy.test.ts"
     ],
     "functional": [
       "tests/affectedTests.test.ts",

@@ -191,8 +191,9 @@ describe('内容脚本读音传输', () => {
       .mockResolvedValueOnce({success: true, result: reading});
     expect(await annotateVideoReadingBatch(oversized, new AbortController().signal)).toHaveLength(5);
 
-    // 远端批量请求期间取消抛 AbortError。
+    // 远端批量请求期间取消抛 AbortError（含分块间短路不继续发后续 chunk IPC）。
     const remoteAbort = new AbortController();
+    mocks.send.mockClear();
     mocks.send.mockImplementation(message => {
       if ((message as {type: string}).type === 'fluentReadAnnotateVideoReadingBatch') remoteAbort.abort();
       return Promise.resolve({success: true, results: [{ok: true, result: reading}, {ok: true, result: reading}]});
@@ -201,6 +202,41 @@ describe('内容脚本读音传输', () => {
       {text: 'こんにちは', language: 'ja'},
       {text: 'さようなら', language: 'ja'},
     ], remoteAbort.signal)).rejects.toMatchObject({name: 'AbortError'});
+
+    const multiChunkAbort = new AbortController();
+    mocks.send.mockClear();
+    mocks.send.mockImplementation(message => {
+      if ((message as {type: string}).type === 'fluentReadAnnotateVideoReadingBatch') {
+        multiChunkAbort.abort();
+        return Promise.resolve({success: true, results: Array.from({length: 4}, () => ({ok: true, result: reading}))});
+      }
+      return Promise.resolve({success: true, result: reading});
+    });
+    await expect(annotateVideoReadingBatch(oversized, multiChunkAbort.signal)).rejects.toMatchObject({name: 'AbortError'});
+    expect(mocks.send.mock.calls.filter(([m]) => (m as {type: string}).type === 'fluentReadAnnotateVideoReading')).toHaveLength(0);
+
+    // sendWithAbort 入口处若 signal 已中止（例如在生成 requestId 时触发取消），直接短路不发 IPC
+    const uuidAbort = new AbortController();
+    mocks.send.mockClear();
+    vi.stubGlobal('crypto', {randomUUID: () => { uuidAbort.abort(); return 'aborted-id'; }});
+    await expect(annotateVideoReading('こんにちは', 'ja', uuidAbort.signal)).rejects.toMatchObject({name: 'AbortError'});
+    expect(mocks.send).not.toHaveBeenCalled();
+
+    // 分块循环入口处（第二块开始前）若 signal 已中止，直接抛 AbortError 且不再发第二块 IPC
+    vi.stubGlobal('crypto', crypto);
+    let abortedChecks = 0;
+    const betweenChunksSignal = {
+      get aborted() {
+        abortedChecks += 1;
+        return abortedChecks >= 5;
+      },
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+    } as unknown as AbortSignal;
+    mocks.send.mockClear();
+    mocks.send.mockResolvedValueOnce({success: true, results: Array.from({length: 4}, () => ({ok: true, result: reading}))});
+    await expect(annotateVideoReadingBatch(oversized, betweenChunksSignal)).rejects.toMatchObject({name: 'AbortError'});
+    expect(mocks.send).toHaveBeenCalledTimes(1);
   });
 
   it('uuid不可用时仍生成符合协议的请求标识，传输拒绝后清理abort监听', async () => {

@@ -521,10 +521,38 @@ describe('createSenseVoiceSession lifecycle & tensor disposal', () => {
     expect(inputTensors).toHaveLength(20);
     for (const t of inputTensors) expect(t.dispose).toHaveBeenCalledOnce();
 
-    // 幂等释放
+    // 幂等释放及释放后调用报错
     await session.dispose();
     await session.dispose();
     expect(release).toHaveBeenCalledOnce();
+    await expect(session.transcribe(new Float32Array(400))).rejects.toThrow('SenseVoice 会话已释放');
+
+    // 后续 Tensor 构造抛错时，已分配的前置输入张量仍被释放
+    const partialTensors: Array<{dispose: ReturnType<typeof vi.fn>}> = [];
+    let tensorCount = 0;
+    const partialOrt: SenseVoiceOrtLike = {
+      Tensor: class {
+        readonly data: ArrayLike<number> = [];
+        dispose = vi.fn();
+        constructor() {
+          tensorCount += 1;
+          if (tensorCount === 3) throw new Error('tensor alloc boom');
+          partialTensors.push(this);
+        }
+      },
+      env: {wasm: {numThreads: 1}},
+      InferenceSession: {create: vi.fn()},
+    };
+    const partialSession = await createSenseVoiceSession({
+      modelBytes,
+      tokensText,
+      ort: partialOrt,
+      createSession: async () => ({run: vi.fn(), release: vi.fn()}),
+    });
+    await expect(partialSession.transcribe(new Float32Array(400))).rejects.toThrow('tensor alloc boom');
+    expect(partialTensors).toHaveLength(2);
+    for (const t of partialTensors) expect(t.dispose).toHaveBeenCalledOnce();
+    await partialSession.dispose();
   });
 
   it('uses dynamic onnxruntime-web import, default cache/WASM resolution, custom createSession, and rejects incomplete cache or empty tokens', async () => {

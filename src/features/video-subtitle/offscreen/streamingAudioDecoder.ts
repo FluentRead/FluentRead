@@ -44,8 +44,11 @@ const DECODE_QUEUE_POLL_INTERVAL_MS = 10;
 const MEDIA_SOURCE_MAX_CACHE_BYTES = 4 * 1024 * 1024;
 const MAX_SUBTITLE_BOX_BYTES = 8 * 1024 * 1024;
 const MAX_SUBTITLE_PAYLOAD_BYTES = 2 * 1024 * 1024;
+const MAX_SUBTITLE_SAMPLES = 50_000;
 const MAX_CONTAINER_SCAN_ITEMS = 256;
+const MAX_MKV_CLUSTER_CHILDREN = 8_192;
 const MAX_MKV_CLUSTER_SCAN_BYTES = 64 * 1024 * 1024;
+const MAX_WAV_CHANNELS = 32;
 const WAV_HEADER_PROBE_BYTES = 64 * 1024;
 const READ_ONLY_FORMATS = [MP4, WEBM, MATROSKA, MP3, OGG, FLAC, WAVE, ADTS, MPEG_TS];
 const UTF8_DECODER = new TextDecoder('utf-8');
@@ -481,9 +484,10 @@ export function parseWavHeader(bytes: Uint8Array, totalFileSize?: number): WavHe
     offset = contentOffset + chunkSize + (chunkSize & 1);
   }
 
-  if (dataOffset < 0 || channels <= 0 || sampleRate <= 0 || blockAlign <= 0) return null;
+  if (dataOffset < 0 || channels <= 0 || channels > MAX_WAV_CHANNELS || sampleRate <= 0 || blockAlign <= 0) return null;
   const encoding = resolveWavEncoding(audioFormat, bitsPerSample);
   if (!encoding) return null;
+  if (blockAlign < channels * (bitsPerSample / 8)) return null;
   const dataSize = totalFileSize !== undefined && (rawDataSize === 0xffffffff || dataOffset + rawDataSize > totalFileSize)
     ? Math.max(0, totalFileSize - dataOffset)
     : rawDataSize;
@@ -978,37 +982,49 @@ async function decodeWithWebCodecs(
   });
 
   try {
-    decoder.configure(decoderConfig);
-    for await (const packet of sink.packets(startPacket)) {
-      if (options.signal?.aborted) {
-        return createAbortedResult();
-      }
-      if (decoderError !== null) break;
-      const readQueueSize = () => decoder.decodeQueueSize ?? 0;
-      while (decoderError === null) {
-        if (readQueueSize() < maxQueueSize && !emitter.hasHighWaterPressure) break;
-        await emitter.flushReady();
+    let configured = false;
+    try {
+      decoder.configure(decoderConfig);
+      configured = true;
+    } catch (err) {
+      decoderError = toErrorMessage(err);
+    }
+    if (configured) {
+      for await (const packet of sink.packets(startPacket)) {
         if (options.signal?.aborted) {
           return createAbortedResult();
         }
         if (decoderError !== null) break;
-        if (readQueueSize() < maxQueueSize && !emitter.hasHighWaterPressure) break;
-        await waitForDecoderDrain(decoder, options.signal, (wake) => { wakeDequeue = wake; });
-        if (options.signal?.aborted) {
-          return createAbortedResult();
+        const readQueueSize = () => decoder.decodeQueueSize ?? 0;
+        while (decoderError === null) {
+          if (readQueueSize() < maxQueueSize && !emitter.hasHighWaterPressure) break;
+          await emitter.flushReady();
+          if (options.signal?.aborted) {
+            return createAbortedResult();
+          }
+          if (decoderError !== null) break;
+          if (readQueueSize() < maxQueueSize && !emitter.hasHighWaterPressure) break;
+          await waitForDecoderDrain(decoder, options.signal, (wake) => { wakeDequeue = wake; });
+          if (options.signal?.aborted) {
+            return createAbortedResult();
+          }
+        }
+        if (decoderError !== null) break;
+        try {
+          decoder.decode(packet.toEncodedAudioChunk());
+        } catch (err) {
+          decoderError = toErrorMessage(err);
+          break;
+        }
+        await emitter.flushReady();
+      }
+      if (decoderError === null && !options.signal?.aborted) {
+        try {
+          await decoder.flush();
+        } catch (err) {
+          decoderError = toErrorMessage(err);
         }
       }
-      if (decoderError !== null) break;
-      try {
-        decoder.decode(packet.toEncodedAudioChunk());
-      } catch (err) {
-        decoderError = toErrorMessage(err);
-        break;
-      }
-      await emitter.flushReady();
-    }
-    if (decoderError === null && !options.signal?.aborted) {
-      await decoder.flush();
     }
   } finally {
     wakeDequeue = null;
@@ -1144,11 +1160,11 @@ interface BoxHeader {
 }
 
 function readBoxHeader(bytes: Uint8Array, offset: number, limit: number): BoxHeader | null {
-  if (offset + 8 > limit) return null;
+  if (offset + 8 > limit || offset + 8 > bytes.byteLength) return null;
   let size = readU32Be(bytes, offset);
   let headerSize = 8;
   if (size === 1) {
-    if (offset + 16 > limit) return null;
+    if (offset + 16 > limit || offset + 16 > bytes.byteLength) return null;
     size = readU64Be(bytes, offset + 8);
     headerSize = 16;
   } else if (size === 0) {
@@ -1210,6 +1226,8 @@ function parseMp4SubtitleTrack(moov: Uint8Array, moovContentOffset: number, trak
   const mdhd = findChildBox(moov, mdia.contentOffset, mdia.endOffset, 'mdhd');
   if (!mdhd) return null;
   const mdhdVersion = moov[mdhd.contentOffset];
+  const mdhdMinLen = mdhdVersion === 1 ? 34 : 22;
+  if (mdhd.endOffset - mdhd.contentOffset < mdhdMinLen) return null;
   const timescale = readU32Be(moov, mdhd.contentOffset + (mdhdVersion === 1 ? 20 : 12));
   const langPacked = readU16Be(moov, mdhd.contentOffset + (mdhdVersion === 1 ? 32 : 20));
   if (timescale <= 0) return null;
@@ -1220,10 +1238,16 @@ function parseMp4SubtitleTrack(moov: Uint8Array, moovContentOffset: number, trak
   if (elst && elst.endOffset - elst.contentOffset >= 12) {
     const version = moov[elst.contentOffset];
     const count = readU32Be(moov, elst.contentOffset + 4);
-    if (count > 0) {
+    const entrySize = version === 1 ? 20 : 12;
+    const entryOffset = elst.contentOffset + 8;
+    if (count > 0 && entryOffset + entrySize <= elst.endOffset) {
       const mvhd = findChildBox(moov, moovContentOffset, moov.byteLength, 'mvhd');
-      const movieTimescale = mvhd ? readU32Be(moov, mvhd.contentOffset + (moov[mvhd.contentOffset] === 1 ? 20 : 12)) : timescale;
-      const entryOffset = elst.contentOffset + 8;
+      const mvhdVersion = mvhd && mvhd.contentOffset < mvhd.endOffset ? moov[mvhd.contentOffset] : 0;
+      const mvhdTsOffset = mvhdVersion === 1 ? 20 : 12;
+      const movieTimescale = mvhd && mvhd.contentOffset + mvhdTsOffset + 4 <= mvhd.endOffset
+        ? readU32Be(moov, mvhd.contentOffset + mvhdTsOffset)
+        : timescale;
+      if (movieTimescale <= 0) return null;
       const segDur = version === 1 ? readU64Be(moov, entryOffset) : readU32Be(moov, entryOffset);
       const mediaTime = version === 1
         ? (readI32Be(moov, entryOffset + 8) < 0 ? -1 : readU32Be(moov, entryOffset + 12))
@@ -1238,38 +1262,59 @@ function parseMp4SubtitleTrack(moov: Uint8Array, moovContentOffset: number, trak
   const stco = findChildBox(moov, stbl.contentOffset, stbl.endOffset, 'stco');
   const co64 = stco ? null : findChildBox(moov, stbl.contentOffset, stbl.endOffset, 'co64');
   if (!stts || !stsz || !stsc || (!stco && !co64)) return null;
+  if (stts.endOffset - stts.contentOffset < 8
+    || stsz.endOffset - stsz.contentOffset < 12
+    || stsc.endOffset - stsc.contentOffset < 8) {
+    return null;
+  }
 
   const sampleDurations: number[] = [];
   const sttsCount = readU32Be(moov, stts.contentOffset + 4);
   for (let i = 0; i < sttsCount; i += 1) {
-    const entryCount = readU32Be(moov, stts.contentOffset + 8 + i * 8);
-    const delta = readU32Be(moov, stts.contentOffset + 12 + i * 8);
+    const entryOffset = stts.contentOffset + 8 + i * 8;
+    if (entryOffset + 8 > stts.endOffset) return null;
+    const entryCount = readU32Be(moov, entryOffset);
+    const delta = readU32Be(moov, entryOffset + 4);
+    if (entryCount > MAX_SUBTITLE_SAMPLES - sampleDurations.length) return null;
     for (let j = 0; j < entryCount; j += 1) sampleDurations.push(delta);
   }
 
   const defaultSize = readU32Be(moov, stsz.contentOffset + 4);
   const sampleCount = readU32Be(moov, stsz.contentOffset + 8);
+  if (sampleCount > MAX_SUBTITLE_SAMPLES) return null;
   const sampleSizes: number[] = [];
   for (let i = 0; i < sampleCount; i += 1) {
-    sampleSizes.push(defaultSize > 0 ? defaultSize : readU32Be(moov, stsz.contentOffset + 12 + i * 4));
+    if (defaultSize > 0) {
+      sampleSizes.push(defaultSize);
+    } else {
+      const sizeOffset = stsz.contentOffset + 12 + i * 4;
+      if (sizeOffset + 4 > stsz.endOffset) return null;
+      sampleSizes.push(readU32Be(moov, sizeOffset));
+    }
   }
 
   const stscCount = readU32Be(moov, stsc.contentOffset + 4);
+  if (stscCount > MAX_SUBTITLE_SAMPLES) return null;
   const stscEntries: Array<{ firstChunk: number; samplesPerChunk: number }> = [];
   for (let i = 0; i < stscCount; i += 1) {
+    const entryOffset = stsc.contentOffset + 8 + i * 12;
+    if (entryOffset + 12 > stsc.endOffset) return null;
     stscEntries.push({
-      firstChunk: readU32Be(moov, stsc.contentOffset + 8 + i * 12),
-      samplesPerChunk: readU32Be(moov, stsc.contentOffset + 12 + i * 12),
+      firstChunk: readU32Be(moov, entryOffset),
+      samplesPerChunk: readU32Be(moov, entryOffset + 4),
     });
   }
 
   const chunkOffsets: number[] = [];
   const offsetBox = stco ?? co64!;
+  if (offsetBox.endOffset - offsetBox.contentOffset < 8) return null;
   const offsetCount = readU32Be(moov, offsetBox.contentOffset + 4);
+  if (offsetCount > MAX_SUBTITLE_SAMPLES) return null;
+  const entryWidth = stco ? 4 : 8;
   for (let i = 0; i < offsetCount; i += 1) {
-    chunkOffsets.push(stco
-      ? readU32Be(moov, offsetBox.contentOffset + 8 + i * 4)
-      : readU64Be(moov, offsetBox.contentOffset + 8 + i * 8));
+    const entryOffset = offsetBox.contentOffset + 8 + i * entryWidth;
+    if (entryOffset + entryWidth > offsetBox.endOffset) return null;
+    chunkOffsets.push(stco ? readU32Be(moov, entryOffset) : readU64Be(moov, entryOffset));
   }
 
   return {
@@ -1481,6 +1526,13 @@ async function probeMkvSubtitles(reader: BoundedReader, fileSize: number): Promi
   const cues: EmbeddedSubtitleCue[] = [];
   let chosenMeta: { codec: string; language?: string } | null = null;
   let pos = segHeader.dataOffset;
+  let clusterBytesRead = 0;
+  const readBudgeted = async (start: number, end: number): Promise<Uint8Array | null> => {
+    const len = Math.max(0, end - start);
+    if (clusterBytesRead + len > MAX_MKV_CLUSTER_SCAN_BYTES) return null;
+    clusterBytesRead += len;
+    return reader.read(start, end);
+  };
 
   for (let i = 0; i < MAX_CONTAINER_SCAN_ITEMS && pos < scanLimit; i += 1) {
     const peek = await reader.read(pos, Math.min(fileSize, pos + 16));
@@ -1488,6 +1540,7 @@ async function probeMkvSubtitles(reader: BoundedReader, fileSize: number): Promi
     if (!el) break;
     const elemSize = el.endOffset;
     if (el.id === 0x1549a966) {
+      if (elemSize > MAX_SUBTITLE_BOX_BYTES) return null;
       const info = await reader.read(pos + el.dataOffset, Math.min(fileSize, pos + elemSize));
       let inner = 0;
       while (inner < info.byteLength) {
@@ -1505,39 +1558,56 @@ async function probeMkvSubtitles(reader: BoundedReader, fileSize: number): Promi
       let clusterTs = 0;
       const clusterEnd = Math.min(fileSize, pos + elemSize);
       let innerPos = pos + el.dataOffset;
-      while (innerPos < clusterEnd) {
-        const cPeek = await reader.read(innerPos, Math.min(clusterEnd, innerPos + 24));
+      let clusterChildren = 0;
+      while (innerPos < clusterEnd && clusterChildren < MAX_MKV_CLUSTER_CHILDREN && clusterBytesRead < MAX_MKV_CLUSTER_SCAN_BYTES) {
+        clusterChildren += 1;
+        const cPeek = await reader.read(innerPos, Math.min(clusterEnd, innerPos + 32));
+        clusterBytesRead += cPeek.byteLength;
         const child = readEbmlHeader(cPeek, 0, Math.max(cPeek.byteLength, clusterEnd - innerPos));
         if (!child) break;
         const absData = innerPos + child.dataOffset;
         const absEnd = Math.min(clusterEnd, innerPos + child.endOffset);
         innerPos = absEnd;
+        const payloadLen = absEnd - absData;
+        let targetKind: 'ts' | 'block' | 'group' | null = null;
         if (child.id === 0xe7) {
-          const tsBytes = await reader.read(absData, absEnd);
-          clusterTs = readEbmlUint(tsBytes, 0, tsBytes.byteLength);
+          targetKind = 'ts';
         } else if (child.id === 0xa3) {
           const trackVint = readEbmlVint(cPeek, child.dataOffset, true);
-          if (!trackVint || !trackMap.has(trackVint.value) || absEnd - absData > MAX_SUBTITLE_PAYLOAD_BYTES) continue;
-          const blockBytes = await reader.read(absData, absEnd);
-          const parsed = parseMkvBlockPayload(blockBytes, 0, blockBytes.byteLength, trackMap);
+          if (!trackVint || !trackMap.has(trackVint.value) || payloadLen > MAX_SUBTITLE_PAYLOAD_BYTES) continue;
+          targetKind = 'block';
+        } else if (child.id === 0xa0 && payloadLen <= MAX_SUBTITLE_PAYLOAD_BYTES) {
+          const grpPeek = readEbmlHeader(cPeek, child.dataOffset, cPeek.byteLength);
+          if (grpPeek && grpPeek.id === 0xa1) {
+            const trackVint = readEbmlVint(cPeek, grpPeek.dataOffset, true);
+            if (trackVint && !trackMap.has(trackVint.value)) continue;
+          }
+          targetKind = 'group';
+        }
+        if (!targetKind) continue;
+        const data = await readBudgeted(absData, absEnd);
+        if (!data) break;
+        if (targetKind === 'ts') {
+          clusterTs = readEbmlUint(data, 0, data.byteLength);
+        } else if (targetKind === 'block') {
+          const parsed = parseMkvBlockPayload(data, 0, data.byteLength, trackMap);
           if (parsed) {
             const startMs = Math.max(0, ((clusterTs + parsed.relTimestamp) * timestampScaleNs) / 1_000_000);
             cues.push({ startMs, endMs: startMs + 2000, text: parsed.text });
             chosenMeta ??= { codec: parsed.codec, language: parsed.language };
           }
-        } else if (child.id === 0xa0 && absEnd - absData <= MAX_SUBTITLE_PAYLOAD_BYTES) {
-          const grpBytes = await reader.read(absData, absEnd);
+        } else {
           let blockParsed: ReturnType<typeof parseMkvBlockPayload> = null;
           let blockDurTicks = 0;
           let grpPos = 0;
-          while (grpPos < grpBytes.byteLength) {
-            const gChild = readEbmlHeader(grpBytes, grpPos, grpBytes.byteLength);
+          while (grpPos < data.byteLength) {
+            const gChild = readEbmlHeader(data, grpPos, data.byteLength);
             if (!gChild) break;
             grpPos = gChild.endOffset;
             if (gChild.id === 0xa1) {
-              blockParsed = parseMkvBlockPayload(grpBytes, gChild.dataOffset, gChild.endOffset, trackMap);
+              blockParsed = parseMkvBlockPayload(data, gChild.dataOffset, gChild.endOffset, trackMap);
             } else if (gChild.id === 0x9b) {
-              blockDurTicks = readEbmlUint(grpBytes, gChild.dataOffset, gChild.endOffset);
+              blockDurTicks = readEbmlUint(data, gChild.dataOffset, gChild.endOffset);
             }
           }
           if (blockParsed) {

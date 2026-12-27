@@ -888,6 +888,7 @@ describe('只读 B 站播放器桥', () => {
             headers: new Headers(),
             clone: () => ({headers: new Headers(), body: undefined, text: async () => bodyText}),
         } as unknown as Response);
+        const oversizedCancelSpy = vi.fn(() => Promise.reject(new Error('cancel failed')));
         const baseFetch = vi.fn(async (input: RequestInfo | URL) => {
             const raw = typeof input === 'string' ? input : input instanceof URL ? input.href : String((input as {url?: unknown} | null)?.url ?? '');
             if (raw.includes('cid=456')) {
@@ -907,7 +908,24 @@ describe('只读 B 站播放器桥', () => {
             }
             if (raw.includes('cid=500')) return makeTextOnlyResponse(JSON.stringify({code: 0, data: {cid: 500, subtitle: {subtitles: []}}}));
             if (raw.includes('cid=501')) return makeTextOnlyResponse('x'.repeat(2_000_001));
-            if (raw.includes('cid=502')) return makeStreamResponse('{}', 200, {'content-length': '2000001'});
+            if (raw.includes('cid=502')) {
+                return {
+                    ok: true, status: 200, headers: new Headers({'content-length': '2000001'}),
+                    clone: () => ({
+                        headers: new Headers({'content-length': '2000001'}),
+                        body: {cancel: oversizedCancelSpy},
+                    }),
+                } as unknown as Response;
+            }
+            if (raw.includes('cid=514')) {
+                return {
+                    ok: true, status: 200, headers: new Headers({'content-length': '2000001'}),
+                    clone: () => ({
+                        headers: new Headers({'content-length': '2000001'}),
+                        body: null,
+                    }),
+                } as unknown as Response;
+            }
             if (raw.includes('cid=503')) {
                 const big = new TextEncoder().encode('x'.repeat(2_000_001));
                 return {
@@ -955,6 +973,7 @@ describe('只读 B 站播放器桥', () => {
         await pageFetch(new URL('https://api.bilibili.com/x/player/v2?cid=500&w_rid=ok'));
         await pageFetch({url: 'https://api.bilibili.com/x/player/wbi/v2?cid=501'} as Request);
         await pageFetch('https://api.bilibili.com/x/player/wbi/v2?cid=502');
+        await pageFetch('https://api.bilibili.com/x/player/wbi/v2?cid=514');
         await pageFetch('https://api.bilibili.com/x/player/wbi/v2?cid=503');
         await pageFetch('https://api.bilibili.com/x/player/wbi/v2?cid=504');
         await pageFetch('https://api.bilibili.com/x/player/wbi/v2?cid=505');
@@ -970,6 +989,7 @@ describe('只读 B 站播放器桥', () => {
         await pageFetch({} as Request);
         await pageFetch(null as unknown as string);
         await new Promise(resolve => setTimeout(resolve, 0));
+        expect(oversizedCancelSpy).toHaveBeenCalledOnce();
 
         // 触发 manifest 响应应附带剥离敏感字段后的 subtitlePayload。
         f.message({type: 'fluent-read:bilibili-caption-manifest:request', requestId: 'cap1', part: 'BV1xx411c7mD:2'});

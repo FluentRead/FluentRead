@@ -680,13 +680,17 @@ export class ActiveStudyController {
         this.cancelAutoResume(false);
         this.autoPaused = true;
         this.internalPause = true;
-        media.pause();
-        this.internalPause = false;
+        try {
+            media.pause();
+        } finally {
+            this.internalPause = false;
+        }
 
         const resumeMs = computeAutoPauseResumeMs(this.options.autoPausePlan, cueText);
         if (resumeMs !== null) {
             this.autoResumeTimer = this.timers.setTimeout(() => {
                 this.autoResumeTimer = null;
+                if (this.destroyed || this.media !== media) return;
                 this.autoPaused = false;
                 this.notify();
                 void Promise.resolve(media.play()).catch(error => {

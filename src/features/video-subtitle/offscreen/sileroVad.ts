@@ -304,6 +304,7 @@ export async function createSileroVadSession(options: SileroVadSessionOptions = 
       });
       outputTensor = outputs.output;
       nextStateTensor = outputs.stateN;
+      assertActive();
       if (!outputTensor || !nextStateTensor) {
         throw new Error('Silero VAD inference returned missing output or stateN tensor');
       }
@@ -336,6 +337,7 @@ export async function createSileroVadSession(options: SileroVadSessionOptions = 
       const frames: SileroVadFrameProbability[] = [];
       let offset = 0;
       while (offset < pcm16k.length) {
+        assertActive();
         if (pendingLength === 0 && pcm16k.length - offset >= SILERO_VAD_WINDOW_SAMPLES) {
           frames.push(
             await runFrame(

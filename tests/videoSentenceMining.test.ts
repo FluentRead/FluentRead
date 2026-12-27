@@ -199,11 +199,67 @@ describe('videoSentenceMining audio capture & card packaging', () => {
             createMediaRecorder: (s, o) => new FakeMediaRecorder(s, o) as unknown as MediaRecorder,
         })).toMatchObject({blob: null, unavailableReason: 'drm-or-capture-blocked'});
 
-        // No audio tracks
-        const silentVideo = {captureStream: () => ({getAudioTracks: () => []})} as unknown as HTMLMediaElement;
+        // No audio tracks -> stops raw video tracks
+        const stopSilentVideo = vi.fn();
+        const silentVideo = {
+            captureStream: () => ({
+                getAudioTracks: () => [],
+                getTracks: () => [{kind: 'video', stop: stopSilentVideo}],
+            }),
+        } as unknown as HTMLMediaElement;
         expect(await captureVideoAudioClip(silentVideo, 1000, {
             createMediaRecorder: (s, o) => new FakeMediaRecorder(s, o) as unknown as MediaRecorder,
         })).toMatchObject({blob: null, unavailableReason: 'no-audio-track'});
+        expect(stopSilentVideo).toHaveBeenCalledTimes(1);
+
+        // Stops unused video tracks immediately and stops audio tracks + clears recorder handlers on every exit
+        const makeTrackedStream = () => {
+            const audioStop = vi.fn();
+            const videoStop = vi.fn();
+            const audioTrack = {kind: 'audio', stop: audioStop};
+            const videoTrack = {kind: 'video', stop: videoStop};
+            const stream = {
+                getAudioTracks: () => [audioTrack],
+                getVideoTracks: () => [videoTrack],
+                getTracks: () => [audioTrack, videoTrack],
+            } as unknown as MediaStream;
+            return {stream, audioStop, videoStop};
+        };
+
+        const initFail = makeTrackedStream();
+        expect(await captureVideoAudioClip({captureStream: () => initFail.stream} as unknown as HTMLMediaElement, 1000, {
+            createMediaRecorder: () => { throw new Error('unsupported mime'); },
+        })).toMatchObject({blob: null, unavailableReason: 'recorder-init-failed'});
+        expect(initFail.videoStop).toHaveBeenCalled();
+        expect(initFail.audioStop).toHaveBeenCalledTimes(1);
+
+        const startFail = makeTrackedStream();
+        let startFailRec!: FakeMediaRecorder;
+        expect(await captureVideoAudioClip({captureStream: () => startFail.stream} as unknown as HTMLMediaElement, 1000, {
+            createMediaRecorder: (s, o) => {
+                startFailRec = new FakeMediaRecorder(s, o);
+                startFailRec.throwOnStart = true;
+                return startFailRec as unknown as MediaRecorder;
+            },
+        })).toMatchObject({blob: null, unavailableReason: 'recorder-start-failed'});
+        expect(startFail.videoStop).toHaveBeenCalled();
+        expect(startFail.audioStop).toHaveBeenCalledTimes(1);
+        expect(startFailRec.ondataavailable).toBeNull();
+        expect(startFailRec.onerror).toBeNull();
+        expect(startFailRec.onstop).toBeNull();
+
+        // Abort while recorder.stop() throws hits settled guard inside finish() without changing result
+        const abortStopFail = new AbortController();
+        const abortStopPromise = captureVideoAudioClip(mediaWithMoz, 500, {
+            signal: abortStopFail.signal,
+            createMediaRecorder: (s, o) => {
+                const r = new FakeMediaRecorder(s, o);
+                r.throwOnStop = true;
+                return r as unknown as MediaRecorder;
+            },
+        });
+        abortStopFail.abort();
+        expect(await abortStopPromise).toMatchObject({blob: null, unavailableReason: 'aborted'});
 
         // Recorder init throws
         expect(await captureVideoAudioClip(mediaWithMoz, 1000, {

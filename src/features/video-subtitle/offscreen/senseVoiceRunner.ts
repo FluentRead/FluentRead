@@ -708,6 +708,9 @@ export async function createSenseVoiceSession(options: SenseVoiceSessionOptions 
     vocabSize: tokens.length,
     threads: numThreads,
     async transcribe(pcm16k: Float32Array, sourceLanguage?: string): Promise<SenseVoiceTranscribeResult> {
+      if (disposed) {
+        throw new Error('SenseVoice 会话已释放');
+      }
       const audioDurationMs = Math.max(0, pcm16k.length / 16);
       const startedAt = performance.now();
       const extracted = extractSenseVoiceFeatures(pcm16k, metadata);
@@ -716,12 +719,16 @@ export async function createSenseVoiceSession(options: SenseVoiceSessionOptions 
       }
 
       const langId = resolveSenseVoiceLanguageId(sourceLanguage, metadata);
-      const x = new ort.Tensor('float32', extracted.features, [1, extracted.frames, extracted.featureDim]);
-      const xLength = new ort.Tensor('int32', Int32Array.from([extracted.frames]), [1]);
-      const language = new ort.Tensor('int32', Int32Array.from([langId]), [1]);
-      const textNorm = new ort.Tensor('int32', Int32Array.from([metadata.withItn]), [1]);
+      let x: SenseVoiceTensorLike | undefined;
+      let xLength: SenseVoiceTensorLike | undefined;
+      let language: SenseVoiceTensorLike | undefined;
+      let textNorm: SenseVoiceTensorLike | undefined;
       let outputs: Record<string, SenseVoiceTensorLike> | undefined;
       try {
+        x = new ort.Tensor('float32', extracted.features, [1, extracted.frames, extracted.featureDim]);
+        xLength = new ort.Tensor('int32', Int32Array.from([extracted.frames]), [1]);
+        language = new ort.Tensor('int32', Int32Array.from([langId]), [1]);
+        textNorm = new ort.Tensor('int32', Int32Array.from([metadata.withItn]), [1]);
         outputs = await session.run({x, x_length: xLength, language, text_norm: textNorm});
         const logits = outputs.logits ?? Object.values(outputs)[0];
         if (!logits) {
@@ -751,10 +758,10 @@ export async function createSenseVoiceSession(options: SenseVoiceSessionOptions 
             }
           }
         } finally {
-          x.dispose?.();
-          xLength.dispose?.();
-          language.dispose?.();
-          textNorm.dispose?.();
+          x?.dispose?.();
+          xLength?.dispose?.();
+          language?.dispose?.();
+          textNorm?.dispose?.();
         }
       }
     },

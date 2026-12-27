@@ -566,12 +566,35 @@ export async function streamDirectMediaPipelined<TItem = PackedStreamingAudioWin
 function attachDirectMediaEndpoint(endpoint: MessageEndpoint, deps: DirectMediaDependencies = {}): () => void {
     const activeControllers = new Map<string, AbortController>();
     const pendingAcks = new Map<string, () => void>();
+    let closed = false;
+
+    const safePostMessage = (message: DirectBlobChannelMessage): void => {
+        if (closed) return;
+        try {
+            endpoint.postMessage(message);
+        } catch (error) {
+            if (typeof error !== 'object' || error === null || (error as {name?: unknown}).name !== 'InvalidStateError') {
+                throw error;
+            }
+        }
+    };
 
     const resolveAck = (requestId: string): void => {
         const waiter = pendingAcks.get(requestId);
         if (!waiter) return;
         pendingAcks.delete(requestId);
         waiter();
+    };
+
+    const replaceActiveController = (requestId: string): AbortController => {
+        const previous = activeControllers.get(requestId);
+        if (previous) {
+            resolveAck(requestId);
+            previous.abort();
+        }
+        const controller = new AbortController();
+        activeControllers.set(requestId, controller);
+        return controller;
     };
 
     const waitForAckOrAbort = (requestId: string, signal: AbortSignal): Promise<void> => {
@@ -594,11 +617,11 @@ function attachDirectMediaEndpoint(endpoint: MessageEndpoint, deps: DirectMediaD
         if (!data || typeof data !== 'object' || typeof data.requestId !== 'string') return;
         const requestId = data.requestId;
         if (data.kind === 'stream-blob-ping') {
-            endpoint.postMessage({
+            safePostMessage({
                 kind: 'stream-blob-pong',
                 requestId,
                 ...(deps.transcribeWindow ? {supportsStreamBlobAsr: true as const} : {}),
-            } satisfies DirectBlobChannelMessage);
+            });
             return;
         }
         if (data.kind === 'stream-blob-ack') {
@@ -617,15 +640,14 @@ function attachDirectMediaEndpoint(endpoint: MessageEndpoint, deps: DirectMediaD
         if (data.kind === 'stream-blob-asr') {
             if (typeof Blob === 'undefined' || !(data.file instanceof Blob)) return;
             if (!deps.transcribeWindow) {
-                endpoint.postMessage({
+                safePostMessage({
                     kind: 'stream-blob-result',
                     requestId,
                     result: {handled: false, fallback: 'whole-file', fallbackReason: 'asr-orchestrator-unavailable'},
-                } satisfies DirectBlobChannelMessage);
+                });
                 return;
             }
-            const controller = new AbortController();
-            activeControllers.set(requestId, controller);
+            const controller = replaceActiveController(requestId);
             const mediaRequest: DirectMediaRequest = {
                 kind: 'blob',
                 file: data.file,
@@ -644,11 +666,11 @@ function attachDirectMediaEndpoint(endpoint: MessageEndpoint, deps: DirectMediaD
                 signal: controller.signal,
                 transcribeWindow: deps.transcribeWindow,
                 onCueDelta: (delta) => {
-                    endpoint.postMessage({
+                    safePostMessage({
                         kind: 'stream-blob-cue-delta',
                         requestId,
                         delta,
-                    } satisfies DirectBlobChannelMessage);
+                    });
                 },
                 runPipelined: (pipelinedOpts) => streamDirectMediaPipelined<PackedStreamingAudioWindow>(
                     mediaRequest,
@@ -661,14 +683,14 @@ function attachDirectMediaEndpoint(endpoint: MessageEndpoint, deps: DirectMediaD
                         activeControllers.delete(requestId);
                     }
                     if (controller.signal.aborted) return;
-                    endpoint.postMessage({kind: 'stream-blob-result', requestId, result} satisfies DirectBlobChannelMessage);
+                    safePostMessage({kind: 'stream-blob-result', requestId, result});
                 },
                 (error) => {
                     if (activeControllers.get(requestId) === controller) {
                         activeControllers.delete(requestId);
                     }
                     if (controller.signal.aborted) return;
-                    endpoint.postMessage({
+                    safePostMessage({
                         kind: 'stream-blob-result',
                         requestId,
                         result: {
@@ -676,14 +698,13 @@ function attachDirectMediaEndpoint(endpoint: MessageEndpoint, deps: DirectMediaD
                             fallback: 'whole-file',
                             fallbackReason: error instanceof Error ? error.message : String(error),
                         },
-                    } satisfies DirectBlobChannelMessage);
+                    });
                 },
             );
             return;
         }
         if (data.kind !== 'stream-blob' || typeof Blob === 'undefined' || !(data.file instanceof Blob)) return;
-        const controller = new AbortController();
-        activeControllers.set(requestId, controller);
+        const controller = replaceActiveController(requestId);
         const requireAck = data.backpressure === true;
 
         void streamDirectMediaPipelined<PackedStreamingAudioWindow>(
@@ -697,7 +718,7 @@ function attachDirectMediaEndpoint(endpoint: MessageEndpoint, deps: DirectMediaD
                 signal: controller.signal,
                 enableVad: data.enableVad === true,
                 consume: async (window, ctx) => {
-                    endpoint.postMessage({kind: 'stream-blob-window', requestId, window} satisfies DirectBlobChannelMessage);
+                    safePostMessage({kind: 'stream-blob-window', requestId, window});
                     if (requireAck) {
                         await waitForAckOrAbort(requestId, ctx.signal);
                     }
@@ -708,11 +729,11 @@ function attachDirectMediaEndpoint(endpoint: MessageEndpoint, deps: DirectMediaD
             ({media: outcome}) => {
                 if (activeControllers.get(requestId) === controller) {
                     activeControllers.delete(requestId);
+                    resolveAck(requestId);
                 }
-                resolveAck(requestId);
                 if (controller.signal.aborted) return;
                 if (outcome.status === 'subtitles') {
-                    endpoint.postMessage({
+                    safePostMessage({
                         kind: 'stream-blob-result',
                         requestId,
                         result: {
@@ -720,27 +741,30 @@ function attachDirectMediaEndpoint(endpoint: MessageEndpoint, deps: DirectMediaD
                             subtitles: outcome.cues,
                             ...(outcome.language ? {language: outcome.language} : {}),
                         },
-                    } satisfies DirectBlobChannelMessage);
+                    });
                     return;
                 }
                 if (outcome.status === 'streamed') {
-                    endpoint.postMessage({
+                    safePostMessage({
                         kind: 'stream-blob-result',
                         requestId,
                         result: {handled: true, durationMs: outcome.durationMs},
-                    } satisfies DirectBlobChannelMessage);
+                    });
                     return;
                 }
-                endpoint.postMessage({
+                safePostMessage({
                     kind: 'stream-blob-result',
                     requestId,
                     result: {handled: false, fallback: 'whole-file', fallbackReason: outcome.reason},
-                } satisfies DirectBlobChannelMessage);
+                });
             },
             (error) => {
-                activeControllers.delete(requestId);
-                resolveAck(requestId);
-                endpoint.postMessage({
+                if (activeControllers.get(requestId) === controller) {
+                    activeControllers.delete(requestId);
+                    resolveAck(requestId);
+                }
+                if (controller.signal.aborted) return;
+                safePostMessage({
                     kind: 'stream-blob-result',
                     requestId,
                     result: {
@@ -748,11 +772,12 @@ function attachDirectMediaEndpoint(endpoint: MessageEndpoint, deps: DirectMediaD
                         fallback: 'whole-file',
                         fallbackReason: error instanceof Error ? error.message : String(error),
                     },
-                } satisfies DirectBlobChannelMessage);
+                });
             },
         );
     };
     return () => {
+        closed = true;
         endpoint.onmessage = null;
         for (const controller of activeControllers.values()) {
             controller.abort();

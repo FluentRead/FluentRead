@@ -59,4 +59,43 @@ describe('cached Japanese dictionary integration', () => {
             }
         },
     );
+
+    it('evicts corrupt cached .dat buffers and retries once with fresh decompression', async () => {
+        vi.resetModules();
+        let buildCount = 0;
+        vi.doMock('@faanau/kuromoji/src/Tokenizer', () => ({
+            default: class {
+                constructor() {
+                    buildCount += 1;
+                    if (buildCount === 1) throw new Error('corrupt cached dictionary');
+                }
+            },
+        }));
+        try {
+            const {createCachedJapaneseBuilder: createBuilder} = await import('@/src/features/video-subtitle/reading/cachedJapaneseTokenizer');
+            const {JAPANESE_DICTIONARY_VERSION} = await import('@/src/features/video-subtitle/reading/japaneseDictionary');
+            const deleted: string[] = [];
+            const backing = new Map<string, ArrayBuffer>();
+            const corruptKey = `${JAPANESE_DICTIONARY_VERSION}:cc.dat.gz`;
+            backing.set(corruptKey, new Uint8Array([0xff, 0x00]).buffer);
+            const cache = {
+                get: vi.fn(async (key: string) => backing.get(key) ?? null),
+                put: vi.fn(async (key: string, bytes: ArrayBuffer) => { backing.set(key, bytes); }),
+                delete: vi.fn(async (key: string) => { deleted.push(key); backing.delete(key); }),
+                close: vi.fn(),
+            };
+            const builder = createBuilder(bytesFromPackage, undefined, cache);
+            const result = await new Promise((resolve, reject) =>
+                builder({dicPath: 'cache/'}).build((error, value) => (error ? reject(error) : resolve(value))),
+            );
+            expect(result).toBeDefined();
+            expect(buildCount).toBe(2);
+            expect(cache.delete).toHaveBeenCalledWith(corruptKey);
+            expect(deleted).toContain(corruptKey);
+            expect(cache.close).toHaveBeenCalledTimes(1);
+        } finally {
+            vi.doUnmock('@faanau/kuromoji/src/Tokenizer');
+            vi.resetModules();
+        }
+    });
 });

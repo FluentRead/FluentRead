@@ -933,11 +933,21 @@ export function installLocalMediaBinaryChannel(
   if (typeof BroadcastChannel === 'undefined') return false;
   disposeLocalMediaBinaryChannel();
   const channel = new BroadcastChannel(channelName);
+  const safePostMessage = (message: LocalMediaBinaryChannelMessage): void => {
+    if (binaryChannel !== channel) return;
+    try {
+      channel.postMessage(message);
+    } catch (error) {
+      if (typeof error !== 'object' || error === null || (error as {name?: unknown}).name !== 'InvalidStateError') {
+        throw error;
+      }
+    }
+  };
   channel.onmessage = (event: MessageEvent<unknown>) => {
     const data = event.data as Partial<LocalMediaBinaryChannelMessage> | null;
     if (!data || typeof data !== 'object' || typeof data.requestId !== 'string') return;
     if (data.kind === 'ping') {
-      channel.postMessage({kind: 'pong', requestId: data.requestId} satisfies LocalMediaBinaryChannelMessage);
+      safePostMessage({kind: 'pong', requestId: data.requestId});
       return;
     }
     if (data.kind !== 'transcribe-pcm16' || !(data.pcm16 instanceof Int16Array)) return;
@@ -949,15 +959,15 @@ export function installLocalMediaBinaryChannel(
       audioPcm16: data.pcm16,
     }).then(
       (result) => {
-        channel.postMessage({kind: 'transcribe-result', requestId, success: true, result} satisfies LocalMediaBinaryChannelMessage);
+        safePostMessage({kind: 'transcribe-result', requestId, success: true, result});
       },
       (error) => {
-        channel.postMessage({
+        safePostMessage({
           kind: 'transcribe-result',
           requestId,
           success: false,
           error: error instanceof Error ? error.message : String(error),
-        } satisfies LocalMediaBinaryChannelMessage);
+        });
       },
     );
   };

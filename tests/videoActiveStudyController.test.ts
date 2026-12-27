@@ -500,4 +500,67 @@ describe('ActiveStudyController runtime behaviors', () => {
         expect(docRemoveSpy).toHaveBeenCalledWith('visibilitychange', expect.any(Function));
         noKeyController.destroy();
     });
+
+    it('resets internalPause if media.pause throws and ignores late auto-resume timers after destroy or media swap', () => {
+        const media = new FakeMedia();
+        const pauseError = new Error('pause unsupported');
+        media.pause.mockImplementationOnce(() => { throw pauseError; });
+        const pendingCallbacks: Array<() => void> = [];
+        const controller = new ActiveStudyController(
+            {autoPauseEnabled: true, autoPausePlan: {mode: 'fixed', fixedDurationMs: 500}},
+            {
+                storage: createMemoryStorage(),
+                timers: {
+                    setTimeout: (cb) => {
+                        pendingCallbacks.push(cb);
+                        return pendingCallbacks.length as unknown as ReturnType<typeof setTimeout>;
+                    },
+                    clearTimeout: () => {},
+                },
+            },
+        );
+        const listeners = new Map<string, EventListener>();
+        const origAdd = media.addEventListener.bind(media);
+        vi.spyOn(media, 'addEventListener').mockImplementation((type, listener, options) => {
+            if (typeof listener === 'function') listeners.set(type, listener);
+            origAdd(type, listener, options);
+        });
+        controller.attachMedia(media, 'video-err');
+        controller.setCues(sampleCues);
+
+        // pause() throws -> internalPause MUST be reset in finally so subsequent pause event is NOT ignored
+        media.currentTime = 1.5;
+        media.dispatchEvent(new Event('timeupdate'));
+        media.currentTime = 2.95;
+        expect(() => listeners.get('timeupdate')!(new Event('timeupdate'))).toThrow(pauseError);
+        expect(controller.getState().autoPaused).toBe(true);
+        media.paused = true;
+        media.dispatchEvent(new Event('pause'));
+        expect(controller.getState().autoPaused).toBe(false);
+
+        // Normal auto-pause schedules timer; swapping media makes callback stale
+        media.paused = false;
+        media.currentTime = 8.5;
+        media.dispatchEvent(new Event('timeupdate'));
+        media.currentTime = 9.95;
+        media.dispatchEvent(new Event('timeupdate'));
+        const staleSwapCallback = pendingCallbacks.pop()!;
+        const nextMedia = new FakeMedia();
+        controller.attachMedia(nextMedia, 'video-next');
+        media.play.mockClear();
+        staleSwapCallback();
+        expect(media.play).not.toHaveBeenCalled();
+
+        // Normal auto-pause on nextMedia; destroying makes callback stale
+        controller.setCues(sampleCues);
+        nextMedia.currentTime = 1.5;
+        nextMedia.dispatchEvent(new Event('timeupdate'));
+        nextMedia.currentTime = 2.95;
+        nextMedia.dispatchEvent(new Event('timeupdate'));
+        const staleDestroyCallback = pendingCallbacks.pop()!;
+        controller.destroy();
+        nextMedia.play.mockClear();
+        staleDestroyCallback();
+        expect(nextMedia.play).not.toHaveBeenCalled();
+    });
 });

@@ -372,8 +372,11 @@ export function createBlobStreamClient(
             if (closed) return;
             closed = true;
             supportsStreamBlobAsr = false;
-            for (const entry of pending.values()) {
+            for (const [requestId, entry] of pending.entries()) {
                 clearTimeout(entry.timer);
+                if (!requestId.startsWith('blob-ping:')) {
+                    endpoint.postMessage({kind: 'stream-blob-cancel', requestId} satisfies LocalMediaDirectBlobChannelMessage);
+                }
                 entry.resolve(null);
             }
             pending.clear();
@@ -1335,55 +1338,64 @@ export class LocalMediaTranscriptionSession {
             if (directTransport?.streamBlobAsr && provider !== 'native-qwen' && typeof Blob !== 'undefined' && source instanceof Blob) {
                 let streamedError: unknown;
                 let streamedWindowCount = 0;
-                const streamResult = await directTransport.streamBlobAsr({
-                    streamId: directStreamId,
-                    file: source,
-                    model: identity.model,
-                    sourceLanguage: identity.sourceLanguage,
-                    ...(resumeState.resumeAtMs > 0 ? {seekToMs: resumeState.resumeAtMs} : {}),
-                    enableVad: true,
-                    probeSubtitles: true,
-                    signal: controller.signal,
-                    onCueDelta: async (delta) => {
-                        if (streamedError || !this.isCurrent(revision, controller.signal)) return;
-                        try {
-                            if (streamedWindowCount === 0) {
-                                this.phase = 'transcribing';
-                                this.progress = Math.max(this.progress, 0.2);
+                const streamAbort = new AbortController();
+                const onParentAbort = () => streamAbort.abort(controller.signal.reason);
+                controller.signal.addEventListener('abort', onParentAbort, {once: true});
+                let streamResult: LocalMediaBlobStreamResult | null;
+                try {
+                    streamResult = await directTransport.streamBlobAsr({
+                        streamId: directStreamId,
+                        file: source,
+                        model: identity.model,
+                        sourceLanguage: identity.sourceLanguage,
+                        ...(resumeState.resumeAtMs > 0 ? {seekToMs: resumeState.resumeAtMs} : {}),
+                        enableVad: true,
+                        probeSubtitles: true,
+                        signal: streamAbort.signal,
+                        onCueDelta: async (delta) => {
+                            if (streamedError || !this.isCurrent(revision, controller.signal)) return;
+                            try {
+                                if (streamedWindowCount === 0) {
+                                    this.phase = 'transcribing';
+                                    this.progress = Math.max(this.progress, 0.2);
+                                }
+                                streamedWindowCount += 1;
+                                const totalWindows = resumeState.baseWindowIndex + streamedWindowCount;
+                                this.windowCount = Math.max(this.windowCount, totalWindows);
+                                this.durationMs = Math.max(this.durationMs, delta.windowEndMs);
+                                allowPipeline = totalWindows > 1;
+                                const windowDurationMs = Math.max(0, delta.windowEndMs - delta.windowStartMs);
+                                const segments = delta.cues.map(cue => ({
+                                    startMs: Math.max(0, cue.startMs - delta.windowStartMs),
+                                    endMs: Math.max(0, cue.endMs - delta.windowStartMs),
+                                    text: cue.text,
+                                }));
+                                const text = segments.map(segment => segment.text).filter(Boolean).join(' ');
+                                attributedEndMs = Math.max(
+                                    attributedEndMs,
+                                    delta.windowStartMs + Math.max(0, ...segments.map(segment => segment.endMs)),
+                                );
+                                absorb(stabilizer.ingest({
+                                    startMs: delta.windowStartMs,
+                                    durationMs: windowDurationMs,
+                                    availableAtMs: 0,
+                                    text,
+                                    segments,
+                                }));
+                                flushStableCues(
+                                    totalWindows,
+                                    Math.min(0.75, 0.2 + totalWindows * 0.05),
+                                    delta.windowEndMs,
+                                );
+                            } catch (error) {
+                                streamedError = error;
+                                streamAbort.abort(error);
                             }
-                            streamedWindowCount += 1;
-                            const totalWindows = resumeState.baseWindowIndex + streamedWindowCount;
-                            this.windowCount = Math.max(this.windowCount, totalWindows);
-                            this.durationMs = Math.max(this.durationMs, delta.windowEndMs);
-                            allowPipeline = totalWindows > 1;
-                            const windowDurationMs = Math.max(0, delta.windowEndMs - delta.windowStartMs);
-                            const segments = delta.cues.map(cue => ({
-                                startMs: Math.max(0, cue.startMs - delta.windowStartMs),
-                                endMs: Math.max(0, cue.endMs - delta.windowStartMs),
-                                text: cue.text,
-                            }));
-                            const text = segments.map(segment => segment.text).filter(Boolean).join(' ');
-                            attributedEndMs = Math.max(
-                                attributedEndMs,
-                                delta.windowStartMs + Math.max(0, ...segments.map(segment => segment.endMs)),
-                            );
-                            absorb(stabilizer.ingest({
-                                startMs: delta.windowStartMs,
-                                durationMs: windowDurationMs,
-                                availableAtMs: 0,
-                                text,
-                                segments,
-                            }));
-                            flushStableCues(
-                                totalWindows,
-                                Math.min(0.75, 0.2 + totalWindows * 0.05),
-                                delta.windowEndMs,
-                            );
-                        } catch (error) {
-                            streamedError = error;
-                        }
-                    },
-                });
+                        },
+                    });
+                } finally {
+                    controller.signal.removeEventListener('abort', onParentAbort);
+                }
                 if (!this.isCurrent(revision, controller.signal)) return false;
                 if (streamedError) throw streamedError;
                 if (streamResult?.handled) {
@@ -1417,38 +1429,47 @@ export class LocalMediaTranscriptionSession {
             if (!skipLegacyBlobStream && directTransport?.streamBlob && provider !== 'native-qwen' && typeof Blob !== 'undefined' && source instanceof Blob) {
                 let streamedError: unknown;
                 let streamedWindowCount = 0;
-                const streamResult = await directTransport.streamBlob({
-                    streamId: directStreamId,
-                    file: source,
-                    model: identity.model,
-                    sourceLanguage: identity.sourceLanguage,
-                    ...(resumeState.resumeAtMs > 0 ? {seekToMs: resumeState.resumeAtMs} : {}),
-                    signal: controller.signal,
-                    onWindow: async (item) => {
-                        if (streamedError || !this.isCurrent(revision, controller.signal)) return;
-                        try {
-                            if (streamedWindowCount === 0) {
-                                this.phase = 'transcribing';
-                                this.progress = 0.2;
+                const streamAbort = new AbortController();
+                const onParentAbort = () => streamAbort.abort(controller.signal.reason);
+                controller.signal.addEventListener('abort', onParentAbort, {once: true});
+                let streamResult: LocalMediaBlobStreamResult | null;
+                try {
+                    streamResult = await directTransport.streamBlob({
+                        streamId: directStreamId,
+                        file: source,
+                        model: identity.model,
+                        sourceLanguage: identity.sourceLanguage,
+                        ...(resumeState.resumeAtMs > 0 ? {seekToMs: resumeState.resumeAtMs} : {}),
+                        signal: streamAbort.signal,
+                        onWindow: async (item) => {
+                            if (streamedError || !this.isCurrent(revision, controller.signal)) return;
+                            try {
+                                if (streamedWindowCount === 0) {
+                                    this.phase = 'transcribing';
+                                    this.progress = 0.2;
+                                }
+                                streamedWindowCount += 1;
+                                const totalWindows = resumeState.baseWindowIndex + streamedWindowCount;
+                                this.windowCount = Math.max(this.windowCount, totalWindows);
+                                this.durationMs = Math.max(this.durationMs, item.endMs);
+                                allowPipeline = totalWindows > 1;
+                                const response = await transcribeWindowPcm(item.pcm, directStreamId);
+                                if (!response) return;
+                                ingestWindowResponse(
+                                    item,
+                                    response,
+                                    totalWindows,
+                                    Math.min(0.75, 0.2 + totalWindows * 0.05),
+                                );
+                            } catch (error) {
+                                streamedError = error;
+                                streamAbort.abort(error);
                             }
-                            streamedWindowCount += 1;
-                            const totalWindows = resumeState.baseWindowIndex + streamedWindowCount;
-                            this.windowCount = Math.max(this.windowCount, totalWindows);
-                            this.durationMs = Math.max(this.durationMs, item.endMs);
-                            allowPipeline = totalWindows > 1;
-                            const response = await transcribeWindowPcm(item.pcm, directStreamId);
-                            if (!response) return;
-                            ingestWindowResponse(
-                                item,
-                                response,
-                                totalWindows,
-                                Math.min(0.75, 0.2 + totalWindows * 0.05),
-                            );
-                        } catch (error) {
-                            streamedError = error;
-                        }
-                    },
-                });
+                        },
+                    });
+                } finally {
+                    controller.signal.removeEventListener('abort', onParentAbort);
+                }
                 if (!this.isCurrent(revision, controller.signal)) return false;
                 if (streamedError) throw streamedError;
                 if (streamResult?.handled) {
@@ -1481,6 +1502,7 @@ export class LocalMediaTranscriptionSession {
             }
 
             const decoded = await decodeLocalMediaToPcm16k(source, controller.signal, this.ports.decode);
+            if (!this.isCurrent(revision, controller.signal)) return false;
             validateResumeDuration(decoded.durationMs);
             this.durationMs = decoded.durationMs;
 

@@ -498,6 +498,21 @@ describe('createSileroVadSession', () => {
       expect(tensor.dispose).toHaveBeenCalledTimes(1);
     }
 
+    // Case 3b: disposed while session.run is in-flight -> does not commit nextStateTensor, disposes output/stateN/input
+    let resolveInFlight!: (v: Record<string, SileroVadTensorLike>) => void;
+    const inFlightFake = createFakeOrt(() => new Promise((resolve) => { resolveInFlight = resolve; }));
+    const inFlightSession = await createSileroVadSession({ ort: inFlightFake.ort, modelBytes: new Uint8Array([1]) });
+    const chunkPromise = inFlightSession.processChunk(new Float32Array(1024));
+    const disposePromise = inFlightSession.dispose();
+    const outTensor = { data: new Float32Array([0.8]), dims: [1, 1], dispose: vi.fn() };
+    const stateSize = SILERO_VAD_STATE_SHAPE.reduce<number>((a, b) => a * b, 1);
+    const nextState = { data: new Float32Array(stateSize), dims: [...SILERO_VAD_STATE_SHAPE], dispose: vi.fn() };
+    resolveInFlight({ output: outTensor, stateN: nextState });
+    await expect(chunkPromise).rejects.toThrow('Silero VAD session is disposed');
+    await disposePromise;
+    expect(outTensor.dispose).toHaveBeenCalledTimes(1);
+    expect(nextState.dispose).toHaveBeenCalledTimes(1);
+
     // Case 4: session without dispose() on tensors still succeeds cleanly.
     const noDisposeSession = await createSileroVadSession({
       modelBytes: new Uint8Array([1]),

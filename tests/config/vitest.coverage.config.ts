@@ -1678,6 +1678,8 @@ export default defineConfig({
                 'src/features/video-subtitle/content/cacheInvalidation.ts',
                 'src/features/video-subtitle/content/trackCacheHydration.ts',
                 'src/features/video-subtitle/content/platformCaptionLifecycle.ts',
+                'src/features/video-subtitle/offscreen/streamingAsrOrchestrator.ts',
+                'src/features/video-subtitle/content/video-ai/webStreamAudio.ts',
             ],
             exclude: ['**/*.d.ts'],
             thresholds: {

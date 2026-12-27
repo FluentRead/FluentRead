@@ -21,6 +21,7 @@ import {
   VIDEO_AI_MODEL_REMOTE_HOST,
   VIDEO_AI_MODEL_REMOTE_PATH_TEMPLATE,
   createVideoAiModelCache,
+  readCachedVideoAiModelState,
 } from './modelCache';
 import {VIDEO_AI_MODEL_REVISION} from '@/src/features/video-subtitle/modelFiles';
 import {parseWhisperChunkTimestamps} from './timestampParser';
@@ -31,7 +32,7 @@ import {prepareWhisperEncoderReuse, prepareWhisperProcessorReuse, withWhisperSto
 import {computeWhisperInputFeaturesTensor} from './whisperMelSpectrogram';
 import {createLiveRepetitionStoppingCriteria, installFastWhisperLogitsProcessors} from './whisperFastLogits';
 import type {InferenceBackend} from '@/src/core/messaging/inference';
-import type {VideoTranscriptionResult, VideoTranscriptionSegment} from '@/src/core/messaging/video';
+import type {VideoTranscriptionResult, VideoTranscriptionSegment, VideoTranscriptionWordTiming} from '@/src/core/messaging/video';
 import {readWorkerRequestId} from '@/src/core/messaging/validation';
 import {isVideoWorkerDisposal, parseVideoWorkerRequest, type VideoWorkerRequest as WorkerRequest, type VideoWorkerResponse as WorkerResponse} from '../workerProtocol';
 
@@ -257,13 +258,33 @@ async function createLocalTranscriber(
   return transcriber;
 }
 
-function resolveEffectiveWorkerModel(
+async function assertWhisperSmallReadyForSenseVoiceFallback(sourceLanguage?: string): Promise<void> {
+  const lang = sourceLanguage!.trim();
+  let state: Awaited<ReturnType<typeof readCachedVideoAiModelState>>;
+  try {
+    state = await readCachedVideoAiModelState(['small']);
+  } catch (error) {
+    throw new Error(
+      `SenseVoice Small 不支持「${lang}」，且无法检查回退模型 Whisper Small 的本地缓存状态，请先在设置页下载 Whisper Small 或切换源语言后重试`,
+      {cause: error},
+    );
+  }
+  if (!state.models.includes('small')) {
+    throw new Error(
+      `SenseVoice Small 不支持「${lang}」，且回退模型 Whisper Small 尚未下载，请先在设置页下载 Whisper Small 或切换源语言后重试`,
+    );
+  }
+}
+
+async function resolveEffectiveWorkerModel(
   request: Pick<WorkerRequest, 'model' | 'sourceLanguage'>,
-): ReturnType<typeof normalizeVideoLocalTranscriptionModel> {
+): Promise<ReturnType<typeof normalizeVideoLocalTranscriptionModel>> {
   const requested = normalizeVideoLocalTranscriptionModel(request.model);
-  return requested === 'sensevoice-small' && !isSenseVoiceSupportedLanguage(request.sourceLanguage)
-    ? 'small'
-    : requested;
+  if (requested === 'sensevoice-small' && !isSenseVoiceSupportedLanguage(request.sourceLanguage)) {
+    await assertWhisperSmallReadyForSenseVoiceFallback(request.sourceLanguage);
+    return 'small';
+  }
+  return requested;
 }
 
 async function getLocalSenseVoiceSession(): Promise<SenseVoiceSession> {
@@ -701,8 +722,26 @@ async function transcribeAudioOnce(
   }
 }
 
+function shiftSenseVoiceWords(
+  words: readonly VideoTranscriptionWordTiming[] | undefined,
+  offsetMs: number,
+): VideoTranscriptionWordTiming[] | undefined {
+  if (!words || words.length === 0) return undefined;
+  const shifted: VideoTranscriptionWordTiming[] = [];
+  let cursor = offsetMs;
+  for (const word of words) {
+    const rawStart = Number.isFinite(word.startMs) ? Math.max(0, word.startMs) + offsetMs : cursor;
+    const startMs = Math.max(cursor, rawStart);
+    const rawEnd = Number.isFinite(word.endMs) ? Math.max(0, word.endMs) + offsetMs : startMs;
+    const endMs = Math.max(startMs, rawEnd);
+    shifted.push({text: word.text, startMs, endMs});
+    cursor = endMs;
+  }
+  return shifted;
+}
+
 async function transcribeAudio(request: WorkerRequest): Promise<WorkerTranscriptionResult> {
-  const model = resolveEffectiveWorkerModel(request);
+  const model = await resolveEffectiveWorkerModel(request);
   const audio = request.audio || new Float32Array();
   const maxSamples = MAX_WHISPER_AUDIO_SECONDS * 16_000;
   const boundedAudio = audio.length > maxSamples ? audio.subarray(0, maxSamples) : audio;
@@ -734,20 +773,24 @@ async function transcribeAudio(request: WorkerRequest): Promise<WorkerTranscript
       localCooperativePacerOptions(false),
     );
     const text = cleanTranscriptText(decoded.text);
-    const segments: LocalVideoTranscriptionSegment[] = decoded.segments.map(segment => ({
-      ...segment,
-      startMs: segment.startMs + prepared.offsetMs,
-      endMs: segment.endMs + prepared.offsetMs,
-      ...(segment.words ? {
-        words: segment.words.map(word => ({
-          ...word,
-          startMs: word.startMs + prepared.offsetMs,
-          endMs: word.endMs + prepared.offsetMs,
-        })),
-      } : {}),
-    }));
+    const segments: LocalVideoTranscriptionSegment[] = decoded.segments.map((segment) => {
+      const {words: segmentWords, ...segmentRest} = segment;
+      const shiftedWords = shiftSenseVoiceWords(segmentWords, prepared.offsetMs);
+      return {
+        ...segmentRest,
+        startMs: segmentRest.startMs + prepared.offsetMs,
+        endMs: segmentRest.endMs + prepared.offsetMs,
+        ...(shiftedWords ? {words: shiftedWords} : {}),
+      };
+    });
     if (segments.length === 0 && text && prepared.audio.length !== boundedAudio.length) {
-      segments.push({startMs: prepared.offsetMs, endMs: prepared.offsetMs + prepared.audio.length / 16, text});
+      const fallbackWords = shiftSenseVoiceWords(decoded.words, prepared.offsetMs);
+      segments.push({
+        startMs: prepared.offsetMs,
+        endMs: prepared.offsetMs + prepared.audio.length / 16,
+        text,
+        ...(fallbackWords ? {words: fallbackWords} : {}),
+      });
     }
     return {
       text,
@@ -847,7 +890,7 @@ workerScope.onmessage = (event) => {
         if (hadGpuSession) await disposeTranscriber();
       }
       if (request.type === 'prepare') {
-        const effectiveModel = resolveEffectiveWorkerModel(request);
+        const effectiveModel = await resolveEffectiveWorkerModel(request);
         if (effectiveModel === 'sensevoice-small') await getLocalSenseVoiceSession();
         else await getLocalTranscriber(effectiveModel);
         // 与转写相同的单消费者归属：成功初始化设置诊断值，后续 dispose 必须排队。

@@ -18,6 +18,10 @@
  *   offscreenAdapter.ts::cancelOperation 通过 sendIfPresent 发送 OFFSCREEN_CANCEL_IMAGE_OPERATION_MESSAGE_TYPE、
  *   modelRouter.ts 识别输出预算 <= 64 MiB 且 computeSafeRecBatchSize 至少存在 1 个生产调用点、
  *   src/features/image-translation/ 对 area-translation 零值/类型反向导入；
+ * - 视频字幕专项棘轮：校验 PR-1（Bilibili 分 P 隔离与 youtubeTrackHelpers 拆分）、
+ *   PR-2（批译块大小/流式回退与直播有界防抖）、PR-3（2048 分片批量缓存预查）、
+ *   PR-4（12000 条有界时间轴与作用域化 DOM 观察器）、
+ *   PR-5（SenseVoice->small 就绪守卫、60ms 词级时间戳到 locateVideoKaraokeWordPosition 的单调对齐，以及 content 零 offscreen 反向导入）；
  * - 构建产物棘轮（当 --output-dir 或默认 .output/chrome-mv3 存在时执行）：
  *   content-scripts/content.css 与 neteaseMailFrame.css 不存在（0 B）；content-scripts 下零 onnxruntime-web 引用；
  *   content.esm.js 静态 JS 闭包 <= 15,000 B；popup.html（含动态 PopupApp）、sidepanel.html（含动态 SidepanelApp）与
@@ -695,6 +699,256 @@ export function checkImageTranslationRatchets(root, cache = new Map()) {
     return checks;
 }
 
+export const VIDEO_RATCHET_LIMITS = Object.freeze({
+    llmBatchMin: 12,
+    llmBatchMax: 32,
+    mtBatchMin: 12,
+    mtBatchMax: 40,
+    liveSettleMaxMs: 400,
+    liveWaitMaxMs: 1_000,
+    hydrationChunkMax: 4_096,
+    maxCueCountCap: 20_000,
+});
+
+export function checkVideoSubtitleRatchets(root, cache = new Map()) {
+    const checks = [];
+    const getCode = (abs) => {
+        if (!cache.has(abs)) {
+            const rel = path.relative(root, abs).replaceAll(path.sep, '/');
+            cache.set(abs, {rel, raw: readFileSync(abs, 'utf8'), stripped: null});
+        }
+        return getStrippedCode(cache.get(abs));
+    };
+
+    const readRel = (rel) => {
+        const abs = path.join(root, rel);
+        return existsSync(abs) ? getCode(abs) : null;
+    };
+
+    const parseNumericConst = (code, name) => {
+        const match = code.match(new RegExp(`\\bexport\\s+const\\s+${name}\\s*=\\s*([\\d_]+)\\s*;`, 'u'));
+        return match ? Number(match[1].replaceAll('_', '')) : Number.NaN;
+    };
+
+    // PR-1: Bilibili multi-P part isolation & YouTube track helper split
+    const biliAiRel = 'src/features/video-subtitle/content/bilibiliAiSource.ts';
+    const biliAiCode = readRel(biliAiRel);
+    const biliIsolated = biliAiCode !== null
+        && /\bsync\s*\(\s*key\s*:\s*string\s*,\s*part\s*=\s*key\s*\)/u.test(biliAiCode)
+        && /\bgetCid\s*\(\s*this\.part\b/u.test(biliAiCode)
+        && /bilibili:\$\{this\.part\}:\$\{cid\}/u.test(biliAiCode);
+    checks.push(makeCheck(
+        'video:bilibili-part-isolation',
+        'video-subtitle',
+        biliIsolated,
+        biliIsolated ? 'isolated' : (biliAiCode === null ? 'missing' : 'unisolated'),
+        'sync(key, part = key) isolates this.part for getCid and mediaId',
+        {file: biliAiRel},
+    ));
+
+    const ytHelpersRel = 'src/features/video-subtitle/content/youtubeTrackHelpers.ts';
+    const ytRuntimeRel = 'src/features/video-subtitle/content/runtime.ts';
+    const ytHumanRel = 'src/features/video-subtitle/content/youtubeHumanCaptions.ts';
+    const ytHelpersExists = existsSync(path.join(root, ytHelpersRel));
+    const ytRuntimeCode = readRel(ytRuntimeRel);
+    const ytHumanCode = readRel(ytHumanRel);
+    const ytSplitOk = ytHelpersExists
+        && ytRuntimeCode !== null && /from\s+["']\.\/youtubeTrackHelpers["']/u.test(ytRuntimeCode)
+        && ytHumanCode !== null && /from\s+["']\.\/youtubeTrackHelpers["']/u.test(ytHumanCode);
+    checks.push(makeCheck(
+        'video:youtube-track-helpers-split',
+        'video-subtitle',
+        ytSplitOk,
+        ytSplitOk ? 'split' : (!ytHelpersExists ? 'helper-missing' : 'import-missing'),
+        'youtubeTrackHelpers.ts exists and is imported by runtime.ts and youtubeHumanCaptions.ts',
+        {file: ytHelpersRel},
+    ));
+
+    // PR-2: block batching & bounded YouTube live debounce
+    const batchRel = 'src/features/video-subtitle/content/videoBatchTranslate.ts';
+    const batchCode = readRel(batchRel);
+    if (batchCode !== null) {
+        const llmSize = parseNumericConst(batchCode, 'VIDEO_LLM_BATCH_SIZE');
+        const mtSize = parseNumericConst(batchCode, 'VIDEO_MT_BATCH_SIZE');
+        const hasStream = /\btranslateTextBatchStreaming\b/u.test(batchCode)
+            && /\btranslateVideoTextBatch\s*\(/u.test(batchCode);
+        const ok = Number.isInteger(llmSize) && llmSize >= VIDEO_RATCHET_LIMITS.llmBatchMin && llmSize <= VIDEO_RATCHET_LIMITS.llmBatchMax
+            && Number.isInteger(mtSize) && mtSize >= VIDEO_RATCHET_LIMITS.mtBatchMin && mtSize <= VIDEO_RATCHET_LIMITS.mtBatchMax
+            && hasStream;
+        checks.push(makeCheck(
+            'video:batch-translate-block-sizes',
+            'video-subtitle',
+            ok,
+            {llmSize: Number.isFinite(llmSize) ? llmSize : 'missing', mtSize: Number.isFinite(mtSize) ? mtSize : 'missing', hasStream},
+            `LLM ${VIDEO_RATCHET_LIMITS.llmBatchMin}..${VIDEO_RATCHET_LIMITS.llmBatchMax}, MT ${VIDEO_RATCHET_LIMITS.mtBatchMin}..${VIDEO_RATCHET_LIMITS.mtBatchMax}, streaming fallback`,
+            {file: batchRel},
+        ));
+    } else {
+        checks.push(makeCheck('video:batch-translate-block-sizes', 'video-subtitle', false, 'missing', 'file exists', {file: batchRel}));
+    }
+
+    const liveRel = 'src/features/video-subtitle/content/liveCaptionDebounce.ts';
+    const liveCode = readRel(liveRel);
+    if (liveCode !== null) {
+        const settleMs = parseNumericConst(liveCode, 'LIVE_CAPTION_SETTLE_MS');
+        const maxWaitMs = parseNumericConst(liveCode, 'LIVE_CAPTION_MAX_WAIT_MS');
+        const ok = Number.isFinite(settleMs) && settleMs > 0 && settleMs <= VIDEO_RATCHET_LIMITS.liveSettleMaxMs
+            && Number.isFinite(maxWaitMs) && maxWaitMs >= settleMs && maxWaitMs <= VIDEO_RATCHET_LIMITS.liveWaitMaxMs
+            && /\bresolveCaptionStabilityDelay\s*\(/u.test(liveCode);
+        checks.push(makeCheck(
+            'video:live-caption-bounded-debounce',
+            'video-subtitle',
+            ok,
+            {settleMs: Number.isFinite(settleMs) ? settleMs : 'missing', maxWaitMs: Number.isFinite(maxWaitMs) ? maxWaitMs : 'missing'},
+            `settle <= ${VIDEO_RATCHET_LIMITS.liveSettleMaxMs}ms, maxWait <= ${VIDEO_RATCHET_LIMITS.liveWaitMaxMs}ms`,
+            {file: liveRel},
+        ));
+    } else {
+        checks.push(makeCheck('video:live-caption-bounded-debounce', 'video-subtitle', false, 'missing', 'file exists', {file: liveRel}));
+    }
+
+    // PR-3: bulk track cache hydration
+    const hydrationRel = 'src/features/video-subtitle/content/trackCacheHydration.ts';
+    const hydrationCode = readRel(hydrationRel);
+    const hydrationWired = hydrationCode !== null
+        && ytRuntimeCode !== null
+        && /from\s+["']\.\/trackCacheHydration["']/u.test(ytRuntimeCode);
+    if (hydrationCode !== null) {
+        const chunkSize = parseNumericConst(hydrationCode, 'VIDEO_TRACK_HYDRATION_CHUNK_SIZE');
+        const hasBulkLookup = /\bbulkLookupVideoTranslationCache\b/u.test(hydrationCode);
+        const ok = Number.isInteger(chunkSize) && chunkSize > 0 && chunkSize <= VIDEO_RATCHET_LIMITS.hydrationChunkMax
+            && hasBulkLookup
+            && hydrationWired;
+        checks.push(makeCheck(
+            'video:track-cache-bulk-hydration',
+            'video-subtitle',
+            ok,
+            {chunkSize: Number.isFinite(chunkSize) ? chunkSize : 'missing', hasBulkLookup, wiredInRuntime: hydrationWired},
+            `chunkSize 1..${VIDEO_RATCHET_LIMITS.hydrationChunkMax} with bulkLookupVideoTranslationCache wired in runtime.ts`,
+            {file: hydrationRel},
+        ));
+    } else {
+        checks.push(makeCheck('video:track-cache-bulk-hydration', 'video-subtitle', false, 'missing', 'file exists', {file: hydrationRel}));
+    }
+
+    // PR-4: bounded cue timeline & scoped DOM observer
+    const cueRel = 'src/features/video-subtitle/content/video-ai/cueTimeline.ts';
+    const cueCode = readRel(cueRel);
+    if (cueCode !== null) {
+        const maxCueCount = parseNumericConst(cueCode, 'VIDEO_AI_MAX_CUE_COUNT');
+        const boundedSlice = /\.slice\(\s*-VIDEO_AI_MAX_CUE_COUNT\s*\)/u.test(cueCode);
+        const ok = Number.isInteger(maxCueCount) && maxCueCount > 0 && maxCueCount <= VIDEO_RATCHET_LIMITS.maxCueCountCap && boundedSlice;
+        checks.push(makeCheck(
+            'video:cue-timeline-bounded-cap',
+            'video-subtitle',
+            ok,
+            {maxCueCount: Number.isFinite(maxCueCount) ? maxCueCount : 'missing', boundedSlice},
+            `VIDEO_AI_MAX_CUE_COUNT 1..${VIDEO_RATCHET_LIMITS.maxCueCountCap} with .slice(-VIDEO_AI_MAX_CUE_COUNT)`,
+            {file: cueRel},
+        ));
+    } else {
+        checks.push(makeCheck('video:cue-timeline-bounded-cap', 'video-subtitle', false, 'missing', 'file exists', {file: cueRel}));
+    }
+
+    const lifecycleRel = 'src/features/video-subtitle/content/platformCaptionLifecycle.ts';
+    const platformRuntimeRel = 'src/features/video-subtitle/content/platformRuntime.ts';
+    const lifecycleCode = readRel(lifecycleRel);
+    const platformRuntimeCode = readRel(platformRuntimeRel);
+    let scopedObserverOk = false;
+    let scopedObserverStatus = 'missing';
+    if (lifecycleCode !== null && platformRuntimeCode !== null) {
+        const rootObserveMatch = lifecycleCode.match(/\brootObserver\.observe\s*\([^)]*\{([^}]*)\}\s*\)/u);
+        const rootWithoutCharData = Boolean(rootObserveMatch) && !/\bcharacterData\s*:\s*true\b/u.test(rootObserveMatch[1]);
+        const importedByPlatform = /from\s+["']\.\/platformCaptionLifecycle["']/u.test(platformRuntimeCode);
+        scopedObserverOk = rootWithoutCharData && /\bexport\s+function\s+createPlatformCaptionObserver\s*\(/u.test(lifecycleCode) && importedByPlatform;
+        scopedObserverStatus = scopedObserverOk
+            ? 'scoped'
+            : (!rootWithoutCharData ? 'global-character-data' : 'import-missing');
+    } else if (lifecycleCode === null && platformRuntimeCode === null) {
+        scopedObserverStatus = 'missing-both';
+    } else if (lifecycleCode === null) {
+        scopedObserverStatus = 'missing-lifecycle';
+    } else {
+        scopedObserverStatus = 'missing-platform-runtime';
+    }
+    checks.push(makeCheck(
+        'video:platform-scoped-observer',
+        'video-subtitle',
+        scopedObserverOk,
+        scopedObserverStatus,
+        'rootObserver omits characterData:true and platformRuntime.ts imports ./platformCaptionLifecycle',
+        {file: lifecycleRel, consumer: platformRuntimeRel},
+    ));
+
+    // PR-5: SenseVoice -> small readiness guard
+    const offscreenTransRel = 'src/features/video-subtitle/offscreen/transcription.ts';
+    const workerTransRel = 'src/features/video-subtitle/offscreen/transcription.worker.ts';
+    const offscreenTransCode = readRel(offscreenTransRel);
+    const workerTransCode = readRel(workerTransRel);
+    const hasReadinessGuard = (code) => code !== null
+        && /\bassertWhisperSmallReadyForSenseVoiceFallback\s*\(/u.test(code)
+        && /\breadCachedVideoAiModelState\s*\(\s*\[\s*['"]small['"]\s*\]\s*\)/u.test(code);
+    const offscreenGuarded = hasReadinessGuard(offscreenTransCode);
+    const workerGuarded = hasReadinessGuard(workerTransCode);
+    const guardOk = offscreenGuarded && workerGuarded;
+    let guardStatus = 'guarded';
+    if (!offscreenGuarded && !workerGuarded) guardStatus = 'missing-both';
+    else if (!offscreenGuarded) guardStatus = 'missing-offscreen';
+    else if (!workerGuarded) guardStatus = 'missing-worker';
+    checks.push(makeCheck(
+        'video:sensevoice-small-readiness-guard',
+        'video-subtitle',
+        guardOk,
+        guardStatus,
+        'both transcription.ts and transcription.worker.ts verify small cache readiness before SenseVoice fallback',
+        {offscreenFile: offscreenTransRel, workerFile: workerTransRel, offscreenGuarded, workerGuarded},
+    ));
+
+    // PR-5: SenseVoice 60ms word timestamps -> locateVideoKaraokeWordPosition
+    const svRel = 'src/features/video-subtitle/offscreen/senseVoiceRunner.ts';
+    const karaokeRel = 'src/features/video-subtitle/content/karaokeLogic.ts';
+    const svCode = readRel(svRel);
+    const karaokeCode = readRel(karaokeRel);
+    const svEmitsWords = svCode !== null
+        && /\blfrWindowShift\s*\*\s*10\b/u.test(svCode)
+        && /\bOPENING_PUNCTUATION_PATTERN\b/u.test(svCode)
+        && /\bwords\s*:\s*segWords\b/u.test(svCode);
+    const workerShiftsWords = workerTransCode !== null
+        && /\bshiftSenseVoiceWords\s*\(/u.test(workerTransCode);
+    const karaokeAligned = karaokeCode !== null
+        && /\bexport\s+function\s+locateVideoKaraokeWordPosition\s*\(/u.test(karaokeCode)
+        && /\bnormalizeMonotonicWordTimings\s*\(/u.test(karaokeCode);
+    const wordsPipelineOk = svEmitsWords && workerShiftsWords && karaokeAligned;
+    checks.push(makeCheck(
+        'video:sensevoice-60ms-words-to-karaoke',
+        'video-subtitle',
+        wordsPipelineOk,
+        {svEmitsWords, workerShiftsWords, karaokeAligned},
+        'senseVoiceRunner emits 60ms words, worker shifts monotonically, karaokeLogic guards monotonic alignment',
+        {svFile: svRel, workerFile: workerTransRel, karaokeFile: karaokeRel},
+    ));
+
+    // PR-5: content layer must never import offscreen/ modules (neither value nor type)
+    const videoContentSources = loadRawSources(root, ['src/features/video-subtitle/content'], cache);
+    const offscreenHits = [];
+    for (const entry of videoContentSources) {
+        if (!entry.raw.includes('offscreen/')) continue;
+        const found = collectAnyImportsMatching(getStrippedCode(entry), 'offscreen/');
+        if (found.length > 0) offscreenHits.push({file: entry.rel, count: found.length, matches: found.slice(0, 5)});
+    }
+    const offscreenTotal = offscreenHits.reduce((sum, h) => sum + h.count, 0);
+    checks.push(makeCheck(
+        'video:no-offscreen-import-in-content',
+        'video-subtitle',
+        offscreenTotal === 0,
+        offscreenTotal,
+        '== 0 value/type imports',
+        {checkedFiles: videoContentSources.length, hits: offscreenHits},
+    ));
+
+    return checks;
+}
+
 function traceStaticJsClosure(outputDir, startRels) {
     const seen = new Set();
     const queue = [...startRels];
@@ -1073,6 +1327,7 @@ export function runRatchet(options = {}) {
     const helperChecks = checkZeroCallerHelpers(root, sourceCache);
     const hygieneChecks = checkNativeShimsAndHygiene(root, sourceCache);
     const imageChecks = checkImageTranslationRatchets(root, sourceCache);
+    const videoChecks = checkVideoSubtitleRatchets(root, sourceCache);
     let bundleChecks = [];
     let telemetry = {};
     let bundleStatus = 'skipped';
@@ -1087,7 +1342,7 @@ export function runRatchet(options = {}) {
         bundleChecks = [makeCheck('bundle:output-dir', 'bundle', false, 'missing', 'directory exists', {outputDir})];
     }
 
-    const checks = [...helperChecks, ...hygieneChecks, ...imageChecks, ...bundleChecks];
+    const checks = [...helperChecks, ...hygieneChecks, ...imageChecks, ...videoChecks, ...bundleChecks];
     const failed = checks.filter(c => !c.passed);
 
     return {

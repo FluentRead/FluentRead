@@ -1312,11 +1312,13 @@ describe('offscreen 本地模型进度通知边界', () => {
         let rejectDirectLoad = false;
         const installDirectChannel = vi.fn(() => true);
         const disposeDirectChannel = vi.fn();
+        const streamDirectPipelinedMock = vi.fn();
         vi.doMock('@/src/features/video-subtitle/offscreen/directMediaSource', () => {
             if (rejectDirectLoad) throw new Error('direct chunk failed');
             return {
                 installDirectMediaStreamChannel: installDirectChannel,
                 disposeDirectMediaStreamChannel: disposeDirectChannel,
+                streamDirectMediaPipelined: streamDirectPipelinedMock,
             };
         });
         const channels: Array<{onmessage: ((e: {data: unknown}) => void) | null; postMessage: ReturnType<typeof vi.fn>; close: ReturnType<typeof vi.fn>}> = [];
@@ -1382,6 +1384,118 @@ describe('offscreen 本地模型进度通知边界', () => {
         await vi.waitFor(() => expect(channels[1]!.close).toHaveBeenCalledOnce());
         expect(installDirectChannel).toHaveBeenCalledOnce();
         expect(channels[1]!.postMessage).toHaveBeenCalledTimes(32);
+
+        const directDeps = (installDirectChannel.mock.calls[0] as unknown as [unknown, {
+            transcribeWindow: (
+                w: {startMs: number; endMs: number; pcm: Float32Array; sequence: number},
+                req: {streamId: string; model?: string; sourceLanguage?: string},
+                signal: AbortSignal,
+            ) => Promise<unknown>;
+        }])[1];
+        const preAborted = new AbortController();
+        preAborted.abort();
+        await expect(directDeps.transcribeWindow(
+            {startMs: 0, endMs: 1_000, pcm: new Float32Array([0.5]), sequence: 0},
+            {streamId: 's-pre'},
+            preAborted.signal,
+        )).rejects.toThrow(/aborted/i);
+        const videoModForDirect = await import('@/src/features/video-subtitle/offscreen/transcription');
+        let finishDirectTranscribe!: () => void;
+        vi.mocked(videoModForDirect.transcribeLocalVideoAudio).mockImplementationOnce(() => new Promise((resolve) => {
+            finishDirectTranscribe = () => resolve({text: 'ok', segments: [], model: 'tiny'});
+        }));
+        const liveAc = new AbortController();
+        const directCall = directDeps.transcribeWindow(
+            {startMs: 0, endMs: 1_000, pcm: new Float32Array([-0.5, 0.5]), sequence: 0},
+            {streamId: 's-live', model: 'tiny', sourceLanguage: 'en'},
+            liveAc.signal,
+        );
+        await vi.waitFor(() => expect(finishDirectTranscribe).toBeTypeOf('function'));
+        liveAc.abort();
+        finishDirectTranscribe();
+        await directCall;
+        expect(videoModForDirect.cancelLocalVideoTranscription).toHaveBeenCalledWith('s-live', 'cancel');
+
+        streamDirectPipelinedMock.mockImplementationOnce(async (_req: unknown, opts: {consume: (w: unknown, ctx: {signal: AbortSignal}) => Promise<void>; signal: AbortSignal}) => {
+            await opts.consume({startMs: 0, endMs: 1_000, pcm: new Float32Array([0.1]), sequence: 0}, {signal: opts.signal});
+            return {media: {status: 'streamed', tier: 'webcodecs', windowCount: 1, durationMs: 1_000}, pipeline: {telemetry: {inferredWindows: 1, vadStrippedMs: 0}}};
+        });
+        vi.mocked(videoModForDirect.transcribeLocalVideoAudio).mockResolvedValueOnce({text: 'relayed', segments: [], model: 'tiny'});
+        const relayMessages: unknown[] = [];
+        const prevSendMessage = (globalThis.chrome.runtime as any).sendMessage;
+        (globalThis.chrome.runtime as any).sendMessage = (m: unknown, cb: () => void) => { relayMessages.push(m); cb(); };
+        const streamRes = await send('VIDEO_AI_STREAM_DIRECT_MEDIA', {
+            workerStreamId: 'tab:1:dm:generation:1',
+            targetTabId: 1,
+            targetFrameId: 3,
+            streamId: 'dm',
+            generation: 1,
+            kind: 'bilibili-dash',
+            candidateUrls: ['https://a.bilivideo.com/1.m4s'],
+            dnrAvailable: true,
+            model: 'tiny',
+            sourceLanguage: 'en',
+            seekToMs: 0,
+            enableVad: true,
+            firstWindowMs: 4_000,
+            windowMs: 25_000,
+            overlapMs: 2_000,
+            expectedDurationMs: 10_000,
+            probeSubtitles: true,
+        });
+        expect(streamRes).toMatchObject({success: true, handled: true, durationMs: 1_000});
+        expect(relayMessages.some((m: any) => m?.type === 'fluentReadDirectMediaCueDeltaRelay' && m?.targetTabId === 1 && m?.targetFrameId === 3)).toBe(true);
+        // Exercise hls + url branches and sendMessage throwing gracefully
+        streamDirectPipelinedMock.mockResolvedValue({
+            media: {status: 'streamed', tier: 'webcodecs', windowCount: 0, durationMs: 0},
+            pipeline: {telemetry: {inferredWindows: 0, vadStrippedMs: 0}},
+        });
+        await send('VIDEO_AI_STREAM_DIRECT_MEDIA', {
+            workerStreamId: 'tab:1:dash2:generation:1',
+            targetTabId: 1,
+            streamId: 'dash2',
+            generation: 1,
+            kind: 'bilibili-dash',
+        });
+        await send('VIDEO_AI_STREAM_DIRECT_MEDIA', {
+            workerStreamId: 'tab:1:hls:generation:1',
+            targetTabId: 1,
+            streamId: 'hls',
+            generation: 1,
+            kind: 'hls',
+            candidateUrls: ['https://video.example/b.m3u8'],
+        });
+        await send('VIDEO_AI_STREAM_DIRECT_MEDIA', {
+            workerStreamId: 'tab:1:hls2:generation:1',
+            targetTabId: 1,
+            streamId: 'hls2',
+            generation: 1,
+            kind: 'hls',
+        });
+        await send('VIDEO_AI_STREAM_DIRECT_MEDIA', {
+            workerStreamId: 'tab:1:url:generation:1',
+            targetTabId: 1,
+            streamId: 'url',
+            generation: 1,
+            kind: 'url',
+            headers: {'X-A': '1'},
+        });
+        // Also cover sendMessage throwing gracefully inside onCueDelta
+        streamDirectPipelinedMock.mockImplementationOnce(async (_req: unknown, opts: {consume: (w: unknown, ctx: {signal: AbortSignal}) => Promise<void>; signal: AbortSignal}) => {
+            await opts.consume({startMs: 0, endMs: 1_000, pcm: new Float32Array([0.1]), sequence: 0}, {signal: opts.signal});
+            return {media: {status: 'streamed', tier: 'webcodecs', windowCount: 1, durationMs: 1_000}, pipeline: {telemetry: {inferredWindows: 1, vadStrippedMs: 0}}};
+        });
+        vi.mocked(videoModForDirect.transcribeLocalVideoAudio).mockResolvedValueOnce({text: 'throw-relay', segments: [], model: 'tiny'});
+        (globalThis.chrome.runtime as any).sendMessage = () => { throw new Error('runtime dead'); };
+        await expect(send('VIDEO_AI_STREAM_DIRECT_MEDIA', {
+            workerStreamId: 'tab:1:url-throw:generation:1',
+            targetTabId: 1,
+            streamId: 'url-throw',
+            generation: 1,
+            kind: 'url',
+            url: 'https://video.example/a.mp4',
+        })).resolves.toMatchObject({success: true, handled: true});
+        (globalThis.chrome.runtime as any).sendMessage = prevSendMessage;
 
         vi.useFakeTimers();
         try {

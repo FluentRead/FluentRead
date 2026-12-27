@@ -97,8 +97,56 @@ export interface VideoAiStreamingAudioResult {
   fallbackReason?: string;
 }
 
+export interface VideoAiDirectAsrCueWord {
+  readonly text: string;
+  readonly startMs: number;
+  readonly endMs: number;
+}
+
+export interface VideoAiDirectAsrCue {
+  readonly startMs: number;
+  readonly endMs: number;
+  readonly text: string;
+  readonly words?: readonly VideoAiDirectAsrCueWord[];
+}
+
+export interface VideoAiDirectAsrCueDelta {
+  readonly sequence: number;
+  readonly windowStartMs: number;
+  readonly windowEndMs: number;
+  readonly cues: readonly VideoAiDirectAsrCue[];
+  readonly strippedSilenceMs?: number;
+  readonly detectedLanguage?: string;
+  readonly languageConfidence?: number;
+  readonly model?: string;
+  readonly backend?: 'webgpu' | 'wasm';
+  readonly inferenceMs?: number;
+  readonly decodeMs?: number;
+  readonly audioDurationMs?: number;
+}
+
+export interface VideoAiDirectAsrResult {
+  readonly handled: boolean;
+  readonly subtitles?: readonly {readonly startMs: number; readonly endMs: number; readonly text: string}[];
+  readonly language?: string;
+  readonly fallback?: string;
+  readonly fallbackReason?: string;
+  readonly durationMs?: number;
+  readonly windowCount?: number;
+}
+
 export interface VideoAiFullCaptureOptions {
   getVideo: () => HTMLMediaElement | null;
+  /** 可选的 Offscreen 直连流式 ASR（仅回传 JSON cue 增量，0 B PCM IPC）；未命中或失败时透明回退 streamAudio / getAudio / playback。 */
+  streamDirectAsr?: (
+    video: HTMLMediaElement,
+    signal: AbortSignal,
+    options: {
+      sessionId: number;
+      seekToMs?: number;
+      onCueDelta: (delta: VideoAiDirectAsrCueDelta) => void;
+    },
+  ) => Promise<VideoAiDirectAsrResult | null>;
   /** 可选的流式音频读取器；使用流式路径时解除整文件 20 分钟/48 MB 上限并支持 seekToMs。 */
   streamAudio?: (
     video: HTMLMediaElement,
@@ -401,11 +449,11 @@ export class VideoAiFullCaptureController {
     const legacyCaptureStream = video?.mozCaptureStream;
     const AudioContextClass = getAudioContextConstructor();
     const playback = Boolean(video && this.options.capturePlayback?.(video));
-    const streamingEnabled = Boolean(this.options.streamAudio || this.options.streaming);
+    const streamingEnabled = Boolean(this.options.streamDirectAsr || this.options.streamAudio || this.options.streaming);
     const suppliedStream = video?.srcObject as MediaStream | null;
     const hasSuppliedAudio = typeof suppliedStream?.getAudioTracks === 'function';
-    if (!video || (!captureStream && !legacyCaptureStream && !this.options.getAudio && !this.options.streamAudio && !hasSuppliedAudio)
-      || ((playback || (!this.options.getAudio && !this.options.streamAudio)) && !AudioContextClass)) {
+    if (!video || (!captureStream && !legacyCaptureStream && !this.options.getAudio && !this.options.streamAudio && !this.options.streamDirectAsr && !hasSuppliedAudio)
+      || ((playback || (!this.options.getAudio && !this.options.streamAudio && !this.options.streamDirectAsr)) && !AudioContextClass)) {
       this.failBeforeStart(new Error('当前浏览器无法完整采集媒体音频，请使用桌面版 Edge 或 Chrome'));
       return false;
     }
@@ -544,14 +592,20 @@ export class VideoAiFullCaptureController {
       this.options.onSessionStart?.(session);
       if (!this.isCurrentSession(session) || signal.aborted) return;
       let playback = this.progress.captureMode === 'playback';
+      const initialSeekMs = !playback && (this.options.streamDirectAsr || this.options.streamAudio)
+        ? this.consumeInitialSeekMs(video)
+        : undefined;
+      if (!playback && this.options.streamDirectAsr) {
+        const directHandled = await this.runDirectAsrStream(video, session, signal, initialSeekMs);
+        if (directHandled || !this.isCurrentSession(session)) return;
+      }
       if (!playback && this.options.streamAudio) {
-        const seekToMs = this.consumeInitialSeekMs(video);
-        const streamed = await this.runStreamingAudio(video, session, signal, seekToMs);
+        const streamed = await this.runStreamingAudio(video, session, signal, initialSeekMs);
         if (streamed || !this.isCurrentSession(session)) return;
         if (Number.isFinite(video.duration) && video.duration * 1_000 > FULL_MAX_DURATION_MS) {
           throw new Error(FULL_TOO_LONG_ERROR);
         }
-      } else if (!playback && this.options.streaming && Number.isFinite(video.duration) && video.duration * 1_000 > FULL_MAX_DURATION_MS) {
+      } else if (!playback && (this.options.streaming || this.options.streamDirectAsr) && Number.isFinite(video.duration) && video.duration * 1_000 > FULL_MAX_DURATION_MS) {
         throw new Error(FULL_TOO_LONG_ERROR);
       }
       const customAudio = !playback && this.options.getAudio
@@ -983,6 +1037,86 @@ export class VideoAiFullCaptureController {
       };
       try { node.port.postMessage({type: 'flush'}); } catch { done(); }
     });
+  }
+
+  private async runDirectAsrStream(
+    video: HTMLMediaElement,
+    session: number,
+    signal: AbortSignal,
+    seekToMs: number | undefined,
+  ): Promise<boolean> {
+    let hasDelta = false;
+    let hasSpeech = false;
+    let lastTranscribedMs = seekToMs ?? 0;
+    const outcome = await this.options.streamDirectAsr!(video, signal, {
+      sessionId: session,
+      ...(seekToMs !== undefined ? {seekToMs} : {}),
+      onCueDelta: (delta) => {
+        if (signal.aborted || !this.isCurrentSession(session)) return;
+        hasDelta = true;
+        this.fullWindowCount = Math.max(this.fullWindowCount, delta.sequence + 1);
+        const segments = delta.cues.map((cue) => ({
+          startMs: Math.max(0, cue.startMs - delta.windowStartMs),
+          endMs: Math.max(0, cue.endMs - delta.windowStartMs),
+          text: cue.text,
+        }));
+        const text = segments.map((segment) => segment.text.trim()).filter(Boolean).join(' ');
+        if (text) hasSpeech = true;
+        const durationMs = Math.max(0, delta.windowEndMs - delta.windowStartMs);
+        const cues = this.fullTranscriptionStabilizer.ingest({
+          startMs: delta.windowStartMs,
+          durationMs,
+          availableAtMs: 0,
+          text,
+          segments,
+        });
+        this.absorbCues(cues);
+        this.emitProgressCuesIfDirty(session);
+        lastTranscribedMs = Math.max(lastTranscribedMs, delta.windowEndMs);
+        this.phase = 'transcribing';
+        const progress = 0.45 + Math.min(0.4, lastTranscribedMs / Math.max(1, this.expectedDurationMs || lastTranscribedMs) * 0.4);
+        this.setProgress({
+          phase: 'transcribing',
+          captureMode: 'fast-decode',
+          progress,
+          capturedMs: lastTranscribedMs,
+          durationMs: this.expectedDurationMs || lastTranscribedMs,
+          transcribedMs: lastTranscribedMs,
+          windowIndex: delta.sequence + 1,
+          windowCount: this.fullWindowCount,
+        });
+      },
+    });
+    if (signal.aborted || !this.isCurrentSession(session)) throw new Error(FULL_CANCELLED_ERROR);
+    if (!outcome?.handled) {
+      this.resetFullTranscriptionState();
+      this.phase = 'capturing';
+      return false;
+    }
+    if (outcome.subtitles && outcome.subtitles.length > 0) {
+      const embeddedCues: VideoAiStabilizedCue[] = outcome.subtitles.map((cue, index) => ({
+        cueId: `embedded:${index}:${cue.startMs}`,
+        startMs: cue.startMs,
+        durationMs: Math.max(100, cue.endMs - cue.startMs),
+        text: cue.text,
+        partial: false,
+        availableAtMs: 0,
+        spokenEndMs: Math.max(cue.startMs + 100, cue.endMs),
+      }));
+      this.absorbCues(embeddedCues);
+      this.fullWindowCount = Math.max(1, embeddedCues.length);
+      const lastCue = embeddedCues[embeddedCues.length - 1]!;
+      this.phase = 'transcribing';
+      await this.finalizeTranscribedCues(session, outcome.durationMs ?? lastCue.spokenEndMs);
+      return true;
+    }
+    if (!hasDelta || !hasSpeech) {
+      this.fail(new Error('没有捕获到可识别的视频音频，请确认视频有声音后重试'));
+      return true;
+    }
+    this.phase = 'transcribing';
+    await this.finalizeTranscribedCues(session, outcome.durationMs ?? lastTranscribedMs);
+    return true;
   }
 
   private async runStreamingAudio(

@@ -2465,4 +2465,739 @@ describe('本地音视频离线转写与导出会话', () => {
         await makeRunPassCancel('pending-reject');
         await makeRunPassCancel('fallback-loop');
     });
+
+    it('支持 stream-blob-asr JSON cue delta（0 B PCM IPC）、有界断点续传、异常与不匹配清理及 >200 MB 回退保护', async () => {
+        const mod = await import('@/src/features/video-subtitle/local-media/transcriptionService');
+        const {
+            LOCAL_MEDIA_CHECKPOINT_STORAGE_KEY,
+            LOCAL_MEDIA_DIRECT_MEDIA_CHANNEL_NAME,
+            MAX_LOCAL_MEDIA_CHECKPOINT_AGE_MS,
+            MAX_LOCAL_MEDIA_CHECKPOINT_BYTES,
+            MAX_LOCAL_MEDIA_CHECKPOINT_CUES,
+            MAX_LOCAL_MEDIA_CHECKPOINTS,
+            LocalMediaTranscriptionSession,
+            buildLocalMediaCheckpointKey,
+            createBlobStreamClient,
+            createDirectBinaryTranscriptionTransport,
+            createLocalMediaCheckpointStore,
+        } = mod;
+        const file = new Blob([new Uint8Array([1, 2, 3, 4])], {type: 'video/mp4'});
+
+        // 1. createBlobStreamClient: pong without supportsStreamBlobAsr -> returns null
+        const legacyEndpoint = {
+            onmessage: null as ((event: MessageEvent<unknown>) => void) | null,
+            postMessage: (data: unknown) => {
+                const msg = data as {kind: string; requestId: string};
+                if (msg.kind === 'stream-blob-ping') {
+                    queueMicrotask(() => legacyEndpoint.onmessage?.({data: {kind: 'stream-blob-pong', requestId: msg.requestId}} as MessageEvent<unknown>));
+                }
+            },
+            close: vi.fn(),
+        };
+        const legacyClient = createBlobStreamClient(legacyEndpoint, 50, 1_000);
+        expect(await legacyClient.streamBlobAsr({
+            streamId: 's', file, model: 'base', sourceLanguage: 'en', signal: new AbortController().signal,
+        })).toBeNull();
+        legacyClient.close();
+
+        // 2. createBlobStreamClient: supportsStreamBlobAsr: true, all optional fields, cue delta chain, idle timer reset, pre-abort/closed
+        const postedAsr: Array<Record<string, unknown>> = [];
+        let asrEndpointRef!: {onmessage: ((event: MessageEvent<unknown>) => void) | null};
+        const asrEndpoint = {
+            onmessage: null as ((event: MessageEvent<unknown>) => void) | null,
+            postMessage: (data: unknown) => {
+                const msg = data as Record<string, unknown>;
+                postedAsr.push(msg);
+                if (msg.kind === 'stream-blob-ping') {
+                    queueMicrotask(() => {
+                        asrEndpointRef.onmessage?.({
+                            data: {kind: 'stream-blob-pong', requestId: msg.requestId, supportsStreamBlobAsr: true},
+                        } as MessageEvent<unknown>);
+                    });
+                }
+            },
+            close: vi.fn(),
+        };
+        asrEndpointRef = asrEndpoint;
+        vi.useFakeTimers();
+        const asrClient = createBlobStreamClient(asrEndpoint, 20, 50);
+        const preAbort = new AbortController();
+        preAbort.abort();
+        expect(await asrClient.streamBlobAsr({streamId: 's', file, model: 'base', sourceLanguage: 'en', signal: preAbort.signal})).toBeNull();
+        const seenDeltas: number[] = [];
+        const asrPromise = asrClient.streamBlobAsr({
+            streamId: 's-asr',
+            file,
+            model: 'sensevoice-small',
+            sourceLanguage: 'auto',
+            seekToMs: 2_000,
+            enableVad: false,
+            probeSubtitles: false,
+            firstWindowMs: 8_000,
+            windowMs: 20_000,
+            overlapMs: 1_000,
+            expectedDurationMs: 60_000,
+            signal: new AbortController().signal,
+            onCueDelta: async (delta) => {
+                seenDeltas.push(delta.sequence);
+                if (delta.sequence === 1) throw new Error('delta ignored by transport');
+            },
+        });
+        await vi.advanceTimersByTimeAsync(1);
+        const asrMsg = postedAsr.find(m => m.kind === 'stream-blob-asr')!;
+        expect(asrMsg).toMatchObject({
+            kind: 'stream-blob-asr',
+            streamId: 's-asr',
+            model: 'sensevoice-small',
+            sourceLanguage: 'auto',
+            seekToMs: 2_000,
+            enableVad: false,
+            probeSubtitles: false,
+            firstWindowMs: 8_000,
+            windowMs: 20_000,
+            overlapMs: 1_000,
+            expectedDurationMs: 60_000,
+        });
+        const reqId = asrMsg.requestId as string;
+        await vi.advanceTimersByTimeAsync(30);
+        asrEndpoint.onmessage?.({
+            data: {
+                kind: 'stream-blob-cue-delta',
+                requestId: reqId,
+                delta: {sequence: 0, windowStartMs: 2_000, windowEndMs: 4_000, cues: [{startMs: 2_000, endMs: 3_000, text: 'Hi'}]},
+            },
+        } as MessageEvent<unknown>);
+        await vi.advanceTimersByTimeAsync(30);
+        asrEndpoint.onmessage?.({
+            data: {
+                kind: 'stream-blob-cue-delta',
+                requestId: reqId,
+                delta: {sequence: 1, windowStartMs: 4_000, windowEndMs: 6_000, cues: [{startMs: 4_000, endMs: 5_000, text: 'There'}]},
+            },
+        } as MessageEvent<unknown>);
+        asrEndpoint.onmessage?.({
+            data: {kind: 'stream-blob-result', requestId: reqId, result: {handled: true, durationMs: 6_000, windowCount: 2}},
+        } as MessageEvent<unknown>);
+        await vi.advanceTimersByTimeAsync(1);
+        expect(await asrPromise).toEqual({handled: true, durationMs: 6_000, windowCount: 2});
+        expect(seenDeltas).toEqual([0, 1]);
+        // Optional callback omitted branch & defaults
+        const asrPromiseNoCb = asrClient.streamBlobAsr({
+            streamId: 's-asr-2', file, model: 'base', sourceLanguage: 'en', signal: new AbortController().signal,
+        });
+        await vi.advanceTimersByTimeAsync(1);
+        const asrMsg2 = postedAsr.filter(m => m.kind === 'stream-blob-asr')[1]!;
+        expect(asrMsg2.enableVad).toBe(true);
+        expect(asrMsg2.probeSubtitles).toBe(true);
+        asrEndpoint.onmessage?.({
+            data: {
+                kind: 'stream-blob-cue-delta',
+                requestId: asrMsg2.requestId,
+                delta: {sequence: 0, windowStartMs: 0, windowEndMs: 1_000, cues: []},
+            },
+        } as MessageEvent<unknown>);
+        asrEndpoint.onmessage?.({
+            data: {kind: 'stream-blob-result', requestId: asrMsg2.requestId, result: {handled: true}},
+        } as MessageEvent<unknown>);
+        expect(await asrPromiseNoCb).toEqual({handled: true});
+        // Handshake failure & closed path
+        asrClient.close();
+        expect(await asrClient.streamBlobAsr({streamId: 's', file, model: 'base', sourceLanguage: 'en', signal: new AbortController().signal})).toBeNull();
+        vi.useRealTimers();
+
+        const failHandshakeClient = createBlobStreamClient({onmessage: null, postMessage: vi.fn(), close: vi.fn()}, 10, 50);
+        expect(await failHandshakeClient.streamBlobAsr({streamId: 's', file, model: 'base', sourceLanguage: 'en', signal: new AbortController().signal})).toBeNull();
+        failHandshakeClient.close();
+
+        // BroadcastChannel streamBlobAsr lazy creation + closed
+        const peers = new Map<string, Set<MockCh>>();
+        class MockCh {
+            onmessage: ((event: MessageEvent<unknown>) => void) | null = null;
+            constructor(readonly name: string) {
+                if (!peers.has(name)) peers.set(name, new Set());
+                peers.get(name)!.add(this);
+            }
+            postMessage(data: unknown) {
+                queueMicrotask(() => {
+                    for (const peer of peers.get(this.name) ?? []) {
+                        if (peer !== this) peer.onmessage?.({data} as MessageEvent<unknown>);
+                    }
+                });
+            }
+            close() {
+                peers.get(this.name)?.delete(this);
+                this.onmessage = null;
+            }
+        }
+        vi.stubGlobal('BroadcastChannel', MockCh);
+        const responder = new MockCh(LOCAL_MEDIA_DIRECT_MEDIA_CHANNEL_NAME);
+        responder.onmessage = (event) => {
+            const msg = event.data as {kind: string; requestId: string};
+            if (msg.kind === 'stream-blob-ping') responder.postMessage({kind: 'stream-blob-pong', requestId: msg.requestId, supportsStreamBlobAsr: true});
+            if (msg.kind === 'stream-blob-asr') responder.postMessage({kind: 'stream-blob-result', requestId: msg.requestId, result: {handled: true, durationMs: 1_000}});
+        };
+        const transport = createDirectBinaryTranscriptionTransport(`pcm-asr-${crypto.randomUUID()}`, 50, 200)!;
+        expect(await transport.streamBlobAsr!({streamId: 's', file, model: 'base', sourceLanguage: 'en', signal: new AbortController().signal})).toEqual({handled: true, durationMs: 1_000});
+        transport.close();
+        expect(await transport.streamBlobAsr!({streamId: 's', file, model: 'base', sourceLanguage: 'en', signal: new AbortController().signal})).toBeNull();
+        responder.close();
+
+        // 3. createLocalMediaCheckpointStore: keys, bounds, invalid/expired filtering, quota errors, null storage, throwing localStorage getter
+        expect(buildLocalMediaCheckpointKey({fingerprint: 'fp', provider: 'native-qwen', model: 'Qwen/Qwen3-ASR-1.7B', sourceLanguage: 'en'})).toContain('""');
+        expect(buildLocalMediaCheckpointKey({fingerprint: 'fp', provider: 'native-qwen', model: 'Qwen/Qwen3-ASR-1.7B', sourceLanguage: 'en', nativeBaseUrl: 'http://127.0.0.1:8000'})).toContain('127.0.0.1');
+        const nullStore = createLocalMediaCheckpointStore(null);
+        expect(nullStore.load('k')).toBeNull();
+        nullStore.save({version: 1, key: 'k', fingerprint: 'fp', provider: 'browser', model: 'base', sourceLanguage: 'en', resumeAtMs: 1000, windowIndex: 1, durationMs: 5000, cues: [{startMs: 0, durationMs: 500, text: 'a'}], updatedAt: 1});
+        nullStore.remove('k');
+
+        const originalLocalStorage = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
+        Object.defineProperty(globalThis, 'localStorage', {configurable: true, get() { throw new Error('blocked'); }});
+        try {
+            const blockedStore = createLocalMediaCheckpointStore();
+            expect(blockedStore.load('k')).toBeNull();
+        } finally {
+            if (originalLocalStorage) Object.defineProperty(globalThis, 'localStorage', originalLocalStorage);
+            else delete (globalThis as Record<string, unknown>).localStorage;
+        }
+        const defaultBacking = new Map<string, string>();
+        Object.defineProperty(globalThis, 'localStorage', {
+            configurable: true,
+            value: {
+                getItem: (k: string) => defaultBacking.get(k) ?? null,
+                setItem: (k: string, v: string) => { defaultBacking.set(k, v); },
+            },
+        });
+        try {
+            const defaultStore = createLocalMediaCheckpointStore();
+            const defaultEntryKey = buildLocalMediaCheckpointKey({fingerprint: 'fp-def', provider: 'browser', model: 'base', sourceLanguage: 'en'});
+            defaultStore.save({version: 1, key: defaultEntryKey, fingerprint: 'fp-def', provider: 'browser', model: 'base', sourceLanguage: 'en', resumeAtMs: 1_000, windowIndex: 1, durationMs: 5_000, cues: [{startMs: 0, durationMs: 500, text: 'def'}], updatedAt: Date.now()});
+            expect(defaultStore.load(defaultEntryKey)?.cues[0]?.text).toBe('def');
+        } finally {
+            if (originalLocalStorage) Object.defineProperty(globalThis, 'localStorage', originalLocalStorage);
+            else delete (globalThis as Record<string, unknown>).localStorage;
+        }
+
+        let currentNow = 1_000_000;
+        const backing = new Map<string, string>();
+        let failGet = false;
+        let failSet = false;
+        const fakeStorage: Pick<Storage, 'getItem' | 'setItem'> = {
+            getItem: (k) => { if (failGet) throw new Error('get failed'); return backing.get(k) ?? null; },
+            setItem: (k, v) => { if (failSet) throw new Error('quota'); backing.set(k, v); },
+        };
+        const store = createLocalMediaCheckpointStore(fakeStorage, () => currentNow);
+        const makeEntry = (idx: number, overrides: Partial<import('@/src/features/video-subtitle/local-media/transcriptionService').LocalMediaPartialCheckpoint> = {}) => {
+            const base = {fingerprint: `fp-${idx}`, provider: 'browser' as const, model: 'base' as const, sourceLanguage: 'en'};
+            const key = buildLocalMediaCheckpointKey(base);
+            return {
+                version: 1 as const,
+                key,
+                ...base,
+                resumeAtMs: 2_000,
+                windowIndex: 1,
+                durationMs: 10_000,
+                cues: [{startMs: 0, durationMs: 1_000, text: `Line ${idx}`}],
+                updatedAt: currentNow,
+                ...overrides,
+            };
+        };
+        // getItem throw, corrupt JSON, array JSON
+        failGet = true;
+        expect(store.load('x')).toBeNull();
+        failGet = false;
+        backing.set(LOCAL_MEDIA_CHECKPOINT_STORAGE_KEY, '{bad json');
+        expect(store.load('x')).toBeNull();
+        backing.set(LOCAL_MEDIA_CHECKPOINT_STORAGE_KEY, '[]');
+        expect(store.load('x')).toBeNull();
+        backing.delete(LOCAL_MEDIA_CHECKPOINT_STORAGE_KEY);
+        // Invalid entries rejected on save and filtered on read
+        const invalidEntry = makeEntry(0);
+        store.save({...invalidEntry, version: 2 as 1});
+        store.save({...invalidEntry, fingerprint: ''});
+        store.save({...invalidEntry, provider: 'unknown' as 'browser'});
+        store.save({...invalidEntry, model: '' as 'base'});
+        store.save({...invalidEntry, sourceLanguage: ''});
+        store.save({...invalidEntry, resumeAtMs: 0});
+        store.save({...invalidEntry, windowIndex: -1});
+        store.save({...invalidEntry, durationMs: -1});
+        store.save({...invalidEntry, updatedAt: Number.NaN});
+        store.save({...invalidEntry, updatedAt: currentNow - MAX_LOCAL_MEDIA_CHECKPOINT_AGE_MS - 1});
+        store.save({...invalidEntry, cues: []});
+        store.save({...invalidEntry, cues: [null as unknown as {startMs: number; durationMs: number; text: string}]});
+        store.save({...invalidEntry, cues: [{startMs: Number.NaN, durationMs: 100, text: 'bad'}]});
+        store.save({...invalidEntry, cues: [{startMs: 0, durationMs: 100, text: '   '}]});
+        store.save({...invalidEntry, cues: Array.from({length: MAX_LOCAL_MEDIA_CHECKPOINT_CUES + 1}, (_, i) => ({startMs: i, durationMs: 1, text: 'x'}))});
+        store.save({...invalidEntry, cues: [{startMs: 0, durationMs: 100, text: 'a'.repeat(MAX_LOCAL_MEDIA_CHECKPOINT_BYTES + 10)}]});
+        expect(store.load(invalidEntry.key)).toBeNull();
+        backing.set(LOCAL_MEDIA_CHECKPOINT_STORAGE_KEY, JSON.stringify({nullVal: null, [invalidEntry.key]: {...invalidEntry, version: 2}}));
+        expect(store.load(invalidEntry.key)).toBeNull();
+        backing.delete(LOCAL_MEDIA_CHECKPOINT_STORAGE_KEY);
+        // LRU eviction by count and by byte budget
+        for (let i = 0; i < MAX_LOCAL_MEDIA_CHECKPOINTS + 2; i += 1) {
+            currentNow = 1_000_000 + i * 10;
+            store.save(makeEntry(i));
+        }
+        expect(store.load(makeEntry(0).key)).toBeNull();
+        expect(store.load(makeEntry(MAX_LOCAL_MEDIA_CHECKPOINTS + 1).key)?.cues[0]?.text).toBe(`Line ${MAX_LOCAL_MEDIA_CHECKPOINTS + 1}`);
+        // Byte budget eviction
+        backing.delete(LOCAL_MEDIA_CHECKPOINT_STORAGE_KEY);
+        const bigText = 'b'.repeat(Math.floor(MAX_LOCAL_MEDIA_CHECKPOINT_BYTES * 0.6));
+        currentNow = 2_000_000;
+        const big1 = makeEntry(101, {cues: [{startMs: 0, durationMs: 100, text: bigText}]});
+        store.save(big1);
+        currentNow = 2_000_010;
+        const big2 = makeEntry(102, {cues: [{startMs: 0, durationMs: 100, text: bigText}]});
+        store.save(big2);
+        expect(store.load(big1.key)).toBeNull();
+        expect(store.load(big2.key)).not.toBeNull();
+        // setItem quota failure ignored & remove missing/existing
+        failSet = true;
+        store.save(makeEntry(103));
+        failSet = false;
+        store.remove('missing-key');
+        store.remove(big2.key);
+        expect(store.load(big2.key)).toBeNull();
+
+        // 4. LocalMediaTranscriptionSession: streamBlobAsr 0 B PCM, checkpoint save/resume/clear/mismatch, fallbacks & >200 MB guard
+        const baseSend = async (raw: unknown) => {
+            const msg = raw as {type: string};
+            if (msg.type === 'fluentReadGetLocalVideoModelState') {
+                return {success: true, models: ['tiny', 'base'], available: {tiny: true, base: true, small: false}};
+            }
+            if (msg.type === 'fluentReadPrepareLocalVideoModel') return {success: true, model: 'base'};
+            return {success: true};
+        };
+        const memMap = new Map<string, import('@/src/features/video-subtitle/local-media/transcriptionService').LocalMediaPartialCheckpoint>();
+        const memCheckpoints: import('@/src/features/video-subtitle/local-media/transcriptionService').LocalMediaCheckpointStore = {
+            load: (k) => memMap.get(k) ?? null,
+            save: (cp) => { memMap.set(cp.key, cp); },
+            remove: (k) => { memMap.delete(k); },
+        };
+        // 4a. streamBlobAsr happy path (embedded subtitles + multi-delta JSON cue deltas + clear on completion)
+        const embeddedAsrSession = new LocalMediaTranscriptionSession({
+            send: baseSend,
+            translate: async text => `[ZH]${text}`,
+            getModel: () => 'base',
+            getSourceLanguage: () => 'en',
+            getTargetLanguage: () => 'zh-Hans',
+            getProvider: () => 'browser',
+            getNativeBaseUrl: () => '',
+            checkpoints: memCheckpoints,
+            directBinary: {
+                transcribePcm16: vi.fn(async () => { throw new Error('must not send PCM'); }),
+                streamBlobAsr: async () => ({handled: true, subtitles: [{startMs: 0, endMs: 1_200, text: 'Soft sub'}]}),
+                close: vi.fn(),
+            },
+            onUpdate: () => undefined,
+        });
+        expect(await embeddedAsrSession.transcribe(file, false)).toBe(true);
+        expect(embeddedAsrSession.getSnapshot().cues[0]?.text).toBe('Soft sub');
+
+        // 4b. streamBlobAsr saves checkpoint on cancel & resumes with seekToMs, then clears on complete
+        const seenSeeks: Array<number | undefined> = [];
+        let runNumber = 0;
+        let resumableSession!: LocalMediaTranscriptionSession;
+        resumableSession = new LocalMediaTranscriptionSession({
+            send: baseSend,
+            translate: async text => `ZH:${text}`,
+            getModel: () => 'base',
+            getSourceLanguage: () => 'en',
+            getTargetLanguage: () => 'zh-Hans',
+            getProvider: () => 'browser',
+            getNativeBaseUrl: () => '',
+            checkpoints: memCheckpoints,
+            directBinary: {
+                transcribePcm16: vi.fn(async () => { throw new Error('must not send PCM'); }),
+                streamBlobAsr: async (req) => {
+                    runNumber += 1;
+                    seenSeeks.push(req.seekToMs);
+                    if (runNumber === 1) {
+                        await req.onCueDelta?.({
+                            sequence: 0,
+                            windowStartMs: 0,
+                            windowEndMs: 3_000,
+                            cues: [{startMs: 0, endMs: 2_000, text: 'First completed sentence.', words: [{text: 'First', startMs: 0, endMs: 400}]}],
+                        });
+                        resumableSession.cancel();
+                        await req.onCueDelta?.({
+                            sequence: 1,
+                            windowStartMs: 3_000,
+                            windowEndMs: 6_000,
+                            cues: [{startMs: 3_000, endMs: 4_000, text: 'Ignored after cancel.'}],
+                        });
+                        return {handled: true, durationMs: 6_000};
+                    }
+                    await req.onCueDelta?.({
+                        sequence: 0,
+                        windowStartMs: 3_000,
+                        windowEndMs: 6_000,
+                        cues: [
+                            {startMs: 3_000, endMs: 4_500, text: 'Second resumed sentence.'},
+                            {startMs: 4_600, endMs: 5_200, text: ''},
+                        ],
+                    });
+                    return {handled: true, durationMs: 6_000};
+                },
+                close: vi.fn(),
+            },
+            onUpdate: () => undefined,
+        });
+        expect(await resumableSession.transcribe(file, false)).toBe(false);
+        expect(memMap.size).toBe(1);
+        // reset({clearCheckpoint: false}) preserves checkpoint; resume picks up seekToMs=3000
+        resumableSession.reset({clearCheckpoint: false});
+        expect(memMap.size).toBe(1);
+        expect(await resumableSession.transcribe(file, true)).toBe(true);
+        expect(seenSeeks).toEqual([undefined, 3_000]);
+        expect(memMap.size).toBe(0);
+        const resumedTexts = resumableSession.getSnapshot().cues.map(c => c.text).join(' ');
+        expect(resumedTexts).toContain('First completed sentence.');
+        expect(resumedTexts).toContain('Second resumed sentence.');
+
+        // 4c. explicit reset() clears checkpoint; cache hit clears stale checkpoint; identity mismatch clears checkpoint
+        const mismatchKey = buildLocalMediaCheckpointKey({
+            fingerprint: await (await import('@/src/features/video-subtitle/transcriptionCache')).computeLocalMediaCacheFingerprint(file),
+            provider: 'browser',
+            model: 'base',
+            sourceLanguage: 'en',
+        });
+        memMap.set(mismatchKey, {
+            version: 1, key: mismatchKey, fingerprint: 'wrong', provider: 'browser', model: 'base', sourceLanguage: 'en',
+            resumeAtMs: 5_000, windowIndex: 1, durationMs: 10_000, cues: [{startMs: 0, durationMs: 1_000, text: 'Stale'}], updatedAt: Date.now(),
+        });
+        const mismatchSession = new LocalMediaTranscriptionSession({
+            send: baseSend,
+            translate: async text => text,
+            getModel: () => 'base',
+            getSourceLanguage: () => 'en',
+            getTargetLanguage: () => 'zh-Hans',
+            getProvider: () => 'browser',
+            getNativeBaseUrl: () => '',
+            checkpoints: memCheckpoints,
+            directBinary: {
+                transcribePcm16: async () => null,
+                streamBlobAsr: async (req) => {
+                    expect(req.seekToMs).toBeUndefined();
+                    await req.onCueDelta?.({sequence: 0, windowStartMs: 0, windowEndMs: 2_000, cues: [{startMs: 0, endMs: 1_500, text: 'Fresh completed sentence.'}]});
+                    await req.onCueDelta?.({sequence: 1, windowStartMs: 2_000, windowEndMs: 4_000, cues: [{startMs: 2_000, endMs: 3_500, text: 'Second delta sentence.'}]});
+                    return {handled: true};
+                },
+                close: vi.fn(),
+            },
+            onUpdate: () => undefined,
+        });
+        const mismatchOk = await mismatchSession.transcribe(file, false);
+        expect(mismatchSession.getSnapshot().error).toBe('');
+        expect(mismatchOk).toBe(true);
+        expect(memMap.size).toBe(0);
+
+        // duration mismatch clears checkpoint and errors
+        memMap.set(mismatchKey, {
+            version: 1,
+            key: mismatchKey,
+            fingerprint: await (await import('@/src/features/video-subtitle/transcriptionCache')).computeLocalMediaCacheFingerprint(file),
+            provider: 'browser',
+            model: 'base',
+            sourceLanguage: 'en',
+            resumeAtMs: 50_000,
+            windowIndex: 2,
+            durationMs: 60_000,
+            cues: [{startMs: 0, durationMs: 1_000, text: 'Too far'}],
+            updatedAt: Date.now(),
+        });
+        const durMismatchSession = new LocalMediaTranscriptionSession({
+            send: baseSend,
+            translate: async text => text,
+            getModel: () => 'base',
+            getSourceLanguage: () => 'en',
+            getTargetLanguage: () => 'zh-Hans',
+            getProvider: () => 'browser',
+            getNativeBaseUrl: () => '',
+            checkpoints: memCheckpoints,
+            directBinary: {
+                transcribePcm16: async () => null,
+                streamBlobAsr: async () => ({handled: true, durationMs: 10_000}),
+                close: vi.fn(),
+            },
+            onUpdate: () => undefined,
+        });
+        expect(await durMismatchSession.transcribe(file, false)).toBe(false);
+        expect(durMismatchSession.getSnapshot().error).toContain('断点与当前媒体时长不匹配');
+        expect(memMap.size).toBe(0);
+
+        // explicit reset removes active checkpoint
+        memMap.set(mismatchKey, {
+            version: 1,
+            key: mismatchKey,
+            fingerprint: await (await import('@/src/features/video-subtitle/transcriptionCache')).computeLocalMediaCacheFingerprint(file),
+            provider: 'browser',
+            model: 'base',
+            sourceLanguage: 'en',
+            resumeAtMs: 2_000,
+            windowIndex: 1,
+            durationMs: 10_000,
+            cues: [{startMs: 0, durationMs: 1_000, text: 'Keep until reset'}],
+            updatedAt: Date.now(),
+        });
+        const resetSession = new LocalMediaTranscriptionSession({
+            send: baseSend,
+            translate: async text => text,
+            getModel: () => 'base',
+            getSourceLanguage: () => 'en',
+            getTargetLanguage: () => 'zh-Hans',
+            getProvider: () => 'browser',
+            getNativeBaseUrl: () => '',
+            checkpoints: memCheckpoints,
+            directBinary: {
+                transcribePcm16: async () => null,
+                streamBlobAsr: async () => { throw new Error('stop after binding key'); },
+                close: vi.fn(),
+            },
+            onUpdate: () => undefined,
+        });
+        expect(await resetSession.transcribe(file, false)).toBe(false);
+        expect(memMap.size).toBe(1);
+        resetSession.reset();
+        expect(memMap.size).toBe(0);
+
+        // full cache hit clears stale checkpoint
+        memMap.set(mismatchKey, {
+            version: 1,
+            key: mismatchKey,
+            fingerprint: await (await import('@/src/features/video-subtitle/transcriptionCache')).computeLocalMediaCacheFingerprint(file),
+            provider: 'browser',
+            model: 'base',
+            sourceLanguage: 'en',
+            resumeAtMs: 2_000,
+            windowIndex: 1,
+            durationMs: 10_000,
+            cues: [{startMs: 0, durationMs: 1_000, text: 'Stale before cache'}],
+            updatedAt: Date.now(),
+        });
+        const cacheHitSession = new LocalMediaTranscriptionSession({
+            send: async (raw) => {
+                const msg = raw as {type: string};
+                if (msg.type === 'fluentReadGetVideoAiSubtitleCache') {
+                    return {success: true, hit: true, cues: [{startMs: 0, durationMs: 1_000, text: 'Cached!'}]};
+                }
+                return baseSend(raw);
+            },
+            translate: async text => text,
+            getModel: () => 'base',
+            getSourceLanguage: () => 'en',
+            getTargetLanguage: () => 'zh-Hans',
+            getProvider: () => 'browser',
+            getNativeBaseUrl: () => '',
+            checkpoints: memCheckpoints,
+            onUpdate: () => undefined,
+        });
+        expect(await cacheHitSession.transcribe(file, false)).toBe(true);
+        expect(memMap.size).toBe(0);
+
+        // 4d. streamBlobAsr error propagation (onCueDelta throws, non-fallback fallbackReason throws)
+        const nonFallbackErrSession = new LocalMediaTranscriptionSession({
+            send: baseSend,
+            translate: async text => text,
+            getModel: () => 'base',
+            getSourceLanguage: () => 'en',
+            getTargetLanguage: () => 'zh-Hans',
+            getProvider: () => 'browser',
+            getNativeBaseUrl: () => '',
+            checkpoints: null,
+            directBinary: {
+                transcribePcm16: async () => null,
+                streamBlobAsr: async () => ({handled: false, fallbackReason: 'model-load-failed'}),
+                close: vi.fn(),
+            },
+            onUpdate: () => undefined,
+        });
+        expect(await nonFallbackErrSession.transcribe(file, false)).toBe(false);
+        expect(nonFallbackErrSession.getSnapshot().error).toBe('model-load-failed');
+
+        const deltaErrSession = new LocalMediaTranscriptionSession({
+            send: baseSend,
+            translate: async text => text,
+            getModel: () => 'base',
+            getSourceLanguage: () => 'en',
+            getTargetLanguage: () => 'zh-Hans',
+            getProvider: () => 'browser',
+            getNativeBaseUrl: () => '',
+            checkpoints: null,
+            directBinary: {
+                transcribePcm16: async () => null,
+                streamBlobAsr: async (req) => {
+                    await req.onCueDelta?.({sequence: 0, windowStartMs: 0, windowEndMs: 1_000, cues: [{startMs: 0, endMs: 500, text: 'Boom'}]});
+                    return {handled: true};
+                },
+                close: vi.fn(),
+            },
+            onUpdate: (snap) => {
+                if (snap.phase === 'transcribing') throw new Error('ui delta boom');
+            },
+        });
+        expect(await deltaErrSession.transcribe(file, false)).toBe(false);
+        expect(deltaErrSession.getSnapshot().error).toBe('ui delta boom');
+
+        // 4e. fallback: pcm16 -> streamBlob (with seekToMs), whole-file -> skips streamBlob, >200 MB rejected cleanly
+        const pcm2 = makeSpeechPcm(2);
+        const streamBlobFallbackSpy = vi.fn(async (req: import('@/src/features/video-subtitle/local-media/transcriptionService').LocalMediaBlobStreamRequest) => {
+            await req.onWindow?.({startMs: 2_000, endMs: 4_000, pcm: pcm2, sequence: 0});
+            return {handled: true, durationMs: 4_000};
+        });
+        memMap.set(mismatchKey, {
+            version: 1,
+            key: mismatchKey,
+            fingerprint: await (await import('@/src/features/video-subtitle/transcriptionCache')).computeLocalMediaCacheFingerprint(file),
+            provider: 'browser',
+            model: 'base',
+            sourceLanguage: 'en',
+            resumeAtMs: 2_000,
+            windowIndex: 1,
+            durationMs: 4_000,
+            cues: [{startMs: 0, durationMs: 1_000, text: 'Seeded'}],
+            updatedAt: Date.now(),
+        });
+        const pcm16FallbackSession = new LocalMediaTranscriptionSession({
+            send: baseSend,
+            translate: async text => text,
+            getModel: () => 'base',
+            getSourceLanguage: () => 'en',
+            getTargetLanguage: () => 'zh-Hans',
+            getProvider: () => 'browser',
+            getNativeBaseUrl: () => '',
+            checkpoints: memCheckpoints,
+            directBinary: {
+                transcribePcm16: async () => ({text: 'Blob fallback.', segments: [{startMs: 0, endMs: 1_000, text: 'Blob fallback.'}]}),
+                streamBlobAsr: async () => ({handled: false, fallbackReason: 'asr-orchestrator-unavailable'}),
+                streamBlob: streamBlobFallbackSpy,
+                close: vi.fn(),
+            },
+            onUpdate: () => undefined,
+        });
+        expect(await pcm16FallbackSession.transcribe(file, false)).toBe(true);
+        expect(streamBlobFallbackSpy).toHaveBeenCalledOnce();
+        expect(streamBlobFallbackSpy.mock.calls[0]?.[0].seekToMs).toBe(2_000);
+
+        const skipBlobSpy = vi.fn(async () => ({handled: true}));
+        const decodeWhole = vi.fn(async () => makeAudioBuffer(makeSpeechPcm(24)));
+        const wholeFallbackSession = new LocalMediaTranscriptionSession({
+            send: async (raw) => {
+                const msg = raw as {type: string};
+                if (msg.type === 'fluentReadTranscribeLocalVideoAudio') {
+                    return {success: true, text: 'Second window.', segments: [{startMs: 0, endMs: 1_000, text: 'Second window.'}]};
+                }
+                return baseSend(raw);
+            },
+            translate: async text => text,
+            getModel: () => 'tiny',
+            getSourceLanguage: () => 'en',
+            getTargetLanguage: () => 'zh-Hans',
+            getProvider: () => 'browser',
+            getNativeBaseUrl: () => '',
+            checkpoints: memCheckpoints,
+            directBinary: {
+                transcribePcm16: async () => null,
+                streamBlobAsr: async () => ({handled: false, fallback: 'whole-file', fallbackReason: 'unsupported-codec'}),
+                streamBlob: skipBlobSpy,
+                close: vi.fn(),
+            },
+            decode: {decodeAudioData: decodeWhole},
+            onUpdate: () => undefined,
+        });
+        // Seed checkpoint covering first window (tiny = 10_000ms) so whole-file fallback skips window 0
+        const tinyKey = buildLocalMediaCheckpointKey({
+            fingerprint: await (await import('@/src/features/video-subtitle/transcriptionCache')).computeLocalMediaCacheFingerprint(file),
+            provider: 'browser',
+            model: 'tiny',
+            sourceLanguage: 'en',
+        });
+        memMap.set(tinyKey, {
+            version: 1,
+            key: tinyKey,
+            fingerprint: await (await import('@/src/features/video-subtitle/transcriptionCache')).computeLocalMediaCacheFingerprint(file),
+            provider: 'browser',
+            model: 'tiny',
+            sourceLanguage: 'en',
+            resumeAtMs: 11_000,
+            windowIndex: 1,
+            durationMs: 24_000,
+            cues: [{startMs: 0, durationMs: 1_000, text: 'Already done.'}],
+            updatedAt: Date.now(),
+        });
+        expect(await wholeFallbackSession.transcribe(file, false)).toBe(true);
+        expect(skipBlobSpy).not.toHaveBeenCalled();
+        expect(decodeWhole).toHaveBeenCalledOnce();
+        expect(wholeFallbackSession.getSnapshot().cues.some(c => c.text.includes('Already done.'))).toBe(true);
+
+        // >200 MB file falling back to whole-file decode throws clear actionable error
+        const oversizedFakeFile = {
+            size: MAX_LOCAL_MEDIA_FILE_BYTES + 1,
+            type: 'video/mp4',
+            slice: () => new Blob([new Uint8Array([1])]),
+            arrayBuffer: vi.fn(async () => new ArrayBuffer(0)),
+        };
+        Object.setPrototypeOf(oversizedFakeFile, Blob.prototype);
+        const oversizedSession = new LocalMediaTranscriptionSession({
+            send: baseSend,
+            translate: async text => text,
+            getModel: () => 'base',
+            getSourceLanguage: () => 'en',
+            getTargetLanguage: () => 'zh-Hans',
+            getProvider: () => 'browser',
+            getNativeBaseUrl: () => '',
+            checkpoints: null,
+            directBinary: {
+                transcribePcm16: async () => null,
+                streamBlobAsr: async () => ({handled: false, fallback: 'whole-file', fallbackReason: 'unsupported'}),
+                close: vi.fn(),
+            },
+            onUpdate: () => undefined,
+        });
+        expect(await oversizedSession.transcribe(oversizedFakeFile as unknown as Blob, false)).toBe(false);
+        expect(oversizedSession.getSnapshot().error).toContain('200 MB');
+        expect(oversizedFakeFile.arrayBuffer).not.toHaveBeenCalled();
+
+        // native-qwen checkpoint identity mismatch branch (covers nativeBaseUrl in buildLocalMediaCheckpointKey + matchesCheckpointIdentity)
+        const qwenFingerprint = await (await import('@/src/features/video-subtitle/transcriptionCache')).computeLocalMediaCacheFingerprint(file);
+        const qwenKey = buildLocalMediaCheckpointKey({
+            fingerprint: qwenFingerprint,
+            provider: 'native-qwen',
+            model: 'Qwen/Qwen3-ASR-1.7B',
+            sourceLanguage: 'en',
+            nativeBaseUrl: 'http://127.0.0.1:8000',
+        });
+        memMap.set(qwenKey, {
+            version: 1,
+            key: qwenKey,
+            fingerprint: qwenFingerprint,
+            provider: 'native-qwen',
+            model: 'Qwen/Qwen3-ASR-1.7B',
+            sourceLanguage: 'en',
+            nativeBaseUrl: 'http://127.0.0.1:9999',
+            resumeAtMs: 1_000,
+            windowIndex: 1,
+            durationMs: 2_000,
+            cues: [{startMs: 0, durationMs: 500, text: 'Old qwen'}],
+            updatedAt: Date.now(),
+        });
+        const qwenSession = new LocalMediaTranscriptionSession({
+            send: async (raw) => {
+                const msg = raw as {type: string};
+                if (msg.type === 'fluentReadTranscribeLocalVideoAudio') {
+                    return {success: true, text: 'Qwen line.', segments: [{startMs: 0, endMs: 1_000, text: 'Qwen line.'}]};
+                }
+                return baseSend(raw);
+            },
+            translate: async text => text,
+            getModel: () => 'base',
+            getSourceLanguage: () => 'en',
+            getTargetLanguage: () => 'zh-Hans',
+            getProvider: () => 'native-qwen',
+            getNativeBaseUrl: () => 'http://127.0.0.1:8000',
+            checkpoints: memCheckpoints,
+            decode: {decodeAudioData: async () => makeAudioBuffer(pcm2)},
+            onUpdate: () => undefined,
+        });
+        expect(await qwenSession.transcribe(file, false)).toBe(true);
+    });
 });

@@ -1041,6 +1041,709 @@ describe('streamDecodedAudioWindows Tiers 1-3 (WebCodecs, Safari FLAC, Pre-roll,
     );
     expect(wcAbortRes.fallbackReason).toBe('aborted');
   });
+
+  it('prevents 60s ring overrun under fast 120s hardware AAC burst decoding with decodeQueueSize + ondequeue backpressure and clean abort', async () => {
+    (globalThis as { EncodedAudioChunk?: unknown }).EncodedAudioChunk = FakeEncodedAudioChunk;
+    const totalSeconds = 120;
+    const mp4 = buildMp4AudioFile({
+      codecBox: 'mp4a',
+      sampleRate: 16_000,
+      channels: 1,
+      packetCount: totalSeconds,
+      durationSec: totalSeconds,
+      sampleDescriptionExtra: buildAacEsdsBox(8, 1),
+    });
+
+    // 1. Burst-producing mock AudioDecoder (120s into 60s ring; 1s per packet with distinct sample value per second)
+    // Simulates PR #1764 fast hardware AAC overrun where output bursts ahead of async onWindow draining!
+    let openCount = 0;
+    let closeCount = 0;
+    let queueWaitCount = 0;
+    let maxObservedQueue = 0;
+    const framesPerSec = 16_000;
+    const burstDecoderCtor: AudioDecoderLikeCtor = class BurstAudioDecoder implements AudioDecoderLike {
+      state = 'unconfigured';
+      decodeQueueSize = 0;
+      ondequeue: ((event: Event) => void) | null = null;
+      private packetIdx = 0;
+      private readonly pendingEmit: number[] = [];
+      private readonly init: { output: (data: AudioDataLike) => void; error: (err: unknown) => void };
+      static async isConfigSupported(): Promise<{ supported: boolean }> {
+        return { supported: true };
+      }
+      constructor(init: { output: (data: AudioDataLike) => void; error: (err: unknown) => void }) {
+        this.init = init;
+      }
+      configure(): void {
+        this.state = 'configured';
+      }
+      decode(): void {
+        const idx = this.packetIdx;
+        this.packetIdx += 1;
+        this.pendingEmit.push(idx);
+        this.decodeQueueSize = this.pendingEmit.length;
+        maxObservedQueue = Math.max(maxObservedQueue, this.decodeQueueSize);
+        // Emit asynchronously in bursts (like real hardware AAC) so decodeQueueSize triggers ondequeue wait!
+        if (this.pendingEmit.length >= 2) {
+          setTimeout(() => {
+            const batch = this.pendingEmit.splice(0);
+            this.decodeQueueSize = this.pendingEmit.length;
+            for (const sec of batch) {
+              openCount += 1;
+              const val = (sec + 1) / 200; // distinct marker per second
+              this.init.output(createFakeAudioData({
+                timestampUs: sec * 1_000_000,
+                sampleRate: 16_000,
+                channels: [new Float32Array(framesPerSec).fill(val)],
+                onClose: () => { closeCount += 1; },
+              }));
+            }
+            if (this.ondequeue) {
+              queueWaitCount += 1;
+              const handler = this.ondequeue;
+              handler(new Event('dequeue'));
+              // Second invocation verifies idempotent `settled` guard
+              handler(new Event('dequeue'));
+            }
+          }, 0);
+        }
+      }
+      async flush(): Promise<void> {
+        const rest = this.pendingEmit.splice(0);
+        this.decodeQueueSize = 0;
+        for (const sec of rest) {
+          openCount += 1;
+          const val = (sec + 1) / 200;
+          this.init.output(createFakeAudioData({
+            timestampUs: sec * 1_000_000,
+            sampleRate: 16_000,
+            channels: [new Float32Array(framesPerSec).fill(val)],
+            onClose: () => { closeCount += 1; },
+          }));
+        }
+      }
+      close(): void {
+        this.state = 'closed';
+      }
+    };
+
+    const windows: StreamingAudioWindow[] = [];
+    const burstRes = await streamDecodedAudioWindows(
+      { kind: 'bytes', bytes: mp4 },
+      {
+        audioDecoderCtor: burstDecoderCtor,
+        maxRingDurationMs: 60_000,
+        maxDecodeQueueSize: 2,
+        firstWindowMs: 6_000,
+        windowMs: 25_000,
+        overlapMs: 2_000,
+        onWindow: async (w) => {
+          windows.push(w);
+          await Promise.resolve();
+        },
+      },
+    );
+    expect(burstRes.tier).toBe('webcodecs');
+    expect(burstRes.durationMs).toBe(120_000);
+    expect(openCount).toBe(totalSeconds);
+    expect(closeCount).toBe(totalSeconds);
+    expect(queueWaitCount).toBeGreaterThan(0);
+    expect(maxObservedQueue).toBeLessThanOrEqual(2);
+    // Expected windows with first=6s, window=25s, overlap=2s over 120s:
+    // [0..6000], [4000..29000], [27000..52000], [50000..75000], [73000..98000], [96000..120000]
+    expect(windows.map((w) => [w.startMs, w.endMs])).toEqual([
+      [0, 6_000],
+      [4_000, 29_000],
+      [27_000, 52_000],
+      [50_000, 75_000],
+      [73_000, 98_000],
+      [96_000, 120_000],
+    ]);
+    // Verify zero clipping/overwrite: first sample of each window matches exact source second marker!
+    for (const w of windows) {
+      const startSec = Math.floor(w.startMs / 1000);
+      expect(w.pcm[0]).toBeCloseTo((startSec + 1) / 200, 4);
+      const endSec = Math.ceil(w.endMs / 1000) - 1;
+      expect(w.pcm[w.pcm.length - 1]).toBeCloseTo((endSec + 1) / 200, 4);
+    }
+
+    // 2. Massive single-burst overflow (>60s emitted synchronously during first decode, splitting freeSpace + overflow queue)
+    const bigMp4 = buildMp4AudioFile({
+      codecBox: 'mp4a',
+      sampleRate: 16_000,
+      channels: 1,
+      packetCount: 3,
+      durationSec: 105,
+      sampleDescriptionExtra: buildAacEsdsBox(8, 1),
+    });
+    const bigWindows: StreamingAudioWindow[] = [];
+    const bigRes = await streamDecodedAudioWindows(
+      { kind: 'bytes', bytes: bigMp4 },
+      {
+        audioDecoderCtor: createFakeDecoderCtor({
+          onDecode: (_chunk, { emit, index }) => {
+            // Emit 35s per packet (105s total) into a 60s ring -> triggers both split-push AND full-overflow queue!
+            emit(createFakeAudioData({
+              timestampUs: index * 35_000_000,
+              sampleRate: 16_000,
+              channels: [new Float32Array(35 * 16_000).fill((index + 1) / 10)],
+            }));
+          },
+        }),
+        maxRingDurationMs: 60_000,
+        firstWindowMs: 6_000,
+        windowMs: 25_000,
+        overlapMs: 2_000,
+        onWindow: async (w) => {
+          bigWindows.push(w);
+          if (w.sequence === 0) {
+            // Extra burst during slow onWindow would hit overflow too
+            await Promise.resolve();
+          }
+        },
+      },
+    );
+    expect(bigRes.tier).toBe('webcodecs');
+    expect(bigWindows[0]!.startMs).toBe(0);
+    expect(bigWindows[0]!.endMs).toBe(6_000);
+    expect(bigWindows[0]!.pcm[0]).toBeCloseTo(0.1, 4);
+    expect(bigWindows[bigWindows.length - 1]!.endMs).toBe(105_000);
+    expect(bigWindows[bigWindows.length - 1]!.pcm[bigWindows[bigWindows.length - 1]!.pcm.length - 1]).toBeCloseTo(0.3, 4);
+
+    // 3. Push hitting overflow directly when freeSpace === 0 (two 40s bursts during onWindow before drain)
+    const zeroFreeMp4 = buildMp4AudioFile({
+      codecBox: 'mp4a',
+      sampleRate: 16_000,
+      channels: 1,
+      packetCount: 3,
+      durationSec: 120,
+      sampleDescriptionExtra: buildAacEsdsBox(8, 1),
+    });
+    const zeroFreeWindows: StreamingAudioWindow[] = [];
+    const zeroFreeRes = await streamDecodedAudioWindows(
+      { kind: 'bytes', bytes: zeroFreeMp4 },
+      {
+        audioDecoderCtor: createFakeDecoderCtor({
+          onDecode: (_chunk, { emit, index }) => {
+            if (index === 0) {
+              // Emit 30s + 40s + 50s consecutively before flushReady runs
+              emit(createFakeAudioData({ timestampUs: 0, sampleRate: 16_000, channels: [new Float32Array(30 * 16_000).fill(0.1)] }));
+              emit(createFakeAudioData({ timestampUs: 30_000_000, sampleRate: 16_000, channels: [new Float32Array(40 * 16_000).fill(0.2)] }));
+              emit(createFakeAudioData({ timestampUs: 70_000_000, sampleRate: 16_000, channels: [new Float32Array(50 * 16_000).fill(0.3)] }));
+            }
+          },
+        }),
+        maxRingDurationMs: 60_000,
+        firstWindowMs: 6_000,
+        windowMs: 25_000,
+        overlapMs: 2_000,
+        onWindow: (w) => { zeroFreeWindows.push(w); },
+      },
+    );
+    expect(zeroFreeRes.tier).toBe('webcodecs');
+    expect(zeroFreeWindows[0]!.startMs).toBe(0);
+    expect(zeroFreeWindows[0]!.pcm[0]).toBeCloseTo(0.1, 4);
+    expect(zeroFreeWindows[zeroFreeWindows.length - 1]!.endMs).toBe(120_000);
+
+    // 4. Abort while blocked in ondequeue backpressure wait (clears ondequeue, closes decoder, clears overflow)
+    const backpressureAbort = new AbortController();
+    let abortedDecoderOndequeue: unknown = 'unset';
+    let abortedDecoderClosed = false;
+    const stallAbortCtor: AudioDecoderLikeCtor = class StallAbortDecoder implements AudioDecoderLike {
+      state = 'unconfigured';
+      decodeQueueSize = 0;
+      private _ondequeue: ((event: Event) => void) | null = null;
+      get ondequeue() { return this._ondequeue; }
+      set ondequeue(fn: ((event: Event) => void) | null) {
+        this._ondequeue = fn;
+        abortedDecoderOndequeue = fn;
+        if (fn) {
+          queueMicrotask(() => backpressureAbort.abort());
+        }
+      }
+      static async isConfigSupported(): Promise<{ supported: boolean }> {
+        return { supported: true };
+      }
+      configure(): void { this.state = 'configured'; }
+      decode(): void { this.decodeQueueSize = 5; }
+      async flush(): Promise<void> {}
+      close(): void {
+        this.state = 'closed';
+        abortedDecoderClosed = true;
+      }
+    };
+    const abortWaitRes = await streamDecodedAudioWindows(
+      { kind: 'bytes', bytes: mp4 },
+      {
+        signal: backpressureAbort.signal,
+        audioDecoderCtor: stallAbortCtor,
+        maxDecodeQueueSize: 1,
+        onWindow: () => {},
+      },
+    );
+    expect(abortWaitRes.fallbackReason).toBe('aborted');
+    expect(abortedDecoderClosed).toBe(true);
+    expect(abortedDecoderOndequeue).toBeNull();
+
+    // 5. Async decoder error waking ondequeue wait + abort triggered during flushReady + poll timer wake
+    let triggerErr!: (err: unknown) => void;
+    const errWakeCtor: AudioDecoderLikeCtor = class ErrWakeDecoder implements AudioDecoderLike {
+      state = 'unconfigured';
+      decodeQueueSize = 0;
+      private _ondequeue: ((event: Event) => void) | null = null;
+      get ondequeue() { return this._ondequeue; }
+      set ondequeue(fn: ((event: Event) => void) | null) {
+        this._ondequeue = fn;
+        if (fn) queueMicrotask(() => triggerErr(new Error('async backpressure boom')));
+      }
+      constructor(init: { output: (data: AudioDataLike) => void; error: (err: unknown) => void }) {
+        triggerErr = init.error;
+      }
+      static async isConfigSupported(): Promise<{ supported: boolean }> {
+        return { supported: true };
+      }
+      configure(): void { this.state = 'configured'; }
+      decode(): void { this.decodeQueueSize = 3; }
+      async flush(): Promise<void> {}
+      close(): void { this.state = 'closed'; }
+    };
+    const errWakeRes = await streamDecodedAudioWindows(
+      { kind: 'bytes', bytes: mp4 },
+      { audioDecoderCtor: errWakeCtor, maxDecodeQueueSize: 1, onWindow: () => {} },
+    );
+    expect(errWakeRes.fallbackReason).toBe('decoder-error');
+    expect(errWakeRes.errorMessage).toBe('async backpressure boom');
+
+    // Poll timer fallback when decoder never fires ondequeue, then shrinks decodeQueueSize
+    let pollCalls = 0;
+    const pollCtor: AudioDecoderLikeCtor = class PollDecoder implements AudioDecoderLike {
+      state = 'unconfigured';
+      decodeQueueSize = 0;
+      ondequeue: ((event: Event) => void) | null = null;
+      static async isConfigSupported(): Promise<{ supported: boolean }> {
+        return { supported: true };
+      }
+      configure(): void { this.state = 'configured'; }
+      decode(): void {
+        pollCalls += 1;
+        this.decodeQueueSize = pollCalls === 1 ? 2 : 0;
+        if (pollCalls === 1) {
+          setTimeout(() => { this.decodeQueueSize = 0; }, 2);
+        }
+      }
+      async flush(): Promise<void> {}
+      close(): void { this.state = 'closed'; }
+    };
+    const pollRes = await streamDecodedAudioWindows(
+      { kind: 'bytes', bytes: bigMp4 },
+      { audioDecoderCtor: pollCtor, maxDecodeQueueSize: 1, onWindow: () => {} },
+    );
+    expect(pollRes.tier).toBe('webcodecs');
+
+    // Abort triggered inside onWindow while flushReady runs during backpressure gate, and during decoder.flush()
+    const onWinAbort = new AbortController();
+    const onWinAbortRes = await streamDecodedAudioWindows(
+      { kind: 'bytes', bytes: bigMp4 },
+      {
+        signal: onWinAbort.signal,
+        maxDecodeQueueSize: 1,
+        firstWindowMs: 100,
+        windowMs: 100,
+        overlapMs: 0,
+        audioDecoderCtor: class OnWinAbortDecoder implements AudioDecoderLike {
+          state = 'unconfigured';
+          decodeQueueSize = 0;
+          ondequeue: ((event: Event) => void) | null = null;
+          private readonly emitFn: (data: AudioDataLike) => void;
+          constructor(init: { output: (data: AudioDataLike) => void; error: (err: unknown) => void }) {
+            this.emitFn = init.output;
+          }
+          static async isConfigSupported(): Promise<{ supported: boolean }> { return { supported: true }; }
+          configure(): void { this.state = 'configured'; }
+          decode(): void {
+            this.decodeQueueSize = 2;
+            this.emitFn(createFakeAudioData({ timestampUs: 0, sampleRate: 16_000, channels: [new Float32Array(16_000).fill(0.2)] }));
+          }
+          async flush(): Promise<void> {}
+          close(): void { this.state = 'closed'; }
+        },
+        onWindow: () => { onWinAbort.abort(); },
+      },
+    );
+    expect(onWinAbortRes.fallbackReason).toBe('aborted');
+
+    // Abort during pre-decode flushReady triggered by high-water pressure
+    const hwAbort = new AbortController();
+    const hwAbortRes = await streamDecodedAudioWindows(
+      { kind: 'bytes', bytes: bigMp4 },
+      {
+        signal: hwAbort.signal,
+        firstWindowMs: 100,
+        windowMs: 100,
+        overlapMs: 0,
+        audioDecoderCtor: class HwAbortDecoder implements AudioDecoderLike {
+          state = 'unconfigured';
+          decodeQueueSize = 0;
+          ondequeue: ((event: Event) => void) | null = null;
+          private count = 0;
+          private readonly emitFn: (data: AudioDataLike) => void;
+          constructor(init: { output: (data: AudioDataLike) => void; error: (err: unknown) => void }) {
+            this.emitFn = init.output;
+          }
+          static async isConfigSupported(): Promise<{ supported: boolean }> { return { supported: true }; }
+          configure(): void { this.state = 'configured'; }
+          decode(): void {
+            this.count += 1;
+            if (this.count === 1) {
+              this.emitFn(createFakeAudioData({ timestampUs: 0, sampleRate: 16_000, channels: [new Float32Array(16_000).fill(0.2)] }));
+            }
+          }
+          async flush(): Promise<void> { hwAbort.abort(); }
+          close(): void { this.state = 'closed'; }
+        },
+        onWindow: () => {},
+      },
+    );
+    expect(hwAbortRes.fallbackReason).toBe('aborted');
+
+    // Cover high-water flush before decode() exiting immediately when flushReady brings pressure below high water,
+    // and abort during onWindow inside high-water pre-decode flushReady
+    const hwPreAbort = new AbortController();
+    let hwStep = 0;
+    const hwPreRes = await streamDecodedAudioWindows(
+      { kind: 'bytes', bytes: bigMp4 },
+      {
+        signal: hwPreAbort.signal,
+        firstWindowMs: 100,
+        windowMs: 100,
+        overlapMs: 0,
+        maxRingDurationMs: 200,
+        audioDecoderCtor: class HwPreDecoder implements AudioDecoderLike {
+          state = 'unconfigured';
+          decodeQueueSize = 0;
+          ondequeue: ((event: Event) => void) | null = null;
+          private readonly emitFn: (data: AudioDataLike) => void;
+          constructor(init: { output: (data: AudioDataLike) => void; error: (err: unknown) => void }) {
+            this.emitFn = init.output;
+          }
+          static async isConfigSupported(): Promise<{ supported: boolean }> { return { supported: true }; }
+          configure(): void { this.state = 'configured'; }
+          decode(): void {
+            hwStep += 1;
+            // Push enough to keep high-water pressure right before next packet
+            this.emitFn(createFakeAudioData({ timestampUs: (hwStep - 1) * 100_000, sampleRate: 16_000, channels: [new Float32Array(1600).fill(0.2)] }));
+          }
+          async flush(): Promise<void> {}
+          close(): void { this.state = 'closed'; }
+        },
+        onWindow: (w) => {
+          if (w.sequence === 0) {
+            // Leave ring empty after first packet, no abort yet; next test triggers abort in pre-decode flush
+          }
+        },
+      },
+    );
+    expect(hwPreRes.tier).toBe('webcodecs');
+  });
+
+  it('aborts cleanly inside pre-decode backpressure flushReady and covers empty-queue high-water flush + abort during flushFinal', async () => {
+    (globalThis as { EncodedAudioChunk?: unknown }).EncodedAudioChunk = FakeEncodedAudioChunk;
+    const mp4 = buildMp4AudioFile({
+      codecBox: 'mp4a',
+      sampleRate: 16_000,
+      channels: 1,
+      packetCount: 3,
+      durationSec: 1,
+      sampleDescriptionExtra: buildAacEsdsBox(8, 1),
+    });
+
+    // Hit the `if (options.signal?.aborted) return createAbortedResult()` branch right after pre-decode flushReady
+    const ac1 = new AbortController();
+    let seenDecode1 = 0;
+    const res1 = await streamDecodedAudioWindows(
+      { kind: 'bytes', bytes: mp4 },
+      {
+        signal: ac1.signal,
+        maxDecodeQueueSize: 1,
+        firstWindowMs: 100,
+        windowMs: 100,
+        overlapMs: 0,
+        audioDecoderCtor: class PreFlushAbortDecoder implements AudioDecoderLike {
+          state = 'unconfigured';
+          decodeQueueSize = 0;
+          ondequeue: ((event: Event) => void) | null = null;
+          private readonly emitFn: (data: AudioDataLike) => void;
+          constructor(init: { output: (data: AudioDataLike) => void; error: (err: unknown) => void }) {
+            this.emitFn = init.output;
+          }
+          static async isConfigSupported(): Promise<{ supported: boolean }> { return { supported: true }; }
+          configure(): void { this.state = 'configured'; }
+          decode(): void {
+            seenDecode1 += 1;
+            this.decodeQueueSize = 2;
+            // After onWindow yields, abort before pre-decode check
+            queueMicrotask(() => {
+              this.emitFn(createFakeAudioData({ timestampUs: 0, sampleRate: 16_000, channels: [new Float32Array(1600).fill(0.1)] }));
+              ac1.abort();
+            });
+          }
+          async flush(): Promise<void> {}
+          close(): void { this.state = 'closed'; }
+        },
+        onWindow: async () => { await Promise.resolve(); },
+      },
+    );
+    expect(seenDecode1).toBe(1);
+    expect(res1.fallbackReason).toBe('aborted');
+
+    // Hit the `if (queueSize < maxQueueSize && !emitter.hasHighWaterPressure) break` AFTER pre-decode flushReady
+    // by having decode() leave decodeQueueSize=2 initially, then emitting & clearing queue inside the microtask before next packet
+    let seenDecode2 = 0;
+    const res2 = await streamDecodedAudioWindows(
+      { kind: 'bytes', bytes: mp4 },
+      {
+        maxDecodeQueueSize: 1,
+        firstWindowMs: 100,
+        windowMs: 100,
+        overlapMs: 0,
+        audioDecoderCtor: class ShrinkBeforeWaitDecoder implements AudioDecoderLike {
+          state = 'unconfigured';
+          decodeQueueSize = 0;
+          ondequeue: ((event: Event) => void) | null = null;
+          static async isConfigSupported(): Promise<{ supported: boolean }> { return { supported: true }; }
+          configure(): void { this.state = 'configured'; }
+          decode(): void {
+            seenDecode2 += 1;
+            this.decodeQueueSize = 2;
+            // Shrink on the microtask right as `await emitter.flushReady()` yields!
+            queueMicrotask(() => { this.decodeQueueSize = 0; });
+          }
+          async flush(): Promise<void> {}
+          close(): void { this.state = 'closed'; }
+        },
+        onWindow: () => {},
+      },
+    );
+    expect(seenDecode2).toBe(3);
+    expect(res2.tier).toBe('webcodecs');
+
+    // Hit `if (decoderError !== null) break` right after pre-decode flushReady
+    let triggerAsyncErr!: (err: unknown) => void;
+    const res3 = await streamDecodedAudioWindows(
+      { kind: 'bytes', bytes: mp4 },
+      {
+        maxDecodeQueueSize: 1,
+        audioDecoderCtor: class ErrDuringPreFlushDecoder implements AudioDecoderLike {
+          state = 'unconfigured';
+          decodeQueueSize = 0;
+          ondequeue: ((event: Event) => void) | null = null;
+          constructor(init: { output: (data: AudioDataLike) => void; error: (err: unknown) => void }) {
+            triggerAsyncErr = init.error;
+          }
+          static async isConfigSupported(): Promise<{ supported: boolean }> { return { supported: true }; }
+          configure(): void { this.state = 'configured'; }
+          decode(): void {
+            this.decodeQueueSize = 2;
+            queueMicrotask(() => triggerAsyncErr(new Error('pre-flush error')));
+          }
+          async flush(): Promise<void> {}
+          close(): void { this.state = 'closed'; }
+        },
+        onWindow: () => {},
+      },
+    );
+    expect(res3.fallbackReason).toBe('decoder-error');
+    expect(res3.errorMessage).toBe('pre-flush error');
+
+    // Hit `hasHighWaterPressure` being true BEFORE packet 2 by passing a synchronous burst whose first chunk
+    // exceeds high water while `onWindow` is not triggered (or aborting on packet 1's window)
+    const ac4 = new AbortController();
+    const res4 = await streamDecodedAudioWindows(
+      { kind: 'bytes', bytes: mp4 },
+      {
+        signal: ac4.signal,
+        firstWindowMs: 100,
+        windowMs: 100,
+        overlapMs: 0,
+        audioDecoderCtor: class FirstWinAbortDecoder implements AudioDecoderLike {
+          state = 'unconfigured';
+          decodeQueueSize = 0;
+          ondequeue: ((event: Event) => void) | null = null;
+          private readonly emitFn: (data: AudioDataLike) => void;
+          constructor(init: { output: (data: AudioDataLike) => void; error: (err: unknown) => void }) {
+            this.emitFn = init.output;
+          }
+          static async isConfigSupported(): Promise<{ supported: boolean }> { return { supported: true }; }
+          configure(): void { this.state = 'configured'; }
+          decode(): void {
+            this.emitFn(createFakeAudioData({ timestampUs: 0, sampleRate: 16_000, channels: [new Float32Array(2000).fill(0.1)] }));
+          }
+          async flush(): Promise<void> {}
+          close(): void { this.state = 'closed'; }
+        },
+        onWindow: () => { ac4.abort(); },
+      },
+    );
+    expect(res4.fallbackReason).toBe('aborted');
+
+    // Hit emitter push/drain startIndex branches (ring empty + chunk > capacity + overlapMs = 0)
+    const emptyRingWindows: StreamingAudioWindow[] = [];
+    const emptyRingRes = await streamDecodedAudioWindows(
+      { kind: 'bytes', bytes: mp4 },
+      {
+        maxRingDurationMs: 1_000,
+        firstWindowMs: 1_000,
+        windowMs: 1_000,
+        overlapMs: 0,
+        audioDecoderCtor: createFakeDecoderCtor({
+          onDecode: (_c, { emit, index }) => {
+            if (index === 0) {
+              emit(createFakeAudioData({
+                timestampUs: 0,
+                sampleRate: 16_000,
+                channels: [new Float32Array(2_500 * 16).fill(0.4)], // 2.5s into 1s empty ring
+              }));
+            }
+          },
+        }),
+        onWindow: (w) => { emptyRingWindows.push(w); },
+      },
+    );
+    expect(emptyRingRes.tier).toBe('webcodecs');
+    expect(emptyRingWindows.map((w) => [w.startMs, w.endMs])).toEqual([
+      [0, 1_000],
+      [1_000, 2_000],
+      [2_000, 2_500],
+    ]);
+
+    // Hit lines 991-995: abort, error, and queue-shrink during line 990's pre-decode flushReady!
+    const acPre = new AbortController();
+    let pPre = 0;
+    const preFlushRes = await streamDecodedAudioWindows(
+      { kind: 'bytes', bytes: mp4 },
+      {
+        signal: acPre.signal,
+        maxDecodeQueueSize: 1,
+        firstWindowMs: 100,
+        windowMs: 100,
+        overlapMs: 0,
+        audioDecoderCtor: class PreLoopAbortDecoder implements AudioDecoderLike {
+          state = 'unconfigured';
+          decodeQueueSize = 0;
+          ondequeue: ((event: Event) => void) | null = null;
+          private readonly emitFn: (data: AudioDataLike) => void;
+          constructor(init: { output: (data: AudioDataLike) => void; error: (err: unknown) => void }) {
+            this.emitFn = init.output;
+          }
+          static async isConfigSupported(): Promise<{ supported: boolean }> { return { supported: true }; }
+          configure(): void { this.state = 'configured'; }
+          decode(): void {
+            pPre += 1;
+            if (pPre === 1) {
+              this.decodeQueueSize = 2;
+              setTimeout(() => {
+                this.emitFn(createFakeAudioData({ timestampUs: 0, sampleRate: 16_000, channels: [new Float32Array(1_600).fill(0.2)] }));
+                this.ondequeue?.(new Event('dequeue'));
+              }, 0);
+            }
+          }
+          async flush(): Promise<void> {}
+          close(): void { this.state = 'closed'; }
+        },
+        onWindow: async () => {
+          await Promise.resolve();
+          acPre.abort();
+        },
+      },
+    );
+    expect(preFlushRes.fallbackReason).toBe('aborted');
+
+    // Hit line 994 (decoderError set during line 990's flushReady) & line 995 (queue shrinks to 0 during line 990's flushReady)
+    let emitPreErr!: (err: unknown) => void;
+    let pktErr = 0;
+    const preErrRes = await streamDecodedAudioWindows(
+      { kind: 'bytes', bytes: mp4 },
+      {
+        maxDecodeQueueSize: 1,
+        firstWindowMs: 100,
+        windowMs: 100,
+        overlapMs: 0,
+        audioDecoderCtor: class PreLoopErrDecoder implements AudioDecoderLike {
+          state = 'unconfigured';
+          decodeQueueSize = 0;
+          ondequeue: ((event: Event) => void) | null = null;
+          private readonly emitFn: (data: AudioDataLike) => void;
+          constructor(init: { output: (data: AudioDataLike) => void; error: (err: unknown) => void }) {
+            this.emitFn = init.output;
+            emitPreErr = init.error;
+          }
+          static async isConfigSupported(): Promise<{ supported: boolean }> { return { supported: true }; }
+          configure(): void { this.state = 'configured'; }
+          decode(): void {
+            pktErr += 1;
+            if (pktErr === 1) {
+              this.decodeQueueSize = 2;
+              // Emit during the microtask after line 1008 finishes so line 990 executes onWindow!
+              setTimeout(() => {
+                this.emitFn(createFakeAudioData({ timestampUs: 0, sampleRate: 16_000, channels: [new Float32Array(1_600).fill(0.2)] }));
+                this.ondequeue?.(new Event('dequeue'));
+              }, 0);
+            }
+          }
+          async flush(): Promise<void> {}
+          close(): void { this.state = 'closed'; }
+        },
+        onWindow: async () => {
+          emitPreErr(new Error('mid-flush err'));
+          await Promise.resolve();
+        },
+      },
+    );
+    expect(preErrRes.fallbackReason).toBe('decoder-error');
+
+    let pktShrink = 0;
+    let shrinkDecoder!: { decodeQueueSize: number; ondequeue: ((event: Event) => void) | null };
+    const preShrinkRes = await streamDecodedAudioWindows(
+      { kind: 'bytes', bytes: mp4 },
+      {
+        maxDecodeQueueSize: 1,
+        firstWindowMs: 100,
+        windowMs: 100,
+        overlapMs: 0,
+        audioDecoderCtor: class PreLoopShrinkDecoder implements AudioDecoderLike {
+          state = 'unconfigured';
+          decodeQueueSize = 0;
+          ondequeue: ((event: Event) => void) | null = null;
+          private readonly emitFn: (data: AudioDataLike) => void;
+          constructor(init: { output: (data: AudioDataLike) => void; error: (err: unknown) => void }) {
+            this.emitFn = init.output;
+            shrinkDecoder = this;
+          }
+          static async isConfigSupported(): Promise<{ supported: boolean }> { return { supported: true }; }
+          configure(): void { this.state = 'configured'; }
+          decode(): void {
+            pktShrink += 1;
+            if (pktShrink === 1) {
+              this.decodeQueueSize = 2;
+              setTimeout(() => {
+                this.emitFn(createFakeAudioData({ timestampUs: 0, sampleRate: 16_000, channels: [new Float32Array(3_200).fill(0.2)] }));
+                this.ondequeue?.(new Event('dequeue'));
+              }, 0);
+            }
+          }
+          async flush(): Promise<void> {}
+          close(): void { this.state = 'closed'; }
+        },
+        onWindow: async (w) => {
+          if (w.sequence === 0) {
+            shrinkDecoder.decodeQueueSize = 0;
+          }
+          await Promise.resolve();
+        },
+      },
+    );
+    expect(preShrinkRes.tier).toBe('webcodecs');
+  });
 });
 
 describe('probeEmbeddedSubtitleTracks (MP4 + Matroska/WebM)', () => {

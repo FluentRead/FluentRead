@@ -24,7 +24,7 @@ import {
   type VideoLocalTranscriptionModel,
 } from '@/src/features/video-subtitle/transcription';
 import {probeWebGpuAdapter} from '@/src/shared/onnx/webgpu';
-import { cacheVideoAiModelFiles, removeVideoAiModelFiles } from './modelCache';
+import { cacheVideoAiModelFiles, readCachedVideoAiModelState, removeVideoAiModelFiles } from './modelCache';
 import type {DownloadProgress} from '@/src/core/download/progress';
 import type {ModelSourcePreference} from '@/src/platform/http/modelDownloads';
 import type {VideoPreparationResult, VideoTranscriptionCancelReason, VideoTranscriptionResult, VideoTranscriptionSegment} from '@/src/core/messaging/video';
@@ -473,6 +473,24 @@ function clearIdleDisposal(): void {
   idleDisposeTimer = undefined;
 }
 
+async function assertWhisperSmallReadyForSenseVoiceFallback(sourceLanguage?: string): Promise<void> {
+  const lang = sourceLanguage!.trim();
+  let state: Awaited<ReturnType<typeof readCachedVideoAiModelState>>;
+  try {
+    state = await readCachedVideoAiModelState(['small']);
+  } catch (error) {
+    throw new Error(
+      `SenseVoice Small 不支持「${lang}」，且无法检查回退模型 Whisper Small 的本地缓存状态，请先在设置页下载 Whisper Small 或切换源语言后重试`,
+      {cause: error},
+    );
+  }
+  if (!state.models.includes('small')) {
+    throw new Error(
+      `SenseVoice Small 不支持「${lang}」，且回退模型 Whisper Small 尚未下载，请先在设置页下载 Whisper Small 或切换源语言后重试`,
+    );
+  }
+}
+
 async function transcribeLocalVideoAudioNow(request: LocalVideoTranscriptionRequest): Promise<LocalVideoTranscriptionResult> {
   if (!request.audioPcm16 && !request.audioPcm16Base64 && !request.audioBase64) throw new Error('没有捕获到视频音频');
   const startedAt = performance.now();
@@ -508,9 +526,14 @@ async function transcribeLocalVideoAudioNow(request: LocalVideoTranscriptionRequ
     ? boundedAudio
     : boundedAudio.slice();
   const requestedModel = normalizeVideoLocalTranscriptionModel(request.model);
-  const normalizedModel = requestedModel === 'sensevoice-small' && !isSenseVoiceSupportedLanguage(request.sourceLanguage)
-    ? 'small'
-    : requestedModel;
+  let normalizedModel = requestedModel;
+  if (requestedModel === 'sensevoice-small' && !isSenseVoiceSupportedLanguage(request.sourceLanguage)) {
+    await assertWhisperSmallReadyForSenseVoiceFallback(request.sourceLanguage);
+    if (cancellationVersion !== transcriptionCancellationVersion || request.streamId !== activeStreamId) {
+      throw new Error('本地视频 AI 字幕已取消');
+    }
+    normalizedModel = 'small';
+  }
   const canRecreateRetryFromSource = Boolean(request.audioPcm16 || request.audioPcm16Base64);
   const eagerRetryAudio = preferredDevice === 'wasm' || canRecreateRetryFromSource ? undefined : boundedAudio.slice();
   const buildRetryPayload = preferredDevice === 'wasm'

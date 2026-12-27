@@ -15,6 +15,7 @@ import {
 } from '@/src/features/video-subtitle/background/bilibiliReferrer';
 import {
     attachDirectMediaMessagePort,
+    createDefaultDecodeAudioData,
     DIRECT_MEDIA_STREAM_CHANNEL_NAME,
     disposeDirectMediaStreamChannel,
     installDirectMediaStreamChannel,
@@ -22,6 +23,11 @@ import {
     streamDirectMediaSource,
     type DirectMediaDependencies,
 } from '@/src/features/video-subtitle/offscreen/directMediaSource';
+import {
+    encodeFloat32ToPcm16,
+    remapWindowTranscriptToCues,
+    runStreamingAsrOrchestrator,
+} from '@/src/features/video-subtitle/offscreen/streamingAsrOrchestrator';
 import type {EmbeddedSubtitleTrackResult, StreamingAudioDecodeResult, StreamingAudioSource} from '@/src/features/video-subtitle/offscreen/streamingAudioDecoder';
 
 afterEach(() => {
@@ -584,5 +590,430 @@ describe('Offscreen directMediaSource 协调器', () => {
         } as MessageEvent<unknown>);
         await new Promise(resolve => setTimeout(resolve, 10));
         detachSync();
+    });
+
+    it('createDefaultDecodeAudioData 兼容 OfflineAudioContext / AudioContext / webkitAudioContext 与中止关闭，且 deps.decodeAudioData 正确透传', async () => {
+        const fakeBuffer = {sampleRate: 16_000, length: 100, numberOfChannels: 1, getChannelData: () => new Float32Array(100)} as unknown as AudioBuffer;
+
+        // 1. OfflineAudioContext / AudioContext 均缺失 -> undefined
+        vi.stubGlobal('OfflineAudioContext', undefined);
+        vi.stubGlobal('AudioContext', undefined);
+        vi.stubGlobal('webkitAudioContext', undefined);
+        expect(createDefaultDecodeAudioData()).toBeUndefined();
+
+        // 2. OfflineAudioContext 路径：无 signal、未中止、预中止、运行中中止
+        const offlineDecode = vi.fn(async () => fakeBuffer);
+        vi.stubGlobal('OfflineAudioContext', class FakeOfflineAudioContext {
+            constructor(public ch: number, public len: number, public sr: number) {}
+            decodeAudioData = offlineDecode;
+        });
+        const offlineFn = createDefaultDecodeAudioData()!;
+        await expect(offlineFn(new ArrayBuffer(8))).resolves.toBe(fakeBuffer);
+        const okAc = new AbortController();
+        await expect(offlineFn(new ArrayBuffer(8), okAc.signal)).resolves.toBe(fakeBuffer);
+        const preAc = new AbortController();
+        preAc.abort();
+        await expect(offlineFn(new ArrayBuffer(8), preAc.signal)).rejects.toThrow(/aborted/i);
+        offlineDecode.mockImplementationOnce(() => new Promise<AudioBuffer>(() => undefined));
+        const midAc = new AbortController();
+        const midPromise = offlineFn(new ArrayBuffer(8), midAc.signal);
+        midAc.abort();
+        await expect(midPromise).rejects.toThrow(/aborted/i);
+
+        // 3. AudioContext 与 webkitAudioContext 回退：正常 close()、已关闭不重复 close()、close() reject 不掩盖结果、中止触发 close()
+        vi.stubGlobal('OfflineAudioContext', undefined);
+        const ctxClose = vi.fn(async () => undefined);
+        const ctxDecode = vi.fn(async () => fakeBuffer);
+        let ctxState = 'running';
+        class FakeAudioContext {
+            get state() { return ctxState; }
+            decodeAudioData = ctxDecode;
+            close = ctxClose;
+        }
+        vi.stubGlobal('AudioContext', FakeAudioContext);
+        const acFn = createDefaultDecodeAudioData()!;
+        await expect(acFn(new ArrayBuffer(8))).resolves.toBe(fakeBuffer);
+        expect(ctxClose).toHaveBeenCalledTimes(1);
+
+        ctxClose.mockRejectedValueOnce(new Error('close ignored'));
+        await expect(acFn(new ArrayBuffer(8))).resolves.toBe(fakeBuffer);
+
+        ctxState = 'closed';
+        ctxClose.mockClear();
+        await expect(acFn(new ArrayBuffer(8))).resolves.toBe(fakeBuffer);
+        expect(ctxClose).not.toHaveBeenCalled();
+
+        ctxState = 'running';
+        await expect(acFn(new ArrayBuffer(8), preAc.signal)).rejects.toThrow(/aborted/i);
+
+        ctxDecode.mockImplementationOnce(() => new Promise<AudioBuffer>(() => undefined));
+        const acMid = new AbortController();
+        const acMidPromise = acFn(new ArrayBuffer(8), acMid.signal);
+        acMid.abort();
+        await expect(acMidPromise).rejects.toThrow(/aborted/i);
+        expect(ctxClose).toHaveBeenCalled();
+
+        // webkitAudioContext 回退分支
+        vi.stubGlobal('AudioContext', undefined);
+        vi.stubGlobal('webkitAudioContext', FakeAudioContext);
+        await expect(createDefaultDecodeAudioData()!(new ArrayBuffer(8))).resolves.toBe(fakeBuffer);
+
+        // 4. deps.decodeAudioData 覆盖透传给 streamAudio
+        const customDecode = vi.fn(async () => fakeBuffer);
+        const seenDecodeFns: Array<unknown> = [];
+        await streamDirectMediaSource(
+            {kind: 'blob', file: new Blob([new Uint8Array([1])]), probeSubtitles: false},
+            {onWindow: () => undefined},
+            {
+                decodeAudioData: customDecode,
+                streamAudio: async (_src, opts) => {
+                    seenDecodeFns.push(opts.decodeAudioData);
+                    return streamedOk();
+                },
+            },
+        );
+        expect(seenDecodeFns).toEqual([customDecode]);
+    });
+
+    it('streamingAsrOrchestrator 完整覆盖 PCM16 量化、spliceMap 词级时间戳重映射与 stream-blob-asr 0 B PCM IPC 协议', async () => {
+        // 1. encodeFloat32ToPcm16 覆盖 NaN/Infinity/越界钳制/正负零
+        const pcm16 = encodeFloat32ToPcm16(new Float32Array([Number.NaN, Number.POSITIVE_INFINITY, -2, -0.5, 0, 0.5, 2]));
+        expect(Array.from(pcm16)).toEqual([0, 0, -32768, -16384, 0, 16384, 32767]);
+
+        // 2. remapWindowTranscriptToCues 覆盖 skipped、空输出、spliceMap（含 words）、非 VAD（含负时间钳制与 fallbackText）
+        const baseWindow = {startMs: 5_000, endMs: 11_000, pcm: new Float32Array(100), sequence: 2};
+        expect(remapWindowTranscriptToCues(baseWindow, {text: 'ignored', skipped: true})).toEqual([]);
+        expect(remapWindowTranscriptToCues(baseWindow, {text: '   ', segments: []})).toEqual([]);
+        expect(remapWindowTranscriptToCues(baseWindow, {text: 'Hello fallback'})).toEqual([
+            {startMs: 5_000, endMs: 11_000, text: 'Hello fallback'},
+        ]);
+        expect(remapWindowTranscriptToCues(baseWindow, {
+            text: 'hi there',
+            audioDurationMs: 2_000,
+            segments: [{
+                startMs: -10,
+                endMs: 1_500,
+                text: 'hi there',
+                words: [{text: 'hi', startMs: -5, endMs: 400}, {text: 'there', startMs: 450, endMs: 1_400}],
+            }],
+        })).toEqual([{
+            startMs: 5_000,
+            endMs: 6_500,
+            text: 'hi there',
+            words: [{text: 'hi', startMs: 5_000, endMs: 5_400}, {text: 'there', startMs: 5_450, endMs: 6_400}],
+        }]);
+        expect(remapWindowTranscriptToCues(
+            {
+                ...baseWindow,
+                spliceMap: {
+                    pieces: [
+                        {packedStartMs: 0, packedEndMs: 1_000, sourceStartMs: 5_000, sourceEndMs: 6_000},
+                        {packedStartMs: 1_000, packedEndMs: 2_000, sourceStartMs: 9_000, sourceEndMs: 10_000},
+                    ],
+                    packedDurationMs: 2_000,
+                    sourceStartMs: 5_000,
+                    sourceEndMs: 10_000,
+                },
+            },
+            {
+                text: 'alpha beta',
+                segments: [{
+                    startMs: 100,
+                    endMs: 1_800,
+                    text: 'alpha beta',
+                    words: [
+                        {text: 'alpha', startMs: 100, endMs: 900},
+                        {text: 'beta', startMs: 1_100, endMs: 1_800},
+                    ],
+                }],
+            },
+        )).toEqual([
+            {startMs: 5_100, endMs: 5_900, text: 'alpha', words: [{text: 'alpha', startMs: 5_100, endMs: 5_900}]},
+            {startMs: 9_100, endMs: 9_800, text: 'beta', words: [{text: 'beta', startMs: 9_100, endMs: 9_800}]},
+        ]);
+        // 无 words 的 spliceMap 回映分支
+        expect(remapWindowTranscriptToCues(
+            {
+                ...baseWindow,
+                spliceMap: {
+                    pieces: [{packedStartMs: 0, packedEndMs: 2_000, sourceStartMs: 6_000, sourceEndMs: 8_000}],
+                    packedDurationMs: 2_000,
+                    sourceStartMs: 6_000,
+                    sourceEndMs: 8_000,
+                },
+            },
+            {text: 'plain', segments: [{startMs: 0, endMs: 1_000, text: 'plain'}]},
+        )).toEqual([{startMs: 6_000, endMs: 7_000, text: 'plain'}]);
+
+        // 3. runStreamingAsrOrchestrator 默认选项、subtitles（含/不含 language）与 fallback 分支及取消时不发送 cue delta
+        const abortedSignal = new AbortController();
+        const deltas: unknown[] = [];
+        const subWithLang = await runStreamingAsrOrchestrator({
+            streamId: 's1',
+            signal: abortedSignal.signal,
+            transcribeWindow: async () => ({text: 'x'}),
+            onCueDelta: (d) => { deltas.push(d); },
+            runPipelined: async () => ({
+                media: {status: 'subtitles', language: 'en', cues: [{startMs: 0, endMs: 500, text: 'S'}]},
+                pipeline: {telemetry: {inferredWindows: 0, vadStrippedMs: 0}},
+            }),
+        });
+        expect(subWithLang).toEqual({handled: true, language: 'en', subtitles: [{startMs: 0, endMs: 500, text: 'S'}]});
+        const subNoLang = await runStreamingAsrOrchestrator({
+            streamId: 's2',
+            signal: abortedSignal.signal,
+            transcribeWindow: async () => ({text: 'x'}),
+            onCueDelta: (d) => { deltas.push(d); },
+            runPipelined: async ({consume, signal}) => {
+                await consume(baseWindow, {signal});
+                return {
+                    media: {status: 'subtitles', cues: [{startMs: 0, endMs: 500, text: 'S2'}]},
+                    pipeline: {telemetry: {inferredWindows: 0, vadStrippedMs: 0}},
+                };
+            },
+        });
+        expect(subNoLang).toEqual({handled: true, subtitles: [{startMs: 0, endMs: 500, text: 'S2'}]});
+        expect(deltas).toHaveLength(1);
+        deltas.length = 0;
+        const withUsedUrl = await runStreamingAsrOrchestrator({
+            streamId: 's-url',
+            signal: abortedSignal.signal,
+            transcribeWindow: async () => ({text: 'x'}),
+            onCueDelta: () => undefined,
+            runPipelined: async () => ({
+                media: {status: 'streamed', tier: 'webcodecs', windowCount: 1, durationMs: 1_000, usedUrl: 'https://cdn.example/a.m4s'},
+                pipeline: {telemetry: {inferredWindows: 1, vadStrippedMs: 0}},
+            }),
+        });
+        expect(withUsedUrl).toEqual({
+            handled: true, durationMs: 1_000, windowCount: 1, inferredWindows: 1, vadStrippedMs: 0, tier: 'webcodecs', usedUrl: 'https://cdn.example/a.m4s',
+        });
+        const fbOutcome = await runStreamingAsrOrchestrator({
+            streamId: 's3',
+            signal: abortedSignal.signal,
+            transcribeWindow: async () => ({text: 'x'}),
+            onCueDelta: (d) => { deltas.push(d); },
+            runPipelined: async () => ({
+                media: {status: 'fallback', reason: 'unsupported-codec'},
+                pipeline: {telemetry: {inferredWindows: 0, vadStrippedMs: 0}},
+            }),
+        });
+        expect(fbOutcome).toEqual({handled: false, fallback: 'whole-file', fallbackReason: 'unsupported-codec'});
+        await runStreamingAsrOrchestrator({
+            streamId: 's4',
+            signal: abortedSignal.signal,
+            transcribeWindow: async () => {
+                abortedSignal.abort();
+                return {text: 'late'};
+            },
+            onCueDelta: (d) => { deltas.push(d); },
+            runPipelined: async ({consume, signal}) => {
+                await consume(baseWindow, {signal});
+                return {
+                    media: {status: 'streamed', tier: 'webcodecs', windowCount: 1, durationMs: 6_000},
+                    pipeline: {telemetry: {inferredWindows: 0, vadStrippedMs: 0}},
+                };
+            },
+        });
+        expect(deltas).toEqual([]);
+
+        // 4. 端点无 transcribeWindow 时：pong 不含 supportsStreamBlobAsr，stream-blob-asr 返回 asr-orchestrator-unavailable
+        const file = new Blob([new Uint8Array([1, 2, 3])]);
+        const sentNoAsr: Array<Record<string, unknown>> = [];
+        const portNoAsr = {
+            onmessage: null as ((event: MessageEvent<unknown>) => void) | null,
+            postMessage: (data: unknown) => sentNoAsr.push(data as Record<string, unknown>),
+            close: vi.fn(),
+        };
+        const detachNoAsr = attachDirectMediaMessagePort(portNoAsr as unknown as MessagePort, {});
+        portNoAsr.onmessage?.({data: {kind: 'stream-blob-ping', requestId: 'p0'}} as MessageEvent<unknown>);
+        expect(sentNoAsr[0]).toEqual({kind: 'stream-blob-pong', requestId: 'p0'});
+        portNoAsr.onmessage?.({data: {kind: 'stream-blob-asr', requestId: 'bad-file', file: 'nope'}} as MessageEvent<unknown>);
+        expect(sentNoAsr).toHaveLength(1);
+        portNoAsr.onmessage?.({data: {kind: 'stream-blob-asr', requestId: 'no-asr', file}} as MessageEvent<unknown>);
+        expect(sentNoAsr[1]).toEqual({
+            kind: 'stream-blob-result',
+            requestId: 'no-asr',
+            result: {handled: false, fallback: 'whole-file', fallbackReason: 'asr-orchestrator-unavailable'},
+        });
+        detachNoAsr();
+
+        // 5. 端点有 transcribeWindow 时：pong 广播 supportsStreamBlobAsr: true，完整 stream-blob-asr 仅发送 JSON cue delta（0 B PCM IPC）
+        const sent: Array<Record<string, unknown>> = [];
+        const port = {
+            onmessage: null as ((event: MessageEvent<unknown>) => void) | null,
+            postMessage: (data: unknown) => sent.push(data as Record<string, unknown>),
+            close: vi.fn(),
+        };
+        const probeSubtitles = vi.fn(async () => null);
+        const streamAudio = vi.fn(async (_source: StreamingAudioSource, opts: {onWindow: (w: {startMs: number; endMs: number; pcm: Float32Array; sequence: number}) => Promise<void> | void}) => {
+            await opts.onWindow({startMs: 1_000, endMs: 5_000, pcm: new Float32Array([0.1, 0.2]), sequence: 0});
+            return streamedOk({tier: 'webcodecs', durationMs: 5_000, windowCount: 1});
+        });
+        const transcribeWindow = vi.fn<import('@/src/features/video-subtitle/offscreen/streamingAsrOrchestrator').StreamingAsrTranscribeWindow>(async () => ({
+            text: 'hello world',
+            segments: [{
+                startMs: 0,
+                endMs: 1_000,
+                text: 'hello world',
+                words: [{text: 'hello', startMs: 0, endMs: 400}, {text: 'world', startMs: 500, endMs: 1_000}],
+            }],
+            model: 'sensevoice-small',
+            backend: 'wasm' as const,
+            detectedLanguage: 'en',
+            languageConfidence: 0.99,
+            inferenceMs: 120,
+            decodeMs: 5,
+            audioDurationMs: 4_000,
+        }));
+        const createVadTransform = vi.fn(() => ({
+            transform: async (w: {startMs: number; endMs: number; pcm: Float32Array; sequence: number}) => ({
+                items: [{
+                    ...w,
+                    strippedSilenceMs: 2_000,
+                    spliceMap: {
+                        pieces: [{packedStartMs: 0, packedEndMs: 2_000, sourceStartMs: 1_000, sourceEndMs: 3_000}],
+                        packedDurationMs: 2_000,
+                        sourceStartMs: 1_000,
+                        sourceEndMs: 5_000,
+                    },
+                }],
+                strippedMs: 2_000,
+            }),
+            getStats: () => ({inputWindows: 1, outputWindows: 1, droppedSilenceWindows: 0, strippedSilenceMs: 2_000, fallbackActive: false}),
+            dispose: async () => undefined,
+        }));
+        const detach = attachDirectMediaMessagePort(port as unknown as MessagePort, {
+            probeSubtitles,
+            streamAudio,
+            transcribeWindow,
+            createVadTransform,
+        });
+
+        port.onmessage?.({data: {kind: 'stream-blob-ping', requestId: 'p-asr'}} as MessageEvent<unknown>);
+        expect(sent[0]).toEqual({kind: 'stream-blob-pong', requestId: 'p-asr', supportsStreamBlobAsr: true});
+
+        port.onmessage?.({
+            data: {
+                kind: 'stream-blob-asr',
+                requestId: 'asr-1',
+                streamId: '  custom-stream  ',
+                file,
+                model: 'sensevoice-small',
+                sourceLanguage: 'en',
+                seekToMs: 1_000,
+                enableVad: true,
+                firstWindowMs: 4_000,
+                windowMs: 25_000,
+                overlapMs: 2_000,
+                expectedDurationMs: 5_000,
+                probeSubtitles: false,
+            },
+        } as MessageEvent<unknown>);
+        await vi.waitFor(() => expect(sent.some(m => m.kind === 'stream-blob-result' && m.requestId === 'asr-1')).toBe(true));
+        expect(transcribeWindow).toHaveBeenCalledWith(
+            expect.anything(),
+            {streamId: 'custom-stream', model: 'sensevoice-small', sourceLanguage: 'en'},
+            expect.any(AbortSignal),
+        );
+        expect(sent.some(m => m.kind === 'stream-blob-window')).toBe(false);
+        const deltaMsg = sent.find(m => m.kind === 'stream-blob-cue-delta' && m.requestId === 'asr-1')!;
+        expect(JSON.stringify(deltaMsg)).not.toContain('pcm');
+        expect(deltaMsg.delta).toMatchObject({
+            sequence: 0,
+            windowStartMs: 1_000,
+            windowEndMs: 5_000,
+            strippedSilenceMs: 2_000,
+            detectedLanguage: 'en',
+            languageConfidence: 0.99,
+            model: 'sensevoice-small',
+            backend: 'wasm',
+            inferenceMs: 120,
+            decodeMs: 5,
+            audioDurationMs: 4_000,
+            cues: [{
+                startMs: 1_000,
+                endMs: 2_000,
+                text: 'hello world',
+                words: [{text: 'hello', startMs: 1_000, endMs: 1_400}, {text: 'world', startMs: 1_500, endMs: 2_000}],
+            }],
+        });
+        expect(sent.find(m => m.kind === 'stream-blob-result' && m.requestId === 'asr-1')?.result).toEqual({
+            handled: true,
+            durationMs: 5_000,
+            windowCount: 1,
+            inferredWindows: 1,
+            vadStrippedMs: 2_000,
+            tier: 'webcodecs',
+        });
+
+        // 覆盖 Error 与非 Error 拒绝、以及取消时不发送 result（含默认 streamId = requestId 与 enableVad: false）
+        transcribeWindow.mockRejectedValueOnce(new Error('asr crashed'));
+        port.onmessage?.({data: {kind: 'stream-blob-asr', requestId: 'asr-err1', file, enableVad: false}} as MessageEvent<unknown>);
+        await vi.waitFor(() => expect(sent.some(m => m.kind === 'stream-blob-result' && m.requestId === 'asr-err1')).toBe(true));
+        expect(sent.find(m => m.kind === 'stream-blob-result' && m.requestId === 'asr-err1')?.result).toEqual({
+            handled: false,
+            fallback: 'whole-file',
+            fallbackReason: 'asr crashed',
+        });
+
+        transcribeWindow.mockRejectedValueOnce('raw asr boom');
+        port.onmessage?.({data: {kind: 'stream-blob-asr', requestId: 'asr-err2', file, enableVad: false}} as MessageEvent<unknown>);
+        await vi.waitFor(() => expect(sent.some(m => m.kind === 'stream-blob-result' && m.requestId === 'asr-err2')).toBe(true));
+        expect(sent.find(m => m.kind === 'stream-blob-result' && m.requestId === 'asr-err2')?.result).toEqual({
+            handled: false,
+            fallback: 'whole-file',
+            fallbackReason: 'raw asr boom',
+        });
+
+        transcribeWindow.mockImplementationOnce(async (_w, _r, signal) => {
+            await new Promise<void>((resolve) => { signal.addEventListener('abort', () => resolve(), {once: true}); });
+            return {text: 'cancelled'};
+        });
+        port.onmessage?.({data: {kind: 'stream-blob-asr', requestId: 'asr-cancel1', file, enableVad: false}} as MessageEvent<unknown>);
+        await vi.waitFor(() => expect(transcribeWindow).toHaveBeenCalledTimes(4));
+        port.onmessage?.({data: {kind: 'stream-blob-cancel', requestId: 'asr-cancel1'}} as MessageEvent<unknown>);
+        await new Promise(resolve => setTimeout(resolve, 10));
+        expect(sent.some(m => m.kind === 'stream-blob-result' && m.requestId === 'asr-cancel1')).toBe(false);
+
+        transcribeWindow.mockImplementationOnce(async (_w, _r, signal) => {
+            await new Promise<void>((resolve) => { signal.addEventListener('abort', () => resolve(), {once: true}); });
+            throw new Error('aborted err');
+        });
+        port.onmessage?.({data: {kind: 'stream-blob-asr', requestId: 'asr-cancel2', file, enableVad: false}} as MessageEvent<unknown>);
+        await vi.waitFor(() => expect(transcribeWindow).toHaveBeenCalledTimes(5));
+        port.onmessage?.({data: {kind: 'stream-blob-cancel', requestId: 'asr-cancel2'}} as MessageEvent<unknown>);
+        await new Promise(resolve => setTimeout(resolve, 10));
+        expect(sent.some(m => m.kind === 'stream-blob-result' && m.requestId === 'asr-cancel2')).toBe(false);
+
+        // Cover onRejected when controller.signal.aborted === true (e.g. vadTransform.dispose throws during cancel)
+        createVadTransform.mockImplementationOnce(() => ({
+            transform: async (w: {startMs: number; endMs: number; pcm: Float32Array; sequence: number}) => ({
+                items: [{
+                    ...w,
+                    strippedSilenceMs: 0,
+                    spliceMap: {
+                        pieces: [{packedStartMs: 0, packedEndMs: 1_000, sourceStartMs: w.startMs, sourceEndMs: w.endMs}],
+                        packedDurationMs: 1_000,
+                        sourceStartMs: w.startMs,
+                        sourceEndMs: w.endMs,
+                    },
+                }],
+                strippedMs: 0,
+            }),
+            getStats: () => ({inputWindows: 0, outputWindows: 0, droppedSilenceWindows: 0, strippedSilenceMs: 0, fallbackActive: false}),
+            dispose: async () => { throw new Error('dispose after abort'); },
+        }));
+        transcribeWindow.mockImplementationOnce(async (_w, _r, signal) => {
+            await new Promise<void>((resolve) => { signal.addEventListener('abort', () => resolve(), {once: true}); });
+            return {text: 'cancel-dispose'};
+        });
+        port.onmessage?.({data: {kind: 'stream-blob-asr', requestId: 'asr-cancel-dispose', file}} as MessageEvent<unknown>);
+        await vi.waitFor(() => expect(transcribeWindow).toHaveBeenCalledTimes(6));
+        port.onmessage?.({data: {kind: 'stream-blob-cancel', requestId: 'asr-cancel-dispose'}} as MessageEvent<unknown>);
+        await new Promise(resolve => setTimeout(resolve, 10));
+        expect(sent.some(m => m.kind === 'stream-blob-result' && m.requestId === 'asr-cancel-dispose')).toBe(false);
+
+        detach();
     });
 });

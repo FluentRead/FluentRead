@@ -267,7 +267,7 @@ import {
     LOCAL_MEDIA_ACCEPT_ATTRIBUTE,
     formatMediaBytes,
     formatMediaTimestamp,
-    validateLocalMediaFile,
+    validateLocalMediaForStreaming,
     type LocalMediaKind,
 } from './mediaValidation';
 import type {LocalMediaDecodePorts} from './audioDecoder';
@@ -535,16 +535,14 @@ function openFilePicker(): void {
 
 function loadFile(file: File): void {
     validationError.value = '';
-    const check = validateLocalMediaFile(file);
+    const check = validateLocalMediaForStreaming(file);
     if (!check.ok) {
         validationError.value = check.code === 'empty'
             ? t('video.localMedia.errorEmpty')
-            : check.code === 'tooLarge'
-                ? t('video.localMedia.errorTooLarge')
-                : t('video.localMedia.errorUnsupported');
+            : t('video.localMedia.errorUnsupported');
         return;
     }
-    session.reset();
+    session.reset({clearCheckpoint: false});
     revokeCurrentUrl();
     selectedFile.value = file;
     baseName.value = check.baseName;

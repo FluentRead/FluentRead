@@ -294,10 +294,42 @@ export function startOffscreenApp(): void {
     }
     let closeDirectMediaBootstrap: (() => void) | undefined;
     const pendingDirectMediaPongs = new Set<string>();
+    const createDirectMediaTranscribeWindow = (
+        encodePcm16: (samples: Float32Array) => Int16Array,
+    ) => async (
+        window: {readonly pcm: Float32Array},
+        request: {readonly streamId: string; readonly model?: string; readonly sourceLanguage?: string},
+        signal: AbortSignal,
+    ) => {
+        if (signal.aborted) {
+            throw new DOMException('Streaming ASR aborted', 'AbortError');
+        }
+        const transcriptionMod = await videoTranscription.load();
+        const streamId = request.streamId;
+        const onAbort = () => {
+            void transcriptionMod.cancelLocalVideoTranscription(streamId, 'cancel');
+        };
+        signal.addEventListener('abort', onAbort, {once: true});
+        try {
+            return await videoAiKeepAlive.track(() => transcriptionMod.transcribeLocalVideoAudio({
+                streamId,
+                model: request.model,
+                sourceLanguage: request.sourceLanguage,
+                audioPcm16: encodePcm16(window.pcm),
+            }));
+        } finally {
+            signal.removeEventListener('abort', onAbort);
+        }
+    };
     const directMediaSource = createLazyLoader<DirectMediaSourceModule>(
         async () => {
-            const mod = await import('@/src/features/video-subtitle/offscreen/directMediaSource');
-            mod.installDirectMediaStreamChannel();
+            const [mod, orchestratorMod] = await Promise.all([
+                import('@/src/features/video-subtitle/offscreen/directMediaSource'),
+                import('@/src/features/video-subtitle/offscreen/streamingAsrOrchestrator'),
+            ]);
+            mod.installDirectMediaStreamChannel(undefined, {
+                transcribeWindow: createDirectMediaTranscribeWindow(orchestratorMod.encodeFloat32ToPcm16),
+            });
             closeDirectMediaBootstrap?.();
             return mod;
         },
@@ -418,6 +450,64 @@ export function startOffscreenApp(): void {
         removeMangaModels: async () => (await imageTranslation.load()).removeMangaModels(),
         videoAi: {
             transcribe: (request) => videoAiKeepAlive.track(async () => (await videoTranscription.load()).transcribeLocalVideoAudio(request)),
+            streamDirectMedia: async (request, signal) => {
+                const [directMod, orchestratorMod] = await Promise.all([
+                    import('@/src/features/video-subtitle/offscreen/directMediaSource'),
+                    import('@/src/features/video-subtitle/offscreen/streamingAsrOrchestrator'),
+                ]);
+                const common = {
+                    ...(request.seekToMs !== undefined ? {seekToMs: request.seekToMs} : {}),
+                    ...(request.firstWindowMs !== undefined ? {firstWindowMs: request.firstWindowMs} : {}),
+                    ...(request.windowMs !== undefined ? {windowMs: request.windowMs} : {}),
+                    ...(request.overlapMs !== undefined ? {overlapMs: request.overlapMs} : {}),
+                    ...(request.expectedDurationMs !== undefined ? {expectedDurationMs: request.expectedDurationMs} : {}),
+                    ...(request.probeSubtitles !== undefined ? {probeSubtitles: request.probeSubtitles} : {}),
+                };
+                const mediaRequest = request.kind === 'bilibili-dash'
+                    ? {
+                        kind: 'bilibili-dash' as const,
+                        candidateUrls: request.candidateUrls ?? [],
+                        ...(request.dnrAvailable !== undefined ? {dnrAvailable: request.dnrAvailable} : {}),
+                        ...common,
+                    }
+                    : request.kind === 'hls'
+                        ? {
+                            kind: 'hls' as const,
+                            url: request.url ?? '',
+                            ...(request.candidateUrls !== undefined ? {candidateUrls: request.candidateUrls} : {}),
+                            ...common,
+                        }
+                        : {
+                            kind: 'url' as const,
+                            url: request.url ?? '',
+                            ...(request.headers !== undefined ? {headers: request.headers} : {}),
+                            ...common,
+                        };
+                return orchestratorMod.runDirectMediaStreamingAsr({
+                    streamId: request.workerStreamId,
+                    ...(request.model !== undefined ? {model: request.model} : {}),
+                    ...(request.sourceLanguage !== undefined ? {sourceLanguage: request.sourceLanguage} : {}),
+                    ...(request.enableVad !== undefined ? {enableVad: request.enableVad} : {}),
+                    signal,
+                    transcribeWindow: createDirectMediaTranscribeWindow(orchestratorMod.encodeFloat32ToPcm16),
+                    onCueDelta: (delta) => {
+                        try {
+                            runtime.sendMessage({
+                                type: 'fluentReadDirectMediaCueDeltaRelay',
+                                workerStreamId: request.workerStreamId,
+                                targetTabId: request.targetTabId,
+                                ...(request.targetFrameId !== undefined ? {targetFrameId: request.targetFrameId} : {}),
+                                streamId: request.streamId,
+                                generation: request.generation,
+                                delta,
+                            }, () => {
+                                try { void runtime.lastError; } catch { /* 已失效的 runtime 无需再次通知。 */ }
+                            });
+                        } catch { /* 已失效的 runtime 无需中断流式处理。 */ }
+                    },
+                    runPipelined: (pipelinedOpts) => directMod.streamDirectMediaPipelined(mediaRequest, pipelinedOpts),
+                });
+            },
             // 预热只加载已缓存的模型；只有预下载才有网络进度可发布，两者均需 15 秒保活维持 MV3 SW 活跃。
             prepare: (request) => request.keepWarm === true
                 ? videoAiKeepAlive.track(() => loadVideoTranscriptionForPrepare(request.model).then((mod) => mod.prepareLocalVideoTranscriptionModel(request.model, {keepWarm: true, streamId: request.streamId})))

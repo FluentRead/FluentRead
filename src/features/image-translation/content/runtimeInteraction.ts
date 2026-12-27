@@ -5,7 +5,7 @@
  * 模块边界：协调 pointer/contextmenu/click/MutationObserver 事件与 runtimeStore；状态创建与销毁由 runtimeStore.hooks 执行。
  */
 import {config} from '@/src/services/config/store';
-import {isFluentReadUiMutationRecord} from './imageMemoryCache';
+import {isFluentReadUiMutationRecord, releaseTranslatedSurfaceResources} from './imageMemoryCache';
 import {isImagePresentationOccluded, resolveImagePresentation} from './presentation';
 import {isOpenImageViewer, samePreviewImage, visibleImageViewers} from './imagePreview';
 import {isImageHoverEligible} from './hoverEligibility';
@@ -27,7 +27,7 @@ import {
 import {loadImage} from './runtimeImageData';
 import {HYBRID_COMPOSITOR_HOST_ATTR} from './hybridCompositor';
 import {getOverlayHybridCompositor, ignorePreviewInputLayer, updateOverlayPosition} from './runtimeOverlay';
-import {cacheResult, pruneDisconnectedCacheEntries} from './runtimeCache';
+import {cacheResult, isSurfaceReferenced, pruneDisconnectedCacheEntries} from './runtimeCache';
 import {showTranslatedImage} from './runtimeTranslation';
 
 function pointInVisibleControl(element: HTMLElement, x: number, y: number): boolean {
@@ -269,6 +269,11 @@ export function clearPendingPreview(): void {
     runtimeStore.pendingPreview = null;
     window.clearTimeout(pending.timer);
     pending.controller.abort();
+    if (pending.bitmap) {
+        releaseTranslatedSurfaceResources(pending.bitmap, {
+            stillReferenced: isSurfaceReferenced(pending.bitmap),
+        });
+    }
     syncLayoutObservation();
 }
 
@@ -396,6 +401,7 @@ function inheritPreviewResult(
         viewer, state, resource: pending.resource, bitmap, revision: pending.revision,
         declaredSrc: image.src, variantLoading: false,
     };
+    pending.bitmap = undefined;
     clearPendingPreview();
     clearHoverTimer(state);
     state.hoverEntry = false;
@@ -424,8 +430,16 @@ export function updateImagePreview(): void {
         left: Math.max(0, rect.left), top: Math.max(0, rect.top),
         right: Math.min(window.innerWidth, rect.right), bottom: Math.min(window.innerHeight, rect.bottom),
     };
+    const ignorePreviewLayer = ignorePreviewInputLayer(viewer);
+    const ignoreOwnedForeground = (element: Element) => {
+        for (const activeState of runtimeStore.activeStates) {
+            const host = getOverlayHybridCompositor(activeState)?.host;
+            if (host && (element === host || host.contains(element))) return true;
+        }
+        return ignorePreviewLayer(element);
+    };
     if (visible.right <= visible.left || visible.bottom <= visible.top
-        || isImagePresentationOccluded(surface, visible, runtimeStore.imageOverlayHost, image, null, ignorePreviewInputLayer(viewer))) return;
+        || isImagePresentationOccluded(surface, visible, runtimeStore.imageOverlayHost, image, null, ignoreOwnedForeground)) return;
     if (!pending.loadedImages.has(image) && pending.settlingImage !== image) {
         // complete 可能先于首次 load 任务。给浏览器一帧结算，避免接管后把首次 load 当成同地址重载。
         pending.settlingImage = image;
@@ -443,8 +457,8 @@ export function scheduleOverlayPositionUpdate(scrollOnly = false): void {
         runtimeStore.positionFrame = null;
         const onlyScroll = !runtimeStore.layoutRecheckPending;
         runtimeStore.layoutRecheckPending = false;
-        updateImagePreview();
         for (const state of runtimeStore.activeStates) updateOverlayPosition(state, onlyScroll);
+        updateImagePreview();
     });
 }
 

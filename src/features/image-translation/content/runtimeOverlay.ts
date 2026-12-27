@@ -101,6 +101,32 @@ function needsImageTransformHost(style: CSSStyleDeclaration): boolean {
         || matrix[0] <= 0 || matrix[3] <= 0 || Math.abs(matrix[1]) > 1e-8 || Math.abs(matrix[2]) > 1e-8;
 }
 
+/** 合成源图及其祖先的 2×2 线性变换矩阵并清零平移分量，防止宿主已定位到 rect 时二次平移。 */
+function composeLinearTransformMatrix(surface: HTMLElement, style: CSSStyleDeclaration, stopAt: Element | null): string {
+    let a = 1, b = 0, c = 0, d = 1;
+    let hasMatrix = false;
+    const chain: CSSStyleDeclaration[] = [style];
+    for (let ancestor = surface.parentElement; ancestor && ancestor !== stopAt; ancestor = ancestor.parentElement) {
+        chain.push(getComputedStyle(ancestor));
+    }
+    for (let i = chain.length - 1; i >= 0; i -= 1) {
+        const raw = chain[i].transform;
+        if (!raw || raw === 'none') continue;
+        const parsed = /^matrix\(([^)]+)\)$/.exec(raw)?.[1].split(',').map(Number);
+        if (!parsed || parsed.length !== 6 || parsed.some((value) => !Number.isFinite(value))) {
+            return style.transform && style.transform !== 'none' ? style.transform : raw;
+        }
+        const [ma, mb, mc, md] = parsed;
+        const na = a * ma + c * mb;
+        const nb = b * ma + d * mb;
+        const nc = a * mc + c * md;
+        const nd = b * mc + d * md;
+        a = na; b = nb; c = nc; d = nd;
+        hasMatrix = true;
+    }
+    return hasMatrix ? `matrix(${a}, ${b}, ${c}, ${d}, 0, 0)` : (style.transform === 'none' ? '' : style.transform || '');
+}
+
 function imageComputedStyleMap(surface: HTMLElement): {get(property: string): unknown} | undefined {
     return (surface as HTMLElement & {computedStyleMap?: () => {get(property: string): unknown}}).computedStyleMap?.();
 }
@@ -401,7 +427,8 @@ function applyVisibleOverlayAndBitmap(
             : {objectFit: style.objectFit || 'fill', objectPosition: style.objectPosition || '50% 50%'};
         const scaleX = surface.offsetWidth ? rect.width / surface.offsetWidth / hostScaleX : 1;
         const scaleY = surface.offsetHeight ? rect.height / surface.offsetHeight / hostScaleY : 1;
-        const useTransformStage = metrics.transformed && surface.offsetWidth > 0 && surface.offsetHeight > 0;
+        const useTransformStage = metrics.requiresTransformHost && surface.offsetWidth > 0 && surface.offsetHeight > 0;
+        const container = localHost?.parentElement ?? document.documentElement;
         const parsePx = (value?: string) => Number.parseFloat(value || '0') || 0;
         const clipPath = `inset(${(top - rect.top) / hostScaleY}px ${(rect.right - right) / hostScaleX}px ${(rect.bottom - bottom) / hostScaleY}px ${(left - rect.left) / hostScaleX}px)`;
         compositor.syncPresentation({
@@ -415,9 +442,9 @@ function applyVisibleOverlayAndBitmap(
             borderRadius: style.borderRadius || '0px',
             filter: style.filter || 'none',
             imageClipPath: style.clipPath || 'none',
-            transform: useTransformStage ? style.transform || '' : '',
+            transform: useTransformStage ? composeLinearTransformMatrix(surface, style, container) : '',
             transformOrigin: useTransformStage ? style.transformOrigin || '' : '',
-            translate: useTransformStage ? style.getPropertyValue('translate') : '',
+            translate: '',
             rotate: useTransformStage ? style.getPropertyValue('rotate') : '',
             scale: useTransformStage ? style.getPropertyValue('scale') : '',
             stageWidth: useTransformStage ? surface.offsetWidth : 0,
@@ -435,7 +462,7 @@ function applyVisibleOverlayAndBitmap(
             scaleX,
             scaleY,
             theme: resolveControlTheme(),
-            container: localHost?.parentElement ?? document.documentElement,
+            container,
             insideLink: Boolean(state.image.closest?.('a[href]')),
         });
     }

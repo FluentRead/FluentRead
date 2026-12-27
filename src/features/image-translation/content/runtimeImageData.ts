@@ -297,8 +297,9 @@ async function tryReadRawImageData(
         if (!isStaticIdentityRasterBytes(mime, head, blob.size)) return null;
         return await readBlobAsDataUrl(blob, deadline, signal);
     } catch (error) {
-        if (signal?.aborted || (error instanceof Error && error.name === 'AbortError')) throw createImageAbortError();
+        if (signal?.aborted) throw createImageAbortError();
         if (timedOut || (error instanceof Error && error.message === '图片读取超时')) throw new Error('图片读取超时');
+        if (error instanceof Error && error.name === 'AbortError') throw createImageAbortError();
         return null;
     } finally {
         clearTimeout(timer);

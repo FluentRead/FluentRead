@@ -4,6 +4,8 @@
  * 主要内容：导出 clearWarmTasks、clearMangaCache、lookupPersistentRenderPlan、storePersistentRenderPlan、clearPersistentRenderPlanCache、forgetLightResult、lightResult、releaseSurface、saveLightResult、deleteCachedResult、pruneDisconnectedCacheEntries、trimFastCache、cacheResult、warmMangaPage 与 prepareMangaCachedImages。
  * 模块边界：操作 runtimeStore 缓存集合、合成器与持久化渲染计划缓存单例；状态创建、显示和按钮反馈经 runtimeStore.hooks 执行，不引入 ONNX 或推理依赖。
  */
+import {resolveConfiguredModel} from '@/src/core/config/catalog';
+import {getCompositeTranslationConfigFingerprint} from '@/src/core/config/compositeTranslation';
 import {getFeatureModelOverrideById} from '@/src/core/config/featureServices';
 import {buildGlossaryRevision} from '@/src/core/glossary';
 import {config} from '@/src/services/config/store';
@@ -32,6 +34,7 @@ import {
     surfacePixels,
     type ImageTranslationLine,
     type ImageTranslationState,
+    type TranslatedSurface,
 } from './runtimeState';
 import {detachLocalBitmapHost} from './runtimeOverlay';
 
@@ -140,11 +143,14 @@ export function deleteCachedRenderPlan(sourceUrl: string, configId?: string): vo
     if (!sourceKey) return;
     if (configId !== undefined) {
         renderPlanCache.delete(renderPlanCompositeKey(configId, sourceKey));
-        return;
+    } else {
+        for (const [key, entry] of Array.from(renderPlanCache.entries())) {
+            if (entry.sourceKey === sourceKey) renderPlanCache.delete(key);
+        }
     }
-    for (const [key, entry] of Array.from(renderPlanCache.entries())) {
-        if (entry.sourceKey === sourceKey) renderPlanCache.delete(key);
-    }
+    try {
+        void Promise.resolve(persistentRenderCache.delete(buildPersistentRenderPlanKey(sourceKey))).catch(() => false);
+    } catch { /* ignore persistent delete errors */ }
 }
 
 export function getRenderPlanCacheStats(): {size: number; bytes: number} {
@@ -164,10 +170,24 @@ function buildPersistentRenderPlanKey(
 ): string {
     const service = overrides?.service ?? (config.imageTranslationService || config.service);
     const featureModel = getFeatureModelOverrideById(config, 'image', service);
-    const model = overrides?.model ?? (featureModel || config.customModel?.[service] || config.model?.[service] || '');
+    const resolvedModel = resolveConfiguredModel(config.model?.[service], config.customModel?.[service]);
+    const model = overrides?.model ?? (featureModel || resolvedModel || '');
     const glossaryLibraries = Array.isArray(config.glossaryLibraries) ? config.glossaryLibraries : [];
-    const glossaryRevision = overrides?.glossaryRevision
-        ?? buildGlossaryRevision(glossaryLibraries, Boolean(config.glossaryEnabled));
+    let glossaryRevision = overrides?.glossaryRevision;
+    if (glossaryRevision === undefined) {
+        const baseGlossary = buildGlossaryRevision(glossaryLibraries, Boolean(config.glossaryEnabled));
+        const extraConfig = hashStringContent(JSON.stringify([
+            config.system_role?.[service],
+            config.user_role?.[service],
+            config.modelThinking?.[service]?.[featureModel],
+            config.modelThinking?.[service]?.[config.model?.[service]],
+            config.modelThinking?.[service]?.[config.customModel?.[service]],
+            config.enableAIContext,
+            config.imageTranslationInferenceBackend,
+            getCompositeTranslationConfigFingerprint(config, service),
+        ])).slice(5);
+        glossaryRevision = `${baseGlossary}|${extraConfig}`;
+    }
     return buildPersistentRenderCacheKey({
         sourceKey,
         sourceLang: overrides?.sourceLang ?? config.from,
@@ -265,6 +285,18 @@ export function clearWarmTasks(): void {
     runtimeStore.warming.clear();
 }
 
+export function isSurfaceReferenced(surface: TranslatedSurface | null | undefined): boolean {
+    if (!surface) return false;
+    if (runtimeStore.pendingPreview?.bitmap === surface || runtimeStore.imagePreview?.bitmap === surface) return true;
+    for (const state of runtimeStore.activeStates) {
+        if (state.translatedImage === surface) return true;
+    }
+    for (const cached of runtimeStore.resultCache.values()) {
+        if (cached.translatedImage === surface) return true;
+    }
+    return false;
+}
+
 export function deleteCachedResult(image: HTMLImageElement): void {
     const cached = runtimeStore.resultCache.get(image);
     if (!cached) return;
@@ -272,7 +304,7 @@ export function deleteCachedResult(image: HTMLImageElement): void {
     runtimeStore.resultCache.delete(image);
     const surface = cached.translatedImage;
     releaseTranslatedSurfaceResources(surface, {
-        stillReferenced: Array.from(runtimeStore.activeStates).some((state) => state.translatedImage === surface),
+        stillReferenced: isSurfaceReferenced(surface),
     });
 }
 
@@ -282,7 +314,6 @@ export function clearMangaCache(): void {
     runtimeStore.lightCache.clear();
     runtimeStore.lightKeys = new WeakMap();
     renderPlanCache.clear();
-    void clearPersistentRenderPlanCache();
     Array.from(runtimeStore.resultCache.keys()).forEach(deleteCachedResult);
     runtimeStore.mangaCanvas?.resetCache();
     runtimeStore.mangaBackground?.resetCache();
@@ -314,7 +345,7 @@ export function releaseSurface(state: ImageTranslationState): void {
     state.localBitmapGeometry = undefined;
     state.layoutFallback = false;
     releaseTranslatedSurfaceResources(surface, {
-        stillReferenced: runtimeStore.resultCache.get(state.image)?.translatedImage === surface,
+        stillReferenced: isSurfaceReferenced(surface),
     });
 }
 
@@ -379,7 +410,7 @@ export function cacheResult(state: ImageTranslationState, identity: string): voi
 }
 
 /** 独立的单任务合成队列只复用成品，不占用或绕过 OCR 队列。 */
-export function warmMangaPage(image: HTMLImageElement): Promise<void> {
+export function warmMangaPage(image: HTMLImageElement, options?: {readonly allowInactive?: boolean}): Promise<void> {
     const existing = runtimeStore.warming.get(image);
     // 移出附近窗口后会立即取消，但 finally 可能尚未清槽；同一检查点返页要串行创建新任务。
     if (existing && !existing.controller.signal.aborted) return existing.promise;
@@ -396,7 +427,7 @@ export function warmMangaPage(image: HTMLImageElement): Promise<void> {
         try {
             surface = page.patches.length ? await composeMangaPage(image, page, controller.signal) : undefined;
             if (!runtimeStore.mounted || controller.signal.aborted || !image.isConnected || !imageTranslationAllowed(true)
-                || !runtimeStore.mangaStatus.active || document.hidden || !config.useCache || sourceIdentity(image) !== source
+                || (!options?.allowInactive && !runtimeStore.mangaStatus.active) || document.hidden || !config.useCache || sourceIdentity(image) !== source
                 || configurationIdentity(true) !== identity) {
                 if (surface) {surface.width = 0; surface.height = 0;}
                 return;

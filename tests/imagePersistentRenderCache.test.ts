@@ -759,12 +759,14 @@ describe('runtimeCache L3 persistent render plan bridge', () => {
         expect(await clearPersistentRenderPlanCache(rejectingCache)).toBe(false);
         expect(await clearPersistentRenderPlanCache(syncThrowClearCache)).toBe(false);
 
-        // clearMangaCache clears L1 and triggers best-effort L3 clear without throwing.
+        // clearMangaCache clears L1 without wiping cross-session L3 storage.
         saveCachedRenderPlan('https://example.test/l1.png', 'cfg-l1', makePayload());
         const singletonClearSpy = vi.spyOn(persistentRenderCache, 'clear').mockRejectedValueOnce(new Error('idb gone'));
         expect(() => clearMangaCache()).not.toThrow();
-        expect(singletonClearSpy).toHaveBeenCalledTimes(1);
+        expect(singletonClearSpy).not.toHaveBeenCalled();
         expect(getCachedRenderPlan('https://example.test/l1.png', 'cfg-l1')).toBeUndefined();
+        expect(await clearPersistentRenderPlanCache()).toBe(false);
+        expect(singletonClearSpy).toHaveBeenCalledTimes(1);
         await Promise.resolve();
         expect(putSpy).toHaveBeenCalled();
     });

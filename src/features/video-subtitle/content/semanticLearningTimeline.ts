@@ -32,7 +32,36 @@ function formatSemanticUnit(unit: SemanticUnit, cues: readonly VideoSubtitleCue[
   return text;
 }
 
+const timelineCache = new WeakMap<
+  readonly VideoSubtitleCue[],
+  {
+    length: number;
+    defaultResult?: SemanticLearningSentence[];
+    byOverrides?: WeakMap<ReadonlyMap<string, SemanticOverride>, {size: number; result: SemanticLearningSentence[]}>;
+  }
+>();
+
+type SemanticLearningTimeIndex = {findIndexAtTime(time: number, selected: number): number};
+const timeIndexCache = new WeakMap<readonly SemanticLearningSentence[], {length: number; index: SemanticLearningTimeIndex}>();
+
+function cloneTimeline(items: readonly SemanticLearningSentence[]): SemanticLearningSentence[] {
+  return items.map(item => ({...item, cueIndices: [...item.cueIndices]}));
+}
+
 export function buildSemanticLearningTimeline(cues: readonly VideoSubtitleCue[], overrides?: ReadonlyMap<string, SemanticOverride>): SemanticLearningSentence[] {
+  let cacheEntry = timelineCache.get(cues);
+  if (!cacheEntry || cacheEntry.length !== cues.length) {
+    cacheEntry = {length: cues.length};
+    timelineCache.set(cues, cacheEntry);
+  }
+  if (!overrides) {
+    if (cacheEntry.defaultResult) return cloneTimeline(cacheEntry.defaultResult);
+  } else {
+    const byOverrides = cacheEntry.byOverrides;
+    const hit = byOverrides?.get(overrides);
+    if (hit && hit.size === overrides.size) return cloneTimeline(hit.result);
+  }
+
   const result: SemanticLearningSentence[] = [];
   let previousSourceEnded = true;
   for (const group of buildVideoSentenceTimeline(cues)) {
@@ -94,10 +123,18 @@ export function buildSemanticLearningTimeline(cues: readonly VideoSubtitleCue[],
     }
   }
   result.forEach((unit, index) => {unit.previousText = result[index - 1]?.text || ''; unit.nextText = result[index + 1]?.text || '';});
+  if (!overrides) {
+    cacheEntry.defaultResult = cloneTimeline(result);
+  } else {
+    const byOverrides = cacheEntry.byOverrides ?? (cacheEntry.byOverrides = new WeakMap());
+    byOverrides.set(overrides, {size: overrides.size, result: cloneTimeline(result)});
+  }
   return result;
 }
 /** 同 cue 多句共享时间时不能凭播放器时钟猜是哪一句；优先保留选择，否则取该包络首句。 */
-export function createSemanticLearningTimeIndex(sentences: readonly SemanticLearningSentence[]) {
+export function createSemanticLearningTimeIndex(sentences: readonly SemanticLearningSentence[]): SemanticLearningTimeIndex {
+  const cached = timeIndexCache.get(sentences);
+  if (cached && cached.length === sentences.length) return cached.index;
   const index = createVideoSentenceTimeIndex(sentences);
   const key = (unit: SemanticLearningSentence) => `${unit.playbackGroupId}\0${unit.startMs}\0${unit.endMs}`;
   const first = new Map<string, number>();
@@ -106,7 +143,7 @@ export function createSemanticLearningTimeIndex(sentences: readonly SemanticLear
     const identity = key(unit);
     if (!first.has(identity)) first.set(identity, at);
   });
-  return {findIndexAtTime(time: number, selected: number): number {
+  const built: SemanticLearningTimeIndex = {findIndexAtTime(time: number, selected: number): number {
     const found = index.findIndexAtTime(time);
     if (found < 0) return -1;
     const unit = sentences[found];
@@ -116,4 +153,6 @@ export function createSemanticLearningTimeIndex(sentences: readonly SemanticLear
       && current.startMs === unit.startMs && current.endMs === unit.endMs) return selected;
     return first.get(key(unit))!;
   }};
+  timeIndexCache.set(sentences, {length: sentences.length, index: built});
+  return built;
 }

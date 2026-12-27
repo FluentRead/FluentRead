@@ -32,7 +32,7 @@ function fixture(markup = '') {
     vi.stubGlobal('MutationObserver', class {constructor(callback: MutationCallback) {mutation = callback;} observe() {} disconnect = disconnect;});
     vi.stubGlobal('ResizeObserver', class {constructor(callback: ResizeObserverCallback) {resize = callback;} observe() {} disconnect() {}});
     const flush = () => {const current = [...frames.values()]; frames.clear(); current.forEach(callback => callback(0));};
-    const notify = (addedNodes: Node[] = [], removedNodes: Node[] = []) => mutation([{addedNodes, removedNodes}] as unknown as MutationRecord[], {} as MutationObserver);
+    const notify = (addedNodes: Node[] = [], removedNodes: Node[] = [], target?: Node) => mutation([{addedNodes, removedNodes, target}] as unknown as MutationRecord[], {} as MutationObserver);
     const media = (tag: 'audio' | 'video' = 'audio') => {
         const node = document.createElement(tag) as HTMLMediaElement;
         let rect = {left: 20, top: 50, right: 420, bottom: 104, width: 400, height: 54};
@@ -49,7 +49,10 @@ it('mounts once on media insertion, ignores unrelated text and owned scans, and 
     const text = f.document.createTextNode('unrelated'); f.notify([text]); expect(f.frames.size).toBe(0);
     const scan = f.document.createElement('video'); scan.className = 'fluent-read-video-ui'; f.document.body.appendChild(scan);
     f.notify([scan]); expect(f.frames.size).toBe(0);
-    const {node} = f.media(); f.notify([node]); f.notify([node]); expect(f.frames.size).toBe(1);
+    const ownedText = f.document.createTextNode('owned-text'); scan.appendChild(ownedText);
+    const {node} = f.media();
+    f.notify([node], [], ownedText); expect(f.frames.size).toBe(0);
+    f.notify([node]); f.notify([node]); expect(f.frames.size).toBe(1);
     f.flush(); expect(mount).toHaveBeenCalledOnce();
     f.notify([node]); f.flush(); expect(mount).toHaveBeenCalledOnce();
     node.remove(); f.notify([], [node]); f.flush(); expect(unmount).toHaveBeenCalledOnce();

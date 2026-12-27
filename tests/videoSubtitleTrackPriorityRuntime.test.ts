@@ -1163,8 +1163,13 @@ describe('public mounted X subtitle track priority and lifecycle', () => {
     f.document.dispatchEvent(new f.window.Event('visibilitychange'));f.window.dispatchEvent(new f.window.Event('pageshow'));await vi.advanceTimersByTimeAsync(20);
     expect(f.displayed()).toEqual(displayed);expect(requestFrame).toHaveBeenCalledTimes(2);
     expect(f.callsFor('A visible original caption.')).toBe(1);
+    f.window.dispatchEvent(Object.assign(new f.window.Event('pagehide'), {persisted: true}));
+    expect(cancelFrame).toHaveBeenCalledWith(2);
+    f.window.dispatchEvent(new f.window.Event('pageshow'));
+    expect(requestFrame).toHaveBeenCalledTimes(3);
+    f.window.dispatchEvent(Object.assign(new f.window.Event('pagehide'), {persisted: false}));
     dispose();f.window.dispatchEvent(new f.window.Event('pageshow'));f.document.dispatchEvent(new f.window.Event('visibilitychange'));
-    await settle();expect(f.document.getElementById(VIDEO_TRANSLATION_BUTTON_ID)).toBeNull();expect(requestFrame).toHaveBeenCalledTimes(2);
+    await settle();expect(f.document.getElementById(VIDEO_TRANSLATION_BUTTON_ID)).toBeNull();expect(requestFrame).toHaveBeenCalledTimes(3);
   });
 
   it('X frame clock reads the live track without a second sync when the cue changes', async () => {

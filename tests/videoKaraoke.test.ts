@@ -427,4 +427,95 @@ describe('逐字高亮控制器', () => {
     setVideoCaptionText(original, '三四', true);
     expect(frames.size).toBe(0);
   });
+
+  it('关闭时懒挂载零监听，启用时挂接并随关闭卸载；prefers-reduced-motion 静态点亮且响应偏好切换', () => {
+    const original = createLine();
+    const video = original.ownerDocument.createElement('video') as unknown as HTMLVideoElement;
+    Object.assign(video, {currentTime: 0, paused: false, ended: false, playbackRate: 1});
+    original.ownerDocument.body.appendChild(video);
+    const addSpy = vi.spyOn(original.ownerDocument, 'addEventListener');
+    const removeSpy = vi.spyOn(original.ownerDocument, 'removeEventListener');
+    const frames = new Map<number, () => void>();
+    let frameId = 0;
+    let enabled = false;
+    let reduced = false;
+    let mediaChangeListener: (() => void) | undefined;
+    const mql = {
+      get matches() { return reduced; },
+      addEventListener: vi.fn((_name: string, listener: () => void) => { mediaChangeListener = listener; }),
+      removeEventListener: vi.fn((_name: string, listener: () => void) => {
+        if (mediaChangeListener === listener) mediaChangeListener = undefined;
+      }),
+    };
+    controller = createVideoKaraokeController({
+      window: {
+        requestAnimationFrame: (cb: FrameRequestCallback) => { frameId += 1; frames.set(frameId, () => cb(0)); return frameId; },
+        cancelAnimationFrame: (id: number) => { frames.delete(id); },
+        matchMedia: () => mql as unknown as MediaQueryList,
+      },
+      document: original.ownerDocument,
+      isEnabled: () => enabled,
+      getVideo: () => video,
+      getLines: () => [original],
+      getTiming: () => ({startMs: 0, durationMs: 4000}),
+    });
+
+    // 关闭态初始化：零媒体事件监听、零帧调度。
+    expect(addSpy).not.toHaveBeenCalled();
+    setVideoCaptionText(original, '一二', true);
+    expect(frames.size).toBe(0);
+    expect(states(original)).toEqual([null, null]);
+
+    // 启用后通过 sync() 懒挂接 6 个媒体监听并开始逐帧扫光。
+    enabled = true;
+    controller.sync();
+    expect(addSpy).toHaveBeenCalledTimes(6);
+    expect(frames.size).toBe(1);
+
+    // 切换系统减弱动态效果：立即静态全亮（sung），零帧循环，卸下 6 个媒体监听。
+    reduced = true;
+    mediaChangeListener?.();
+    expect(removeSpy).toHaveBeenCalledTimes(6);
+    expect(frames.size).toBe(0);
+    expect(states(original)).toEqual(['sung', 'sung']);
+
+    // 减弱动态效果下新写入字幕行直接静态全亮，不调度 rAF。
+    setVideoCaptionText(original, '三四', true);
+    expect(frames.size).toBe(0);
+    expect(states(original)).toEqual(['sung', 'sung']);
+
+    // 恢复动态效果后重新挂接媒体监听并启动扫光；关闭后再次全部卸下。
+    addSpy.mockClear();
+    removeSpy.mockClear();
+    reduced = false;
+    mediaChangeListener?.();
+    expect(addSpy).toHaveBeenCalledTimes(6);
+    expect(frames.size).toBe(1);
+
+    enabled = false;
+    controller.sync();
+    expect(removeSpy).toHaveBeenCalledTimes(6);
+    expect(frames.size).toBe(0);
+
+    // 销毁移除 matchMedia 监听且后续不响应。
+    controller.destroy();
+    expect(mql.removeEventListener).toHaveBeenCalledOnce();
+    expect(mediaChangeListener).toBeUndefined();
+
+    // matchMedia 返回 null 或无 addEventListener 时安全降级。
+    const nullMqlController = createVideoKaraokeController({
+      window: {
+        requestAnimationFrame: () => 1,
+        cancelAnimationFrame: () => undefined,
+        matchMedia: () => null as unknown as MediaQueryList,
+      },
+      document: original.ownerDocument,
+      isEnabled: () => false,
+      getVideo: () => null,
+      getLines: () => [original],
+      getTiming: () => null,
+    });
+    nullMqlController.sync();
+    nullMqlController.destroy();
+  });
 });

@@ -51,8 +51,21 @@ type SidecarCueIndex =
   | {cues: VideoSubtitleCue[]; length: number; sorted: true; starts: number[]; maxEnds: number[]}
   | {cues: VideoSubtitleCue[]; length: number; sorted: false};
 
+type TrackCueIndex =
+  | {length: number; firstStart: number; lastStart: number; sorted: true; starts: number[]; maxEnds: number[]}
+  | {length: number; firstStart: number; lastStart: number; sorted: false};
+
+const CC_NEGATIVE_CACHE_TTL_MS = 1_500;
+const CC_NEGATIVE_CACHE_MAX_ENTRIES = 16;
+
+function readElementChildCount(element: Element): number {
+  return element.children?.length ?? 0;
+}
+
 export class XCaptionSource {
   private readonly changedTracks = new Map<TextTrack, TextTrackMode>();
+  private readonly missingCcPlayers = new Map<HTMLElement, {expiresAt: number; childCount: number}>();
+  private readonly trackCueIndices = new WeakMap<object, TrackCueIndex>();
   private hiddenCueVideo: HTMLMediaElement | null = null;
   private rememberedButtonState: 'on' | 'off' | null = null;
   private cachedCcPlayer: HTMLElement | null = null;
@@ -120,6 +133,7 @@ export class XCaptionSource {
     this.cachedContainer = null;
     this.cachedSegment = null;
     this.sidecarIndex = undefined;
+    this.missingCcPlayers.clear();
   }
 
   private readCachedNativeCaptionControlState(player: HTMLElement | null | undefined): 'on' | 'off' | null {
@@ -140,6 +154,13 @@ export class XCaptionSource {
     }
     this.cachedCcPlayer = null;
     this.cachedCcButton = null;
+    const now = Date.now();
+    const childCount = readElementChildCount(player);
+    const missing = this.missingCcPlayers.get(player);
+    if (missing) {
+      if (now < missing.expiresAt && missing.childCount === childCount) return null;
+      this.missingCcPlayers.delete(player);
+    }
     let state: 'on' | 'off' | null = null;
     let matchedButton: Element | null = null;
     for (const candidate of player.querySelectorAll('button, [role="button"]')) {
@@ -148,6 +169,7 @@ export class XCaptionSource {
       if (candidateState === 'off') {
         this.cachedCcPlayer = player;
         this.cachedCcButton = candidate;
+        this.missingCcPlayers.delete(player);
         return 'off';
       }
       if (candidateState === 'on') {
@@ -158,6 +180,12 @@ export class XCaptionSource {
     if (matchedButton) {
       this.cachedCcPlayer = player;
       this.cachedCcButton = matchedButton;
+      this.missingCcPlayers.delete(player);
+    } else {
+      this.missingCcPlayers.set(player, {expiresAt: now + CC_NEGATIVE_CACHE_TTL_MS, childCount});
+      if (this.missingCcPlayers.size > CC_NEGATIVE_CACHE_MAX_ENTRIES) {
+        this.missingCcPlayers.delete(this.missingCcPlayers.keys().next().value!);
+      }
     }
     return state;
   }
@@ -251,6 +279,37 @@ export class XCaptionSource {
     return active;
   }
 
+  private getTrackCueIndex(cues: TextTrackCueList): TrackCueIndex {
+    const length = cues.length;
+    const firstStart = cues[0]!.startTime;
+    const lastStart = cues[length - 1]!.startTime;
+    const cached = this.trackCueIndices.get(cues);
+    if (cached && cached.length === length && cached.firstStart === firstStart && cached.lastStart === lastStart) {
+      return cached;
+    }
+    const starts = new Array<number>(length);
+    const maxEnds = new Array<number>(length);
+    let previousStart = -Infinity;
+    let runningMaxEnd = -Infinity;
+    for (let i = 0; i < length; i += 1) {
+      const cue = cues[i]!;
+      const start = cue.startTime;
+      const end = cue.endTime;
+      if (!Number.isFinite(start) || !Number.isFinite(end) || start < previousStart) {
+        const unsorted: TrackCueIndex = {length, firstStart, lastStart, sorted: false};
+        this.trackCueIndices.set(cues, unsorted);
+        return unsorted;
+      }
+      previousStart = start;
+      starts[i] = start;
+      if (end > runningMaxEnd) runningMaxEnd = end;
+      maxEnds[i] = runningMaxEnd;
+    }
+    const sorted: TrackCueIndex = {length, firstStart, lastStart, sorted: true, starts, maxEnds};
+    this.trackCueIndices.set(cues, sorted);
+    return sorted;
+  }
+
   private readActiveTrackText(track: TextTrack, currentMs: number): string {
     const activeCues = Array.from(track.activeCues || []);
     if (activeCues.length > 0) {
@@ -259,11 +318,30 @@ export class XCaptionSource {
         .filter(Boolean)
         .join('\n');
     }
-    // Firefox/Safari 在 hidden 或 seek 瞬间可能返回空的 activeCues，此时按 currentTime 从 track.cues 回退读取。
-    if (!Number.isFinite(currentMs) || !track.cues || track.cues.length === 0) return '';
+    // Firefox/Safari 在 hidden 或 seek 瞬间可能返回空的 activeCues，此时按 currentTime 从 track.cues 二分回退读取。
+    const cues = track.cues;
+    if (!Number.isFinite(currentMs) || !cues || cues.length === 0) return '';
     const currentSec = currentMs / 1000;
+    const index = this.getTrackCueIndex(cues);
     const matched: string[] = [];
-    for (const cue of Array.from(track.cues)) {
+    if (index.sorted) {
+      let low = 0;
+      let high = index.starts.length;
+      while (low < high) {
+        const mid = (low + high) >>> 1;
+        if (index.starts[mid]! <= currentSec) low = mid + 1;
+        else high = mid;
+      }
+      for (let i = low - 1; i >= 0 && index.maxEnds[i]! > currentSec; i -= 1) {
+        const cue = cues[i]!;
+        if (currentSec >= cue.endTime) continue;
+        const cleaned = cleanSubtitleText(String((cue as TextTrackCue & {text?: string}).text || ''));
+        if (cleaned) matched.push(cleaned);
+      }
+      return matched.reverse().join('\n');
+    }
+    for (let i = 0; i < cues.length; i += 1) {
+      const cue = cues[i]!;
       if (!Number.isFinite(cue.startTime) || !Number.isFinite(cue.endTime)) continue;
       if (currentSec < cue.startTime || currentSec >= cue.endTime) continue;
       const cleaned = cleanSubtitleText(String((cue as TextTrackCue & {text?: string}).text || ''));

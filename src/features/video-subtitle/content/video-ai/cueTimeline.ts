@@ -1,7 +1,7 @@
 /**
  * @file src/features/video-subtitle/content/video-ai/cueTimeline.ts
  * 文件职责：合并 AI 字幕 cue、规范化有界时间轴并按 spoken 时间选择当前 cue。
- * 主要内容：处理重叠窗口（先比较时间再比较文本，远离的 cue 跳过分词与 LCS）、短暂时间孔洞、迟到识别元数据和严格播放头可见性，将完成的识别字幕转换为可立即回放的原文时间轴。
+ * 主要内容：处理重叠窗口（先比较时间再比较文本，远离的 cue 跳过分词与 LCS）、短暂时间孔洞、迟到识别元数据和严格播放头可见性，维护 12,000 条有界上限与 O(1) 均摊增量尾部窗口合并器，并为有序与无序数组提供 WeakMap 二分可见性索引。
  * 模块边界：只处理时间轴数据结构，不读取播放器、不触发翻译，也不修改页面 DOM。
  */
 import type { VideoTranscriptionWordTiming } from '@/src/core/messaging/video';
@@ -24,7 +24,7 @@ export const VIDEO_AI_CUE_LATE_GRACE_MS = 0;
 export const VIDEO_AI_CUE_MIN_DURATION_MS = 500;
 export const VIDEO_AI_CUE_MERGE_GAP_MS = 500;
 export const VIDEO_AI_CUE_GAP_FILL_MS = 560;
-export const VIDEO_AI_MAX_CUE_COUNT = 1_200;
+export const VIDEO_AI_MAX_CUE_COUNT = 12_000;
 
 type VideoAiTimelineCue = VideoSubtitleCue
   & Partial<Pick<VideoAiStabilizedCue, 'availableAtMs' | 'spokenEndMs'>>
@@ -116,6 +116,29 @@ function normalizeVideoAiCueEnd(cue: VideoAiTimelineCue): VideoAiTimelineCue {
   };
 }
 
+function prepareOrderedVideoAiCues(cues: readonly VideoSubtitleCue[]): VideoAiTimelineCue[] {
+  const ordered: VideoAiTimelineCue[] = [];
+  let previousStart = -Infinity;
+  let isSorted = true;
+  for (let i = 0; i < cues.length; i += 1) {
+    const cue = cues[i]!;
+    if (!Number.isFinite(cue.startMs) || typeof cue.text !== 'string' || !cue.text.trim()) continue;
+    const startMs = Math.max(0, cue.startMs);
+    if (startMs < previousStart) isSorted = false;
+    previousStart = startMs;
+    ordered.push({
+      ...cue,
+      startMs,
+      durationMs: Number.isFinite(cue.durationMs)
+        ? Math.max(VIDEO_AI_CUE_MIN_DURATION_MS, cue.durationMs)
+        : VIDEO_AI_CUE_MIN_DURATION_MS,
+      text: normalizeCueText(cue.text),
+    });
+  }
+  if (!isSorted) ordered.sort((left, right) => left.startMs - right.startMs);
+  return ordered;
+}
+
 /**
  * 将 AI cue 的可见时长收敛到 spoken 时间轴。该操作必须在完整窗口的
  * correction/consolidation 之后执行，否则会让 correction 失去用于判定
@@ -123,21 +146,10 @@ function normalizeVideoAiCueEnd(cue: VideoAiTimelineCue): VideoAiTimelineCue {
  * 字幕允许同时出现的合法重叠语义。
  */
 export function normalizeVideoAiSubtitleTimeline(cues: VideoSubtitleCue[]): VideoSubtitleCue[] {
-  const ordered = [...cues]
-    .filter((cue) => Number.isFinite(cue.startMs) && typeof cue.text === 'string' && cue.text.trim())
-    .map((cue) => ({
-      ...cue,
-      startMs: Math.max(0, cue.startMs),
-      durationMs: Number.isFinite(cue.durationMs)
-        ? Math.max(VIDEO_AI_CUE_MIN_DURATION_MS, cue.durationMs)
-        : VIDEO_AI_CUE_MIN_DURATION_MS,
-      text: normalizeCueText(cue.text),
-    }))
-    .sort((left, right) => left.startMs - right.startMs);
+  const ordered = prepareOrderedVideoAiCues(cues);
 
   const result: VideoAiTimelineCue[] = [];
-  for (const sourceCue of ordered) {
-    const cue = {...sourceCue} as VideoAiTimelineCue;
+  for (const cue of ordered) {
     const previous = result[result.length - 1];
     if (!previous) {
       result.push(cue);
@@ -182,20 +194,10 @@ export function normalizeVideoAiSubtitleTimeline(cues: VideoSubtitleCue[]): Vide
  * 不会把不相关的句子强行合并；重叠时由后一个真实 start 接管时间轴。
  */
 export function mergeVideoAiSubtitleCues(cues: VideoSubtitleCue[]): VideoSubtitleCue[] {
-  const ordered = [...cues]
-    .filter((cue) => Number.isFinite(cue.startMs) && typeof cue.text === 'string' && cue.text.trim())
-    .map((cue) => ({
-      ...cue,
-      startMs: Math.max(0, cue.startMs),
-      durationMs: Number.isFinite(cue.durationMs)
-        ? Math.max(VIDEO_AI_CUE_MIN_DURATION_MS, cue.durationMs)
-        : VIDEO_AI_CUE_MIN_DURATION_MS,
-      text: normalizeCueText(cue.text),
-    }))
-    .sort((left, right) => left.startMs - right.startMs);
+  const ordered = prepareOrderedVideoAiCues(cues);
 
   const result: VideoAiTimelineCue[] = [];
-  for (const cue of ordered as VideoAiTimelineCue[]) {
+  for (const cue of ordered) {
     const previous = result[result.length - 1];
     if (!previous) {
       result.push(cue);
@@ -275,12 +277,15 @@ export interface IncrementalCueMerger<T extends VideoSubtitleCue = VideoSubtitle
   reset(): void;
 }
 
-interface IncrementalPrefixCheckpoint {
+interface IncrementalPrefixCheckpoint<T extends VideoSubtitleCue = VideoSubtitleCue> {
   readonly prefixLen: number;
-  readonly rawCutMs: number;
+  readonly safeAfterMs: number;
   readonly rawMaxStartMs: number;
-  readonly outputCutMs: number;
   readonly rawCountBefore: number;
+  readonly rawEndIdx: number;
+  readonly rawFirstCue: T | undefined;
+  readonly rawEndCue: T | undefined;
+  readonly fastEligible: boolean;
 }
 
 function isValidRawCue(cue: VideoSubtitleCue): boolean {
@@ -309,7 +314,7 @@ export function createIncrementalCueMerger<T extends VideoSubtitleCue = VideoSub
   const { afterMerge, consolidate } = options;
 
   let finalized: T[] = [];
-  let checkpoints: IncrementalPrefixCheckpoint[] = [];
+  let checkpoints: IncrementalPrefixCheckpoint<T>[] = [];
 
   const runPipeline = (input: T[]): { mergedCount: number; normalized: T[] } => {
     const merged = mergeVideoAiSubtitleCues(input) as T[];
@@ -322,16 +327,29 @@ export function createIncrementalCueMerger<T extends VideoSubtitleCue = VideoSub
   const buildCheckpoints = (
     prefixCount: number,
     baseRawCount: number,
+    baseRawEndIdx: number,
+    rawFirstCue: T | undefined,
     tailRaw: readonly T[],
     tailNormalized: readonly T[],
-  ): IncrementalPrefixCheckpoint[] => {
+    fastTail: boolean,
+  ): IncrementalPrefixCheckpoint<T>[] => {
     if (tailNormalized.length < 2 || tailRaw.length === 0) return [];
-    const spans = tailRaw.map(getRawCueSpan).sort((left, right) => left.startMs - right.startMs);
-    const nextCheckpoints: IncrementalPrefixCheckpoint[] = [];
+    const spans = tailRaw.map(getRawCueSpan);
+    let spansSorted = true;
+    for (let i = 1; i < spans.length; i += 1) {
+      if (spans[i]!.startMs < spans[i - 1]!.startMs) {
+        spansSorted = false;
+        break;
+      }
+    }
+    if (!spansSorted) spans.sort((left, right) => left.startMs - right.startMs);
+    const fastEligible = fastTail && spansSorted;
+    const nextCheckpoints: IncrementalPrefixCheckpoint<T>[] = [];
     let rawPtr = 0;
     let rawMaxEnd = -Infinity;
     let rawMaxStart = -Infinity;
     let outputMaxEnd = -Infinity;
+    let runningSafeAfter = -Infinity;
 
     for (let i = 0; i < tailNormalized.length - 1; i += 1) {
       const current = tailNormalized[i]!;
@@ -346,15 +364,35 @@ export function createIncrementalCueMerger<T extends VideoSubtitleCue = VideoSub
         rawPtr += 1;
       }
 
-      if (rawPtr > 0 && outputMaxEnd + safeMarginMs < nextStartMs && rawMaxEnd + safeMarginMs < nextStartMs) {
-        nextCheckpoints.push({
-          prefixLen: prefixCount + i + 1,
-          rawCutMs: rawMaxEnd,
-          rawMaxStartMs: rawMaxStart,
-          outputCutMs: outputMaxEnd,
-          rawCountBefore: baseRawCount + rawPtr,
-        });
-      }
+      if (rawPtr === 0) continue;
+      // 强检查点：前序 raw/output 结束距下一句超过 gap-fill 窗口且起点超出 consolidate 窗口，下一句任意修改均不影响前缀。
+      const isGapBoundary = outputMaxEnd + VIDEO_AI_CUE_GAP_FILL_MS < nextStartMs
+        && rawMaxEnd + VIDEO_AI_CUE_GAP_FILL_MS < nextStartMs
+        && rawMaxStart + safeMarginMs < nextStartMs;
+      // 连续语音检查点：无静音停顿时仍可按 dirty 边界推进，但要求下一条 raw cue 起点唯一且远离 dirty 窗口，避免边界反向合并或漏掉同起点长尾 cue。
+      const isContinuousBoundary = !isGapBoundary
+        && rawPtr < spans.length
+        && spans[rawPtr]!.startMs === nextStartMs
+        && (rawPtr + 1 >= spans.length || spans[rawPtr + 1]!.startMs > nextStartMs)
+        && outputMaxEnd <= nextStartMs
+        && rawMaxEnd <= nextStartMs
+        && rawMaxStart + safeMarginMs < nextStartMs;
+      if (!isGapBoundary && !isContinuousBoundary) continue;
+
+      const candidateSafeAfter = isGapBoundary
+        ? Math.max(outputMaxEnd, rawMaxEnd) + safeMarginMs
+        : Math.max(outputMaxEnd, rawMaxEnd, spans[rawPtr]!.endMs) + safeMarginMs;
+      runningSafeAfter = Math.max(runningSafeAfter, candidateSafeAfter);
+      nextCheckpoints.push({
+        prefixLen: prefixCount + i + 1,
+        safeAfterMs: runningSafeAfter,
+        rawMaxStartMs: rawMaxStart,
+        rawCountBefore: baseRawCount + rawPtr,
+        rawEndIdx: baseRawEndIdx + rawPtr,
+        rawFirstCue,
+        rawEndCue: fastEligible ? tailRaw[rawPtr - 1] : undefined,
+        fastEligible,
+      });
     }
     return nextCheckpoints;
   };
@@ -372,9 +410,7 @@ export function createIncrementalCueMerger<T extends VideoSubtitleCue = VideoSub
         const dirtyThreshold = dirtyFromMs!;
         while (checkpoints.length > 0) {
           const top = checkpoints[checkpoints.length - 1]!;
-          if (top.outputCutMs + safeMarginMs < dirtyThreshold && top.rawCutMs + safeMarginMs < dirtyThreshold) {
-            break;
-          }
+          if (top.safeAfterMs < dirtyThreshold) break;
           checkpoints.pop();
         }
         useCheckpoints = checkpoints.length > 0;
@@ -383,48 +419,107 @@ export function createIncrementalCueMerger<T extends VideoSubtitleCue = VideoSub
       }
 
       let active = useCheckpoints ? checkpoints[checkpoints.length - 1]! : null;
-      let prefix: T[] = [];
+      let prefixLen = 0;
       let tailRaw: T[] = [];
       let baseRawCount = 0;
+      let baseRawEndIdx = 0;
+      let rawFirstCue: T | undefined;
+      let fastTail = false;
 
       if (active) {
-        let countBefore = 0;
-        for (const cue of cues) {
-          if (!isValidRawCue(cue)) continue;
-          if (Math.max(0, cue.startMs) <= active.rawMaxStartMs) countBefore += 1;
-          else tailRaw.push(cue);
-        }
-        if (countBefore !== active.rawCountBefore) {
-          checkpoints = [];
-          active = null;
-          tailRaw = [];
+        if (
+          active.fastEligible
+          && active.rawEndIdx > 0
+          && active.rawEndIdx <= cues.length
+          && cues[0] === active.rawFirstCue
+          && cues[active.rawEndIdx - 1] === active.rawEndCue
+        ) {
+          let tailValid = true;
+          let tailNoInvalid = true;
+          for (let i = active.rawEndIdx; i < cues.length; i += 1) {
+            const cue = cues[i]!;
+            if (!isValidRawCue(cue)) {
+              tailNoInvalid = false;
+              continue;
+            }
+            if (Math.max(0, cue.startMs) <= active.rawMaxStartMs) {
+              tailValid = false;
+              break;
+            }
+            tailRaw.push(cue);
+          }
+          if (tailValid) {
+            prefixLen = active.prefixLen;
+            baseRawCount = active.rawCountBefore;
+            baseRawEndIdx = active.rawEndIdx;
+            rawFirstCue = active.rawFirstCue;
+            fastTail = tailNoInvalid;
+          } else {
+            checkpoints = [];
+            active = null;
+            tailRaw = [];
+          }
         } else {
-          prefix = finalized.slice(0, active.prefixLen);
-          baseRawCount = countBefore;
+          let countBefore = 0;
+          for (let i = 0; i < cues.length; i += 1) {
+            const cue = cues[i]!;
+            if (!isValidRawCue(cue)) continue;
+            if (Math.max(0, cue.startMs) <= active.rawMaxStartMs) countBefore += 1;
+            else tailRaw.push(cue);
+          }
+          if (countBefore !== active.rawCountBefore) {
+            checkpoints = [];
+            active = null;
+            tailRaw = [];
+          } else {
+            prefixLen = active.prefixLen;
+            baseRawCount = countBefore;
+          }
         }
       }
 
       if (!active) {
-        for (const cue of cues) {
+        let allValidNoGaps = true;
+        for (let i = 0; i < cues.length; i += 1) {
+          const cue = cues[i]!;
           if (isValidRawCue(cue)) tailRaw.push(cue);
+          else allValidNoGaps = false;
         }
+        baseRawEndIdx = 0;
+        rawFirstCue = allValidNoGaps ? tailRaw[0] : undefined;
+        fastTail = allValidNoGaps;
       }
 
       const { mergedCount, normalized: tailNormalized } = runPipeline(tailRaw);
-      if (prefix.length > 0 && (
-        prefix.length + mergedCount > VIDEO_AI_MAX_CUE_COUNT
-        || prefix.length + tailNormalized.length > VIDEO_AI_MAX_CUE_COUNT
+      if (prefixLen > 0 && (
+        prefixLen + mergedCount > VIDEO_AI_MAX_CUE_COUNT
+        || prefixLen + tailNormalized.length > VIDEO_AI_MAX_CUE_COUNT
       )) {
-        const allValid = cues.filter(isValidRawCue);
-        const full = runPipeline(allValid);
-        finalized = full.normalized;
-        checkpoints = buildCheckpoints(0, 0, allValid, finalized);
+        const allValid: T[] = [];
+        for (let i = 0; i < cues.length; i += 1) {
+          const cue = cues[i]!;
+          if (isValidRawCue(cue)) allValid.push(cue);
+        }
+        finalized = runPipeline(allValid).normalized;
+        checkpoints = [];
         return finalized.slice();
       }
 
-      const tailCheckpoints = buildCheckpoints(prefix.length, baseRawCount, tailRaw, tailNormalized);
-      checkpoints = active ? [...checkpoints, ...tailCheckpoints] : tailCheckpoints;
-      finalized = prefix.length > 0 ? [...prefix, ...tailNormalized] : tailNormalized;
+      const tailCheckpoints = !active && tailRaw.length > VIDEO_AI_MAX_CUE_COUNT
+        && tailNormalized.length === VIDEO_AI_MAX_CUE_COUNT
+        ? []
+        : buildCheckpoints(prefixLen, baseRawCount, baseRawEndIdx, rawFirstCue, tailRaw, tailNormalized, fastTail);
+      if (active) {
+        for (let i = 0; i < tailCheckpoints.length; i += 1) checkpoints.push(tailCheckpoints[i]!);
+      } else {
+        checkpoints = tailCheckpoints;
+      }
+      if (prefixLen > 0) {
+        finalized.length = prefixLen;
+        for (let i = 0; i < tailNormalized.length; i += 1) finalized.push(tailNormalized[i]!);
+      } else {
+        finalized = tailNormalized;
+      }
       return finalized.slice();
     },
 
@@ -440,6 +535,7 @@ interface SortedAiCueIndex {
   readonly spokenEnds: Float64Array;
   readonly maxSpokenEnds: Float64Array;
   readonly availableAtMs: Float64Array;
+  readonly indices: Int32Array | null;
 }
 
 const sortedAiCueIndexCache = new WeakMap<readonly VideoSubtitleCue[], {length: number; index: SortedAiCueIndex | null}>();
@@ -450,22 +546,44 @@ function getSortedAiCueIndex(cues: readonly VideoSubtitleCue[]): SortedAiCueInde
   const cached = sortedAiCueIndexCache.get(cues);
   if (cached && cached.length === length) return cached.index;
 
-  const starts = new Float64Array(length);
-  const spokenEnds = new Float64Array(length);
-  const maxSpokenEnds = new Float64Array(length);
-  const availableAtMs = new Float64Array(length);
   let previousStart = -Infinity;
+  let isSorted = true;
+  let validCount = 0;
+  for (let i = 0; i < length; i += 1) {
+    const startMs = cues[i]!.startMs;
+    if (!Number.isFinite(startMs)) {
+      isSorted = false;
+      continue;
+    }
+    validCount += 1;
+    if (startMs < previousStart) isSorted = false;
+    previousStart = startMs;
+  }
+
+  if (validCount === 0) {
+    sortedAiCueIndexCache.set(cues, {length, index: null});
+    return null;
+  }
+
+  let order: Int32Array | null = null;
+  if (!isSorted) {
+    const validIndices: number[] = [];
+    for (let i = 0; i < length; i += 1) {
+      if (Number.isFinite(cues[i]!.startMs)) validIndices.push(i);
+    }
+    validIndices.sort((left, right) => (cues[left]!.startMs - cues[right]!.startMs) || (left - right));
+    order = Int32Array.from(validIndices);
+  }
+
+  const starts = new Float64Array(validCount);
+  const spokenEnds = new Float64Array(validCount);
+  const maxSpokenEnds = new Float64Array(validCount);
+  const availableAtMs = new Float64Array(validCount);
   let runningMaxEnd = -Infinity;
 
-  for (let i = 0; i < length; i += 1) {
-    const cue = cues[i]!;
-    const startMs = cue.startMs;
-    if (!Number.isFinite(startMs) || startMs < previousStart) {
-      sortedAiCueIndexCache.set(cues, {length, index: null});
-      return null;
-    }
-    previousStart = startMs;
-    starts[i] = startMs;
+  for (let i = 0; i < validCount; i += 1) {
+    const cue = cues[order ? order[i]! : i]!;
+    starts[i] = cue.startMs;
     const spokenEnd = getAiCueSpokenEndMs(cue);
     spokenEnds[i] = spokenEnd;
     if (spokenEnd > runningMaxEnd) runningMaxEnd = spokenEnd;
@@ -473,7 +591,7 @@ function getSortedAiCueIndex(cues: readonly VideoSubtitleCue[]): SortedAiCueInde
     availableAtMs[i] = getAiCueAvailableAtMs(cue);
   }
 
-  const index: SortedAiCueIndex = {starts, spokenEnds, maxSpokenEnds, availableAtMs};
+  const index: SortedAiCueIndex = {starts, spokenEnds, maxSpokenEnds, availableAtMs, indices: order};
   sortedAiCueIndexCache.set(cues, {length, index});
   return index;
 }
@@ -487,42 +605,27 @@ export function getVisibleVideoAiCue(
 ): VideoSubtitleCue | null {
   if (!Number.isFinite(currentMs)) return null;
   const index = getSortedAiCueIndex(cues);
-  if (index) {
-    const limitStart = currentMs + earlyToleranceMs;
-    let low = 0;
-    let high = cues.length;
-    while (low < high) {
-      const mid = (low + high) >>> 1;
-      if (index.starts[mid]! <= limitStart) low = mid + 1;
-      else high = mid;
-    }
-    let visible: VideoSubtitleCue | null = null;
-    let visibleStartMs = -Infinity;
-    let visibleAvailableAtMs = -Infinity;
-    for (let i = low - 1; i >= 0 && index.maxSpokenEnds[i]! + lateGraceMs > currentMs; i -= 1) {
-      const startMs = index.starts[i]!;
-      if (visible && startMs < visibleStartMs) break;
-      if (currentMs >= index.spokenEnds[i]! + lateGraceMs) continue;
-      const available = index.availableAtMs[i]!;
-      if (!visible || available >= visibleAvailableAtMs) {
-        visible = cues[i]!;
-        visibleStartMs = startMs;
-        visibleAvailableAtMs = available;
-      }
-    }
-    return visible;
+  if (!index) return null;
+  const limitStart = currentMs + earlyToleranceMs;
+  let low = 0;
+  let high = index.starts.length;
+  while (low < high) {
+    const mid = (low + high) >>> 1;
+    if (index.starts[mid]! <= limitStart) low = mid + 1;
+    else high = mid;
   }
   let visible: VideoSubtitleCue | null = null;
+  let visibleStartMs = -Infinity;
   let visibleAvailableAtMs = -Infinity;
-  for (const cue of cues) {
-    const availableAtMs = getAiCueAvailableAtMs(cue);
-    const startMs = cue.startMs - earlyToleranceMs;
-    const spokenEndMs = getAiCueSpokenEndMs(cue);
-    if (currentMs < startMs || currentMs >= spokenEndMs + lateGraceMs) continue;
-    if (!visible || cue.startMs > visible.startMs
-      || (cue.startMs === visible.startMs && availableAtMs > visibleAvailableAtMs)) {
-      visible = cue;
-      visibleAvailableAtMs = availableAtMs;
+  for (let i = low - 1; i >= 0 && index.maxSpokenEnds[i]! + lateGraceMs > currentMs; i -= 1) {
+    const startMs = index.starts[i]!;
+    if (visible && startMs < visibleStartMs) break;
+    if (currentMs >= index.spokenEnds[i]! + lateGraceMs) continue;
+    const available = index.availableAtMs[i]!;
+    if (!visible || available >= visibleAvailableAtMs) {
+      visible = cues[index.indices ? index.indices[i]! : i]!;
+      visibleStartMs = startMs;
+      visibleAvailableAtMs = available;
     }
   }
   return visible;

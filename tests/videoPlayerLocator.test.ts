@@ -569,22 +569,39 @@ describe('video player locator', () => {
     mutation([{target: fixture.document.body, addedNodes: [fixture.document.createTextNode('timeline')],
       removedNodes: []} as unknown as MutationRecord]);
     locator.destroy();
+    locator.destroy(); // idempotent
+    mutation([{target: fixture.document.body, addedNodes: [fixture.document.createElement('video')],
+      removedNodes: []} as unknown as MutationRecord]);
     vi.advanceTimersByTime(300);
     expect(scans).not.toHaveBeenCalledWith('video');
   });
 
-  it('clears a pending timeout when requestAnimationFrame is unavailable', () => {
+  it('clears a pending timeout when requestAnimationFrame is unavailable and ignores late frames after destroy', () => {
     vi.useFakeTimers();
     const fixture = setup('<div class="player"><video></video></div>');
     let mutation!: (records: MutationRecord[]) => void;
-    Object.defineProperty(fixture.window, 'requestAnimationFrame', {configurable: true, value: undefined});
-    Object.defineProperty(fixture.window, 'cancelAnimationFrame', {configurable: true, value: undefined});
-    const clearTimeout = vi.spyOn(fixture.window, 'clearTimeout');
+    let savedFrame: FrameRequestCallback | undefined;
+    Object.defineProperty(fixture.window, 'requestAnimationFrame', {
+      configurable: true,
+      value: (cb: FrameRequestCallback) => { savedFrame = cb; return 9; },
+    });
+    Object.defineProperty(fixture.window, 'cancelAnimationFrame', {configurable: true, value: () => undefined});
     vi.stubGlobal('MutationObserver', class {
       constructor(callback: (records: MutationRecord[]) => void) { mutation = callback; }
       observe() {}
       disconnect() {}
     });
+    const lateLocator = createVideoPlayerLocator({document: fixture.document, window: fixture.window});
+    const lateScans = vi.spyOn(fixture.document, 'querySelectorAll');
+    mutation([{target: fixture.document.body, addedNodes: [fixture.document.createElement('video')],
+      removedNodes: []} as unknown as MutationRecord]);
+    lateLocator.destroy();
+    savedFrame?.(0);
+    expect(lateScans).not.toHaveBeenCalledWith('video');
+
+    Object.defineProperty(fixture.window, 'requestAnimationFrame', {configurable: true, value: undefined});
+    Object.defineProperty(fixture.window, 'cancelAnimationFrame', {configurable: true, value: undefined});
+    const clearTimeout = vi.spyOn(fixture.window, 'clearTimeout');
     const locator = createVideoPlayerLocator({document: fixture.document, window: fixture.window});
     mutation([{target: fixture.document.body, addedNodes: [fixture.document.createElement('video')],
       removedNodes: []} as unknown as MutationRecord]);

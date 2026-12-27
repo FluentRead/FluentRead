@@ -549,6 +549,22 @@ describe('video subtitle logic', () => {
       {startMs: 1000, durationMs: 0, text: 'Hello'},
     ];
     expect(selectYoutubeCaptionCue(sortedTie, 'Hello', 1200)).toEqual({cue: sortedTie[0], stale: false});
+    // ±30s 窗口边界：30s 内的过期句仍判定为 stale，超过 30s 的远端同文 cue 不再全量扫描。
+    const distantCues = [
+      {startMs: 0, durationMs: 1000, text: 'Far past caption'},
+      {startMs: 60_000, durationMs: 1000, text: 'Current caption'},
+      {startMs: 120_000, durationMs: 1000, text: 'Far future caption'},
+    ];
+    expect(selectYoutubeCaptionCue(distantCues, 'Far past caption', 60_500)).toEqual({cue: null, stale: false});
+    expect(selectYoutubeCaptionCue(distantCues, 'Far future caption', 60_500)).toEqual({cue: null, stale: false});
+    expect(selectYoutubeCaptionCue(distantCues, 'Current caption', 90_000)).toEqual({cue: null, stale: true});
+    expect(selectYoutubeCaptionCue(distantCues, 'Current caption', 90_001)).toEqual({cue: null, stale: false});
+    expect(findProgressiveVideoCaptionCue(distantCues, 'Far past caption', 60_500)).toBeNull();
+    expect(findProgressiveVideoCaptionCue(distantCues, 'Current caption', 90_000)).toBe(distantCues[1]);
+    expect(findProgressiveVideoCaptionCue(distantCues, 'Current caption', 90_001)).toBeNull();
+    // normalizeVideoCaptionText 快慢路径等价。
+    expect(normalizeVideoCaptionText('Single spaced text')).toBe('Single spaced text');
+    expect(normalizeVideoCaptionText('  Double  spaced\ttext\u3000here  ')).toBe('Double spaced text here');
     preWin.clear();
   });
 

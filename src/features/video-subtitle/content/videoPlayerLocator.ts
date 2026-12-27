@@ -325,16 +325,19 @@ export function createVideoPlayerLocator(options: VideoPlayerLocatorOptions = {}
     sync();
   };
   const onFullscreen = () => sync();
+  const OWNED_UI_SELECTOR = '.fluent-read-video-ui, [data-fluent-read-owned="true"], [data-fluent-read-ui], [data-fr-page-notice-host]';
+  let destroyed = false;
   let domSyncPending = false;
   let domSyncHandle: number | undefined;
   let deferredDomSyncHandle: number | undefined;
   const flushDomSync = () => {
     domSyncPending = false;
     domSyncHandle = undefined;
+    if (destroyed) return;
     sync();
   };
   const scheduleDomSync = () => {
-    if (domSyncPending) return;
+    if (destroyed || domSyncPending) return;
     domSyncPending = true;
     if (typeof view.requestAnimationFrame === 'function') {
       domSyncHandle = view.requestAnimationFrame(flushDomSync);
@@ -343,7 +346,7 @@ export function createVideoPlayerLocator(options: VideoPlayerLocatorOptions = {}
     }
   };
   const scheduleDeferredDomSync = () => {
-    if (domSyncPending || deferredDomSyncHandle !== undefined) return;
+    if (destroyed || domSyncPending || deferredDomSyncHandle !== undefined) return;
     // 信息流持续插入文字和计数时，按帧全页查询视频会产生大量布局读取。
     // 保留定期重扫以捕获未直接改动 video 节点的可见性和路由变化。
     deferredDomSyncHandle = view.setTimeout(() => {
@@ -352,8 +355,8 @@ export function createVideoPlayerLocator(options: VideoPlayerLocatorOptions = {}
     }, 250);
   };
   const isOwnedNode = (node: Node): boolean => {
-    if (!(node instanceof Element)) return false;
-    return node.classList.contains('fluent-read-video-ui') || Boolean(node.closest('.fluent-read-video-ui'));
+    const element = node instanceof Element ? node : node.parentElement;
+    return Boolean(element?.closest(OWNED_UI_SELECTOR));
   };
   const containsVideo = (node: Node): boolean => {
     if (node.nodeType !== 1 && node.nodeType !== 11) return false;
@@ -364,16 +367,23 @@ export function createVideoPlayerLocator(options: VideoPlayerLocatorOptions = {}
     && (['video', 'audio'].includes(node.tagName.toLowerCase())
       || (['source', 'track'].includes(node.tagName.toLowerCase()) && Boolean(node.closest('video, audio'))));
   const onDom = (records: MutationRecord[]) => {
+    if (destroyed) return;
     if (records.length > 0 && records.every((record) => {
       if (isOwnedNode(record.target)) return true;
       return record.type !== 'attributes' && [...record.addedNodes, ...record.removedNodes].every(isOwnedNode);
     })) return;
+    const hasConnectedSelected = Boolean(selected && isConnected(selected.video));
     const relevant = records.filter(record => {
       if (record.type === 'attributes') {
         if (isOwnedNode(record.target) || !isElement(record.target)) return false;
         // classList.add 等同值写入也能产生记录，不能让入口标记自触发定位循环。
         if (record.target.getAttribute(record.attributeName!) === record.oldValue) return false;
-        return containsVideo(record.target) || isVideoContent(record.target);
+        if (isVideoContent(record.target)) return true;
+        // 播放器内部控件/进度条/字幕按钮高频变更 class/style，排除未包含当前视频的分支以避免深层 Shadow DOM 扫描。
+        if (hasConnectedSelected && selectedNativePlayer && containsDeep(selectedNativePlayer, record.target)) {
+          return record.target.contains(selected!.video);
+        }
+        return containsVideo(record.target);
       }
       if (isVideoContent(record.target) || [...record.addedNodes, ...record.removedNodes].some(containsVideo)) return true;
       // 原生字幕逐词替换 Text/span、进度文字和 tooltip 不改变视频身份。
@@ -381,7 +391,6 @@ export function createVideoPlayerLocator(options: VideoPlayerLocatorOptions = {}
       return !(selected?.player.contains(record.target) || (selectedNativePlayer !== null && containsDeep(selectedNativePlayer, record.target)));
     });
     if (records.length && !relevant.length) return;
-    const hasConnectedSelected = Boolean(selected && isConnected(selected.video));
     const playerChanged = relevant.some((record) => {
       if (record.type === 'attributes') {
         return !options.includeAudio || isVideoContent(record.target) || record.attributeName !== 'class' || !hasConnectedSelected;
@@ -430,12 +439,16 @@ export function createVideoPlayerLocator(options: VideoPlayerLocatorOptions = {}
       return () => listeners.delete(listener);
     },
     destroy() {
+      if (destroyed) return;
+      destroyed = true;
       observer?.disconnect();
-      if (deferredDomSyncHandle !== undefined) view.clearTimeout(deferredDomSyncHandle);
+      if (deferredDomSyncHandle !== undefined) { view.clearTimeout(deferredDomSyncHandle); deferredDomSyncHandle = undefined; }
       if (domSyncHandle !== undefined) {
         if (typeof view.cancelAnimationFrame === 'function') view.cancelAnimationFrame(domSyncHandle);
         else view.clearTimeout(domSyncHandle);
+        domSyncHandle = undefined;
       }
+      domSyncPending = false;
       document.removeEventListener('play', onPlay, true);
       document.removeEventListener('pointerover', onPointer, true);
       document.removeEventListener('pointerdown', onPointer, true);

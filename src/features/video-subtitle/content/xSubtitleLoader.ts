@@ -29,6 +29,8 @@ export class XSubtitleLoader {
         fetch(url: string, options: {signal: AbortSignal}): Promise<Response>;
         language(): string;
         onCues(url: string, cues: VideoSubtitleCue[]): void;
+        maxConcurrency?: number;
+        currentTimeMs?: () => number;
     }) {}
 
     reset(): void {
@@ -59,7 +61,7 @@ export class XSubtitleLoader {
         }
     }
 
-    load(resource: XSubtitleResource, text?: string): void {
+    private enqueue(resource: XSubtitleResource, text?: string): void {
         if (!isXSubtitleResourceUrl(resource.url)) return;
         const hasInlineText = text !== undefined && text.length <= 1_000_000 && text.trim().length > 0;
         if (this.visited.has(resource.url) || this.pending.has(resource.url)) {
@@ -78,12 +80,34 @@ export class XSubtitleLoader {
         const job = {resource, text, generation: this.generation};
         this.pending.set(resource.url, job);
         this.queue.push(job);
+    }
+
+    load(resource: XSubtitleResource, text?: string): void {
+        this.enqueue(resource, text);
         this.pump();
     }
 
+    private dequeueNextJob(): LoadJob {
+        const targetMs = this.options.currentTimeMs?.();
+        if (this.queue.length === 1 || typeof targetMs !== 'number' || !Number.isFinite(targetMs) || targetMs < 0) {
+            return this.queue.shift()!;
+        }
+        let bestIndex = 0;
+        let bestDistance = Math.abs(this.queue[0]!.resource.offsetMs - targetMs);
+        for (let i = 1; i < this.queue.length; i += 1) {
+            const distance = Math.abs(this.queue[i]!.resource.offsetMs - targetMs);
+            if (distance < bestDistance) {
+                bestDistance = distance;
+                bestIndex = i;
+            }
+        }
+        return this.queue.splice(bestIndex, 1)[0]!;
+    }
+
     private pump(): void {
-        while (this.active < 3 && this.queue.length > 0) {
-            const job = this.queue.shift()!;
+        const limit = Math.max(1, Math.floor(this.options.maxConcurrency ?? 3));
+        while (this.active < limit && this.queue.length > 0) {
+            const job = this.dequeueNextJob();
             this.active += 1;
             void this.run(job, this.controller.signal).catch((error) => {
                 // 只允许外部的新资源事件在退避后或桥接回放时重试；旧代错误不能改变新代去重。
@@ -128,6 +152,7 @@ export class XSubtitleLoader {
         const resources = languages.length > 0
             ? selectXSubtitleLanguageResources(languages, this.options.language())
             : parsed.resources;
-        for (const resource of resources) this.load(resource);
+        for (const resource of resources) this.enqueue(resource);
+        this.pump();
     }
 }

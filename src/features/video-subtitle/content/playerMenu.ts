@@ -417,6 +417,40 @@ function scheduleReadingHelpClose(row: HTMLElement): void {
     }, VIDEO_READING_HELP_CLOSE_DELAY_MS));
 }
 
+const EXPECTED_POPOVER_ERRORS = new Set([
+    'InvalidStateError',
+    'NotSupportedError',
+    'SyntaxError',
+    'HierarchyRequestError',
+    'TypeError',
+]);
+
+function isExpectedPopoverError(error: unknown): boolean {
+    if (!error || typeof error !== 'object') return false;
+    const name = (error as {name?: unknown}).name;
+    return typeof name === 'string' && EXPECTED_POPOVER_ERRORS.has(name);
+}
+
+function safeHidePopover(help: HTMLElement): void {
+    if (typeof help.hidePopover !== 'function') return;
+    try {
+        help.hidePopover();
+    } catch (error) {
+        if (!isExpectedPopoverError(error)) throw error;
+    }
+}
+
+function safeShowPopover(help: HTMLElement): boolean {
+    if (typeof help.showPopover !== 'function') return false;
+    try {
+        help.showPopover();
+        return true;
+    } catch (error) {
+        if (!isExpectedPopoverError(error)) throw error;
+        return false;
+    }
+}
+
 function setReadingHelpOpen(row: HTMLElement, open: boolean): void {
     cancelReadingHelpOpen(row);
     cancelReadingHelpClose(row);
@@ -425,18 +459,27 @@ function setReadingHelpOpen(row: HTMLElement, open: boolean): void {
     // 不支持顶层提示时只使用按钮的原生 title，避免把整张说明卡挤进标题工具栏。
     if (open && !help.hasAttribute('popover')) return;
     if (!open && isReadingHelpPopoverOpen(help)) {
-        help.hidePopover();
+        safeHidePopover(help);
     }
     help.hidden = !open;
     if (open && help.hasAttribute('popover')) {
-        if (!isReadingHelpPopoverOpen(help)) help.showPopover();
+        if (!isReadingHelpPopoverOpen(help) && !safeShowPopover(help)) {
+            help.hidden = true;
+            return;
+        }
         positionReadingHelp(row);
     }
 }
 
 function isReadingHelpPopoverOpen(help: HTMLElement): boolean {
     // 菜单在全屏或触屏宿主间搬移时，浏览器会自动收起顶层提示，不能用缓存状态判断。
-    return help.hasAttribute('popover') && help.matches(':popover-open');
+    if (!help.hasAttribute('popover') || typeof help.matches !== 'function') return false;
+    try {
+        return help.matches(':popover-open');
+    } catch (error) {
+        if (!isExpectedPopoverError(error)) throw error;
+        return false;
+    }
 }
 
 function positionReadingHelp(row: HTMLElement): void {

@@ -148,3 +148,28 @@ it('memoizes per-group segmentation safely across progressive appends, validates
   const result = buildSemanticLearningTimeline(many);
   expect(result).toHaveLength(1040);
 });
+
+it('memoizes buildSemanticLearningTimeline and createSemanticLearningTimeIndex via WeakMap without cache poisoning', () => {
+  const immutable = [cue('First sentence. Second sentence!', 0), cue('Third.', 2000)];
+  const first = buildSemanticLearningTimeline(immutable);
+  first[0].cueIndices.push(42);
+  const second = buildSemanticLearningTimeline(immutable);
+  expect(second).not.toBe(first);
+  expect(second[0].cueIndices).toEqual([0]);
+
+  const idxA = createSemanticLearningTimeIndex(second);
+  const idxB = createSemanticLearningTimeIndex(second);
+  expect(idxB).toBe(idxA);
+
+  const overrides = new Map();
+  const withEmptyOverrides = buildSemanticLearningTimeline(immutable, overrides);
+  expect(buildSemanticLearningTimeline(immutable, overrides)).toEqual(withEmptyOverrides);
+  overrides.set('different-size', {source: '[]', units: []});
+  expect(buildSemanticLearningTimeline(immutable, overrides)).toEqual(withEmptyOverrides);
+
+  // 数组原地 push 导致 length 变化时自动失效。
+  const mutable = [cue('Alpha sentence.', 0)];
+  expect(buildSemanticLearningTimeline(mutable)).toHaveLength(1);
+  mutable.push(cue('Beta sentence.', 3000));
+  expect(buildSemanticLearningTimeline(mutable)).toHaveLength(2);
+});

@@ -980,6 +980,9 @@ describe('X video subtitle viewport', () => {
     expect(querySpy).toHaveBeenCalledWith(YOUTUBE_SUBTITLE_CONTROLS_SELECTOR);
     expect(frames).toHaveLength(1);
     observer.destroy();
+    frames.length = 0;
+    observer.observe(f.player, f.video);
+    expect(frames).toHaveLength(0);
   });
 
   it('字号适配缓存区分显示模式与逐字高亮开关，且 0 高度测量不污染缓存', () => {
@@ -1026,6 +1029,382 @@ describe('X video subtitle viewport', () => {
     const fitted = fitVideoSubtitleFontSize(100, 120, apply, visibleMeasure, 8, {target: cacheTarget, key: 'hidden-key'});
     expect(fitted).toBeLessThan(30);
     expect(visibleMeasure).toHaveBeenCalled();
+  });
+
+  it('通过 ResizeObserver 缓存播放器几何并在未变尺寸下零重复测量，切换元素/卸载/HTML媒体时断开观察器', async () => {
+    const callbacks: ResizeObserverCallback[] = [];
+    const observed: Element[] = [];
+    const disconnected: number[] = [];
+    let roCount = 0;
+    class FakeResizeObserver {
+      readonly id = ++roCount;
+      constructor(cb: ResizeObserverCallback) { callbacks.push(cb); }
+      observe(target: Element) { observed.push(target); }
+      unobserve() {}
+      disconnect() { disconnected.push(this.id); }
+    }
+    vi.stubGlobal('ResizeObserver', FakeResizeObserver);
+
+    const {document, window, player, video, layer} = fixture({intrinsic: [1000, 600]});
+    Object.defineProperty(window, 'location', {configurable: true, value: new URL('https://www.youtube.com/watch?v=ro')});
+    const playerRect = vi.fn(() => rect(0, 0, 1000, 600));
+    const layerRect = vi.fn(() => rect(0, 0, 1000, 600));
+    const videoRect = vi.fn(() => rect(0, 0, 1000, 600));
+    Object.defineProperty(player, 'getBoundingClientRect', {configurable: true, value: playerRect});
+    Object.defineProperty(layer, 'getBoundingClientRect', {configurable: true, value: layerRect});
+    Object.defineProperty(video, 'getBoundingClientRect', {configurable: true, value: videoRect});
+    const overlay = getOrCreateTranslationOverlay(player);
+    const panel = overlay.parentElement!;
+    overlay.textContent = 'First cue';
+    layer.classList.add(VIDEO_NORMALIZED_CAPTION_ACTIVE_CLASS);
+    const caption = document.createElement('div');
+    player.appendChild(caption);
+    const queryControls = vi.spyOn(player, 'querySelectorAll');
+
+    // 首次同步：测量一次并建立 ResizeObserver；桌面非 autoBottom 不查询 controls。
+    syncTranslationOverlayPosition(caption);
+    expect(playerRect).toHaveBeenCalledTimes(1);
+    expect(layerRect).toHaveBeenCalledTimes(1);
+    expect(videoRect).toHaveBeenCalledTimes(1);
+    expect(queryControls).not.toHaveBeenCalledWith(YOUTUBE_SUBTITLE_CONTROLS_SELECTOR);
+    expect(observed).toEqual([player, layer, video]);
+
+    // 未变尺寸且未变文本：完全零 getBoundingClientRect 调用。
+    playerRect.mockClear();
+    layerRect.mockClear();
+    videoRect.mockClear();
+    syncTranslationOverlayPosition(caption);
+    expect(playerRect).not.toHaveBeenCalled();
+    expect(layerRect).not.toHaveBeenCalled();
+    expect(videoRect).not.toHaveBeenCalled();
+
+    // 未变尺寸仅换文本：仍零 player/layer/video 布局读取；panel.style.left 不约束可用宽度时不重复重置 left。
+    panel.style.setProperty('left', '12px');
+    overlay.textContent = 'Second cue text';
+    syncTranslationOverlayPosition(caption);
+    expect(playerRect).not.toHaveBeenCalled();
+    expect(layerRect).not.toHaveBeenCalled();
+    expect(videoRect).not.toHaveBeenCalled();
+
+    // ResizeObserver 回调触发后脏化缓存并在下次同步重新测量。
+    callbacks[0]([], {} as ResizeObserver);
+    syncTranslationOverlayPosition(caption);
+    expect(playerRect).toHaveBeenCalledTimes(1);
+    expect(layerRect).toHaveBeenCalledTimes(1);
+    expect(videoRect).toHaveBeenCalledTimes(1);
+
+    // 零尺寸视频被缓存后避免重复读取，恢复前不抖动。
+    playerRect.mockClear(); layerRect.mockClear(); videoRect.mockClear();
+    videoRect.mockReturnValue(rect(0, 0, 0, 0));
+    callbacks[0]([], {} as ResizeObserver);
+    syncTranslationOverlayPosition(caption);
+    playerRect.mockClear(); layerRect.mockClear(); videoRect.mockClear();
+    syncTranslationOverlayPosition(caption);
+    expect(playerRect).not.toHaveBeenCalled();
+    videoRect.mockReturnValue(rect(0, 0, 1000, 600));
+    callbacks[0]([], {} as ResizeObserver);
+    syncTranslationOverlayPosition(caption);
+
+    // autoBottom（如 X 页面）在缓存命中时读取 live playerRect 校准滚动偏移。
+    Object.defineProperty(window, 'location', {configurable: true, value: new URL('https://x.com/status/99')});
+    syncTranslationOverlayPosition(caption);
+    playerRect.mockClear(); layerRect.mockClear(); videoRect.mockClear();
+    overlay.textContent = 'Scrolled X cue';
+    syncTranslationOverlayPosition(caption);
+    expect(layerRect).not.toHaveBeenCalled();
+    expect(videoRect).not.toHaveBeenCalled();
+
+    // 无 video 节点时正常观察 player/layer；切换 player 时断开旧观察器。
+    video.remove();
+    syncTranslationOverlayPosition(caption);
+    expect(disconnected).toContain(1);
+    const secondPlayer = document.createElement('div');
+    Object.defineProperty(secondPlayer, 'getBoundingClientRect', {configurable: true, value: () => rect(0, 0, 800, 450)});
+    document.body.appendChild(secondPlayer);
+    secondPlayer.appendChild(layer);
+    syncTranslationOverlayPosition(caption);
+    expect(disconnected).toContain(2);
+
+    // HTML media 宿主触发断开旧 ResizeObserver。
+    const htmlMediaMod = await import('@/src/features/video-subtitle/content/htmlMedia');
+    const audio = document.createElement('audio');
+    secondPlayer.appendChild(audio);
+    Object.defineProperty(secondPlayer, 'clientWidth', {configurable: true, value: 0});
+    Object.defineProperty(secondPlayer, 'clientHeight', {configurable: true, value: 0});
+    const mediaSpy = vi.spyOn(htmlMediaMod, 'htmlMediaForPlayer').mockImplementation(target => (target === secondPlayer ? audio : undefined));
+    syncTranslationOverlayPosition(caption);
+    expect(disconnected).toContain(3);
+
+    // removeTranslationOverlay 清理观察器，再次触发无 ResizeObserver 路径同样安全。
+    mediaSpy.mockRestore();
+    audio.remove();
+    const newVideo = document.createElement('video');
+    Object.defineProperty(newVideo, 'getBoundingClientRect', {configurable: true, value: () => rect(0, 0, 800, 450)});
+    secondPlayer.appendChild(newVideo);
+    syncTranslationOverlayPosition(caption);
+    removeTranslationOverlay();
+    expect(disconnected.length).toBeGreaterThanOrEqual(4);
+  });
+
+  it('覆盖 ui.ts 辅助分支（URL/下载/X 容器/关键词偏移/可读性/粗指针/重复样式安装）以保证全文件四维 100% 覆盖', async () => {
+    vi.resetModules();
+    const uiMod = await import('@/src/features/video-subtitle/content/ui');
+    const parsed = parseHTML('<!doctype html><html><head></head><body></body></html>');
+    const {document, window} = parsed;
+    Object.defineProperty(window, 'location', {configurable: true, value: new URL('https://www.youtube.com/watch?v=edge')});
+    Object.defineProperty(window, 'matchMedia', {configurable: true, value: vi.fn(() => ({matches: true}))});
+    vi.stubGlobal('document', document);
+    vi.stubGlobal('window', window);
+    vi.stubGlobal('HTMLElement', window.HTMLElement);
+    vi.stubGlobal('HTMLVideoElement', window.HTMLVideoElement);
+    vi.stubGlobal('HTMLStyleElement', window.HTMLStyleElement);
+    vi.stubGlobal('getComputedStyle', (el: Element) => ({
+      display: (el as HTMLElement).style.display || 'block',
+      visibility: (el as HTMLElement).style.visibility || 'visible',
+      opacity: (el as HTMLElement).style.opacity || '1',
+      objectFit: (el as HTMLElement).dataset.fit || 'none',
+      objectPosition: (el as HTMLElement).dataset.pos ?? '',
+    }));
+
+    // 1. readI18nParams 非法 JSON、refreshVideoUiAccessibility 无 readingLabelKey
+    const root = document.createElement('div');
+    const bad = document.createElement('span');
+    bad.dataset.i18nKey = 'video.displayMode';
+    bad.dataset.i18nParams = '{bad';
+    root.appendChild(bad);
+    uiMod.refreshVideoUiText(root, 'zh-CN');
+    const readingNode = document.createElement('div');
+    readingNode.id = uiMod.VIDEO_READING_OVERLAY_ID;
+    document.body.appendChild(readingNode);
+    uiMod.refreshVideoUiAccessibility(null, null, document, 'zh-CN', 'ok');
+
+    // 2. renderVideoReadingAnnotation 跨父节点归位 & renderHumanVideoCaption 无 layer / 有 layer
+    const player = document.createElement('div');
+    document.body.appendChild(player);
+    uiMod.renderVideoReadingAnnotation(player, 'hi', '');
+    expect(readingNode.parentElement?.id).toBe(uiMod.VIDEO_SUBTITLE_PANEL_ID);
+    const layer = document.getElementById(uiMod.VIDEO_TRANSLATION_LAYER_ID)!;
+    layer.id = 'temp-layer';
+    const caption = document.createElement('div');
+    uiMod.renderHumanVideoCaption(player, caption, 'src', 'dst');
+    layer.id = uiMod.VIDEO_TRANSLATION_LAYER_ID;
+    uiMod.renderHumanVideoCaption(player, caption, 'src2', 'dst2');
+
+    // 3. createVideoSubtitleKaraoke 在 getCue() 返回 null 与有效 cue 时的回调
+    const karaoke = uiMod.createVideoSubtitleKaraoke(() => null, () => null, () => 0);
+    karaoke.sync();
+    karaoke.destroy();
+    const karaokeCue = uiMod.createVideoSubtitleKaraoke(
+      () => document.createElement('video'),
+      () => ({startMs: 0, durationMs: 1000, text: 'a'}),
+      () => 100,
+    );
+    karaokeCue.sync();
+    karaokeCue.destroy();
+
+    // 4. getOrCreate* 跨父节点迁移与 removeTranslationOverlay 孤儿清理
+    const strayOverlay = document.getElementById(uiMod.VIDEO_TRANSLATION_OVERLAY_ID)!;
+    const strayNorm = document.getElementById(uiMod.VIDEO_NORMALIZED_CAPTION_OVERLAY_ID)!;
+    document.body.append(strayOverlay, strayNorm);
+    uiMod.getOrCreateTranslationOverlay(player);
+    uiMod.getOrCreateNormalizedCaptionOverlay(player);
+    document.body.append(strayOverlay, strayNorm);
+    layer.remove();
+    uiMod.removeTranslationOverlay();
+    expect(document.getElementById(uiMod.VIDEO_TRANSLATION_OVERLAY_ID)).toBeNull();
+    expect(document.getElementById(uiMod.VIDEO_NORMALIZED_CAPTION_OVERLAY_ID)).toBeNull();
+
+    // 5. getVideoSubtitleViewport positionOffset 关键词、未知值、空/纯空白 objectPosition 及 offsetWidth/Height=0
+    const vpPlayer = document.createElement('div');
+    const vpLayer = document.createElement('div');
+    const vpVideo = document.createElement('video');
+    vpPlayer.append(vpVideo, vpLayer);
+    document.body.appendChild(vpPlayer);
+    Object.defineProperty(vpPlayer, 'getBoundingClientRect', {configurable: true, value: () => rect(0, 0, 400, 300)});
+    Object.defineProperty(vpLayer, 'getBoundingClientRect', {configurable: true, value: () => rect(0, 0, 400, 300)});
+    Object.defineProperty(vpLayer, 'clientWidth', {configurable: true, value: 400});
+    Object.defineProperty(vpLayer, 'clientHeight', {configurable: true, value: 300});
+    Object.defineProperty(vpVideo, 'getBoundingClientRect', {configurable: true, value: () => rect(0, 0, 400, 300)});
+    Object.defineProperty(vpVideo, 'videoWidth', {configurable: true, value: 100});
+    Object.defineProperty(vpVideo, 'videoHeight', {configurable: true, value: 100});
+    Object.defineProperty(vpVideo, 'offsetWidth', {configurable: true, value: 0});
+    Object.defineProperty(vpVideo, 'offsetHeight', {configurable: true, value: 0});
+    for (const pos of ['', '   ', 'left top', 'right bottom', 'center nope', 'calc(25% - 3px) 10px']) {
+      vpVideo.dataset.pos = pos;
+      expect(uiMod.getVideoSubtitleViewport(vpPlayer, vpLayer)).not.toBeNull();
+    }
+
+    // 6. htmlMedia 非零 clientWidth/Height 且无 measuredPlayerRect
+    const htmlMediaMod = await import('@/src/features/video-subtitle/content/htmlMedia');
+    const audioEl = document.createElement('audio');
+    Object.defineProperty(vpPlayer, 'clientWidth', {configurable: true, value: 320});
+    Object.defineProperty(vpPlayer, 'clientHeight', {configurable: true, value: 120});
+    const mediaSpy = vi.spyOn(htmlMediaMod, 'htmlMediaForPlayer').mockReturnValue(audioEl);
+    expect(uiMod.getVideoSubtitleViewport(vpPlayer, vpLayer)?.controlsInset).toBe(8);
+    mediaSpy.mockRestore();
+
+    // 7. getXSubtitleBottomInset（含 controls/hover 与 activeElement）、findCaptionContainer、findVideoPlayer、findXNativeControls
+    vpPlayer.innerHTML = '';
+    const v2 = document.createElement('video');
+    Object.defineProperty(v2, 'controls', {configurable: true, value: true});
+    Object.defineProperty(v2, 'paused', {configurable: true, value: false});
+    vpPlayer.appendChild(v2);
+    vi.spyOn(vpPlayer, 'matches').mockReturnValue(true);
+    expect(uiMod.getXSubtitleBottomInset(vpPlayer)).toBe(56);
+    vi.spyOn(vpPlayer, 'matches').mockReturnValue(false);
+    const focusChild = document.createElement('button');
+    vpPlayer.appendChild(focusChild);
+    Object.defineProperty(document, 'activeElement', {configurable: true, value: focusChild});
+    expect(uiMod.getXSubtitleBottomInset(vpPlayer)).toBe(56);
+    Object.defineProperty(document, 'activeElement', {configurable: true, value: document.body});
+    const ctrlWrap = document.createElement('div');
+    const settingsWrap = document.createElement('div');
+    const settingsBtn = document.createElement('button');
+    const playBtn = document.createElement('button');
+    settingsWrap.appendChild(settingsBtn);
+    ctrlWrap.append(settingsWrap, playBtn);
+    vpPlayer.appendChild(ctrlWrap);
+    expect(uiMod.findXNativeControls(vpPlayer, settingsBtn)).toBe(ctrlWrap);
+    expect(uiMod.findXNativeControls(vpPlayer, focusChild)).toBe(vpPlayer);
+
+    document.body.innerHTML = '';
+    const rawCaption = document.createElement('div');
+    rawCaption.className = 'ytp-caption-window-container';
+    document.body.appendChild(rawCaption);
+    expect(uiMod.findCaptionContainer()).toBe(rawCaption);
+    const seg = document.createElement('span');
+    seg.className = 'ytp-caption-segment';
+    seg.textContent = 'Visible line';
+    rawCaption.appendChild(seg);
+    expect(uiMod.findCaptionContainer()).toBe(rawCaption);
+    rawCaption.remove();
+    const fallbackWrap = document.createElement('div');
+    const fallbackVideo = document.createElement('video');
+    Object.defineProperty(fallbackWrap, 'getBoundingClientRect', {configurable: true, value: () => rect(0, 0, 320, 200)});
+    fallbackWrap.appendChild(fallbackVideo);
+    document.body.appendChild(fallbackWrap);
+    expect(uiMod.findVideoPlayer()).toBe(fallbackWrap);
+
+    Object.defineProperty(window, 'location', {configurable: true, value: new URL('https://x.com/user/status/777')});
+    const article = document.createElement('article');
+    const postLink = document.createElement('a');
+    postLink.setAttribute('href', 'http://[');
+    const validLink = document.createElement('a');
+    validLink.setAttribute('href', '/status/777');
+    const playerInArticle = document.createElement('div');
+    playerInArticle.setAttribute('data-testid', 'videoPlayer');
+    const vInArticle = document.createElement('video');
+    const wrapperOutside = document.createElement('div');
+    wrapperOutside.append(postLink, vInArticle);
+    article.append(validLink, wrapperOutside, playerInArticle);
+    document.body.appendChild(article);
+    expect(uiMod.findVideoPlayer()).toBe(playerInArticle);
+    article.remove();
+    const singlePost = document.createElement('article');
+    const singleWrap = document.createElement('div');
+    const badHref = document.createElement('a');
+    badHref.setAttribute('href', 'http://[');
+    const emptyHref = document.createElement('a');
+    emptyHref.setAttribute('href', '');
+    singleWrap.append(badHref, emptyHref, document.createElement('video'));
+    singlePost.appendChild(singleWrap);
+    document.body.appendChild(singlePost);
+    expect(uiMod.findVideoPlayer()).toBe(fallbackWrap);
+    singlePost.remove();
+
+    // 8. URL 异常、下载守卫与无 body 分支
+    expect(uiMod.isOriginalTimedTextUrl('http://[')).toBe(false);
+    expect(uiMod.getVideoPageKey('http://[')).toBe('http://[');
+    expect(() => uiMod.downloadSubtitleSrt('   ', '')).toThrow();
+    const origBody = document.body;
+    const fakeAnchor = document.createElement('a');
+    vi.spyOn(fakeAnchor, 'click').mockImplementation(() => undefined);
+    const origCreate = document.createElement.bind(document);
+    vi.spyOn(document, 'createElement').mockImplementation((tag: string) => (tag === 'a' ? fakeAnchor : origCreate(tag)));
+    vi.stubGlobal('URL', Object.assign(URL, {createObjectURL: vi.fn(() => 'blob:mock'), revokeObjectURL: vi.fn()}));
+    vi.useFakeTimers();
+    Object.defineProperty(document, 'body', {configurable: true, value: null});
+    uiMod.downloadSubtitleSrt('1\n00:00:00,000 --> 00:00:01,000\nHi', '');
+    vi.advanceTimersByTime(1000);
+    Object.defineProperty(document, 'body', {configurable: true, value: origBody});
+    vi.useRealTimers();
+
+    // 9. getAppearanceRawKey(null)、center + viewport===null、有读音超长滚动、nativeAvoidance 全屏/零高、coarse pointer=null、无 head 样式安装、下载错误文案
+    config.videoSubtitleAppearance = null as never;
+    config.videoSubtitleDisplayMode = 'bilingual';
+    const syncPlayer = document.createElement('div');
+    const syncLayer = document.createElement('div');
+    syncLayer.id = uiMod.VIDEO_TRANSLATION_LAYER_ID;
+    const syncPanel = document.createElement('div');
+    syncPanel.id = uiMod.VIDEO_SUBTITLE_PANEL_ID;
+    const syncOverlay = document.createElement('div');
+    syncOverlay.id = uiMod.VIDEO_TRANSLATION_OVERLAY_ID;
+    syncOverlay.textContent = 'Long reading text';
+    const syncReading = document.createElement('div');
+    syncReading.id = uiMod.VIDEO_READING_OVERLAY_ID;
+    syncReading.textContent = 'r'.repeat(80);
+    syncPanel.append(syncOverlay, syncReading);
+    syncLayer.appendChild(syncPanel);
+    syncPlayer.appendChild(syncLayer);
+    document.body.appendChild(syncPlayer);
+    Object.defineProperty(syncPlayer, 'getBoundingClientRect', {configurable: true, value: () => rect(0, 0, 500, 120)});
+    Object.defineProperty(syncLayer, 'getBoundingClientRect', {configurable: true, value: () => rect(0, 0, 500, 120)});
+    Object.defineProperty(syncPanel, 'scrollHeight', {configurable: true, get: () => 500});
+    Object.defineProperty(syncPanel, 'getBoundingClientRect', {configurable: true, value: () => rect(0, 0, 200, 100)});
+    const cap = document.createElement('div');
+    syncPlayer.appendChild(cap);
+    uiMod.syncTranslationOverlayPosition(cap);
+    expect(syncPanel.dataset.fluentReadSubtitleScrollable).toBe('true');
+
+    // center + viewport === null
+    config.videoSubtitleAppearance = {...DEFAULT_VIDEO_SUBTITLE_APPEARANCE, position: 'center'};
+    uiMod.syncTranslationOverlayPosition(cap);
+    expect(syncPanel.style.top).toBe('50%');
+
+    // matchMedia 返回 null 的新模块实例 + 桌面全屏原生避让（含 playerRect.height === 0 回退）
+    vi.resetModules();
+    Object.defineProperty(window, 'location', {configurable: true, value: new URL('https://www.youtube.com/watch?v=avoid')});
+    Object.defineProperty(window, 'matchMedia', {configurable: true, value: vi.fn(() => null)});
+    const uiMod2 = await import('@/src/features/video-subtitle/content/ui');
+    config.videoSubtitleAppearance = {...DEFAULT_VIDEO_SUBTITLE_APPEARANCE, position: 'bottom'};
+    const avoidPlayer = document.createElement('div');
+    const avoidLayer = document.createElement('div');
+    avoidLayer.id = uiMod2.VIDEO_TRANSLATION_LAYER_ID;
+    const avoidPanel = document.createElement('div');
+    avoidPanel.id = uiMod2.VIDEO_SUBTITLE_PANEL_ID;
+    const avoidOverlay = document.createElement('div');
+    avoidOverlay.id = uiMod2.VIDEO_TRANSLATION_OVERLAY_ID;
+    avoidOverlay.textContent = 'Avoid line';
+    avoidPanel.appendChild(avoidOverlay);
+    avoidLayer.appendChild(avoidPanel);
+    avoidPlayer.appendChild(avoidLayer);
+    const avoidCap = document.createElement('div');
+    const avoidSeg = document.createElement('span');
+    avoidSeg.className = 'ytp-caption-segment';
+    avoidSeg.textContent = 'Native';
+    Object.defineProperty(avoidSeg, 'getBoundingClientRect', {configurable: true, value: () => rect(0, 40, 100, 20)});
+    avoidCap.appendChild(avoidSeg);
+    avoidPlayer.appendChild(avoidCap);
+    document.body.innerHTML = '';
+    document.body.appendChild(avoidPlayer);
+    Object.defineProperty(avoidPlayer, 'getBoundingClientRect', {configurable: true, value: () => rect(0, 0, 1000, 0)});
+    Object.defineProperty(avoidLayer, 'getBoundingClientRect', {configurable: true, value: () => rect(0, 0, 1000, 0)});
+    Object.defineProperty(avoidPanel, 'getBoundingClientRect', {configurable: true, value: () => rect(400, 0, 200, 40)});
+    Object.defineProperty(document, 'fullscreenElement', {configurable: true, value: avoidPlayer});
+    uiMod2.syncTranslationOverlayPosition(avoidCap);
+    expect(avoidPanel.style.getPropertyValue('--fluent-read-video-subtitle-bottom')).toContain('env(safe-area-inset-bottom');
+
+    const origHead = document.head;
+    Object.defineProperty(document, 'head', {configurable: true, value: null});
+    uiMod2.installVideoSubtitleStyle();
+    expect(uiMod2.installVideoSubtitleStyle().tagName).toBe('STYLE');
+    Object.defineProperty(document, 'head', {configurable: true, value: origHead});
+    expect(uiMod2.getVideoSubtitleDownloadErrorMessage(new Error('没有可用的 YouTube 字幕轨道'))).toBeTruthy();
+    expect(uiMod2.getVideoSubtitleDownloadErrorMessage(new Error('先打开原生字幕'))).toBeTruthy();
+    expect(uiMod2.getVideoSubtitleDownloadErrorMessage(new Error('字幕轨道请求失败'))).toBeTruthy();
+    expect(uiMod2.getVideoSubtitleDownloadErrorMessage('other')).toBeTruthy();
+    expect(uiMod2.getVideoSubtitleDownloadErrorMessage(null)).toBeTruthy();
+    uiMod2.removeTranslationOverlay();
   });
 
 });

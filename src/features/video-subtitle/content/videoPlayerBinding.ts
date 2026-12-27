@@ -505,6 +505,16 @@ export function createVideoPlayerBinding(options: VideoPlayerBindingOptions): Vi
     }
   };
 
+  const OWNED_UI_SELECTOR = '.fluent-read-video-ui, [data-fluent-read-owned="true"], [data-fluent-read-ui], [data-fr-page-notice-host]';
+  let observedControlsScope: HTMLElement | null = null;
+  const observeControlsScope = (nextScope: HTMLElement | null) => {
+    if (!controlsObserver || observedControlsScope === nextScope) return;
+    if (observedControlsScope) controlsObserver.disconnect();
+    observedControlsScope = nextScope;
+    if (nextScope) {
+      controlsObserver.observe(nextScope, {childList: true, subtree: true, attributes: true, attributeFilter: ['aria-label', 'title', 'data-testid']});
+    }
+  };
   const sync = () => {
     if (destroyed || cleaningNodes) return;
     const state = options.getState();
@@ -523,7 +533,11 @@ export function createVideoPlayerBinding(options: VideoPlayerBindingOptions): Vi
       // locator 的全屏/交互元数据可能变化但 key 不变，仍需刷新本地快照。
       target = next;
     }
-    if (!target) return;
+    if (!target) {
+      observeControlsScope(null);
+      return;
+    }
+    observeControlsScope(controlsScope(target));
     place(target);
     if (button) setProgress(button, options.getState());
   };
@@ -632,7 +646,10 @@ export function createVideoPlayerBinding(options: VideoPlayerBindingOptions): Vi
       || (host && !scope.contains(host)) || (menuHost && menuHost.parentElement !== menuHostParent(scope))) {sync(); return;}
     const playerRecords = records.filter(record => scope.contains(record.target));
     if (playerRecords.length === 0) return;
-    const isOwned = (node: Node) => node instanceof Element && Boolean(node.closest('.fluent-read-video-ui'));
+    const isOwned = (node: Node) => {
+      const element = node instanceof Element ? node : node.parentElement;
+      return Boolean(element?.closest(OWNED_UI_SELECTOR));
+    };
     // 原按钮仍在正确锚点时也可能在旁边插入无监听副本；仅检查当前局部范围，页面根仍限于持有 host。
     const addsOwnedButtonCopy = (node: Node): boolean => {
       const copyScope = scopeForOwnedCopies(scope) || host;
@@ -661,7 +678,6 @@ export function createVideoPlayerBinding(options: VideoPlayerBindingOptions): Vi
     })) return;
     sync();
   }) : null;
-  controlsObserver?.observe(document, {childList: true, subtree: true, attributes: true, attributeFilter: ['aria-label', 'title', 'data-testid']});
   sync();
 
   return {
@@ -676,7 +692,7 @@ export function createVideoPlayerBinding(options: VideoPlayerBindingOptions): Vi
       if (destroyed) return;
       destroyed = true;
       unsubscribe();
-      controlsObserver?.disconnect();
+      observeControlsScope(null);
       document.removeEventListener('pointerover', onPointerOver, true);
       document.removeEventListener('pointermove', onPointerMove, true);
       document.removeEventListener('pointerdown', onPointerDown, true);

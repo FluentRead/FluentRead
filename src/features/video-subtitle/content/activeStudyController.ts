@@ -320,7 +320,11 @@ export class ActiveStudyController {
     private internalPause = false;
     private destroyed = false;
 
-    private readonly listeners: Array<[string, () => void]>;
+    private readonly studyListeners: Array<[string, () => void]>;
+    private readonly playbackListeners: Array<[string, () => void]>;
+    private studyListenersBound = false;
+    private playbackListenersBound = false;
+    private visibilityListenerBound = false;
 
     constructor(
         initialOptions: Partial<ActiveStudyOptions> = {},
@@ -354,10 +358,12 @@ export class ActiveStudyController {
         this.onOffsetChange = ports.onOffsetChange;
         this.onAutoResumeError = ports.onAutoResumeError;
 
-        this.listeners = [
+        this.studyListeners = [
             ['timeupdate', this.handleTimeUpdate],
             ['seeking', this.handleSeeking],
             ['seeked', this.handleSeeked],
+        ];
+        this.playbackListeners = [
             ['play', this.handlePlay],
             ['pause', this.handlePause],
             ['ended', this.handleEnded],
@@ -371,15 +377,8 @@ export class ActiveStudyController {
         this.detachMedia();
         this.media = media;
         this.activeMediaKey = media ? mediaKey : '';
-        if (media) {
-            this.listeners.forEach(([name, listener]) => media.addEventListener(name, listener));
-            if (this.activeMediaKey) {
-                this.positionSaveInterval = this.timers.setInterval(
-                    this.saveCurrentPosition,
-                    PLAYBACK_POSITION_SAVE_INTERVAL_MS,
-                );
-            }
-        }
+        this.syncListeners();
+        this.syncPositionSaveTimer();
         this.notify();
     }
 
@@ -414,6 +413,8 @@ export class ActiveStudyController {
             this.cancelAutoResume(false);
         }
         this.options = next;
+        this.syncListeners();
+        this.syncPositionSaveTimer();
         if (offsetChanged) this.onOffsetChange?.(this.options.subtitleOffsetMs);
         this.notify();
     }
@@ -489,15 +490,85 @@ export class ActiveStudyController {
         this.cues = [];
     }
 
-    private detachMedia(): void {
-        this.cancelAutoResume(false);
+    private hasActiveStudyMode(): boolean {
+        return this.options.autoPauseEnabled
+            || this.options.repeatCount > 1
+            || this.options.repeatsBeforeShowingSubtitles > 0
+            || this.options.condensedMode;
+    }
+
+    private isDocumentHidden(): boolean {
+        return typeof document !== 'undefined' && document.visibilityState === 'hidden';
+    }
+
+    private stopPositionSaveTimer(): void {
         if (this.positionSaveInterval !== null) {
             this.timers.clearInterval(this.positionSaveInterval);
             this.positionSaveInterval = null;
         }
+    }
+
+    private syncPositionSaveTimer(): void {
+        const shouldRun = !this.destroyed && Boolean(this.media) && Boolean(this.activeMediaKey)
+            && !this.media!.paused && !this.media!.ended && !this.isDocumentHidden();
+        if (shouldRun && this.positionSaveInterval === null) {
+            this.positionSaveInterval = this.timers.setInterval(
+                this.saveCurrentPosition,
+                PLAYBACK_POSITION_SAVE_INTERVAL_MS,
+            );
+        } else if (!shouldRun) {
+            this.stopPositionSaveTimer();
+        }
+    }
+
+    private setListenerGroup(
+        media: ActiveStudyMedia,
+        group: Array<[string, () => void]>,
+        bound: boolean,
+        want: boolean,
+    ): boolean {
+        if (want && !bound) {
+            group.forEach(([name, listener]) => media.addEventListener(name, listener));
+            return true;
+        }
+        if (!want && bound) {
+            group.forEach(([name, listener]) => media.removeEventListener(name, listener));
+            return false;
+        }
+        return bound;
+    }
+
+    private syncListeners(): void {
+        const media = this.media;
+        const active = !this.destroyed && Boolean(media);
+        const wantPlayback = active && (this.hasActiveStudyMode() || Boolean(this.activeMediaKey));
+        const wantStudy = active && this.hasActiveStudyMode() && !this.isDocumentHidden();
+        if (media) {
+            this.playbackListenersBound = this.setListenerGroup(media, this.playbackListeners, this.playbackListenersBound, wantPlayback);
+            this.studyListenersBound = this.setListenerGroup(media, this.studyListeners, this.studyListenersBound, wantStudy);
+        }
+        if (typeof document !== 'undefined') {
+            if (wantPlayback && !this.visibilityListenerBound) {
+                document.addEventListener('visibilitychange', this.handleVisibilityChange);
+                this.visibilityListenerBound = true;
+            } else if (!wantPlayback && this.visibilityListenerBound) {
+                document.removeEventListener('visibilitychange', this.handleVisibilityChange);
+                this.visibilityListenerBound = false;
+            }
+        }
+    }
+
+    private detachMedia(): void {
+        this.cancelAutoResume(false);
+        this.stopPositionSaveTimer();
         if (this.media) {
-            this.listeners.forEach(([name, listener]) => this.media!.removeEventListener(name, listener));
+            this.playbackListenersBound = this.setListenerGroup(this.media, this.playbackListeners, this.playbackListenersBound, false);
+            this.studyListenersBound = this.setListenerGroup(this.media, this.studyListeners, this.studyListenersBound, false);
             this.media = null;
+        }
+        if (this.visibilityListenerBound && typeof document !== 'undefined') {
+            document.removeEventListener('visibilitychange', this.handleVisibilityChange);
+            this.visibilityListenerBound = false;
         }
         this.activeMediaKey = '';
         this.trackedCueIndex = -1;
@@ -506,6 +577,11 @@ export class ActiveStudyController {
         this.expectedSeekMs = null;
         this.internalPause = false;
     }
+
+    private handleVisibilityChange = (): void => {
+        this.syncListeners();
+        this.syncPositionSaveTimer();
+    };
 
     private notify(): void {
         this.onStateChange(this.getState());
@@ -640,16 +716,19 @@ export class ActiveStudyController {
 
     private handlePlay = (): void => {
         this.cancelAutoResume(true);
+        this.syncPositionSaveTimer();
     };
 
     private handlePause = (): void => {
         if (this.internalPause) return;
         this.cancelAutoResume(true);
+        this.syncPositionSaveTimer();
         this.saveCurrentPosition();
     };
 
     private handleEnded = (): void => {
         this.cancelAutoResume(true);
+        this.syncPositionSaveTimer();
         this.saveCurrentPosition();
     };
 

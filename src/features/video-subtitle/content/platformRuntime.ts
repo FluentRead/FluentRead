@@ -19,6 +19,14 @@ import {getCourseCaptionRequest, hasBilibiliCaptionHint} from './courseCaptionDa
 import {getBilibiliCapturedSubtitles, requestBilibiliCaptionManifest, requestBilibiliCapturedSubtitles} from './bilibiliCaptionBridge';
 import {cuesToSrt} from './youtubeSubtitleData';
 import {computeSeekKeepSources} from './captionClock';
+import {
+    createPlatformCaptionObserver,
+    createPlatformCaptionOwnership,
+    createPlatformCaptionScheduler,
+    queryLightThenDeep as queryPlatformLightThenDeep,
+    setStyleIfChanged,
+    trackTextAt,
+} from './platformCaptionLifecycle';
 import {fitVideoSubtitleFontSize} from './subtitleLayout';
 import {setSubtitlePanelScrollable, resetSubtitlePanelLayout} from './subtitleControlLayout';
 import {chooseTargetHumanCaptionTrack, getCaptionPlatform, isMeetingCaptionPlatform, PLATFORM_CAPTION_SELECTORS, findCaptionEnableButton, findTeamsCaptionMenuStep, captionLanguageMatch} from './platforms';
@@ -57,37 +65,8 @@ interface PlatformCaptionPorts {
 }
 
 const CAPTION_DISABLE_LABEL = /^(?:(?:turn off|hide|disable)\s+(?:closed\s+|live\s+)?(?:captions|subtitles)|(?:关闭|隐藏|關閉|隱藏)(?:实时|即時|隐藏式|隱藏式)?字幕|(?:ライブ)?字幕を(?:オフにする|オフ|無効にする|非表示にする|非表示)|(?:실시간\s*)?자막\s*(?:끄기|숨기기)|(?:d[ée]sactiver|masquer)\s+les\s+sous-titres(?:\s+en\s+direct)?|(?:live[- ]?)?untertitel\s+(?:deaktivieren|ausschalten|ausblenden)|(?:desactivar|ocultar)\s+(?:los\s+)?subt[ií]tulos(?:\s+en\s+(?:directo|vivo))?|(?:desativar|ocultar)\s+(?:as\s+)?legendas(?:\s+ao\s+vivo)?)/i;
-
-function formatTrackCues(cues: ArrayLike<TextTrackCue>): string {
-    return Array.from(cues)
-        .map(cue => (cue as VTTCue).text || '')
-        .join(' ')
-        .replace(/<[^>]*>/g, '')
-        .trim();
-}
-
-function trackTextAt(track: TextTrack | null, time: number, offsetMs = 0): string {
-    if (!track || !Number.isFinite(time)) return '';
-    if (offsetMs === 0 && track.activeCues?.length) {
-        return formatTrackCues(track.activeCues);
-    }
-    if (!track.cues?.length) return '';
-    return formatTrackCues(Array.from(track.cues).filter(cue => time >= cue.startTime && time < cue.endTime));
-}
-
-function setStyleIfChanged(style: CSSStyleDeclaration, property: string, value: string, priority = ''): void {
-    if (style.getPropertyValue(property) !== value || style.getPropertyPriority(property) !== priority) {
-        style.setProperty(property, value, priority);
-    }
-}
-
-const OWNED_SELECTOR = '[data-fluent-read-owned="true"], [data-fluent-read-ui], .fluent-read-video-ui';
-
-function queryLightThenDeep<T extends Element>(root: ParentNode, selector: string): T[] {
-    const light = Array.from(root.querySelectorAll<T>(selector))
-        .filter(node => !node.closest(OWNED_SELECTOR));
-    return light.length ? light : querySelectorAllDeep<T>(root, selector);
-}
+const queryLightThenDeep = <T extends Element>(root: ParentNode, selector: string): T[] =>
+    queryPlatformLightThenDeep<T>(root, selector, querySelectorAllDeep);
 
 /** 生命周期完全属于当前内容 feature；配置停用时取消请求并恢复本功能修改的原生显示。 */
 export function mountPlatformCaptions(ports: PlatformCaptionPorts): () => void {
@@ -116,8 +95,7 @@ export function mountPlatformCaptions(ports: PlatformCaptionPorts): () => void {
         config, translate: ports.translate, translateBatch: ports.translateBatch,
     });
     const readings = new VideoReadingAnnotationSession(annotateVideoReading);
-    const trackModes = new Map<TextTrack, {previous: TextTrackMode; applied: TextTrackMode}>();
-    const captionVisibility = new Map<HTMLElement, {value: string; priority: string}>();
+    const {restoreTrackMode, restoreCaptions, setTrackMode, hideNodes, pruneDisconnected} = createPlatformCaptionOwnership();
     let clickedButtons = new WeakSet<HTMLElement>();
     const menuButtons = new Set<HTMLElement>();
     let autoButton: HTMLElement | null = null;
@@ -176,7 +154,8 @@ export function mountPlatformCaptions(ports: PlatformCaptionPorts): () => void {
     let menuLocale = '';
     let lastMenuStateKey = '';
     let safeViewport: VisualViewportRect | null = null;
-    let pollPaused = false;
+    let lastClockCueKey: string | null = null;
+    let lastClockSyncAt = 0;
     let boundVideo: HTMLVideoElement | null = null;
     const boundTracks = new Set<TextTrack>();
     let appliedAppearanceHost: HTMLElement | null = null;
@@ -598,9 +577,10 @@ export function mountPlatformCaptions(ports: PlatformCaptionPorts): () => void {
         const currentMs = video.currentTime * 1000 - config.videoSubtitleOffsetMs;
         cache.abortPrefetchesNotIn(cues.length > 0 ? computeSeekKeepSources(cues, currentMs, getPretranslationWindowMs(), video.playbackRate) : []);
     };
+    const resetClockThrottle = () => { lastClockCueKey = null; lastClockSyncAt = 0; };
     const onVideoSeeking = () => { abortSeekPrefetches(); schedule(); };
-    const onVideoSeeked = () => { abortSeekPrefetches(); sync(); };
-    const onVideoMediaEvent = () => sync();
+    const onVideoSeeked = () => { resetClockThrottle(); abortSeekPrefetches(); sync(); };
+    const onVideoMediaEvent = () => { resetClockThrottle(); sync(); };
     const unbindVideoEvents = () => {
         if (!boundVideo) return;
         boundVideo.removeEventListener('seeked', onVideoSeeked);
@@ -609,6 +589,7 @@ export function mountPlatformCaptions(ports: PlatformCaptionPorts): () => void {
         boundVideo.removeEventListener('seeking', onVideoSeeking);
         boundVideo.removeEventListener('play', played);
         boundVideo.removeEventListener('pause', paused);
+        boundVideo.removeEventListener('ended', paused);
         boundVideo = null;
     };
     const bindVideoEvents = (next: HTMLVideoElement | null) => {
@@ -622,6 +603,7 @@ export function mountPlatformCaptions(ports: PlatformCaptionPorts): () => void {
         boundVideo.addEventListener('seeking', onVideoSeeking);
         boundVideo.addEventListener('play', played);
         boundVideo.addEventListener('pause', paused);
+        boundVideo.addEventListener('ended', paused);
     };
     const onTrackCueChange = () => sync();
     const unbindTrackEvents = () => {
@@ -651,29 +633,6 @@ export function mountPlatformCaptions(ports: PlatformCaptionPorts): () => void {
         cache.primeUpcoming(stableCues, time * 1000, getPretranslationWindowMs(), video.playbackRate, (text, prefetch) => cache.request(text, prefetch));
     };
 
-    const restoreCaptionVisibility = () => {
-        captionVisibility.forEach((previous, node) => {
-            if (node.style.getPropertyValue('visibility') === 'hidden' && node.style.getPropertyPriority('visibility') === 'important') {
-                if (previous.value) node.style.setProperty('visibility', previous.value, previous.priority);
-                else node.style.removeProperty('visibility');
-            }
-        });
-        captionVisibility.clear();
-    };
-    const restoreTrackMode = (track: TextTrack) => {
-        const state = trackModes.get(track);
-        if (!state) return;
-        try { if (track.mode === state.applied) track.mode = state.previous; }
-        catch { /* 宿主页可能已移除或锁定只读轨道。 */ }
-        trackModes.delete(track);
-    };
-    const restoreTrackModes = () => {
-        for (const track of [...trackModes.keys()]) restoreTrackMode(track);
-    };
-    const restoreCaptions = () => {
-        restoreCaptionVisibility();
-        restoreTrackModes();
-    };
     const restoreAutoButton = () => {
         if (autoButton?.isConnected
             && CAPTION_DISABLE_LABEL.test((autoButton.getAttribute('aria-label') || autoButton.textContent || '').trim())) {
@@ -697,18 +656,6 @@ export function mountPlatformCaptions(ports: PlatformCaptionPorts): () => void {
         if (readingLine) { readingLine.textContent = ''; readingLine.hidden = true; }
         if (retry && !retry.hidden) retry.hidden = true;
         if (host && !host.hidden) host.hidden = true;
-    };
-    const setTrackMode = (track: TextTrack, next: TextTrackMode) => {
-        try {
-            const owned = trackModes.get(track);
-            if (owned && track.mode !== owned.applied) trackModes.delete(track);
-            if (track.mode === next) return;
-            const previous = trackModes.get(track)?.previous || track.mode;
-            trackModes.set(track, {previous, applied: next});
-            track.mode = next;
-        } catch {
-            trackModes.delete(track);
-        }
     };
     const ensureUi = () => {
         const parent = getFullscreenElement(document) || document.body;
@@ -881,19 +828,19 @@ export function mountPlatformCaptions(ports: PlatformCaptionPorts): () => void {
         if (route !== href) {
             route = href; clear(); restoreCaptions(); restoreAutoButton(); unbindVideoEvents(); unbindTrackEvents(); cache.clear(); readings.clear();
             clickedButtons = new WeakSet();
-            video = null; sourceTrack = null; targetTrack = null; mediaKey = ''; pollPaused = false;
+            video = null; sourceTrack = null; targetTrack = null; mediaKey = ''; resetClockThrottle(); captionScheduler.stop(); captionObserver.updateScope([], false);
             timeline.clear(); ai?.sync(''); lastAiKey = ''; courseIdentity = ''; manualEnabled = null; lastPlayedVideo = null;
         }
         const activePlatform = getCaptionPlatform(window.location) === platform;
         if (!activePlatform || !platformFeatureEnabled()) {
             courseTools?.sync();
             clear(); restoreCaptions(); restoreAutoButton(); unbindVideoEvents(); unbindTrackEvents();
-            video = null; sourceTrack = null; targetTrack = null; mediaKey = ''; pollPaused = false;
+            video = null; sourceTrack = null; targetTrack = null; mediaKey = ''; resetClockThrottle(); captionScheduler.stop(); captionObserver.updateScope([], false);
             timeline.clear(); ai?.sync(''); lastAiKey = ''; removeCourseControls(); return;
         }
         if (!hasControlBar && config.videoSubtitleVisible === false) {
             clear(); restoreCaptions(); restoreAutoButton(); unbindVideoEvents(); unbindTrackEvents();
-            pollPaused = false;
+            resetClockThrottle(); captionScheduler.stop(); captionObserver.updateScope([], false);
             return;
         }
         if (meeting && config.videoMeetingAutoEnabled) {
@@ -915,7 +862,7 @@ export function mountPlatformCaptions(ports: PlatformCaptionPorts): () => void {
         if (nextVideo !== video || nextKey !== mediaKey) {
             mediaEpoch++;
             clear(); restoreCaptions(); unbindTrackEvents(); cache.clear(); readings.clear();
-            video = nextVideo; mediaKey = nextKey; sourceTrack = null; targetTrack = null; pollPaused = false;
+            video = nextVideo; mediaKey = nextKey; sourceTrack = null; targetTrack = null; resetClockThrottle();
             timeline.clear(); ai?.sync(''); lastAiKey = ''; courseIdentity = ''; manualEnabled = null;
         }
         bindVideoEvents(video);
@@ -953,14 +900,21 @@ export function mountPlatformCaptions(ports: PlatformCaptionPorts): () => void {
         if (hasAiCues !== usingAiCues) { usingAiCues = hasAiCues; cache.clear(); clear(); }
         courseTools?.sync();
         syncCourseControls();
-        if (!enabled) { cache.cancelPending(); clear(); restoreCaptions(); restoreAutoButton(); return; }
+        if (!enabled) { captionScheduler.stop(); captionObserver.updateScope([], false); cache.cancelPending(); clear(); restoreCaptions(); restoreAutoButton(); return; }
         if (!meeting && (!video || video.seeking || video.ended || video.readyState === 0)) {
+            if (!video || video.ended) captionScheduler.stop();
+            else captionScheduler.start();
+            captionObserver.updateScope([], false);
             clear();
             if (!video || video.ended) restoreCaptions();
             return;
         }
+        captionScheduler.start();
         syncTracks();
         const nodes = nativeNodes();
+        const watchDomCaptions = meeting || (!completeTimeline() && !sourceTrack?.cues?.length);
+        const scopeRoot = meeting ? null : playerRoot();
+        captionObserver.updateScope(watchDomCaptions ? (scopeRoot ? [scopeRoot] : nodes) : [], watchDomCaptions);
         const offsetMs = config.videoSubtitleOffsetMs;
         const time = video ? video.currentTime - offsetMs / 1000 : 0;
         const cues = activeCues();
@@ -977,7 +931,7 @@ export function mountPlatformCaptions(ports: PlatformCaptionPorts): () => void {
         const human = config.videoSubtitleDisplayMode === 'original-only' || (course && timeline.status === 'ready')
             ? '' : trackTextAt(targetTrack, time, offsetMs);
         if (!source) {
-            for (const node of captionVisibility.keys()) if (!node.isConnected) captionVisibility.delete(node);
+            pruneDisconnected();
             const shouldPrimeGap = Boolean(cues.length && video && !video.paused && config.videoSubtitleDisplayMode !== 'original-only');
             clear(shouldPrimeGap);
             if (shouldPrimeGap) primeUpcomingCues(cues, time);
@@ -1033,11 +987,7 @@ export function mountPlatformCaptions(ports: PlatformCaptionPorts): () => void {
             const label = translate(`video.readingAnnotation.${readingLine.lang.split('-')[0]}`, config.uiLanguage);
             if (readingLine.getAttribute('aria-label') !== label) readingLine.setAttribute('aria-label', label);
         }
-        nodes.forEach(node => {
-            if (!captionVisibility.has(node)) captionVisibility.set(node, {value: node.style.getPropertyValue('visibility'), priority: node.style.getPropertyPriority('visibility')});
-            setStyleIfChanged(node.style, 'visibility', 'hidden', 'important');
-        });
-        for (const node of captionVisibility.keys()) if (!node.isConnected) captionVisibility.delete(node);
+        hideNodes(nodes);
         const nextSignature = `${fingerprint}:${config.videoSubtitleDisplayMode}:${source}:${human}`;
         if (nextSignature === signature) { fit(); primeUpcomingCues(cues, time); return; }
         signature = nextSignature;
@@ -1083,9 +1033,10 @@ export function mountPlatformCaptions(ports: PlatformCaptionPorts): () => void {
         const target = event.target as Element | null;
         if (target?.tagName !== 'VIDEO') return;
         if (course) lastPlayedVideo = target as HTMLVideoElement;
-        pollPaused = false;
+        resetClockThrottle();
         if (target === video || !video) {
             sync();
+            captionScheduler.start();
         } else {
             schedule();
         }
@@ -1094,7 +1045,7 @@ export function mountPlatformCaptions(ports: PlatformCaptionPorts): () => void {
         if (event.target !== boundVideo) played(event);
     };
     const paused = () => {
-        pollPaused = true;
+        captionScheduler.stop();
     };
     const invalidateLayout = () => { fittedInputs = null; lastHostGeometryKey = ''; schedule(); };
     const onViewportChange = () => { safeViewport = null; invalidateLayout(); };
@@ -1115,32 +1066,50 @@ export function mountPlatformCaptions(ports: PlatformCaptionPorts): () => void {
         if (target && autoButton?.contains(target)) autoButton = null;
         for (const button of menuButtons) if (target && button.contains(target)) menuButtons.delete(button);
     };
-    const isOwnedMutationTarget = (node: Node): boolean => {
-        const element = node instanceof Element ? node : node.parentElement;
-        return Boolean(element?.closest('#fluent-read-platform-captions, #fluent-read-course-controls, #fluent-read-platform-controls, #fluent-read-page-notice-host, [data-fr-page-notice-host]'));
-    };
-    const isIgnoredMutationNode = (node: Node): boolean =>
-        isOwnedMutationTarget(node)
-        || (node instanceof Element && node.tagName === 'SPAN' && node.getAttribute('aria-hidden') === 'true'
-            && Boolean(node.getAttribute('style')?.includes('safe-area-inset-top')));
-    const observer = new MutationObserver(records => {
-        if (records.some(record => {
-            if (isOwnedMutationTarget(record.target)) return false;
-            if (record.type === 'childList') {
-                const nodes = [...record.addedNodes, ...record.removedNodes];
-                if (nodes.length > 0 && nodes.every(isIgnoredMutationNode)) return false;
-            }
-            return true;
-        })) schedule();
+    const captionObserver = createPlatformCaptionObserver({
+        document,
+        captionSelector: PLATFORM_CAPTION_SELECTORS[platform],
+        isMeeting: meeting,
+        hasConnectedVideo: () => Boolean(video?.isConnected),
+        hasCompleteTimeline: () => completeTimeline() || Boolean(sourceTrack?.cues?.length),
+        onRelevantMutation: schedule,
     });
-    observer.observe(document.documentElement, {childList: true, subtree: true, characterData: true});
-    const pollTick = () => {
-        if (disposed || document.visibilityState === 'hidden' || (pollPaused && video?.paused)) return;
+    const onClockVideoTick = (currentVideo: HTMLVideoElement) => {
+        const cues = activeCues();
+        if (cues.length > 0) {
+            const cue = selectVideoSubtitleCueAtOffset(cues, (currentVideo.currentTime - config.videoSubtitleOffsetMs / 1000) * 1000, 0);
+            const nextKey = cue ? `${cue.startMs}:${cue.text}` : '';
+            if (nextKey !== lastClockCueKey) { lastClockCueKey = nextKey; sync(); }
+            return;
+        }
+        const now = Date.now();
+        if (now - lastClockSyncAt >= 250) { lastClockSyncAt = now; sync(); }
+    };
+    const captionScheduler = createPlatformCaptionScheduler({
+        window,
+        document,
+        isMeeting: meeting,
+        isDisposed: () => disposed,
+        isEnabled: () => captionsEnabled(),
+        getVideo: () => video,
+        onVideoTick: onClockVideoTick,
+        onMeetingTick: sync,
+    });
+    const handleVisibilityChange = () => {
+        if (document.visibilityState === 'hidden') { captionScheduler.stop(); return; }
+        resetClockThrottle();
+        captionScheduler.start();
         sync();
     };
-    const timer = setInterval(pollTick, 250);
-    const handleVisibilityChange = () => {
-        if (document.visibilityState !== 'hidden') sync();
+    const handlePageShow = () => {
+        if (document.visibilityState === 'hidden') return;
+        resetClockThrottle();
+        captionScheduler.start();
+        sync();
+    };
+    const handlePageHide = (event: PageTransitionEvent) => {
+        if (event.persisted) captionScheduler.stop();
+        else dispose();
     };
     document.addEventListener('visibilitychange', handleVisibilityChange);
     const unsubscribe = ports.subscribe(() => {
@@ -1162,6 +1131,8 @@ export function mountPlatformCaptions(ports: PlatformCaptionPorts): () => void {
             return () => window.removeEventListener('resize', onViewportChange);
         })();
     window.addEventListener('scroll', onScroll, {passive: true, capture: true});
+    window.addEventListener('pageshow', handlePageShow);
+    window.addEventListener('pagehide', handlePageHide);
     document.addEventListener('seeking', schedule, true);
     document.addEventListener('play', onDocumentPlay, true);
     document.addEventListener('click', releaseUserControls, true);
@@ -1183,18 +1154,20 @@ export function mountPlatformCaptions(ports: PlatformCaptionPorts): () => void {
         },
     });
     document.fonts?.addEventListener('loadingdone', invalidateLayout);
-    sync();
-    return () => {
+    const dispose = () => {
+        if (disposed) return;
         disposed = true;
         unregisterActiveModeController();
         syncKeydownListener();
         if (typeof globalThis.document !== 'undefined' && globalThis.document === document) clearVideoSubtitleModeNotice();
         courseTools?.destroy(); ai?.destroy(); clear(); cache.clear(); readings.destroy(); restoreCaptions(); restoreAutoButton(); unbindVideoEvents(); unbindTrackEvents(); timeline.clear(); removeCourseControls();
         if (sourceLine?.parentElement) resetSubtitlePanelLayout(sourceLine.parentElement, true);
-        observer.disconnect(); clearInterval(timer); if (pendingTimer !== undefined) clearTimeout(pendingTimer);
+        captionObserver.destroy(); captionScheduler.destroy(); if (pendingTimer !== undefined) clearTimeout(pendingTimer);
         if (scrollFrame !== undefined) window.cancelAnimationFrame?.(scrollFrame);
         unsubscribe(); stopReadingMemory(); stopFullscreen(); stopObserveViewport();
         window.removeEventListener('scroll', onScroll, {capture: true});
+        window.removeEventListener('pageshow', handlePageShow);
+        window.removeEventListener('pagehide', handlePageHide);
         document.removeEventListener('visibilitychange', handleVisibilityChange);
         document.removeEventListener('seeking', schedule, true);
         document.removeEventListener('click', releaseUserControls, true);
@@ -1203,4 +1176,6 @@ export function mountPlatformCaptions(ports: PlatformCaptionPorts): () => void {
         document.fonts?.removeEventListener('loadingdone', invalidateLayout);
         host?.remove(); host = null;
     };
+    sync();
+    return dispose;
 }

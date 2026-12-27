@@ -6,6 +6,7 @@
  */
 import {getYoutubeSubtitleControlsScope, YOUTUBE_SUBTITLE_CONTROLS_SELECTOR} from './youtubeControlsScope';
 
+const OWN_UI_SELECTOR = '.fluent-read-video-ui, [data-fluent-read-owned="true"], [data-fluent-read-ui], [data-fr-page-notice-host]';
 const YOUTUBE_SCRUBBER_SELECTOR = '.ytp-play-progress, .ytp-load-progress, .ytp-scrubber-container, .ytp-scrubber-button, .ytp-time-current';
 
 export function createSubtitleLayoutObserver(onLayout: () => void, isYoutubePage: () => boolean) {
@@ -15,7 +16,10 @@ export function createSubtitleLayoutObserver(onLayout: () => void, isYoutubePage
   let layoutControlsScope: HTMLElement | null = null;
   let layoutControls: HTMLElement[] = [];
   let layoutFrame: number | undefined;
-  const ownUi = (node: Node) => node instanceof Element && Boolean(node.closest('.fluent-read-video-ui'));
+  const ownUi = (node: Node) => {
+    const element = node instanceof Element ? node : node.parentElement;
+    return Boolean(element?.closest(OWN_UI_SELECTOR));
+  };
   const isScrubber = (node: Node) => node instanceof Element && node.matches(YOUTUBE_SCRUBBER_SELECTOR);
   const queryControls = (scope: HTMLElement) => Array.from(scope.querySelectorAll<HTMLElement>(YOUTUBE_SUBTITLE_CONTROLS_SELECTOR)).filter(node => !ownUi(node));
   const scheduleSubtitleLayout = () => {
@@ -59,6 +63,7 @@ export function createSubtitleLayoutObserver(onLayout: () => void, isYoutubePage
     if (changed) scheduleSubtitleLayout();
   });
   const observeSubtitleLayout = (player: HTMLElement | null, video: HTMLMediaElement | null) => {
+    if (destroyed) return;
     const scope = player && video && isYoutubePage() ? getYoutubeSubtitleControlsScope(player, video) : null;
     if (layoutPlayer === player && layoutVideo === video && layoutControlsScope === scope) return;
     layoutObserver?.disconnect();

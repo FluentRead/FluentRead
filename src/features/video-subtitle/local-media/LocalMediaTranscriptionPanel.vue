@@ -300,7 +300,7 @@ const displayModeGroup = ref<HTMLElement | null>(null);
 const fileInput = ref<HTMLInputElement | null>(null);
 const mediaElement = ref<HTMLMediaElement | null>(null);
 const dragging = ref(false);
-const selectedFile = ref<File | null>(null);
+const selectedFile = shallowRef<File | null>(null);
 const baseName = ref('local-media');
 const mediaKind = ref<LocalMediaKind>('video');
 const objectUrl = ref('');
@@ -332,7 +332,7 @@ const overlayOrder = computed(() => (
         : ['original', 'translation'] as const
 ));
 
-const snapshot = ref<LocalMediaSessionSnapshot>({
+const snapshot = shallowRef<LocalMediaSessionSnapshot>({
     phase: 'idle',
     progress: 0,
     windowIndex: 0,
@@ -344,6 +344,7 @@ const snapshot = ref<LocalMediaSessionSnapshot>({
     cues: [],
     error: '',
 });
+const timelineVersion = ref(0);
 
 const session = new LocalMediaTranscriptionSession({
     send: message => (props.sendMessage ?? sendRuntimeMessage)(message),
@@ -362,6 +363,7 @@ const session = new LocalMediaTranscriptionSession({
     decode: props.decodePorts,
     onUpdate: next => {
         snapshot.value = next;
+        timelineVersion.value += 1;
     },
 });
 
@@ -425,7 +427,10 @@ function cueTimelineKey(cues: readonly LocalMediaCue[]): string {
     return cues.map(cue => `${cue.startMs}\u001e${cue.durationMs}\u001e${cue.text}`).join('\u001f');
 }
 
-const activeCue = computed(() => findCueAtTime(snapshot.value.cues, currentTimeMs.value));
+const activeCue = computed(() => {
+    void timelineVersion.value;
+    return findCueAtTime(snapshot.value.cues, currentTimeMs.value);
+});
 
 const activeCueTranslation = computed(() => {
     const cue = activeCue.value;
@@ -437,7 +442,8 @@ let lastTimelineKey = '';
 const sentences = shallowRef<ReturnType<typeof buildVideoSentenceTimeline>>([]);
 const sentenceIndex = shallowRef(createVideoSentenceTimeIndex([]));
 
-watch(() => snapshot.value.cues, nextCues => {
+watch([snapshot, timelineVersion], ([nextSnapshot]) => {
+    const nextCues = nextSnapshot.cues;
     const nextKey = cueTimelineKey(nextCues);
     if (nextKey === lastTimelineKey) return;
     lastTimelineKey = nextKey;
@@ -489,6 +495,7 @@ const sentenceListStyle = computed(() => (
 ));
 
 const visibleSentenceRows = computed(() => {
+    void timelineVersion.value;
     const list = sentences.value;
     const cues = snapshot.value.cues;
     const {start, end} = virtualWindow.value;

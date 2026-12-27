@@ -770,6 +770,7 @@ describe('mobile YouTube same-video external controls without a desktop mount po
     const foreign = first!.cloneNode(true) as HTMLButtonElement;
     foreign.setAttribute('data-fluent-read-video-binding-owner', 'another-binding'); f.controls.appendChild(foreign);
     enabled = false; binding.sync();
+    expect(f.disconnect).toHaveBeenCalledTimes(1);
     expect(first!.isConnected).toBe(false);
     expect(copy.isConnected).toBe(false);
     expect(foreign.isConnected).toBe(true);
@@ -787,7 +788,7 @@ describe('mobile YouTube same-video external controls without a desktop mount po
     binding.sync();
     expect(f.scope.querySelectorAll('#fluent-read-video-subtitle-button')).toHaveLength(0);
     expect(f.createButton).toHaveBeenCalledTimes(2);
-    expect(f.disconnect).toHaveBeenCalledOnce();
+    expect(f.disconnect).toHaveBeenCalledTimes(2);
   });
 
   it.each(['second-video', 'unknown-container'] as const)('does not adopt sibling controls when same-video ownership is ambiguous: %s', ambiguity => {
@@ -870,10 +871,12 @@ describe('native picture-in-picture and fullscreen anchors', () => {
     const host = live.parentElement!, foreign = live.cloneNode(true) as HTMLButtonElement;
     foreign.setAttribute('data-fluent-read-video-binding-owner', 'another-binding');host.insertBefore(foreign, live);
     const tooltip = fixture.document.createElement('span');live.appendChild(tooltip);
+    const tooltipText = fixture.document.createTextNode('tip');tooltip.appendChild(tooltipText);
     const scans = vi.spyOn(fixture.locator, 'sync');
     notify([
       {type: 'childList', target: host, addedNodes: [foreign], removedNodes: []},
       {type: 'childList', target: live, addedNodes: [tooltip], removedNodes: []},
+      {type: 'characterData', target: tooltipText, addedNodes: [], removedNodes: []},
     ] as unknown as MutationRecord[], {} as MutationObserver);
     expect(scans).not.toHaveBeenCalled();expect(foreign.isConnected).toBe(true);
     const lateCopy = live.cloneNode(true) as HTMLButtonElement;

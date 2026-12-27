@@ -22,7 +22,6 @@ import {cloneTranslationElementInert} from '@/src/core/translation/inertClone';
 import {clearTranslationFailedHost} from "@/src/features/full-page-translation/core/hostMarkers";
 import {cancelQueuedFullPageCommits, resetViewportScrollDirections, withFullPageRestorationAnchors} from './viewportStability';
 import {disableBilingualRenderingContainment} from './renderingContainment';
-import {cleanupSingleSlotCopy} from './singleSlotCopy';
 import {isPreparedManpageParagraph} from '@/src/core/translation/manpage';
 import {alignManpageTranslation} from './manpageLayout';
 import {alignInsideListTranslation} from './insideListLayout';
@@ -1430,6 +1429,5 @@ export function restoreAllTranslations(): void {
     withFullPageRestorationAnchors(() => nodes.forEach((node) => restoreTranslation(node)), nodes);
     cancelQueuedFullPageCommits();
     compactOriginalTooltipLifecycle?.cleanup();
-    cleanupSingleSlotCopy();
     resetViewportScrollDirections();
 }

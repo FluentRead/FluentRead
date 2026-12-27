@@ -52,7 +52,7 @@ jobs:
     steps:
       - uses: actions/checkout@v6
         with:
-          fetch-depth: ${{ github.event_name == 'push' && 0 || 1 }}
+          fetch-depth: ${{ github.event_name == 'push' && '0' || '1' }}
           persist-credentials: false
       - uses: actions/setup-node@v6
         with:
@@ -65,6 +65,7 @@ jobs:
         run: |
           if [ "$RELEASE_EVENT" = push ]; then
             tag="$RELEASE_REF"
+            git fetch --force origin refs/heads/main:refs/remotes/origin/main
             git merge-base --is-ancestor HEAD refs/remotes/origin/main
           else
             tag="v$(node -p 'JSON.parse(require("fs").readFileSync("package.json", "utf8")).version')"

@@ -108,12 +108,15 @@ export interface OffscreenMessageDependencies {
             role?: string;
             align?: 'left' | 'center' | 'right';
             skipRender?: boolean;
+            writingMode?: 'horizontal' | 'vertical';
         }>;
         sourceLanguage: string;
         title?: string;
         signal?: AbortSignal;
         requestId?: string;
         preferRenderPlan?: boolean;
+        manga?: boolean;
+        mangaViewport?: ImageViewport;
     }) => Promise<unknown>;
     readonly translateArea: (
         image: string,

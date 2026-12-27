@@ -197,6 +197,12 @@ describe('Document format boundary regressions', () => {
             '{"__proto__":{"label":" 一 "},"constructor":"二","array":["三",null,42,true]}',
         ));
         expect(JSON.stringify(parsed.jsonValue)).toBe(original);
+
+        // Leaf-level __proto__ string key must update the own data property instead of invoking Object.prototype.__proto__ setter.
+        const leafProto = parseDocument('proto.json', '{"__proto__":"Original"}');
+        const renderedLeafProto = renderDocument(leafProto, ['译文'], 'translated');
+        expect(JSON.parse(renderedLeafProto)).toEqual(JSON.parse('{"__proto__":"译文"}'));
+        expect(Object.prototype.hasOwnProperty.call(JSON.parse(renderedLeafProto), '__proto__')).toBe(true);
     });
 
     it('renders a deeply nested valid JSON tree without recursive copying', () => {

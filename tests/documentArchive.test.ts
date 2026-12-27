@@ -222,5 +222,37 @@ describe('document archive stream lifecycle', () => {
             if (name === 'one.bin' || name === 'two.bin') dupBytes.set(new TextEncoder().encode('dup.bin'), offset);
         }
         expect(await readArchiveEntryTextFromBytes(dupBytes, 'dup.bin')).toBeNull();
+
+        // Engines whose DecompressionStream/CompressionStream throw TypeError on 'deflate-raw' fall back to JSZip/pako.
+        const origDecompression = globalThis.DecompressionStream;
+        const origCompression = globalThis.CompressionStream;
+        class UnsupportedDecompression {
+            constructor() { throw new TypeError('deflate-raw unsupported'); }
+        }
+        class UnsupportedCompression {
+            constructor() { throw new TypeError('deflate-raw unsupported'); }
+        }
+        Object.defineProperty(globalThis, 'DecompressionStream', {value: UnsupportedDecompression, configurable: true});
+        Object.defineProperty(globalThis, 'CompressionStream', {value: UnsupportedCompression, configurable: true});
+        try {
+            expect(canReadZipIndexDirectly(idx1)).toBe(false);
+            expect(canReadZipIndexDirectly(idx1)).toBe(false); // hits memoized WeakMap result
+            expect(await readArchiveEntryTextFromBytes(source, 'b.xml')).toBeNull();
+            const fallbackZipReader = await openArchiveReader(source, 'DOCX');
+            expect(await fallbackZipReader.readText('b.xml')).toBe('<root>B deflated</root>');
+            const pakoBlob = await spliceDocumentArchiveBlobAsync(source, new Map([
+                ['b.xml', {data: '<root>B pako</root>', compression: 'DEFLATE' as const}],
+            ]));
+            const pakoReopened = await JSZip.loadAsync(new Uint8Array(await pakoBlob!.arrayBuffer()));
+            expect(await pakoReopened.file('b.xml')!.async('string')).toBe('<root>B pako</root>');
+            // Second splice hits memoized WeakMap result for CompressionStream
+            const pakoBlob2 = await spliceDocumentArchiveBlobAsync(source, new Map([
+                ['b.xml', {data: '<root>B pako 2</root>', compression: 'DEFLATE' as const}],
+            ]));
+            expect(pakoBlob2).toBeInstanceOf(Blob);
+        } finally {
+            Object.defineProperty(globalThis, 'DecompressionStream', {value: origDecompression, configurable: true});
+            Object.defineProperty(globalThis, 'CompressionStream', {value: origCompression, configurable: true});
+        }
     });
 });

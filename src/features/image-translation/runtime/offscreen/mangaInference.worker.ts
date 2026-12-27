@@ -177,7 +177,19 @@ export function startMangaInferenceWorker(): void {
             message.bitmap?.close();
             controllers.delete(requestId);
         }
-        post(response);
+        try {
+            post(response);
+        } catch (error) {
+            try {
+                scope.postMessage({
+                    requestId,
+                    success: false,
+                    error: error instanceof Error ? error.message : String(error),
+                }, []);
+            } catch {
+                // Worker 通道不可用时保持串行队列可继续处理后续消息。
+            }
+        }
     }
     self.onmessage = (event: MessageEvent<MangaInferenceMessage>) => {
         const message = event.data;
@@ -187,6 +199,6 @@ export function startMangaInferenceWorker(): void {
         if (!['prepare-ocr', 'recognize', 'prepare-inpaint', 'inpaint', 'apply-patch', 'dispose-ocr', 'dispose-inpaint','prepare-seg','segment','dispose-seg'].includes(message.type)) return;
         const controller = new AbortController();
         controllers.set(message.requestId, controller);
-        tail = tail.then(() => handle(message, controller));
+        tail = tail.then(() => handle(message, controller)).catch(ignore);
     };
 }

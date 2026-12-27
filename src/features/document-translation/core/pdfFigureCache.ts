@@ -286,15 +286,33 @@ export function createPdfFigureIndexedDbCache(options: PdfFigureIndexedDbCacheOp
     const memory = createPdfFigureMemoryCache({maxEntries, maxBytes});
 
     let dbPromise: Promise<IDBDatabase | null> | null = null;
+    let pruneTail: Promise<void> = Promise.resolve();
 
     function openDb(): Promise<IDBDatabase | null> {
         if (!factory) return Promise.resolve(null);
         if (dbPromise) return dbPromise;
-        dbPromise = new Promise<IDBDatabase | null>((resolve) => {
+        let settled = false;
+        let failed = false;
+        let pending: Promise<IDBDatabase | null> | undefined;
+        pending = new Promise<IDBDatabase | null>((resolve) => {
+            const fail = () => {
+                if (settled) return;
+                settled = true;
+                failed = true;
+                if (pending && dbPromise === pending) dbPromise = null;
+                resolve(null);
+            };
             try {
                 const request = factory.open(dbName, PDF_FIGURE_CACHE_VERSION);
                 request.onupgradeneeded = () => {
                     const db = request.result;
+                    if (
+                        db.objectStoreNames.contains(PDF_FIGURE_CACHE_STORE_NAME)
+                        && metaStoreName !== PDF_FIGURE_CACHE_STORE_NAME
+                        && blobStoreName !== PDF_FIGURE_CACHE_STORE_NAME
+                    ) {
+                        db.deleteObjectStore(PDF_FIGURE_CACHE_STORE_NAME);
+                    }
                     if (!db.objectStoreNames.contains(metaStoreName)) {
                         db.createObjectStore(metaStoreName, {keyPath: 'key'});
                     }
@@ -302,13 +320,33 @@ export function createPdfFigureIndexedDbCache(options: PdfFigureIndexedDbCacheOp
                         db.createObjectStore(blobStoreName, {keyPath: 'key'});
                     }
                 };
-                request.onsuccess = () => resolve(request.result);
-                request.onerror = () => resolve(null);
+                request.onsuccess = () => {
+                    const db = request.result;
+                    if (settled) {
+                        db.close();
+                        return;
+                    }
+                    settled = true;
+                    db.onversionchange = () => {
+                        db.close();
+                        if (dbPromise === pending) dbPromise = null;
+                    };
+                    resolve(db);
+                };
+                request.onerror = fail;
+                request.onblocked = fail;
             } catch {
-                resolve(null);
+                fail();
             }
         });
-        return dbPromise;
+        if (!failed) dbPromise = pending;
+        return pending;
+    }
+
+    function schedulePrune(db: IDBDatabase): Promise<void> {
+        const next = pruneTail.then(() => pruneDb(db));
+        pruneTail = next.catch(() => undefined);
+        return next;
     }
 
     async function pruneDb(db: IDBDatabase): Promise<void> {
@@ -385,7 +423,7 @@ export function createPdfFigureIndexedDbCache(options: PdfFigureIndexedDbCacheOp
                 tx.objectStore(metaStoreName).put(metaRecord);
                 tx.objectStore(blobStoreName).put(blobRecord);
                 await idbTransactionComplete(tx);
-                await pruneDb(db);
+                await schedulePrune(db);
             } catch {
                 // IndexedDB 配额或事务失败时保留内存缓存，不中断翻译。
             }

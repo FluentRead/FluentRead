@@ -471,6 +471,93 @@ describe('pdfFigureCache content hashing, LRU/IndexedDB storage, and line correc
             await failing.delete('k');
             await failing.clear();
         }
+
+        // Lifecycle resilience: sync throw doesn't pin null, onblocked clears dbPromise & closes late open,
+        // onversionchange closes & clears dbPromise, upgrade deletes superseded 'figures' store, pruneDb serializes.
+        let openCalls = 0;
+        const closedDbs: string[] = [];
+        const deletedStores: string[] = [];
+        const lifecycleFactory = {
+            open: () => {
+                openCalls += 1;
+                const call = openCalls;
+                if (call === 1) throw new Error('sync open failure');
+                const req: Record<string, unknown> = {};
+                const storeSet = new Set<string>(call === 3 ? ['figures'] : ['figureMeta', 'figureBlobs']);
+                const db = {
+                    objectStoreNames: {contains: (name: string) => storeSet.has(name)},
+                    createObjectStore: (name: string) => { storeSet.add(name); return {}; },
+                    deleteObjectStore: (name: string) => { deletedStores.push(name); storeSet.delete(name); },
+                    close: () => { closedDbs.push(`db-${call}`); },
+                    onversionchange: null as (() => void) | null,
+                    transaction: () => {
+                        const tx: Record<string, unknown> = {
+                            error: null,
+                            oncomplete: null,
+                            onerror: null,
+                            onabort: null,
+                        };
+                        let pruneRejectOnce = call === 3;
+                        tx.objectStore = () => ({
+                            put: () => ({}),
+                            delete: () => ({}),
+                            clear: () => ({}),
+                            count: () => {
+                                const r: Record<string, unknown> = {};
+                                queueMicrotask(() => { r.result = 0; (r.onsuccess as (() => void) | undefined)?.(); });
+                                return r;
+                            },
+                            getAll: () => {
+                                const r: Record<string, unknown> = {};
+                                queueMicrotask(() => {
+                                    if (pruneRejectOnce) {
+                                        pruneRejectOnce = false;
+                                        (r.onerror as (() => void) | undefined)?.();
+                                        return;
+                                    }
+                                    r.result = [];
+                                    (r.onsuccess as (() => void) | undefined)?.();
+                                });
+                                return r;
+                            },
+                        });
+                        queueMicrotask(() => (tx.oncomplete as (() => void) | undefined)?.());
+                        return tx;
+                    },
+                };
+                req.result = db;
+                queueMicrotask(() => {
+                    if (call === 2) {
+                        (req.onblocked as (() => void) | undefined)?.();
+                        (req.onerror as (() => void) | undefined)?.();
+                        // Late onsuccess after onblocked must close the stale connection instead of leaking it
+                        (req.onsuccess as (() => void) | undefined)?.();
+                        return;
+                    }
+                    if (call === 3) (req.onupgradeneeded as (() => void) | undefined)?.();
+                    (req.onsuccess as (() => void) | undefined)?.();
+                    if (call === 3) queueMicrotask(() => {
+                        db.onversionchange?.();
+                        db.onversionchange?.();
+                    });
+                });
+                return req;
+            },
+        } as unknown as IDBFactory;
+
+        const resilient = createPdfFigureIndexedDbCache({indexedDB: lifecycleFactory});
+        expect(await resilient.size()).toBe(0); // call 1 throws synchronously -> not cached
+        expect(await resilient.size()).toBe(0); // call 2 hits onblocked -> closes late open & resets dbPromise
+        expect(closedDbs).toContain('db-2');
+        await Promise.all([
+            resilient.set('s1', makeCacheValue(4, 10)),
+            resilient.set('s2', makeCacheValue(4, 20)),
+        ]); // call 3 deletes legacy 'figures' store & serializes pruneDb even when first prune rejects
+        expect(deletedStores).toEqual(['figures']);
+        await new Promise(resolve => setTimeout(resolve, 10));
+        expect(closedDbs).toContain('db-3');
+        expect(await resilient.size()).toBe(0); // call 4 reopens cleanly after onversionchange
+        expect(openCalls).toBe(4);
     });
 
     it('immutably applies figure line corrections and builds validated personal correction / glossary payloads', () => {

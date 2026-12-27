@@ -48,10 +48,16 @@ beforeEach(() => {
     const createElement = document.createElement.bind(document);
     vi.spyOn(document, 'createElement').mockImplementation((tag: string) => {
         const element = markRaw(createElement(tag));
-        if (tag === 'dialog') Object.assign(element, {
-            showModal: vi.fn(() => element.setAttribute('open', '')),
-            close: vi.fn(() => {element.removeAttribute('open'); element.dispatchEvent(new document.defaultView!.Event('close'));}),
-        });
+        if (tag === 'dialog') {
+            Object.defineProperty(element, 'open', {
+                configurable: true,
+                get: () => element.hasAttribute('open'),
+            });
+            Object.assign(element, {
+                showModal: vi.fn(() => element.setAttribute('open', '')),
+                close: vi.fn(() => {element.removeAttribute('open'); element.dispatchEvent(new document.defaultView!.Event('close'));}),
+            });
+        }
         if (tag !== 'canvas') return element;
         const context: any = {drawImage: vi.fn(), fillRect: vi.fn(), measureText: vi.fn((value: string) => ({width: value.length * 8})), fillText: vi.fn(), save: vi.fn(), restore: vi.fn(), translate: vi.fn(), rotate: vi.fn(), beginPath: vi.fn(), rect: vi.fn(), clip: vi.fn(), getImageData: vi.fn((_x: number, _y: number, width: number, height: number) => ({data: new Uint8ClampedArray(width * height * 4).fill(255)}))};
         context.canvas = element;
@@ -2125,6 +2131,10 @@ describe('PDF full passage access', () => {
         dialog.close(); await componentFlush();
         expect(state.fullPassage).toBeUndefined();
         await state.openFullPassage(1, 0); await componentFlush();
+        // Calling openFullPassage while the dialog is already open must not invoke showModal() again.
+        const showModalCalls = (dialog.showModal as ReturnType<typeof vi.fn>).mock.calls.length;
+        await state.openFullPassage(1, 0); await componentFlush();
+        expect(dialog.showModal).toHaveBeenCalledTimes(showModalCalls);
         currentDocument.value = model(); await componentFlush();
         expect(dialog.hasAttribute('open')).toBe(false);
         expect(state.fullPassage).toBeUndefined();
@@ -2970,6 +2980,11 @@ describe('PDF figure hover controls and lightbox comparison', () => {
 
         const dialog = root.querySelector<HTMLDialogElement>('.pdf-figure-lightbox')!;
         expect(dialog.hasAttribute('open')).toBe(true);
+        // Re-opening figure lightbox while already open must not invoke showModal() again.
+        const lightboxShowModalCalls = (dialog.showModal as ReturnType<typeof vi.fn>).mock.calls.length;
+        void state.openFigureLightbox(state.lightboxTarget);
+        await componentFlush();
+        expect(dialog.showModal).toHaveBeenCalledTimes(lightboxShowModalCalls);
         const origCanvas = root.querySelector<HTMLDivElement>('[data-testid="pdf-figure-lightbox-original-canvas"]')!;
         const transCanvas = root.querySelector<HTMLDivElement>('[data-testid="pdf-figure-lightbox-translated-canvas"]')!;
         expect(origCanvas).toBeTruthy();

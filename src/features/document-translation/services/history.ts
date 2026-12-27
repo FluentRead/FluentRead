@@ -584,32 +584,42 @@ function stripZipBackedXmlSources(
     };
 }
 
-async function rehydrateZipBackedXmlSources(record: DocumentHistoryRecord): Promise<DocumentHistoryRecord> {
+async function rehydrateZipBackedXmlSources(
+    record: DocumentHistoryRecord,
+    signal?: AbortSignal,
+): Promise<DocumentHistoryRecord> {
     const parsed = record.parsed as Partial<ParsedDocument>;
     const binary = parsed.binary as Extract<NonNullable<ParsedDocument['binary']>, {kind: 'docx' | 'epub' | 'pptx' | 'xlsx'}>;
     const label = binary.kind === 'docx' ? 'DOCX' : binary.kind === 'epub' ? 'ePub' : binary.kind === 'pptx' ? 'PPTX' : 'XLSX';
     const {openArchiveReader} = await import('./archive');
-    const reader = await openArchiveReader(record.bytes, label);
+    const reader = await openArchiveReader(record.bytes, label, signal);
+    const readRequiredText = async (path: string): Promise<string> => {
+        const text = await reader.readText(path, signal);
+        if (text === null) {
+            throw new Error(`${label} 归档缺少条目：${path}`);
+        }
+        return text;
+    };
     if (binary.kind === 'docx' || binary.kind === 'pptx') {
         const parts = await Promise.all(binary.parts.map(async part => ({
             ...part,
-            source: (await reader.readText(part.path))!,
+            source: await readRequiredText(part.path),
         })));
         return {...record, parsed: {...parsed, binary: {...binary, parts}}};
     }
     if (binary.kind === 'epub') {
         const chapters = await Promise.all(binary.chapters.map(async chapter => ({
             ...chapter,
-            source: (await reader.readText(chapter.path))!,
+            source: await readRequiredText(chapter.path),
         })));
         return {...record, parsed: {...parsed, binary: {...binary, chapters}}};
     }
     const sheets = await Promise.all(binary.sheets.map(async sheet => ({
         ...sheet,
-        source: (await reader.readText(sheet.path))!,
+        source: await readRequiredText(sheet.path),
     })));
     const sharedStringsSource = binary.sharedStringsPath
-        ? (await reader.readText(binary.sharedStringsPath))!
+        ? await readRequiredText(binary.sharedStringsPath)
         : undefined;
     return {
         ...record,
@@ -1136,7 +1146,7 @@ export function createDocumentHistory(
             if (!snapshot.record) return {status: 'ok', record: null, version: snapshot.generation};
             const hydrated = hydrateDocumentHistoryRecord(snapshot.record, snapshot.rawBytes, snapshot.parsedSnapshot, snapshot.chunks);
             const record = hydrated.xmlStripped && hydrated.record.bytes.byteLength > 0
-                ? await rehydrateZipBackedXmlSources(hydrated.record)
+                ? await rehydrateZipBackedXmlSources(hydrated.record, signal)
                 : hydrated.record;
             const version = snapshot.record.storageVersion!;
             if (snapshot.record.hasPayload !== false && snapshot.rawBytes !== null) {
@@ -1185,9 +1195,9 @@ export function createDocumentHistory(
         });
         const loaded = result as Awaited<ReturnType<DocumentHistory['loadChecked']>>;
         if (loadedXmlStripped && loaded.status === 'ok' && loaded.record && loaded.record.bytes.byteLength > 0) {
-            const restored = await rehydrateZipBackedXmlSources(loaded.record);
+            const restored = await rehydrateZipBackedXmlSources(loaded.record, signal);
             result = {...loaded, record: restored};
-            cacheCandidate = {...cacheCandidate!, record: restored};
+            if (cacheCandidate) cacheCandidate = {...cacheCandidate, record: restored};
         }
         if (cacheCandidate) {
             cacheEntryFromRecord(cacheCandidate.record, cacheCandidate.version, cacheCandidate.hasPayload, splitTranslationsIntoChunks(cacheCandidate.record.translations));

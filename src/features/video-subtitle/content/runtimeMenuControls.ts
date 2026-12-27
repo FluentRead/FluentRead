@@ -4,7 +4,6 @@
  * 主要内容：统一管理菜单展开/收起、字幕显示模式与双语顺序切换、校时偏移调整、AI 识别/模型选择/字幕下载入口转发，X 站点启用特化超紧凑图标布局并省略/拦截完整句学习入口，支持标题栏选项图标一键开关子页，以及文档点击与 Escape 逐层关闭事件处理。
  * 模块边界：仅操作视频字幕按钮与菜单 DOM 并通过注入端口回调运行时状态，不直接持有字幕时间轴、音频采集或翻译请求队列。
  */
-import browser from 'webextension-polyfill';
 import {hasUiLanguageBundle, type UiLanguage} from '@/src/core/i18n';
 import {normalizeVideoSubtitleOffsetMs, type Config} from '@/src/core/config/model';
 import {
@@ -28,6 +27,7 @@ import {
 } from './modeShortcut';
 import {
     createVideoPlayerMenu,
+    createVideoSubtitleButtonIcon,
     isVideoModelPromptOpen,
     renderVideoAiMenu,
     renderVideoAiModelSelection,
@@ -471,12 +471,7 @@ export function createVideoRuntimeMenuControls(ports: VideoRuntimeMenuPorts): Vi
         const initialLabel = videoUi('video.buttonAriaLabel', {status: videoUi('video.disabled')});
         button.setAttribute('aria-label', initialLabel);
         button.title = initialLabel;
-        const icon = document.createElement('img');
-        icon.className = 'fluent-read-video-subtitle-button-icon';
-        icon.src = browser.runtime.getURL('icon/128.png');
-        icon.alt = '';
-        icon.setAttribute('aria-hidden', 'true');
-        button.appendChild(icon);
+        button.appendChild(createVideoSubtitleButtonIcon(document));
         markVideoUi(button);
         bindButtonClick(button);
         button.classList.toggle('fluent-read-video-subtitle-x-button', ports.isMediaSubtitlePage());

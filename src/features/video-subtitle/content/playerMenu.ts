@@ -80,6 +80,61 @@ function createIcon(name: IconName): SVGSVGElement {
     return svg;
 }
 
+const VIDEO_SUBTITLE_BUTTON_ARC_PATHS = [
+    'M7.2 5.3C9.6 3.2 14.4 3.2 16.8 5.3',
+    'M14.6 5.6l2.5-.2-.2-2.5',
+    'M16.8 18.7C14.4 20.8 9.6 20.8 7.2 18.7',
+    'M9.4 18.4l-2.5.2.2 2.5',
+] as const;
+
+const VIDEO_SUBTITLE_BUTTON_GLYPH_PATHS = [
+    'M3.8 15.6 6.6 8.2l2.8 7.4',
+    'M4.7 13.4h3.8',
+    'M16 7.9v8.4',
+] as const;
+
+/** 播放器入口使用纯净无框「A↔中」矢量白稿，逐节点创建以兼容 YouTube Trusted Types。 */
+export function createVideoSubtitleButtonIcon(doc: Document): SVGSVGElement {
+    const namespace = 'http://www.w3.org/2000/svg';
+    const svg = doc.createElementNS(namespace, 'svg');
+    svg.setAttribute('viewBox', '0 0 24 24');
+    svg.setAttribute('fill', 'none');
+    svg.setAttribute('stroke', 'currentColor');
+    svg.setAttribute('stroke-linecap', 'round');
+    svg.setAttribute('stroke-linejoin', 'round');
+    svg.setAttribute('aria-hidden', 'true');
+    svg.setAttribute('focusable', 'false');
+    svg.setAttribute('class', 'fluent-read-video-subtitle-button-icon');
+
+    const arcs = doc.createElementNS(namespace, 'g');
+    arcs.setAttribute('class', 'fluent-read-video-subtitle-button-icon-arcs');
+    arcs.setAttribute('stroke-width', '1.65');
+    for (const d of VIDEO_SUBTITLE_BUTTON_ARC_PATHS) {
+        const path = doc.createElementNS(namespace, 'path');
+        path.setAttribute('d', d);
+        arcs.appendChild(path);
+    }
+
+    const glyphs = doc.createElementNS(namespace, 'g');
+    glyphs.setAttribute('class', 'fluent-read-video-subtitle-button-icon-glyphs');
+    glyphs.setAttribute('stroke-width', '1.75');
+    for (const d of VIDEO_SUBTITLE_BUTTON_GLYPH_PATHS) {
+        const path = doc.createElementNS(namespace, 'path');
+        path.setAttribute('d', d);
+        glyphs.appendChild(path);
+    }
+    const mouth = doc.createElementNS(namespace, 'rect');
+    mouth.setAttribute('x', '12.2');
+    mouth.setAttribute('y', '10');
+    mouth.setAttribute('width', '7.6');
+    mouth.setAttribute('height', '4.4');
+    mouth.setAttribute('rx', '0.55');
+    glyphs.appendChild(mouth);
+
+    svg.append(arcs, glyphs);
+    return svg;
+}
+
 /** 带 data-i18n-key 的节点会在界面语言变化时由 refreshVideoUiText 重新填充。 */
 function keyedText<K extends keyof HTMLElementTagNameMap>(
     tagName: K, className: string, key: string, language: UiLanguage, params?: Record<string, string | number>,

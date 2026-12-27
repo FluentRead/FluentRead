@@ -185,6 +185,14 @@ describe('createVideoRuntimeMenuControls 完整分支与边界', () => {
         });
         const controls = createVideoRuntimeMenuControls(ports);
         const button = controls.createPlayerButton();
+        expect(button.querySelector('img')).toBeNull();
+        const icon = button.querySelector('svg.fluent-read-video-subtitle-button-icon');
+        expect(icon?.getAttribute('viewBox')).toBe('0 0 24 24');
+        expect(icon?.getAttribute('aria-hidden')).toBe('true');
+        expect(icon?.getAttribute('focusable')).toBe('false');
+        expect(icon?.querySelectorAll('.fluent-read-video-subtitle-button-icon-arcs path')).toHaveLength(4);
+        expect(icon?.querySelectorAll('.fluent-read-video-subtitle-button-icon-glyphs path')).toHaveLength(3);
+        expect(icon?.querySelector('.fluent-read-video-subtitle-button-icon-glyphs rect')).not.toBeNull();
         const menu = controls.createPlayerMenu(player);
         player.appendChild(button);
         menu.hidden = false;

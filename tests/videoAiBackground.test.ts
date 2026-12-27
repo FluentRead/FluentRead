@@ -109,7 +109,12 @@ describe('video subtitle background ownership', () => {
         const values: Record<string, unknown> = {fluentReadVideoLocalTranscriptionModels: []};
         const get = vi.fn(async (key: string) => ({[key]: values[key]}));
         const set = vi.fn(async (patch: Record<string, unknown>) => {Object.assign(values, patch);});
-        vi.stubGlobal('browser', {runtime: {id: 'fixture-extension'}, storage: {local: {get, set}}});
+        const sendTabMessage = vi.fn(async () => undefined);
+        vi.stubGlobal('browser', {
+            runtime: {id: 'fixture-extension', getURL: (path: string) => `chrome-extension://fixture-extension${path}`},
+            tabs: {sendMessage: sendTabMessage},
+            storage: {local: {get, set}},
+        });
         fixture.offscreen.send.mockImplementation(async <T>(message?: unknown) => (
             (message as {type: string}).type === 'READING_ANNOTATION'
                 ? {success: true, result: {text: 'nihon', language: 'ja', scheme: 'hepburn-ipadic-v1'}}
@@ -677,15 +682,28 @@ describe('native video runtime hydration gate', () => {
         const config = {on: true, videoTranslationEnabled: true, videoTranscriptionProvider: 'native-qwen',
             videoNativeAsrBaseUrl: 'http://127.0.0.1:8000', videoSourceLanguage: 'en'};
         let readSettings!: () => {enabled: boolean; provider: string; baseUrl: string; sourceLanguage: string};
-        vi.stubGlobal('browser', {runtime: {id: 'fixture-extension'}, storage: {local: {get: vi.fn(), set: vi.fn()}}});
+        const sendTabMessage = vi.fn(async () => undefined);
+        vi.stubGlobal('browser', {
+            runtime: {id: 'fixture-extension', getURL: (path: string) => `chrome-extension://fixture-extension${path}`},
+            tabs: {sendMessage: sendTabMessage},
+            storage: {local: {get: vi.fn(), set: vi.fn()}},
+        });
         vi.doMock('@/src/services/config/store', () => ({config, configReady: ready.promise, getConfigHydrationStatus: () => status}));
         vi.doMock('@/src/platform/offscreen/extensionClient', () => ({extensionDomClient: {}}));
         vi.doMock('@/src/features/video-subtitle/background/handlers', () => ({
-            createVideoSubtitleBackgroundHandlers: (deps: {readNativeSettings: typeof readSettings}) => {readSettings = deps.readNativeSettings; return [];},
+            createVideoSubtitleBackgroundHandlers: (deps: {
+                readNativeSettings: typeof readSettings;
+                sendTabMessage: (tabId: number, message: unknown, options?: {frameId?: number}) => Promise<unknown>;
+            }) => {
+                readSettings = deps.readNativeSettings;
+                void deps.sendTabMessage(7, {type: 'ping'}, {frameId: 1});
+                return [];
+            },
         }));
         try {
             const {createVideoSubtitleBackgroundRuntime} = await import('@/src/features/video-subtitle/background/runtime');
             createVideoSubtitleBackgroundRuntime();
+            expect(sendTabMessage).toHaveBeenCalledWith(7, {type: 'ping'}, {frameId: 1});
             expect(() => readSettings()).toThrow('尚未安全加载');
             if (state === 'rejected') ready.reject(new Error('controlled hydration failure')); else ready.resolve();
             await Promise.resolve();
@@ -789,5 +807,165 @@ describe('native video runtime hydration gate', () => {
         expect(await find(defaultHandlers, 'fluentReadFetchBilibiliAudioChunk').handle({url}, {})).toEqual({
             success: true, fallback: 'content-script-range', reason: 'dnr-unavailable',
         });
+    });
+
+    it('fluentReadStreamDirectMediaAsr 与 fluentReadDirectMediaCueDeltaRelay 完整校验所有权、DNR Referer 故障转移、错误释放与发送方隔离', async () => {
+        const offscreen = {
+            hasDocument: vi.fn(async () => true),
+            ensureDocument: vi.fn(async () => undefined),
+            send: vi.fn(),
+            sendIfPresent: vi.fn(async () => ({success: true})),
+        } as unknown as import('@/src/platform/offscreen/client').OffscreenClient;
+        const sendMock = offscreen.send as ReturnType<typeof vi.fn>;
+        const sendTabMessage = vi.fn(async () => undefined);
+        const bilibiliReferrer = vi.fn(async <T>(_url: string, op: () => Promise<T>) => op());
+        let dnrAvailable = true;
+        const storage = {get: vi.fn(async () => ({})), set: vi.fn(async () => undefined)};
+        const handlers = createVideoSubtitleBackgroundHandlers({
+            offscreen,
+            storage,
+            runtimeId: 'ext-1',
+            offscreenUrl: 'chrome-extension://ext-1/offscreen.html',
+            sendTabMessage,
+            bilibiliReferrer: bilibiliReferrer as typeof import('@/src/features/video-subtitle/background/bilibiliReferrer').withBilibiliAudioReferrer,
+            hasBilibiliReferrerSupport: () => dnrAvailable,
+        });
+        const streamHandler = find(handlers, 'fluentReadStreamDirectMediaAsr');
+        const relayHandler = find(handlers, 'fluentReadDirectMediaCueDeltaRelay');
+        const tabCtx = (id: number, frameId?: number) => ({sender: {tab: {id}, ...(frameId !== undefined ? {frameId} : {})}});
+        const offscreenCtx = {sender: {id: 'ext-1', url: 'chrome-extension://ext-1/offscreen.html'}};
+
+        // 1. 校验失败立即返回 handled: false
+        dnrAvailable = false;
+        expect(await streamHandler.handle({
+            kind: 'bilibili-dash',
+            candidateUrls: ['https://a.bilivideo.com/1.m4s'],
+            streamId: 's1',
+            generation: 1,
+        }, tabCtx(10))).toEqual({success: true, handled: false, fallback: 'whole-file', fallbackReason: 'dnr-unavailable'});
+        dnrAvailable = true;
+
+        // 2. B 站 DASH：首个候选失败，第二个候选在 DNR Referer 包装下成功
+        const url1 = 'https://a.bilivideo.com/1.m4s';
+        const url2 = 'https://b.hdslb.com/2.m4s';
+        sendMock
+            .mockResolvedValueOnce({success: true, handled: false, fallback: 'whole-file', fallbackReason: '403'})
+            .mockResolvedValueOnce({success: true, handled: true, durationMs: 9_000, usedUrl: url2});
+        const dashRes = await streamHandler.handle({
+            kind: 'bilibili-dash',
+            candidateUrls: [url1, url2],
+            streamId: 'dash-1',
+            generation: 1,
+            model: 'tiny',
+            sourceLanguage: 'en',
+            seekToMs: 500,
+            enableVad: true,
+            firstWindowMs: 4_000,
+            windowMs: 25_000,
+            overlapMs: 2_000,
+            expectedDurationMs: 9_000,
+            probeSubtitles: false,
+        }, tabCtx(10, 2));
+        expect(dashRes).toMatchObject({success: true, handled: true, durationMs: 9_000, usedUrl: url2});
+        expect(bilibiliReferrer).toHaveBeenCalledTimes(2);
+
+        // 全部候选失败（含 success:false 与缺 error）
+        sendMock
+            .mockResolvedValueOnce({success: false, error: 'boom'})
+            .mockResolvedValueOnce({success: false});
+        expect(await streamHandler.handle({
+            kind: 'bilibili-dash',
+            candidateUrls: [url1, url2],
+            streamId: 'dash-1',
+            generation: 1,
+        }, tabCtx(10))).toEqual({
+            success: false,
+            handled: false,
+            fallback: 'whole-file',
+            fallbackReason: 'stream-failed',
+        });
+
+        // 3. cue delta relay 校验 sender.id / sender.url / owner / workerStreamId / 参数，正常转发含与不含 frameId
+        await expect(streamHandler.handle({kind: 'url', url: 'https://video.twimg.com/a.mp4'}, tabCtx(10))).rejects.toThrow('缺少流标识');
+        expect(await relayHandler.handle(null, offscreenCtx)).toEqual({success: true, forwarded: false});
+        expect(await relayHandler.handle({}, {sender: {id: 'bad', url: 'chrome-extension://ext-1/offscreen.html'}})).toEqual({success: true, forwarded: false});
+        expect(await relayHandler.handle({}, {sender: {id: 'ext-1', url: 'https://evil.example'}})).toEqual({success: true, forwarded: false});
+        expect(await relayHandler.handle({workerStreamId: 'wrong'}, offscreenCtx)).toEqual({success: true, forwarded: false});
+        const activeWorkerId = 'tab:10:dash-1:generation:1';
+        expect(await relayHandler.handle({
+            workerStreamId: activeWorkerId,
+            targetTabId: 10,
+            targetFrameId: 2,
+            streamId: 'dash-1',
+            generation: 1,
+            delta: {sequence: 0, windowStartMs: 0, windowEndMs: 1_000, cues: []},
+        }, offscreenCtx)).toEqual({success: true, forwarded: true});
+        expect(sendTabMessage).toHaveBeenCalledWith(10, {
+            type: 'fluentReadDirectMediaCueDelta',
+            streamId: 'dash-1',
+            generation: 1,
+            delta: {sequence: 0, windowStartMs: 0, windowEndMs: 1_000, cues: []},
+        }, {frameId: 2});
+        expect(await relayHandler.handle({
+            workerStreamId: activeWorkerId,
+            targetTabId: 10,
+            streamId: 'dash-1',
+            generation: 1,
+            delta: {sequence: 1, windowStartMs: 1_000, windowEndMs: 2_000, cues: []},
+        }, offscreenCtx)).toEqual({success: true, forwarded: true});
+        expect(sendTabMessage).toHaveBeenLastCalledWith(10, expect.objectContaining({streamId: 'dash-1'}), undefined);
+
+        // 4. url / hls（取消旧代、headers 过滤、success:false 与缺 error、throw 清理 owner）
+        sendMock.mockResolvedValueOnce({success: true, handled: true, durationMs: 3_000});
+        expect(await streamHandler.handle({
+            kind: 'url',
+            url: 'https://video.twimg.com/a.mp4',
+            streamId: 'dash-1',
+            generation: 2,
+            headers: {'X-One': '1', 'X-Bad': 9},
+        }, tabCtx(10))).toMatchObject({success: true, handled: true, durationMs: 3_000});
+
+        sendMock.mockResolvedValueOnce({success: false, error: 'decoder fail'});
+        expect(await streamHandler.handle({
+            kind: 'hls',
+            url: 'https://video.twimg.com/a.m3u8',
+            streamId: 'dash-1',
+            generation: 2,
+        }, tabCtx(10))).toEqual({success: false, handled: false, fallback: 'whole-file', fallbackReason: 'decoder fail'});
+
+        sendMock.mockResolvedValueOnce({success: false});
+        expect(await streamHandler.handle({
+            kind: 'url',
+            url: 'https://video.twimg.com/a.mp4',
+            streamId: 'dash-1',
+            generation: 2,
+        }, tabCtx(10))).toEqual({success: false, handled: false, fallback: 'whole-file', fallbackReason: 'stream-failed'});
+
+        sendMock.mockRejectedValueOnce(new Error('ipc crashed'));
+        await expect(streamHandler.handle({
+            kind: 'url',
+            url: 'https://video.twimg.com/a.mp4',
+            streamId: 'dash-1',
+            generation: 2,
+        }, tabCtx(10))).rejects.toThrow('ipc crashed');
+
+        // 旧代抛出时不覆盖新代 owner
+        const staleGate = deferred<Record<string, unknown>>();
+        sendMock.mockReturnValueOnce(staleGate.promise);
+        const staleCall = streamHandler.handle({
+            kind: 'url',
+            url: 'https://video.twimg.com/stale.mp4',
+            streamId: 'other-tab',
+            generation: 1,
+        }, tabCtx(11));
+        sendMock.mockResolvedValueOnce({success: true, handled: true, durationMs: 2_000});
+        await streamHandler.handle({
+            kind: 'url',
+            url: 'https://video.twimg.com/new.mp4',
+            streamId: 'other-tab',
+            generation: 2,
+        }, tabCtx(11));
+        staleGate.reject(new Error('stale crash'));
+        await expect(staleCall).rejects.toThrow('stale crash');
     });
 });

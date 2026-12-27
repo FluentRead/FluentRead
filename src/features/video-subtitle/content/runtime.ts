@@ -62,6 +62,7 @@ import {
   type VideoAiFullCapturePhase,
   type VideoAiFullCaptureProgress,
 } from './video-ai/fullCapture';
+import {createWebDirectAsrStreamer, resolveWebDirectMediaDescriptor} from './video-ai/webStreamAudio';
 import { encodeVideoAiPcm16Base64, VIDEO_AI_SAMPLE_RATE } from './video-ai/audioWindow';
 import type { VideoAiStabilizedCue } from './video-ai/streamingTranscript';
 import {browserCapabilities} from '@/src/platform/browser/capabilities';
@@ -832,6 +833,10 @@ function mountFallbackVideoSubtitleRuntime(): () => void {
 
   aiFullCapture = new VideoAiFullCaptureController({
     pcmWorkletUrl: browser.runtime.getURL('/videoPcmWorklet.js'),
+    streamDirectAsr: createWebDirectAsrStreamer({
+      send: sendRuntimeMessage, getRequestIdentity: sessionId => aiRequests.read(sessionId), messageTarget: import.meta.env.BROWSER === 'userscript' ? null : browser.runtime.onMessage,
+      resolveDescriptor: (video, signal) => resolveWebDirectMediaDescriptor(video, signal, isXVideoPage() ? {resolveXDescriptor: (v, s) => (replayXVideoBridge(), hlsAudio.resolveDescriptor(v, s, currentCacheRequest()?.source))} : {}),
+    }),
     getAudio: (video, signal) => {
       // 重放旧清单，并补查 Resource Timing 中未经过页面 Fetch/XHR 的清单。
       if (!isXVideoPage() || video !== observedVideo) return Promise.resolve(null);

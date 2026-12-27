@@ -38,7 +38,9 @@ export const DEFAULT_STREAMING_WINDOW_MS = 25_000;
 export const DEFAULT_FIRST_WINDOW_MS = 6_000;
 export const DEFAULT_STREAMING_OVERLAP_MS = 2_000;
 export const DEFAULT_SEEK_PRE_ROLL_MS = 500;
+export const DEFAULT_MAX_DECODE_QUEUE_SIZE = 16;
 export const WAV_STREAM_CHUNK_BYTES = 256 * 1024;
+const DECODE_QUEUE_POLL_INTERVAL_MS = 10;
 const MEDIA_SOURCE_MAX_CACHE_BYTES = 4 * 1024 * 1024;
 const MAX_SUBTITLE_BOX_BYTES = 8 * 1024 * 1024;
 const MAX_SUBTITLE_PAYLOAD_BYTES = 2 * 1024 * 1024;
@@ -124,6 +126,8 @@ export interface AudioDataLike {
 
 export interface AudioDecoderLike {
   readonly state: string;
+  readonly decodeQueueSize?: number;
+  ondequeue?: ((event: Event) => void) | null;
   configure(config: AudioDecoderConfig): void;
   decode(chunk: EncodedAudioChunk): void;
   flush(): Promise<void>;
@@ -147,6 +151,7 @@ export interface StreamingAudioDecodeOptions {
   userAgent?: string;
   chunkBytes?: number;
   maxRingDurationMs?: number;
+  maxDecodeQueueSize?: number;
   onWindow: (window: StreamingAudioWindow) => Promise<void> | void;
   readTier2Segment?: (signal?: AbortSignal) => Promise<ArrayBuffer | Uint8Array | null>;
   decodeAudioData?: (bytes: ArrayBuffer, signal?: AbortSignal) => Promise<AudioBuffer>;
@@ -536,7 +541,10 @@ class StreamingWindowEmitter {
   private readonly firstWindowSamples: number;
   private readonly windowSamples: number;
   private readonly overlapSamples: number;
+  private readonly signal?: AbortSignal;
   private readonly onWindow: (window: StreamingAudioWindow) => Promise<void> | void;
+  private readonly overflow: Float32Array[] = [];
+  private overflowSamples = 0;
   private nextStartSample: number;
   private lastEmittedEndSample: number;
   private sequence = 0;
@@ -547,15 +555,19 @@ class StreamingWindowEmitter {
     firstWindowMs: number;
     overlapMs: number;
     maxRingDurationMs: number;
+    signal?: AbortSignal;
     onWindow: (window: StreamingAudioWindow) => Promise<void> | void;
   }) {
     const windowMs = Math.max(100, options.windowMs);
     const firstWindowMs = Math.min(windowMs, Math.max(100, options.firstWindowMs));
     const overlapMs = Math.min(Math.max(0, options.overlapMs), windowMs - 100);
-    this.ring = new PcmSlidingRingBuffer(options.maxRingDurationMs, STREAMING_AUDIO_SAMPLE_RATE);
+    // 保证环形缓冲区容量至少容纳一个完整窗口，确保溢出队列可严格单调排空。
+    const effectiveRingDurationMs = Math.max(options.maxRingDurationMs, windowMs);
+    this.ring = new PcmSlidingRingBuffer(effectiveRingDurationMs, STREAMING_AUDIO_SAMPLE_RATE);
     this.windowSamples = Math.round((windowMs / 1000) * STREAMING_AUDIO_SAMPLE_RATE);
     this.firstWindowSamples = Math.round((firstWindowMs / 1000) * STREAMING_AUDIO_SAMPLE_RATE);
     this.overlapSamples = Math.round((overlapMs / 1000) * STREAMING_AUDIO_SAMPLE_RATE);
+    this.signal = options.signal;
     this.onWindow = options.onWindow;
     this.nextStartSample = Math.round((options.startMs / 1000) * STREAMING_AUDIO_SAMPLE_RATE);
     this.lastEmittedEndSample = this.nextStartSample;
@@ -565,13 +577,58 @@ class StreamingWindowEmitter {
     return this.sequence;
   }
 
+  get hasHighWaterPressure(): boolean {
+    const targetLen = this.sequence === 0 ? this.firstWindowSamples : this.windowSamples;
+    const highWater = Math.max(targetLen, Math.floor(this.ring.capacity * 0.5));
+    const bufferedSamples = (this.ring.endSampleIndex - this.nextStartSample) + this.overflowSamples;
+    return bufferedSamples >= highWater;
+  }
+
+  private drainOverflowIntoRing(): void {
+    while (this.overflow.length > 0) {
+      const freeSpace = this.ring.capacity - this.ring.length;
+      if (freeSpace <= 0) break;
+      const head = this.overflow[0]!;
+      const startIndex = this.ring.length === 0 ? this.nextStartSample : undefined;
+      if (head.length <= freeSpace) {
+        this.ring.push(head, startIndex);
+        this.overflow.shift();
+        this.overflowSamples -= head.length;
+      } else {
+        this.ring.push(head.subarray(0, freeSpace), startIndex);
+        this.overflow[0] = head.subarray(freeSpace);
+        this.overflowSamples -= freeSpace;
+      }
+    }
+  }
+
   push(samples: Float32Array): void {
     if (samples.length === 0) return;
-    this.ring.push(samples, this.ring.length === 0 ? this.nextStartSample : undefined);
+    const freeSpace = this.ring.capacity - this.ring.length;
+    if (this.overflow.length === 0 && samples.length <= freeSpace) {
+      this.ring.push(samples, this.ring.length === 0 ? this.nextStartSample : undefined);
+      return;
+    }
+    if (this.overflow.length === 0 && freeSpace > 0) {
+      this.ring.push(samples.subarray(0, freeSpace), this.ring.length === 0 ? this.nextStartSample : undefined);
+      const rest = samples.subarray(freeSpace);
+      this.overflow.push(rest);
+      this.overflowSamples += rest.length;
+      return;
+    }
+    this.overflow.push(samples);
+    this.overflowSamples += samples.length;
+  }
+
+  clear(): void {
+    this.overflow.length = 0;
+    this.overflowSamples = 0;
+    this.ring.clear();
   }
 
   async flushReady(): Promise<void> {
-    while (true) {
+    while (!this.signal?.aborted) {
+      this.drainOverflowIntoRing();
       const targetLen = this.sequence === 0 ? this.firstWindowSamples : this.windowSamples;
       const available = this.ring.endSampleIndex - this.nextStartSample;
       if (available < targetLen) break;
@@ -585,12 +642,13 @@ class StreamingWindowEmitter {
       this.lastEmittedEndSample = endSample;
       this.nextStartSample = Math.max(startSample + 1, endSample - this.overlapSamples);
       this.ring.evictBefore(this.nextStartSample);
+      this.drainOverflowIntoRing();
     }
   }
 
   async flushFinal(): Promise<void> {
     await this.flushReady();
-    if (this.ring.endSampleIndex <= this.lastEmittedEndSample) return;
+    if (this.signal?.aborted || this.ring.endSampleIndex <= this.lastEmittedEndSample) return;
     const startSample = this.nextStartSample;
     const endSample = this.ring.endSampleIndex;
     const startMs = (startSample / STREAMING_AUDIO_SAMPLE_RATE) * 1000;
@@ -599,7 +657,7 @@ class StreamingWindowEmitter {
     await this.onWindow({ startMs, endMs, pcm, sequence: this.sequence });
     this.sequence += 1;
     this.lastEmittedEndSample = endSample;
-    this.ring.clear();
+    this.clear();
   }
 }
 
@@ -610,6 +668,7 @@ function createWindowEmitter(options: StreamingAudioDecodeOptions): StreamingWin
     firstWindowMs: options.firstWindowMs ?? DEFAULT_FIRST_WINDOW_MS,
     overlapMs: options.overlapMs ?? DEFAULT_STREAMING_OVERLAP_MS,
     maxRingDurationMs: options.maxRingDurationMs ?? DEFAULT_RING_BUFFER_MAX_DURATION_MS,
+    signal: options.signal,
     onWindow: options.onWindow,
   });
 }
@@ -819,6 +878,29 @@ async function runTier2ChunkedDecode(
   };
 }
 
+function waitForDecoderDrain(
+  decoder: AudioDecoderLike,
+  signal: AbortSignal | undefined,
+  registerWake: (wake: (() => void) | null) => void,
+): Promise<void> {
+  return new Promise<void>((resolve) => {
+    let settled = false;
+    const finish = () => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      signal?.removeEventListener('abort', finish);
+      decoder.ondequeue = null;
+      registerWake(null);
+      resolve();
+    };
+    const timer = setTimeout(finish, DECODE_QUEUE_POLL_INTERVAL_MS);
+    registerWake(finish);
+    decoder.ondequeue = finish;
+    signal?.addEventListener('abort', finish, { once: true });
+  });
+}
+
 async function decodeWithWebCodecs(
   track: InputAudioTrack,
   codec: string,
@@ -855,9 +937,20 @@ async function decodeWithWebCodecs(
 
   const resampler = new VideoAiStreamingResampler();
   const emitter = createWindowEmitter(options);
+  const maxQueueSize = Math.max(1, Math.floor(options.maxDecodeQueueSize ?? DEFAULT_MAX_DECODE_QUEUE_SIZE));
   let decoderError: string | null = null;
   let emittedValidSamples = false;
   let maxDecodedEndMs = 0;
+  let wakeDequeue: (() => void) | null = null;
+
+  const createAbortedResult = (): StreamingAudioDecodeResult => ({
+    tier: 'fallback-playback',
+    codec,
+    sampleRate: STREAMING_AUDIO_SAMPLE_RATE,
+    durationMs: maxDecodedEndMs,
+    windowCount: emitter.windowCount,
+    fallbackReason: 'aborted',
+  });
 
   const decoder = new AudioDecoderCtor({
     output: (audioData) => {
@@ -880,6 +973,7 @@ async function decodeWithWebCodecs(
     },
     error: (err) => {
       decoderError = toErrorMessage(err);
+      wakeDequeue?.();
     },
   });
 
@@ -887,14 +981,22 @@ async function decodeWithWebCodecs(
     decoder.configure(decoderConfig);
     for await (const packet of sink.packets(startPacket)) {
       if (options.signal?.aborted) {
-        return {
-          tier: 'fallback-playback',
-          codec,
-          sampleRate: STREAMING_AUDIO_SAMPLE_RATE,
-          durationMs: maxDecodedEndMs,
-          windowCount: emitter.windowCount,
-          fallbackReason: 'aborted',
-        };
+        return createAbortedResult();
+      }
+      if (decoderError !== null) break;
+      const readQueueSize = () => decoder.decodeQueueSize ?? 0;
+      while (decoderError === null) {
+        if (readQueueSize() < maxQueueSize && !emitter.hasHighWaterPressure) break;
+        await emitter.flushReady();
+        if (options.signal?.aborted) {
+          return createAbortedResult();
+        }
+        if (decoderError !== null) break;
+        if (readQueueSize() < maxQueueSize && !emitter.hasHighWaterPressure) break;
+        await waitForDecoderDrain(decoder, options.signal, (wake) => { wakeDequeue = wake; });
+        if (options.signal?.aborted) {
+          return createAbortedResult();
+        }
       }
       if (decoderError !== null) break;
       try {
@@ -905,13 +1007,22 @@ async function decodeWithWebCodecs(
       }
       await emitter.flushReady();
     }
-    if (decoderError === null) {
+    if (decoderError === null && !options.signal?.aborted) {
       await decoder.flush();
     }
   } finally {
+    wakeDequeue = null;
+    decoder.ondequeue = null;
     if (decoder.state !== 'closed') {
       decoder.close();
     }
+    if (decoderError !== null || options.signal?.aborted) {
+      emitter.clear();
+    }
+  }
+
+  if (options.signal?.aborted) {
+    return createAbortedResult();
   }
 
   if (decoderError !== null) {

@@ -137,6 +137,10 @@ export interface OffscreenMessageDependencies {
         transcribe(request: OffscreenRequestMap['VIDEO_AI_TRANSCRIBE']): Promise<VideoTranscriptionResult>;
         prepare(request: OffscreenRequestMap['VIDEO_AI_PREPARE']): Promise<VideoPreparationResult>;
         cancel(streamId: string, reason?: 'cancel' | 'complete'): Promise<void>;
+        streamDirectMedia?(
+            request: import('@/src/features/video-subtitle/offscreen/streamingAsrOrchestrator').DirectMediaStreamingAsrRequest,
+            signal: AbortSignal,
+        ): Promise<import('@/src/features/video-subtitle/offscreen/streamingAsrOrchestrator').StreamBlobAsrResultPayload>;
     };
     readonly localTranslation?: {
         translate(request: OffscreenRequestMap['LOCAL_TRANSLATION_TRANSLATE'], signal: AbortSignal, onModelLoad: (ms: number) => void): Promise<string>;

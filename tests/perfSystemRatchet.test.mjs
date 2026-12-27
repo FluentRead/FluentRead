@@ -12,6 +12,7 @@ import {
     checkImageTranslationRatchets,
     checkNativeShimsAndHygiene,
     checkSharedChunkNamedImports,
+    checkVideoSubtitleRatchets,
     checkZeroCallerHelpers,
     MAX_REC_OUTPUT_BYTES,
     parseArgs,
@@ -19,6 +20,7 @@ import {
     RETIRED_IMAGE_FILES,
     runRatchet,
     stripComments,
+    VIDEO_RATCHET_LIMITS,
 } from '../scripts/testing/perf-system-ratchet.mjs';
 
 const REPO_ROOT = path.resolve(fileURLToPath(new URL('..', import.meta.url)));
@@ -122,6 +124,20 @@ function makePassingSourceFixture() {
         'src/ui/components/GlossaryLibrarySelect.vue': '<script setup lang="ts">import UiSelectLite from "@/src/ui/components/UiSelectLite.vue";</script><template><UiSelectLite /></template>',
         'src/app/document-translation/DocumentApp.vue': '<!-- element-plus mentioned in comment only -->\n<script setup lang="ts">export const ok = true;</script>',
         'src/features/document-translation/ui/PdfReader.vue': '<script setup lang="ts">export const ok = true;</script>',
+        'src/features/video-subtitle/content/bilibiliAiSource.ts': 'export class BilibiliAiSource { part = ""; sync(key: string, part = key) { this.part = part; } run() { const cid = 1; this.getCid(this.part); return `bilibili:${this.part}:${cid}`; } getCid(_p: string) {} }\n',
+        'src/features/video-subtitle/content/youtubeTrackHelpers.ts': 'export const ok = true;\n',
+        'src/features/video-subtitle/content/youtubeHumanCaptions.ts': 'import {ok} from "./youtubeTrackHelpers"; export const y = ok;\n',
+        'src/features/video-subtitle/content/runtime.ts': 'import {ok} from "./youtubeTrackHelpers"; import {h} from "./trackCacheHydration"; export const r = ok && h;\n',
+        'src/features/video-subtitle/content/videoBatchTranslate.ts': 'export const VIDEO_LLM_BATCH_SIZE = 20;\nexport const VIDEO_MT_BATCH_SIZE = 24;\nexport function f() { return translateTextBatchStreaming ? translateVideoTextBatch() : null; }\n',
+        'src/features/video-subtitle/content/liveCaptionDebounce.ts': 'export const LIVE_CAPTION_SETTLE_MS = 280;\nexport const LIVE_CAPTION_MAX_WAIT_MS = 650;\nexport function resolveCaptionStabilityDelay() { return 0; }\n',
+        'src/features/video-subtitle/content/trackCacheHydration.ts': 'export const VIDEO_TRACK_HYDRATION_CHUNK_SIZE = 2_048;\nexport const h = bulkLookupVideoTranslationCache;\n',
+        'src/features/video-subtitle/content/video-ai/cueTimeline.ts': 'export const VIDEO_AI_MAX_CUE_COUNT = 12_000;\nexport function clamp(xs: unknown[]) { return xs.slice(-VIDEO_AI_MAX_CUE_COUNT); }\n',
+        'src/features/video-subtitle/content/platformCaptionLifecycle.ts': 'export function createPlatformCaptionObserver(rootObserver: MutationObserver, el: Element) { rootObserver.observe(el, {childList: true, subtree: true}); }\n',
+        'src/features/video-subtitle/content/platformRuntime.ts': 'import {createPlatformCaptionObserver} from "./platformCaptionLifecycle"; export const p = createPlatformCaptionObserver;\n',
+        'src/features/video-subtitle/offscreen/transcription.ts': 'async function assertWhisperSmallReadyForSenseVoiceFallback() { return readCachedVideoAiModelState([\'small\']); }\nexport const t = assertWhisperSmallReadyForSenseVoiceFallback;\n',
+        'src/features/video-subtitle/offscreen/transcription.worker.ts': 'async function assertWhisperSmallReadyForSenseVoiceFallback() { return readCachedVideoAiModelState(["small"]); }\nfunction shiftSenseVoiceWords() { return []; }\nexport const w = [assertWhisperSmallReadyForSenseVoiceFallback, shiftSenseVoiceWords];\n',
+        'src/features/video-subtitle/offscreen/senseVoiceRunner.ts': 'const OPENING_PUNCTUATION_PATTERN = /[/u;\nexport function d(lfrWindowShift: number, segWords: unknown[]) { return {ms: lfrWindowShift * 10, words: segWords}; }\n',
+        'src/features/video-subtitle/content/karaokeLogic.ts': '// import from "../offscreen/ignored"\nfunction normalizeMonotonicWordTimings() { return []; }\nexport function locateVideoKaraokeWordPosition() { return normalizeMonotonicWordTimings(); }\n',
         'entrypoints/content.ts': 'export default {};\n',
     };
 }
@@ -469,7 +485,58 @@ test('checkImageTranslationRatchets enforces services/retired-file removal, rend
     assert.equal(checks.find(c => c.id === 'image:mirror-sync-guard')?.passed, true);
 });
 
-test('live repository satisfies all zero-caller helper, hygiene, and image-translation ratchets', () => {
+test('checkVideoSubtitleRatchets enforces PR-1..PR-5 invariants, readiness guards, 60ms word pipeline, and content->offscreen boundary', async (t) => {
+    const root = await makeTempDir(t, 'fr-ratchet-video-');
+    await writeFixtureFiles(root, makePassingSourceFixture());
+    const okChecks = checkVideoSubtitleRatchets(root);
+    assert.ok(okChecks.every(c => c.passed), JSON.stringify(okChecks));
+
+    await writeFixtureFiles(root, {
+        'src/features/video-subtitle/content/bilibiliAiSource.ts': 'export class BilibiliAiSource { sync(key: string) { this.key = key; } }\n',
+        'src/features/video-subtitle/content/youtubeHumanCaptions.ts': 'export const y = true;\n',
+        'src/features/video-subtitle/content/videoBatchTranslate.ts': `export const VIDEO_LLM_BATCH_SIZE = ${VIDEO_RATCHET_LIMITS.llmBatchMax + 1};\nexport const VIDEO_MT_BATCH_SIZE = 24;\n`,
+        'src/features/video-subtitle/content/liveCaptionDebounce.ts': `export const LIVE_CAPTION_SETTLE_MS = 280;\nexport const LIVE_CAPTION_MAX_WAIT_MS = ${VIDEO_RATCHET_LIMITS.liveWaitMaxMs + 100};\n`,
+        'src/features/video-subtitle/content/trackCacheHydration.ts': `export const VIDEO_TRACK_HYDRATION_CHUNK_SIZE = ${VIDEO_RATCHET_LIMITS.hydrationChunkMax + 1};\n`,
+        'src/features/video-subtitle/content/video-ai/cueTimeline.ts': `export const VIDEO_AI_MAX_CUE_COUNT = ${VIDEO_RATCHET_LIMITS.maxCueCountCap + 1};\n`,
+        'src/features/video-subtitle/content/platformCaptionLifecycle.ts': 'export function createPlatformCaptionObserver(rootObserver: MutationObserver, el: Element) { rootObserver.observe(el, {childList: true, subtree: true, characterData: true}); }\n',
+        'src/features/video-subtitle/offscreen/transcription.ts': 'export const t = 1;\n',
+        'src/features/video-subtitle/offscreen/transcription.worker.ts': 'export const w = 1;\n',
+        'src/features/video-subtitle/offscreen/senseVoiceRunner.ts': 'export const d = 1;\n',
+        'src/features/video-subtitle/content/karaokeLogic.ts': 'import type {X} from "../offscreen/transcription";\nexport type T = X;\n',
+    });
+    const badChecks = checkVideoSubtitleRatchets(root);
+    const failed = badChecks.filter(c => !c.passed).map(c => c.id).sort();
+    assert.deepEqual(failed, [
+        'video:batch-translate-block-sizes',
+        'video:bilibili-part-isolation',
+        'video:cue-timeline-bounded-cap',
+        'video:live-caption-bounded-debounce',
+        'video:no-offscreen-import-in-content',
+        'video:platform-scoped-observer',
+        'video:sensevoice-60ms-words-to-karaoke',
+        'video:sensevoice-small-readiness-guard',
+        'video:track-cache-bulk-hydration',
+        'video:youtube-track-helpers-split',
+    ]);
+
+    // Single-sided readiness guard removal must still fail cleanly.
+    const singleRoot = await makeTempDir(t, 'fr-ratchet-video-single-');
+    await writeFixtureFiles(singleRoot, makePassingSourceFixture());
+    await writeFixtureFiles(singleRoot, {
+        'src/features/video-subtitle/offscreen/transcription.ts': 'export const t = 1;\n',
+    });
+    let checks = checkVideoSubtitleRatchets(singleRoot);
+    assert.equal(checks.find(c => c.id === 'video:sensevoice-small-readiness-guard')?.value, 'missing-offscreen');
+
+    await writeFixtureFiles(singleRoot, makePassingSourceFixture());
+    await writeFixtureFiles(singleRoot, {
+        'src/features/video-subtitle/offscreen/transcription.worker.ts': 'export const w = 1;\n',
+    });
+    checks = checkVideoSubtitleRatchets(singleRoot);
+    assert.equal(checks.find(c => c.id === 'video:sensevoice-small-readiness-guard')?.value, 'missing-worker');
+});
+
+test('live repository satisfies all zero-caller helper, hygiene, image-translation, and video-subtitle ratchets', () => {
     const cache = new Map();
     const helperChecks = checkZeroCallerHelpers(REPO_ROOT, cache);
     assert.equal(helperChecks.length, REQUIRED_HELPERS.length);
@@ -483,5 +550,9 @@ test('live repository satisfies all zero-caller helper, hygiene, and image-trans
     const imageChecks = checkImageTranslationRatchets(REPO_ROOT, cache);
     const failedImage = imageChecks.filter(c => !c.passed);
     assert.deepEqual(failedImage, [], `Image-translation ratchet violations: ${JSON.stringify(failedImage)}`);
+
+    const videoChecks = checkVideoSubtitleRatchets(REPO_ROOT, cache);
+    const failedVideo = videoChecks.filter(c => !c.passed);
+    assert.deepEqual(failedVideo, [], `Video-subtitle ratchet violations: ${JSON.stringify(failedVideo)}`);
 });
 

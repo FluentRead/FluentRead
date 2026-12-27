@@ -2474,4 +2474,416 @@ describe('HTML live and long-media playback capture', () => {
     expect(noCueCtrl.getError()).toContain('Base');
     noCueCtrl.destroy();
   });
+
+  it('supports streamDirectAsr JSON cue deltas (0 B PCM IPC), embedded subtitles, cancellation, and transparent fallback', async () => {
+    vi.stubGlobal('window', {AudioContext: FullFakeContext, setTimeout, clearTimeout});
+    vi.stubGlobal('MediaStream', FullFakeMediaStream);
+    const complete = vi.fn<(cues: VideoAiStabilizedCue[], sessionId: number) => Promise<void>>(async () => undefined);
+    const onCuesProgress = vi.fn();
+    const onError = vi.fn();
+    const transcribe = vi.fn(async () => { throw new Error('must not invoke PCM transcribe'); });
+    const seenSeeks: Array<number | undefined> = [];
+
+    // 1. Happy path: 0 B PCM IPC, >20m video allowed, words/cue deltas streamed and finalized
+    const directCtrl = new VideoAiFullCaptureController({
+      getVideo: () => ({duration: 3_600, currentSrc: 'https://video.example/long.mp4', src: ''} as unknown as HTMLMediaElement),
+      streamDirectAsr: async (_video, _signal, opts) => {
+        seenSeeks.push(opts.seekToMs);
+        opts.onCueDelta({
+          sequence: 0,
+          windowStartMs: 0,
+          windowEndMs: 2_000,
+          cues: [{startMs: 0, endMs: 1_500, text: 'First streamed sentence.', words: [{text: 'First', startMs: 0, endMs: 300}]}],
+        });
+        opts.onCueDelta({
+          sequence: 1,
+          windowStartMs: 2_000,
+          windowEndMs: 4_000,
+          cues: [{startMs: 2_000, endMs: 3_000, text: '   '}],
+        });
+        return {handled: true, durationMs: 4_000, windowCount: 2};
+      },
+      getModel: () => 'base',
+      isSupported: () => true,
+      transcribe,
+      onCuesProgress,
+      onTranscriptionComplete: complete,
+      onError,
+      onStateChange: vi.fn(),
+    });
+    directCtrl.seekToMs(500);
+    expect(directCtrl.start()).toBe(true);
+    await vi.waitFor(() => expect(directCtrl.getPhase()).toBe('ready'));
+    expect(seenSeeks).toEqual([500]);
+    expect(transcribe).not.toHaveBeenCalled();
+    expect(complete).toHaveBeenCalledOnce();
+    expect(directCtrl.getProgress().durationMs).toBe(3_600_000);
+    directCtrl.destroy();
+
+    // 1b. No video duration (NaN) branch for progress & durationMs fallback
+    const noDurCtrl = new VideoAiFullCaptureController({
+      getVideo: () => ({duration: NaN, currentSrc: 'https://video.example/live.mp4', src: ''} as unknown as HTMLMediaElement),
+      streamDirectAsr: async (_video, _signal, opts) => {
+        opts.onCueDelta({
+          sequence: 0,
+          windowStartMs: 0,
+          windowEndMs: 2_000,
+          cues: [{startMs: 0, endMs: 1_200, text: 'Live line.'}],
+        });
+        return {handled: true};
+      },
+      getModel: () => 'base',
+      isSupported: () => true,
+      transcribe,
+      onTranscriptionComplete: complete,
+      onError,
+      onStateChange: vi.fn(),
+    });
+    expect(noDurCtrl.start()).toBe(true);
+    await vi.waitFor(() => expect(noDurCtrl.getPhase()).toBe('ready'));
+    noDurCtrl.destroy();
+
+    // 2. Embedded subtitles short-circuit (zero ASR)
+    const embeddedComplete = vi.fn(async () => undefined);
+    const embeddedCtrl = new VideoAiFullCaptureController({
+      getVideo: () => ({duration: 60, currentSrc: 'https://video.example/sub.mp4', src: ''} as unknown as HTMLMediaElement),
+      streamDirectAsr: async () => ({
+        handled: true,
+        subtitles: [{startMs: 0, endMs: 1_000, text: 'Embedded subtitle line.'}],
+      }),
+      getModel: () => 'base',
+      isSupported: () => true,
+      transcribe,
+      onTranscriptionComplete: embeddedComplete,
+      onError,
+      onStateChange: vi.fn(),
+    });
+    expect(embeddedCtrl.start()).toBe(true);
+    await vi.waitFor(() => expect(embeddedCtrl.getPhase()).toBe('ready'));
+    expect(embeddedComplete).toHaveBeenCalledOnce();
+    embeddedCtrl.destroy();
+
+    const embeddedDurCtrl = new VideoAiFullCaptureController({
+      getVideo: () => ({duration: 60, currentSrc: 'https://video.example/sub2.mp4', src: ''} as unknown as HTMLMediaElement),
+      streamDirectAsr: async () => ({
+        handled: true,
+        durationMs: 12_000,
+        subtitles: [{startMs: 0, endMs: 1_000, text: 'With explicit duration.'}],
+      }),
+      getModel: () => 'base',
+      isSupported: () => true,
+      transcribe,
+      onTranscriptionComplete: embeddedComplete,
+      onError,
+      onStateChange: vi.fn(),
+    });
+    expect(embeddedDurCtrl.start()).toBe(true);
+    await vi.waitFor(() => expect(embeddedDurCtrl.getPhase()).toBe('ready'));
+    embeddedDurCtrl.destroy();
+
+    // 3. Empty/silent handled response -> error
+    const silentDirectCtrl = new VideoAiFullCaptureController({
+      getVideo: () => ({duration: 20, currentSrc: 'https://video.example/silent.mp4', src: ''} as unknown as HTMLMediaElement),
+      streamDirectAsr: async () => ({handled: true}),
+      getModel: () => 'base',
+      isSupported: () => true,
+      transcribe,
+      onTranscriptionComplete: complete,
+      onError,
+      onStateChange: vi.fn(),
+    });
+    expect(silentDirectCtrl.start()).toBe(true);
+    await vi.waitFor(() => expect(silentDirectCtrl.getPhase()).toBe('error'));
+    expect(silentDirectCtrl.getError()).toContain('没有捕获到可识别的视频音频');
+    silentDirectCtrl.destroy();
+
+    // 4. Transparent fallback: unhandled -> streamAudio -> getAudio; >20m without streamAudio -> 20m error
+    const fallbackAudio = vi.fn(async (_video: HTMLMediaElement, _signal: AbortSignal, _opts: unknown) => ({handled: true}));
+    const fallbackStreamCtrl = new VideoAiFullCaptureController({
+      getVideo: () => ({duration: 60, currentSrc: 'https://video.example/fb.mp4', src: ''} as unknown as HTMLMediaElement),
+      streamDirectAsr: async () => ({handled: false, fallbackReason: 'cors'}),
+      streamAudio: async (video, signal, opts) => {
+        await fallbackAudio(video, signal, opts);
+        await opts.onWindow({startMs: 0, endMs: 1_000, pcm: new Float32Array(16_000).fill(0.08), sequence: 0});
+        return {handled: true};
+      },
+      getModel: () => 'base',
+      isSupported: () => true,
+      transcribe: async () => ({text: 'StreamAudio fallback.'}),
+      onTranscriptionComplete: complete,
+      onError,
+      onStateChange: vi.fn(),
+    });
+    expect(fallbackStreamCtrl.start()).toBe(true);
+    await vi.waitFor(() => expect(fallbackStreamCtrl.getPhase()).toBe('ready'));
+    expect(fallbackAudio).toHaveBeenCalledOnce();
+    fallbackStreamCtrl.destroy();
+
+    const longFallbackCtrl = new VideoAiFullCaptureController({
+      getVideo: () => ({duration: 1_800, currentSrc: 'https://video.example/long-fb.mp4', src: ''} as unknown as HTMLMediaElement),
+      streamDirectAsr: async () => ({handled: false, fallbackReason: 'unsupported'}),
+      getModel: () => 'base',
+      isSupported: () => true,
+      transcribe,
+      onTranscriptionComplete: complete,
+      onError,
+      onStateChange: vi.fn(),
+    });
+    expect(longFallbackCtrl.start()).toBe(true);
+    await vi.waitFor(() => expect(longFallbackCtrl.getPhase()).toBe('error'));
+    expect(longFallbackCtrl.getError()).toContain('20 分钟');
+    longFallbackCtrl.destroy();
+
+    // 5. Cancel inside onCueDelta and right after streamDirectAsr resolves
+    const abortDeltaCtrl = new VideoAiFullCaptureController({
+      getVideo: () => ({duration: 60, currentSrc: 'https://video.example/ab.mp4', src: ''} as unknown as HTMLMediaElement),
+      streamDirectAsr: async (_video, _signal, opts) => {
+        abortDeltaCtrl.cancel();
+        opts.onCueDelta({sequence: 0, windowStartMs: 0, windowEndMs: 1_000, cues: [{startMs: 0, endMs: 500, text: 'Late.'}]});
+        return {handled: true};
+      },
+      getModel: () => 'base',
+      isSupported: () => true,
+      transcribe,
+      onTranscriptionComplete: complete,
+      onError,
+      onStateChange: vi.fn(),
+    });
+    expect(abortDeltaCtrl.start()).toBe(true);
+    await vi.waitFor(() => expect(abortDeltaCtrl.getPhase()).toBe('idle'));
+    abortDeltaCtrl.destroy();
+
+    // 6. webStreamAudio: resolveWebDirectMediaDescriptor & createWebDirectAsrStreamer (X, Bilibili, HTML5, filtering, abort, errors)
+    const {
+      DIRECT_MEDIA_CUE_DELTA_MESSAGE,
+      PREPARE_DIRECT_MEDIA_STREAM_MESSAGE,
+      STREAM_DIRECT_MEDIA_ASR_MESSAGE,
+      createWebDirectAsrStreamer,
+      resolveWebDirectMediaDescriptor,
+    } = await import('@/src/features/video-subtitle/content/video-ai/webStreamAudio');
+    const httpVideo = {currentSrc: 'https://cdn.example/video.mp4', src: '', duration: 120} as unknown as HTMLMediaElement;
+    const hlsVideo = {currentSrc: '', src: 'https://cdn.example/master.m3u8?token=1', duration: NaN} as unknown as HTMLMediaElement;
+    const blobVideo = {currentSrc: 'blob:https://x.com/123', src: '', duration: 60} as unknown as HTMLMediaElement;
+    const aborted = new AbortController();
+    aborted.abort();
+    expect(await resolveWebDirectMediaDescriptor(httpVideo, aborted.signal)).toBeNull();
+    expect(await resolveWebDirectMediaDescriptor(httpVideo, new AbortController().signal)).toEqual({kind: 'url', url: 'https://cdn.example/video.mp4'});
+    expect(await resolveWebDirectMediaDescriptor(hlsVideo, new AbortController().signal)).toEqual({kind: 'hls', url: 'https://cdn.example/master.m3u8?token=1'});
+    expect(await resolveWebDirectMediaDescriptor(blobVideo, new AbortController().signal)).toBeNull();
+    expect(await resolveWebDirectMediaDescriptor({currentSrc: 'not-a-url', src: ''} as unknown as HTMLMediaElement, new AbortController().signal)).toBeNull();
+    expect(await resolveWebDirectMediaDescriptor({currentSrc: 'ftp://cdn.example/v.mp4', src: ''} as unknown as HTMLMediaElement, new AbortController().signal)).toBeNull();
+    expect(await resolveWebDirectMediaDescriptor({currentSrc: '', src: ''} as unknown as HTMLMediaElement, new AbortController().signal)).toBeNull();
+
+    // X descriptor: HLS + extra candidate, MP4-only, empty, null
+    expect(await resolveWebDirectMediaDescriptor(blobVideo, new AbortController().signal, {
+      resolveXDescriptor: async () => ({
+        candidates: [
+          {url: 'blob:skip', manifestText: null},
+          {url: 'https://video.twimg.com/a.m3u8', manifestText: '#EXTM3U'},
+          {url: 'https://video.twimg.com/a.mp4', manifestText: null},
+        ],
+      }),
+    })).toEqual({kind: 'hls', url: 'https://video.twimg.com/a.m3u8', candidateUrls: ['https://video.twimg.com/a.mp4']});
+    expect(await resolveWebDirectMediaDescriptor(blobVideo, new AbortController().signal, {
+      resolveXDescriptor: async () => ({candidates: [{url: 'https://video.twimg.com/only.m3u8', manifestText: '#EXTM3U'}]}),
+    })).toEqual({kind: 'hls', url: 'https://video.twimg.com/only.m3u8'});
+    expect(await resolveWebDirectMediaDescriptor(blobVideo, new AbortController().signal, {
+      resolveXDescriptor: async () => ({candidates: [{url: 'https://video.twimg.com/only.mp4', manifestText: null}]}),
+    })).toEqual({kind: 'url', url: 'https://video.twimg.com/only.mp4'});
+    expect(await resolveWebDirectMediaDescriptor(blobVideo, new AbortController().signal, {
+      resolveXDescriptor: async () => ({candidates: []}),
+    })).toBeNull();
+    expect(await resolveWebDirectMediaDescriptor(blobVideo, new AbortController().signal, {
+      resolveXDescriptor: async () => null,
+    })).toBeNull();
+
+    // Bilibili descriptor: valid, empty, null
+    expect(await resolveWebDirectMediaDescriptor(blobVideo, new AbortController().signal, {
+      resolveBilibiliDescriptor: async () => ({candidateUrls: ['https://upos.bilivideo.com/a.m4s', 'data:bad']}),
+    })).toEqual({kind: 'bilibili-dash', candidateUrls: ['https://upos.bilivideo.com/a.m4s']});
+    expect(await resolveWebDirectMediaDescriptor(blobVideo, new AbortController().signal, {
+      resolveBilibiliDescriptor: async () => ({candidateUrls: ['blob:bad']}),
+    })).toBeNull();
+    expect(await resolveWebDirectMediaDescriptor(blobVideo, new AbortController().signal, {
+      resolveBilibiliDescriptor: async () => null,
+    })).toBeNull();
+
+    // createWebDirectAsrStreamer full lifecycle
+    const listeners = new Set<(message: unknown) => void>();
+    const messageTarget = {
+      addListener: vi.fn((fn: (message: unknown) => void) => { listeners.add(fn); }),
+      removeListener: vi.fn((fn: (message: unknown) => void) => { listeners.delete(fn); }),
+    };
+    const emitMsg = (msg: unknown) => { for (const fn of listeners) fn(msg); };
+    const deltas: number[] = [];
+    const sent: Array<Record<string, unknown>> = [];
+    const baseIdentity = {streamId: 'web:1', generation: 2, model: 'base', sourceLanguage: 'en', provider: 'browser' as const};
+    const streamer = createWebDirectAsrStreamer({
+      send: async (raw) => {
+        const msg = raw as Record<string, unknown>;
+        sent.push(msg);
+        if (msg.type === PREPARE_DIRECT_MEDIA_STREAM_MESSAGE) {
+          return {success: true, mode: 'offscreen', url: 'https://cdn.example/video.mp4'};
+        }
+        if (msg.type === STREAM_DIRECT_MEDIA_ASR_MESSAGE) {
+          emitMsg(null);
+          emitMsg({type: 'other'});
+          emitMsg({type: DIRECT_MEDIA_CUE_DELTA_MESSAGE, streamId: 'wrong', generation: 2, delta: {sequence: 9, windowStartMs: 0, windowEndMs: 1_000, cues: []}});
+          emitMsg({type: DIRECT_MEDIA_CUE_DELTA_MESSAGE, streamId: 'web:1', generation: 2, delta: null});
+          emitMsg({type: DIRECT_MEDIA_CUE_DELTA_MESSAGE, streamId: 'web:1', generation: 2, delta: {sequence: 0, windowStartMs: 0, windowEndMs: 2_000, cues: [{startMs: 0, endMs: 1_000, text: 'Ok'}]}} );
+          return {success: true, handled: true, subtitles: [{startMs: 0, endMs: 1_000, text: 'Sub'}], language: 'en', durationMs: 120_000, windowCount: 1};
+        }
+        return {success: true};
+      },
+      getRequestIdentity: (id) => (id === 1 ? baseIdentity : id === 2 ? {...baseIdentity, provider: 'native-qwen'} : null),
+      resolveDescriptor: async (video) => (video === httpVideo ? {kind: 'url', url: 'https://cdn.example/video.mp4', headers: {'X-Test': '1'}} : video === hlsVideo ? {kind: 'hls', url: 'https://cdn.example/master.m3u8?token=1', candidateUrls: ['https://cdn.example/alt.m3u8']} : null),
+      messageTarget,
+    });
+    expect(await streamer(httpVideo, aborted.signal, {sessionId: 1, onCueDelta: () => undefined})).toEqual({handled: false, fallbackReason: 'aborted'});
+    expect(await streamer(httpVideo, new AbortController().signal, {sessionId: 99, onCueDelta: () => undefined})).toBeNull();
+    expect(await streamer(httpVideo, new AbortController().signal, {sessionId: 2, onCueDelta: () => undefined})).toBeNull();
+    expect(await streamer(blobVideo, new AbortController().signal, {sessionId: 1, onCueDelta: () => undefined})).toBeNull();
+    expect(await streamer(httpVideo, new AbortController().signal, {sessionId: 1, seekToMs: 1_000, onCueDelta: (d) => deltas.push(d.sequence)})).toEqual({
+      handled: true, subtitles: [{startMs: 0, endMs: 1_000, text: 'Sub'}], language: 'en', durationMs: 120_000, windowCount: 1,
+    });
+    expect(deltas).toEqual([0]);
+    expect(listeners.size).toBe(0);
+    expect(sent.find(m => m.type === STREAM_DIRECT_MEDIA_ASR_MESSAGE)).toMatchObject({seekToMs: 1_000, expectedDurationMs: 120_000, headers: {'X-Test': '1'}});
+
+    // minimal handled: true response without optional fields
+    const minimalOkStreamer = createWebDirectAsrStreamer({
+      send: async (raw) => {
+        const msg = raw as Record<string, unknown>;
+        if (msg.type === PREPARE_DIRECT_MEDIA_STREAM_MESSAGE) return {success: true, mode: 'offscreen', url: 'https://cdn.example/v.mp4'};
+        return {success: true, handled: true};
+      },
+      getRequestIdentity: () => baseIdentity,
+      resolveDescriptor: async () => ({kind: 'url', url: 'https://cdn.example/v.mp4'}),
+    });
+    expect(await minimalOkStreamer(hlsVideo, new AbortController().signal, {sessionId: 1, onCueDelta: () => undefined})).toEqual({handled: true});
+
+    // prepare error (Error and string), prepare abort, prepare declined, empty candidateUrls
+    const prepCtrl = new AbortController();
+    const prepErrStreamer = createWebDirectAsrStreamer({
+      send: async () => { throw new Error('prep boom'); },
+      getRequestIdentity: () => baseIdentity,
+      resolveDescriptor: async () => ({kind: 'bilibili-dash', candidateUrls: ['https://upos.bilivideo.com/a.m4s']}),
+    });
+    expect(await prepErrStreamer(httpVideo, new AbortController().signal, {sessionId: 1, onCueDelta: () => undefined})).toEqual({handled: false, fallbackReason: 'prep boom'});
+    const prepStrErrStreamer = createWebDirectAsrStreamer({
+      send: async () => { throw 'prep string boom'; },
+      getRequestIdentity: () => baseIdentity,
+      resolveDescriptor: async () => ({kind: 'url', url: 'https://cdn.example/v.mp4'}),
+    });
+    expect(await prepStrErrStreamer(httpVideo, new AbortController().signal, {sessionId: 1, onCueDelta: () => undefined})).toEqual({handled: false, fallbackReason: 'prep string boom'});
+    const prepAbortErrStreamer = createWebDirectAsrStreamer({
+      send: async () => { prepCtrl.abort(); throw new Error('late'); },
+      getRequestIdentity: () => baseIdentity,
+      resolveDescriptor: async () => ({kind: 'url', url: 'https://cdn.example/v.mp4'}),
+    });
+    expect(await prepAbortErrStreamer(httpVideo, prepCtrl.signal, {sessionId: 1, onCueDelta: () => undefined})).toEqual({handled: false, fallbackReason: 'aborted'});
+    const prepAbortOkCtrl = new AbortController();
+    const prepAbortOkStreamer = createWebDirectAsrStreamer({
+      send: async () => { prepAbortOkCtrl.abort(); return {success: true, mode: 'offscreen'}; },
+      getRequestIdentity: () => baseIdentity,
+      resolveDescriptor: async () => ({kind: 'url', url: 'https://cdn.example/v.mp4'}),
+    });
+    expect(await prepAbortOkStreamer(httpVideo, prepAbortOkCtrl.signal, {sessionId: 1, onCueDelta: () => undefined})).toEqual({handled: false, fallbackReason: 'aborted'});
+    const prepDeclineStreamer = createWebDirectAsrStreamer({
+      send: async () => ({success: true, mode: 'playback'}),
+      getRequestIdentity: () => baseIdentity,
+      resolveDescriptor: async () => ({kind: 'url', url: 'https://cdn.example/v.mp4'}),
+    });
+    expect(await prepDeclineStreamer(httpVideo, new AbortController().signal, {sessionId: 1, onCueDelta: () => undefined})).toEqual({handled: false, fallbackReason: 'prepare-declined'});
+    const prepEmptyBiliStreamer = createWebDirectAsrStreamer({
+      send: async () => ({success: true, mode: 'offscreen', candidateUrls: []}),
+      getRequestIdentity: () => baseIdentity,
+      resolveDescriptor: async () => ({kind: 'bilibili-dash', candidateUrls: []}),
+    });
+    expect(await prepEmptyBiliStreamer(httpVideo, new AbortController().signal, {sessionId: 1, onCueDelta: () => undefined})).toEqual({handled: false, fallbackReason: 'no-valid-candidate-url'});
+
+    // bili & hls prepared candidate forwarding + stream unhandled + stream error + stream abort + messageTarget listener abort guard
+    const biliOkStreamer = createWebDirectAsrStreamer({
+      send: async (raw) => {
+        const msg = raw as Record<string, unknown>;
+        if (msg.type === PREPARE_DIRECT_MEDIA_STREAM_MESSAGE) return {success: true, mode: 'offscreen', candidateUrls: ['https://upos.bilivideo.com/b.m4s']};
+        return {success: true, handled: false, fallback: 'whole-file', fallbackReason: 'dnr-unavailable'};
+      },
+      getRequestIdentity: () => baseIdentity,
+      resolveDescriptor: async () => ({kind: 'bilibili-dash', candidateUrls: ['https://upos.bilivideo.com/a.m4s']}),
+    });
+    expect(await biliOkStreamer(hlsVideo, new AbortController().signal, {sessionId: 1, onCueDelta: () => undefined})).toEqual({handled: false, fallback: 'whole-file', fallbackReason: 'dnr-unavailable'});
+    const hlsFallbackStreamer = createWebDirectAsrStreamer({
+      send: async (raw) => {
+        const msg = raw as Record<string, unknown>;
+        if (msg.type === PREPARE_DIRECT_MEDIA_STREAM_MESSAGE) return {success: true, mode: 'offscreen', url: 'bad-url', candidateUrls: ['https://cdn.example/c.m3u8']};
+        return {success: false};
+      },
+      getRequestIdentity: () => baseIdentity,
+      resolveDescriptor: async () => ({kind: 'hls', url: 'https://cdn.example/m.m3u8'}),
+    });
+    expect(await hlsFallbackStreamer(hlsVideo, new AbortController().signal, {sessionId: 1, onCueDelta: () => undefined})).toEqual({handled: false, fallbackReason: 'stream-direct-asr-failed'});
+    const biliFallbackNoPrepStreamer = createWebDirectAsrStreamer({
+      send: async (raw) => {
+        const msg = raw as Record<string, unknown>;
+        if (msg.type === PREPARE_DIRECT_MEDIA_STREAM_MESSAGE) return {success: true, mode: 'offscreen'};
+        return {success: true, handled: false};
+      },
+      getRequestIdentity: () => baseIdentity,
+      resolveDescriptor: async () => ({kind: 'bilibili-dash', candidateUrls: ['https://upos.bilivideo.com/a.m4s']}),
+    });
+    expect(await biliFallbackNoPrepStreamer(hlsVideo, new AbortController().signal, {sessionId: 1, onCueDelta: () => undefined})).toEqual({handled: false});
+    const streamCtrl = new AbortController();
+    const streamAbortStreamer = createWebDirectAsrStreamer({
+      send: async (raw) => {
+        const msg = raw as Record<string, unknown>;
+        if (msg.type === PREPARE_DIRECT_MEDIA_STREAM_MESSAGE) return {success: true, mode: 'offscreen', url: 'https://cdn.example/v.mp4'};
+        if (msg.type === STREAM_DIRECT_MEDIA_ASR_MESSAGE) {
+          streamCtrl.abort();
+          emitMsg({type: DIRECT_MEDIA_CUE_DELTA_MESSAGE, streamId: 'web:1', generation: 2, delta: {sequence: 0, windowStartMs: 0, windowEndMs: 1_000, cues: []}});
+          return {success: true, handled: true};
+        }
+        return Promise.reject(new Error('cancel error ignored'));
+      },
+      getRequestIdentity: () => baseIdentity,
+      resolveDescriptor: async () => ({kind: 'hls', url: 'https://cdn.example/v.m3u8'}),
+      messageTarget,
+    });
+    expect(await streamAbortStreamer(httpVideo, streamCtrl.signal, {sessionId: 1, onCueDelta: () => undefined})).toEqual({handled: false, fallbackReason: 'aborted'});
+    const streamThrowStreamer = createWebDirectAsrStreamer({
+      send: async (raw) => {
+        const msg = raw as Record<string, unknown>;
+        if (msg.type === PREPARE_DIRECT_MEDIA_STREAM_MESSAGE) return {success: true, mode: 'offscreen', url: 'https://cdn.example/v.mp4'};
+        throw 'raw string boom';
+      },
+      getRequestIdentity: () => baseIdentity,
+      resolveDescriptor: async () => ({kind: 'url', url: 'https://cdn.example/v.mp4'}),
+    });
+    expect(await streamThrowStreamer(httpVideo, new AbortController().signal, {sessionId: 1, onCueDelta: () => undefined})).toEqual({handled: false, fallbackReason: 'raw string boom'});
+    const streamErrObjStreamer = createWebDirectAsrStreamer({
+      send: async (raw) => {
+        const msg = raw as Record<string, unknown>;
+        if (msg.type === PREPARE_DIRECT_MEDIA_STREAM_MESSAGE) return {success: true, mode: 'offscreen', url: 'https://cdn.example/v.mp4'};
+        throw new Error('network boom');
+      },
+      getRequestIdentity: () => baseIdentity,
+      resolveDescriptor: async () => ({kind: 'url', url: 'https://cdn.example/v.mp4'}),
+    });
+    expect(await streamErrObjStreamer(httpVideo, new AbortController().signal, {sessionId: 1, onCueDelta: () => undefined})).toEqual({handled: false, fallbackReason: 'network boom'});
+    const streamAbortThrowCtrl = new AbortController();
+    const streamAbortThrowStreamer = createWebDirectAsrStreamer({
+      send: async (raw) => {
+        const msg = raw as Record<string, unknown>;
+        if (msg.type === PREPARE_DIRECT_MEDIA_STREAM_MESSAGE) return {success: true, mode: 'offscreen', url: 'https://cdn.example/v.mp4'};
+        if (msg.type === STREAM_DIRECT_MEDIA_ASR_MESSAGE) {
+          streamAbortThrowCtrl.abort();
+          throw new Error('aborted during request');
+        }
+        return {success: true};
+      },
+      getRequestIdentity: () => baseIdentity,
+      resolveDescriptor: async () => ({kind: 'url', url: 'https://cdn.example/v.mp4'}),
+    });
+    expect(await streamAbortThrowStreamer(httpVideo, streamAbortThrowCtrl.signal, {sessionId: 1, onCueDelta: () => undefined})).toEqual({handled: false, fallbackReason: 'aborted'});
+  });
 });

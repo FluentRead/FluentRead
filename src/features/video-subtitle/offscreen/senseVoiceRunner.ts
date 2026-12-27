@@ -40,6 +40,7 @@ const UNSPACED_CHAR_PATTERN = new RegExp(`^[${UNSPACED_SCRIPTS}]\\p{M}*$`, 'u');
 const UNSPACED_RUN_PATTERN = new RegExp(`[${UNSPACED_SCRIPTS}]\\p{M}*|[^${UNSPACED_SCRIPTS}]+`, 'gu');
 const WORD_CHAR_PATTERN = /[\p{L}\p{N}]/u;
 const PUNCT_ONLY_PATTERN = /^[\p{P}\p{S}]+$/u;
+const OPENING_PUNCTUATION_PATTERN = /[\p{Ps}\p{Pi}]+$/u;
 const CONTROL_TAG_PATTERN = /^<\|([^|]+)\|>$/u;
 const SENTENCE_END_PATTERN = /[.!?。！？]["'”’」』）)]*$/u;
 const SUPPORTED_TAG_LANGUAGES = new Set(['zh', 'en', 'ja', 'ko', 'yue']);
@@ -481,7 +482,7 @@ export function decodeSenseVoiceLogits(
   options: {lfrWindowShift?: number; audioDurationMs: number},
 ): SenseVoiceDecodeResult {
   const lfrWindowShift = options.lfrWindowShift ?? SENSEVOICE_DEFAULT_LFR_WINDOW_SHIFT;
-  const maxMs = Math.max(0, Math.round(options.audioDurationMs));
+  const maxMs = Number.isFinite(options.audioDurationMs) ? Math.max(0, Math.round(options.audioDurationMs)) : 0;
   if (numFrames <= 0 || vocabSize <= 0) {
     return {text: '', words: [], segments: []};
   }
@@ -515,16 +516,34 @@ export function decodeSenseVoiceLogits(
   const rawWords: RawWordToken[] = [];
   let pendingBoundary = false;
   let leadingPunct = '';
+  let leadingPunctStart = 0;
+  let leadingPunctEnd = 0;
+  let leadingPunctBoundary = false;
 
   const pushPiece = (piece: string, startFrame: number, endFrame: number, isBoundary: boolean) => {
     const previous = rawWords[rawWords.length - 1];
     if (PUNCT_ONLY_PATTERN.test(piece) && !WORD_CHAR_PATTERN.test(piece)) {
-      if (previous) {
-        previous.text += piece;
+      const opening = piece.match(OPENING_PUNCTUATION_PATTERN)?.[0] || '';
+      const closing = piece.slice(0, piece.length - opening.length);
+      if (closing && previous) {
+        previous.text += closing;
         previous.endFrame = Math.max(previous.endFrame, endFrame);
         previous.closed = true;
-      } else {
-        leadingPunct += piece;
+      } else if (closing) {
+        if (!leadingPunct) {
+          leadingPunctStart = startFrame;
+          leadingPunctBoundary = isBoundary;
+        }
+        leadingPunct += closing;
+        leadingPunctEnd = Math.max(leadingPunctEnd, endFrame);
+      }
+      if (opening) {
+        if (!leadingPunct) {
+          leadingPunctStart = closing && previous ? endFrame : startFrame;
+          leadingPunctBoundary = closing ? false : isBoundary;
+        }
+        leadingPunct += opening;
+        leadingPunctEnd = Math.max(leadingPunctEnd, endFrame);
       }
       return;
     }
@@ -536,12 +555,15 @@ export function decodeSenseVoiceLogits(
     }
     rawWords.push({
       text: leadingPunct + piece,
-      startFrame,
+      startFrame: leadingPunct ? Math.min(leadingPunctStart, startFrame) : startFrame,
       endFrame,
-      leadingSpace: isBoundary,
+      leadingSpace: leadingPunct ? (leadingPunctBoundary || isBoundary) : isBoundary,
       closed: isUnspaced,
     });
     leadingPunct = '';
+    leadingPunctStart = 0;
+    leadingPunctEnd = 0;
+    leadingPunctBoundary = false;
   };
 
   for (const entry of collapsed) {
@@ -577,7 +599,13 @@ export function decodeSenseVoiceLogits(
   }
 
   if (leadingPunct) {
-    rawWords.push({text: leadingPunct, startFrame: 0, endFrame: 0, leadingSpace: false, closed: true});
+    rawWords.push({
+      text: leadingPunct,
+      startFrame: leadingPunctStart,
+      endFrame: leadingPunctEnd,
+      leadingSpace: leadingPunctBoundary,
+      closed: true,
+    });
   }
 
   if (rawWords.length === 0) {
@@ -590,9 +618,13 @@ export function decodeSenseVoiceLogits(
   }
 
   const frameMs = lfrWindowShift * 10;
+  let prevEndMs = 0;
   const words: VideoTranscriptionWordTiming[] = rawWords.map((raw) => {
-    const startMs = Math.min(maxMs, Math.max(0, Math.round(Math.max(0, raw.startFrame - SENSEVOICE_PREFIX_CONTROL_FRAMES) * frameMs)));
-    const endMs = Math.min(maxMs, Math.max(startMs, Math.round(Math.max(0, raw.endFrame - SENSEVOICE_PREFIX_CONTROL_FRAMES) * frameMs)));
+    const rawStartMs = Math.round(Math.max(0, raw.startFrame - SENSEVOICE_PREFIX_CONTROL_FRAMES) * frameMs);
+    const startMs = Math.min(maxMs, Math.max(prevEndMs, rawStartMs));
+    const rawEndMs = Math.round(Math.max(0, raw.endFrame - SENSEVOICE_PREFIX_CONTROL_FRAMES) * frameMs);
+    const endMs = Math.min(maxMs, Math.max(startMs, rawEndMs));
+    prevEndMs = endMs;
     return {text: raw.text, startMs, endMs};
   });
 

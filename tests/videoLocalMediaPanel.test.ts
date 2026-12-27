@@ -198,11 +198,20 @@ describe('LocalMediaTranscriptionPanel 真实组件生命周期', () => {
         await dispatchInput(makeFakeFile('empty.mp3', 'audio/mpeg', 0));
         expect(activeDoc.querySelector('[data-local-media-error]')?.textContent).toContain('为空');
 
-        await dispatchInput(makeFakeFile('huge.mp4', 'video/mp4', 201 * 1024 * 1024));
-        expect(activeDoc.querySelector('[data-local-media-error]')?.textContent).toContain('200 MB');
-
         await dispatchInput(makeFakeFile('notes.txt', 'text/plain', 100));
         expect(activeDoc.querySelector('[data-local-media-error]')?.textContent).toContain('不支持该文件格式');
+
+        // 流式验证放宽 200 MB 上限，超大文件可直接进入播放器并可正常清除释放 URL
+        await dispatchInput(makeFakeFile('huge.mp4', 'video/mp4', 201 * 1024 * 1024));
+        expect(activeDoc.querySelector('[data-local-media-error]')).toBeNull();
+        expect(activeDoc.querySelector('[data-local-media-filename]')?.textContent).toBe('huge.mp4');
+        expect(activeDoc.querySelector('video[data-local-media-player]')).not.toBeNull();
+        expect(createdUrls).toEqual(['blob:local-media/1']);
+
+        activeDoc.querySelector<HTMLButtonElement>('[data-local-media-action="clear"]')!.click();
+        await flush();
+        expect(revokedUrls).toEqual(['blob:local-media/1']);
+        expect(activeDoc.querySelector('[data-local-media-dropzone]')).not.toBeNull();
 
         // 拖拽悬停、离开、空拖拽与成功导入音频文件
         const activeDropzone = activeDoc.querySelector<HTMLElement>('[data-local-media-dropzone]')!;
@@ -222,12 +231,12 @@ describe('LocalMediaTranscriptionPanel 真实组件生命周期', () => {
         await flush();
         expect(activeDoc.querySelector('[data-local-media-filename]')?.textContent).toBe('podcast.mp3');
         expect(activeDoc.querySelector('audio[data-local-media-player]')).not.toBeNull();
-        expect(createdUrls).toEqual(['blob:local-media/1']);
+        expect(createdUrls).toEqual(['blob:local-media/1', 'blob:local-media/2']);
 
         // 清除文件释放 Object URL
         activeDoc.querySelector<HTMLButtonElement>('[data-local-media-action="clear"]')!.click();
         await flush();
-        expect(revokedUrls).toEqual(['blob:local-media/1']);
+        expect(revokedUrls).toEqual(['blob:local-media/1', 'blob:local-media/2']);
         expect(activeDoc.querySelector('[data-local-media-dropzone]')).not.toBeNull();
     });
 

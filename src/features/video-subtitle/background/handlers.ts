@@ -19,13 +19,16 @@ import type {BackgroundMessageHandler} from '@/src/services/messaging/background
 
 type Owner = {tabId: number; streamId: string; generation: number};
 type ActiveOwner = Owner & {provider: VideoTranscriptionProvider; nativeBaseUrl: string; model: string; sourceLanguage: string; controller: AbortController};
-type Context = {sender?: {tab?: {id?: number}}};
+type Context = {sender?: {id?: string; url?: string; frameId?: number; tab?: {id?: number}}};
 type Store = {get(key: string): Promise<Record<string, unknown>>; set(value: Record<string, unknown>): Promise<void>};
 let releaseOwnerForTab: ((tabId: number) => void) | undefined;
 
 export interface VideoSubtitleBackgroundDependencies {
     readonly offscreen: OffscreenClient;
     readonly storage: Store;
+    readonly runtimeId?: string;
+    readonly offscreenUrl?: string;
+    readonly sendTabMessage?: (tabId: number, message: unknown, options?: {frameId?: number}) => Promise<unknown>;
     readonly closeWhenIdle?: () => Promise<void>;
     readonly readNativeSettings?: () => {enabled: boolean; provider: VideoTranscriptionProvider; baseUrl: string; sourceLanguage: string};
     readonly nativeTranscribe?: typeof transcribeNativeQwenPcm16;
@@ -489,49 +492,227 @@ export function createVideoSubtitleBackgroundHandlers(dependencies: VideoSubtitl
             };
         },
     };
+    const validateDirectMediaDescriptor = (input: unknown):
+        | {ok: true; kind: 'bilibili-dash'; candidateUrls: string[]; dnrAvailable: true}
+        | {ok: true; kind: 'url' | 'hls'; url: string; candidateUrls: string[]; dnrAvailable: false}
+        | {ok: false; mode: 'content-script-range' | 'playback'; reason: string; candidateUrls?: string[]} => {
+        const payload = (input && typeof input === 'object' ? input : {}) as {
+            kind?: unknown;
+            url?: unknown;
+            candidateUrls?: unknown;
+        };
+        if (payload.kind === 'bilibili-dash') {
+            const rawCandidates = Array.isArray(payload.candidateUrls) ? payload.candidateUrls : [];
+            const candidateUrls = rawCandidates.filter((item): item is string => typeof item === 'string' && isEligibleBilibiliAudioUrl(item));
+            if (!isDnrAvailable()) {
+                return {ok: false, mode: 'content-script-range', reason: 'dnr-unavailable', candidateUrls};
+            }
+            if (candidateUrls.length === 0) {
+                return {ok: false, mode: 'content-script-range', reason: 'no-valid-candidate-url', candidateUrls: []};
+            }
+            return {ok: true, kind: 'bilibili-dash', candidateUrls, dnrAvailable: true};
+        }
+        if (payload.kind === 'url' || payload.kind === 'hls') {
+            const url = typeof payload.url === 'string' ? payload.url : '';
+            if (!url || /^(?:blob|data):/i.test(url)) {
+                return {ok: false, mode: 'playback', reason: 'ephemeral-url'};
+            }
+            try {
+                const parsed = new URL(url);
+                if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
+                    return {ok: false, mode: 'playback', reason: 'unsupported-protocol'};
+                }
+            } catch {
+                return {ok: false, mode: 'playback', reason: 'invalid-url'};
+            }
+            const candidateUrls = Array.isArray(payload.candidateUrls)
+                ? payload.candidateUrls.filter((item): item is string => typeof item === 'string' && /^https?:/i.test(item))
+                : [];
+            return {ok: true, kind: payload.kind, url, candidateUrls, dnrAvailable: false};
+        }
+        throw new Error('无效的直连媒体流描述符');
+    };
     const prepareDirectMediaStream: BackgroundMessageHandler<Context> = {
         type: 'fluentReadPrepareDirectMediaStream',
         async handle(input: unknown) {
-            const payload = (input && typeof input === 'object' ? input : {}) as {
-                kind?: unknown;
-                url?: unknown;
-                candidateUrls?: unknown;
+            const validated = validateDirectMediaDescriptor(input);
+            if (!validated.ok) {
+                return {
+                    success: true,
+                    mode: validated.mode,
+                    reason: validated.reason,
+                    ...(validated.candidateUrls !== undefined ? {candidateUrls: validated.candidateUrls} : {}),
+                };
+            }
+            if (validated.kind === 'bilibili-dash') {
+                return {success: true, mode: 'offscreen', dnrAvailable: true, candidateUrls: validated.candidateUrls};
+            }
+            return {success: true, mode: 'offscreen', dnrAvailable: false, url: validated.url, candidateUrls: validated.candidateUrls};
+        },
+    };
+    const DIRECT_MEDIA_STREAM_TIMEOUT_MS = 600_000;
+    const streamDirectMediaAsr: BackgroundMessageHandler<Context> = {
+        type: 'fluentReadStreamDirectMediaAsr',
+        async handle(input: unknown, context) {
+            const validated = validateDirectMediaDescriptor(input);
+            if (!validated.ok) {
+                return {success: true, handled: false, fallback: 'whole-file', fallbackReason: validated.reason};
+            }
+            const payload = input as Record<string, unknown>;
+            const next = ownerFrom(
+                {
+                    streamId: typeof payload.streamId === 'string' ? payload.streamId : undefined,
+                    generation: typeof payload.generation === 'number' ? payload.generation : undefined,
+                },
+                context,
+            );
+            const previous = assertOwner(next);
+            const requestOwner = claimOwner(next, {
+                provider: 'browser',
+                model: typeof payload.model === 'string' ? payload.model : undefined,
+                sourceLanguage: typeof payload.sourceLanguage === 'string' ? payload.sourceLanguage : undefined,
+            });
+            owner = requestOwner;
+            const targetTabId = tabId(context);
+            const targetFrameId = typeof context.sender?.frameId === 'number' ? context.sender.frameId : undefined;
+            const canonicalStreamId = workerStream(next);
+            let headers: Record<string, string> | undefined;
+            if (payload.headers && typeof payload.headers === 'object' && !Array.isArray(payload.headers)) {
+                headers = {};
+                for (const [k, v] of Object.entries(payload.headers as Record<string, unknown>)) {
+                    if (typeof v === 'string') headers[k] = v;
+                }
+            }
+            const sharedFields = {
+                type: 'VIDEO_AI_STREAM_DIRECT_MEDIA' as const,
+                target: 'offscreen' as const,
+                workerStreamId: canonicalStreamId,
+                targetTabId,
+                ...(targetFrameId !== undefined ? {targetFrameId} : {}),
+                streamId: next.streamId,
+                generation: next.generation,
+                model: requestOwner.model,
+                sourceLanguage: requestOwner.sourceLanguage,
+                ...(typeof payload.seekToMs === 'number' ? {seekToMs: payload.seekToMs} : {}),
+                ...(typeof payload.enableVad === 'boolean' ? {enableVad: payload.enableVad} : {}),
+                ...(typeof payload.firstWindowMs === 'number' ? {firstWindowMs: payload.firstWindowMs} : {}),
+                ...(typeof payload.windowMs === 'number' ? {windowMs: payload.windowMs} : {}),
+                ...(typeof payload.overlapMs === 'number' ? {overlapMs: payload.overlapMs} : {}),
+                ...(typeof payload.expectedDurationMs === 'number' ? {expectedDurationMs: payload.expectedDurationMs} : {}),
+                ...(typeof payload.probeSubtitles === 'boolean' ? {probeSubtitles: payload.probeSubtitles} : {}),
             };
-            if (payload.kind === 'bilibili-dash') {
-                const rawCandidates = Array.isArray(payload.candidateUrls) ? payload.candidateUrls : [];
-                const candidateUrls = rawCandidates.filter((item): item is string => typeof item === 'string' && isEligibleBilibiliAudioUrl(item));
-                if (!isDnrAvailable()) {
-                    return {success: true, mode: 'content-script-range', reason: 'dnr-unavailable', candidateUrls};
-                }
-                if (candidateUrls.length === 0) {
-                    return {success: true, mode: 'content-script-range', reason: 'no-valid-candidate-url', candidateUrls: []};
-                }
-                return {success: true, mode: 'offscreen', dnrAvailable: true, candidateUrls};
-            }
-            if (payload.kind === 'url' || payload.kind === 'hls') {
-                const url = typeof payload.url === 'string' ? payload.url : '';
-                if (!url || /^(?:blob|data):/i.test(url)) {
-                    return {success: true, mode: 'playback', reason: 'ephemeral-url'};
-                }
-                try {
-                    const parsed = new URL(url);
-                    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
-                        return {success: true, mode: 'playback', reason: 'unsupported-protocol'};
+            const sendOptions = {
+                signal: requestOwner.controller.signal,
+                timeoutMs: DIRECT_MEDIA_STREAM_TIMEOUT_MS,
+                cancelMessage: {type: 'VIDEO_AI_CANCEL', streamId: canonicalStreamId},
+            };
+            try {
+                if (previous) await cancelOwner(previous);
+                assertCurrentOwner(requestOwner);
+                if (validated.kind === 'bilibili-dash') {
+                    let lastResult: Record<string, unknown> = {
+                        success: true,
+                        handled: false,
+                        fallback: 'whole-file',
+                        fallbackReason: 'no-valid-candidate-url',
+                    };
+                    for (const candidateUrl of validated.candidateUrls) {
+                        assertCurrentOwner(requestOwner);
+                        const response = await runWithBilibiliReferrer(candidateUrl, () => offscreen.send<Record<string, unknown>>(
+                            {
+                                ...sharedFields,
+                                kind: 'bilibili-dash',
+                                dnrAvailable: true,
+                                candidateUrls: [candidateUrl],
+                            },
+                            sendOptions,
+                        ));
+                        assertCurrentOwner(requestOwner);
+                        if (response?.handled === true) return {success: true, ...response};
+                        lastResult = response?.success === true
+                            ? response
+                            : {success: false, handled: false, fallback: 'whole-file', fallbackReason: typeof response?.error === 'string' ? response.error : 'stream-failed'};
                     }
-                } catch {
-                    return {success: true, mode: 'playback', reason: 'invalid-url'};
+                    return {success: true, ...lastResult};
                 }
-                const candidateUrls = Array.isArray(payload.candidateUrls)
-                    ? payload.candidateUrls.filter((item): item is string => typeof item === 'string' && /^https?:/i.test(item))
-                    : [];
-                return {success: true, mode: 'offscreen', dnrAvailable: false, url, candidateUrls};
+                const response = await offscreen.send<Record<string, unknown>>(
+                    {
+                        ...sharedFields,
+                        kind: validated.kind,
+                        dnrAvailable: false,
+                        url: validated.url,
+                        candidateUrls: validated.candidateUrls,
+                        ...(headers ? {headers} : {}),
+                    },
+                    sendOptions,
+                );
+                assertCurrentOwner(requestOwner);
+                if (response?.success === false) {
+                    return {
+                        success: false,
+                        handled: false,
+                        fallback: 'whole-file',
+                        fallbackReason: typeof response.error === 'string' ? response.error : 'stream-failed',
+                    };
+                }
+                return {success: true, ...response};
+            } catch (error) {
+                cancelled.mark(requestOwner);
+                requestOwner.controller.abort();
+                if (owner === requestOwner) owner = null;
+                throw error;
             }
-            throw new Error('无效的直连媒体流描述符');
+        },
+    };
+    const directMediaCueDeltaRelay: BackgroundMessageHandler<Context> = {
+        type: 'fluentReadDirectMediaCueDeltaRelay',
+        async handle(input: unknown, context) {
+            const sender = context.sender;
+            if (dependencies.runtimeId !== undefined && sender?.id !== dependencies.runtimeId) {
+                return {success: true, forwarded: false};
+            }
+            if (dependencies.offscreenUrl !== undefined && sender?.url !== dependencies.offscreenUrl) {
+                return {success: true, forwarded: false};
+            }
+            const payload = (input && typeof input === 'object' ? input : {}) as {
+                workerStreamId?: unknown;
+                targetTabId?: unknown;
+                targetFrameId?: unknown;
+                streamId?: unknown;
+                generation?: unknown;
+                delta?: unknown;
+            };
+            if (!owner
+                || typeof payload.workerStreamId !== 'string'
+                || workerStream(owner) !== payload.workerStreamId
+                || typeof payload.targetTabId !== 'number'
+                || payload.targetTabId < 0
+                || typeof payload.streamId !== 'string'
+                || typeof payload.generation !== 'number'
+                || !dependencies.sendTabMessage) {
+                return {success: true, forwarded: false};
+            }
+            const options = typeof payload.targetFrameId === 'number'
+                ? {frameId: payload.targetFrameId}
+                : undefined;
+            await dependencies.sendTabMessage(
+                payload.targetTabId,
+                {
+                    type: 'fluentReadDirectMediaCueDelta',
+                    streamId: payload.streamId,
+                    generation: payload.generation,
+                    delta: payload.delta,
+                },
+                options,
+            );
+            return {success: true, forwarded: true};
         },
     };
     return [
         guardModelRequest(transcribe),
         guardModelRequest(prepare),
+        guardModelRequest(streamDirectMediaAsr),
+        directMediaCueDeltaRelay,
         cancel,
         cancelPrepare,
         activeDownloads,

@@ -65,6 +65,11 @@ const webGpuMocks = vi.hoisted(() => ({
 vi.mock('@/src/shared/onnx/webgpu', () => webGpuMocks);
 const modelCacheMocks = vi.hoisted(() => ({
     createVideoAiModelCache: vi.fn(async (): Promise<any> => ({cache: {}, localCache: {}})),
+    readCachedVideoAiModelState: vi.fn(async (models: readonly string[]) => ({
+        models: [...models],
+        localModels: [...models],
+        sharedModels: [] as string[],
+    })),
 }));
 const senseVoiceMocks = vi.hoisted(() => ({
     createSenseVoiceSession: vi.fn(),
@@ -1653,6 +1658,99 @@ describe('视频 AI Worker timestamp parser', () => {
                 requestId: 1, success: false, retryWithCpu: true, singleThreadWasm: true,
             }));
         } finally {
+            vi.unstubAllGlobals();
+        }
+    });
+
+    it('guards SenseVoice->small fallback on uncached or unreadable cache state and sanitizes SenseVoice word timings', async () => {
+        const disposeSv = vi.fn(async () => undefined);
+        const transcribeSv = vi.fn(async () => ({
+            text: '你好',
+            detectedLanguage: 'zh',
+            words: [
+                {text: '你', startMs: Number.NaN, endMs: 120},
+                {text: '好', startMs: 60, endMs: Number.NaN},
+            ],
+            segments: [{startMs: 0, endMs: 120, text: '你好', words: [] as Array<{text: string; startMs: number; endMs: number}>}],
+            audioDurationMs: 500,
+            inferenceMs: 5,
+            threads: 1,
+        }));
+        senseVoiceMocks.createSenseVoiceSession.mockReset().mockResolvedValue({
+            metadata: {} as any,
+            vocabSize: 10,
+            threads: 1,
+            transcribe: transcribeSv,
+            dispose: disposeSv,
+        });
+        modelCacheMocks.readCachedVideoAiModelState.mockReset().mockImplementation(async (models: readonly string[]) => ({
+            models: [...models],
+            localModels: [...models],
+            sharedModels: [],
+        }));
+        const scope = await loadProtocolWorker(vi.fn(), 'wasm');
+        try {
+            // Warm SenseVoice first.
+            scope.onmessage({data: {requestId: 1, type: 'prepare', model: 'sensevoice-small'}});
+            await waitForWorkerMessages(scope, 1);
+
+            // Empty segment.words is omitted cleanly (not leaked as []).
+            const audioWithSilence = new Float32Array(16_000 * 2);
+            audioWithSilence.fill(0.2, 16_000, 16_000 + 8_000);
+            scope.onmessage({data: {requestId: 2, type: 'transcribe', model: 'sensevoice-small', sourceLanguage: 'zh', audio: audioWithSilence}});
+            await waitForWorkerMessages(scope, 2);
+            expect(scope.postMessage.mock.calls[1]![0].segments[0].words).toBeUndefined();
+
+            // Segment-less trimmed text preserves shifted monotonic words (including NaN repair).
+            transcribeSv.mockResolvedValueOnce({
+                text: '你好',
+                detectedLanguage: 'zh',
+                words: [
+                    {text: '你', startMs: Number.NaN, endMs: 120},
+                    {text: '好', startMs: 60, endMs: Number.NaN},
+                ],
+                segments: [],
+                audioDurationMs: 500,
+                inferenceMs: 5,
+                threads: 1,
+            });
+            scope.onmessage({data: {requestId: 3, type: 'transcribe', model: 'sensevoice-small', sourceLanguage: 'zh', audio: audioWithSilence}});
+            await waitForWorkerMessages(scope, 3);
+            const reply3 = scope.postMessage.mock.calls[2]![0];
+            expect(reply3.segments[0].words).toEqual([
+                {text: '你', startMs: reply3.segments[0].startMs, endMs: reply3.segments[0].startMs + 120},
+                {text: '好', startMs: reply3.segments[0].startMs + 120, endMs: reply3.segments[0].startMs + 120},
+            ]);
+
+            // Uncached Whisper small blocks fallback without disposing SenseVoice or setting retryWithCpu.
+            modelCacheMocks.readCachedVideoAiModelState.mockResolvedValueOnce({models: [], localModels: [], sharedModels: []});
+            scope.onmessage({data: {requestId: 4, type: 'transcribe', model: 'sensevoice-small', sourceLanguage: 'fr', audio: new Float32Array(1600).fill(0.2)}});
+            await waitForWorkerMessages(scope, 4);
+            const blockedTranscribe = scope.postMessage.mock.calls[3]![0];
+            expect(blockedTranscribe.success).toBe(false);
+            expect(blockedTranscribe.retryWithCpu).toBeUndefined();
+            expect(blockedTranscribe.error).toContain('Whisper Small 尚未下载');
+            expect(blockedTranscribe.error).toContain('fr');
+            expect(disposeSv).not.toHaveBeenCalled();
+            expect(workerMocks.pipeline).not.toHaveBeenCalled();
+
+            // Unreadable cache state on prepare also blocks with actionable error and keeps SenseVoice alive.
+            modelCacheMocks.readCachedVideoAiModelState.mockRejectedValueOnce(new Error('cache io fail'));
+            scope.onmessage({data: {requestId: 5, type: 'prepare', model: 'sensevoice-small', sourceLanguage: 'de'}});
+            await waitForWorkerMessages(scope, 5);
+            const blockedPrepare = scope.postMessage.mock.calls[4]![0];
+            expect(blockedPrepare.success).toBe(false);
+            expect(blockedPrepare.retryWithCpu).toBeUndefined();
+            expect(blockedPrepare.error).toContain('无法检查回退模型 Whisper Small');
+            expect(blockedPrepare.error).toContain('de');
+            expect(disposeSv).not.toHaveBeenCalled();
+            expect(workerMocks.pipeline).not.toHaveBeenCalled();
+        } finally {
+            modelCacheMocks.readCachedVideoAiModelState.mockReset().mockImplementation(async (models: readonly string[]) => ({
+                models: [...models],
+                localModels: [...models],
+                sharedModels: [],
+            }));
             vi.unstubAllGlobals();
         }
     });

@@ -106,26 +106,63 @@ export function getVideoKaraokeProgress(timing: VideoKaraokeTiming, currentMs: n
   return Math.min(1, Math.max(0, (currentMs - timing.startMs) / sweepMs));
 }
 
-/** 使用模型输出的词级时间戳把播放时间定位到词序号与词内进度；空数组或越界时安全收敛。 */
-export function locateVideoKaraokeWordPosition(
+function normalizeMonotonicWordTimings(
   words: readonly VideoTranscriptionWordTiming[],
+): readonly VideoTranscriptionWordTiming[] {
+  let prevEnd = -Infinity;
+  let valid = true;
+  for (let index = 0; index < words.length; index += 1) {
+    const word = words[index]!;
+    if (
+      !Number.isFinite(word.startMs)
+      || !Number.isFinite(word.endMs)
+      || word.startMs < prevEnd
+      || word.endMs < word.startMs
+    ) {
+      valid = false;
+      break;
+    }
+    prevEnd = word.endMs;
+  }
+  if (valid) return words;
+  const normalized: VideoTranscriptionWordTiming[] = [];
+  let cursor = 0;
+  for (let index = 0; index < words.length; index += 1) {
+    const word = words[index]!;
+    const rawStart = Number.isFinite(word.startMs) ? word.startMs : cursor;
+    const startMs = Math.max(cursor, rawStart);
+    const rawEnd = Number.isFinite(word.endMs) ? word.endMs : startMs;
+    const endMs = Math.max(startMs, rawEnd);
+    normalized.push({text: word.text, startMs, endMs});
+    cursor = endMs;
+  }
+  return normalized;
+}
+
+/** 使用模型输出的词级时间戳把播放时间定位到词序号与词内进度；缺失、乱序、重叠或越界时安全收敛。 */
+export function locateVideoKaraokeWordPosition(
+  words: readonly VideoTranscriptionWordTiming[] | undefined | null,
   currentMs: number,
 ): VideoKaraokePosition {
-  const count = words.length;
-  if (count === 0 || !Number.isFinite(currentMs) || currentMs <= words[0]!.startMs) {
+  if (!words || words.length === 0 || !Number.isFinite(currentMs)) {
     return {index: 0, fraction: 0};
   }
-  if (currentMs >= words[count - 1]!.endMs) {
+  const ordered = normalizeMonotonicWordTimings(words);
+  const count = ordered.length;
+  if (currentMs <= ordered[0]!.startMs) {
+    return {index: 0, fraction: 0};
+  }
+  if (currentMs >= ordered[count - 1]!.endMs) {
     return {index: count, fraction: 0};
   }
   let low = 0;
   let high = count;
   while (low < high) {
     const mid = (low + high) >>> 1;
-    if (words[mid]!.endMs <= currentMs) low = mid + 1;
+    if (ordered[mid]!.endMs <= currentMs) low = mid + 1;
     else high = mid;
   }
-  const word = words[low]!;
+  const word = ordered[low]!;
   if (currentMs < word.startMs) return {index: low, fraction: 0};
   return {index: low, fraction: Math.min(1, Math.max(0, (currentMs - word.startMs) / (word.endMs - word.startMs)))};
 }

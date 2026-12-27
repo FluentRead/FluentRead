@@ -398,6 +398,38 @@ describe('SenseVoice CTC decoder & 60 ms word timestamps', () => {
     const leadPunctTokens = ['<blank>', '「', '好'];
     const leadPunct = decodeSenseVoiceLogits(buildLogits([oneHot(1, 3), oneHot(2, 3)], 3), 2, 3, leadPunctTokens, {audioDurationMs: 200});
     expect(leadPunct.text).toBe('「好');
+
+    // Opening punctuation attaches to the following CJK/Latin unit (matching karaokeLogic),
+    // consecutive/mixed closing+opening tokens stay monotonic, and trailing opening punct keeps its frame time.
+    const openingTokens = ['<blank>', '<|zh|>', '他', '说', '「', '你', '好', '」', 'hi', '▁「', 'you', '▁a', '）「', 'b', '走', '吧', '（', '！', '。'];
+    const OV = openingTokens.length;
+    const openingRows = [
+      oneHot(1, OV), oneHot(0, OV), oneHot(0, OV), oneHot(0, OV),
+      oneHot(2, OV), oneHot(3, OV), oneHot(4, OV), oneHot(5, OV), oneHot(6, OV), oneHot(7, OV),
+      oneHot(8, OV), oneHot(9, OV), oneHot(10, OV),
+      oneHot(11, OV), oneHot(12, OV), oneHot(13, OV),
+      oneHot(14, OV), oneHot(15, OV), oneHot(16, OV),
+    ];
+    const openingDecoded = decodeSenseVoiceLogits(buildLogits(openingRows, OV), openingRows.length, OV, openingTokens, {audioDurationMs: 2000});
+    expect(openingDecoded.words.map(w => w.text)).toEqual([
+      '他', '说', '「你', '好」', 'hi', '「you', 'a）', '「b', '走', '吧', '（',
+    ]);
+    for (let i = 1; i < openingDecoded.words.length; i += 1) {
+      expect(openingDecoded.words[i]!.startMs).toBeGreaterThanOrEqual(openingDecoded.words[i - 1]!.endMs);
+      expect(openingDecoded.words[i]!.endMs).toBeGreaterThanOrEqual(openingDecoded.words[i]!.startMs);
+    }
+    expect(openingDecoded.words[5]).toMatchObject({text: '「you'});
+    expect(openingDecoded.text).toContain('hi 「you a）');
+    expect(openingDecoded.words.at(-1)).toEqual({text: '（', startMs: 840, endMs: 900});
+
+    // Double leading closing punct, double opening punct, and non-finite audioDurationMs clamp safely.
+    const dblTokens = ['<blank>', '！', '。', '「', '「', '好'];
+    const DV = dblTokens.length;
+    const dblRows = [oneHot(1, DV), oneHot(2, DV), oneHot(3, DV), oneHot(4, DV), oneHot(5, DV)];
+    const dblDecoded = decodeSenseVoiceLogits(buildLogits(dblRows, DV), dblRows.length, DV, dblTokens, {audioDurationMs: 500});
+    expect(dblDecoded.words.map(w => w.text)).toEqual(['！。「「好']);
+    const nanDuration = decodeSenseVoiceLogits(buildLogits(dblRows, DV), dblRows.length, DV, dblTokens, {audioDurationMs: Number.NaN});
+    expect(nanDuration.words[0]).toEqual({text: '！。「「好', startMs: 0, endMs: 0});
   });
 });
 
@@ -629,6 +661,8 @@ describe('SenseVoice core contracts, cache routing, karaoke & cueTimeline', () =
       {text: 'world', startMs: 500, endMs: 900},
     ];
     expect(locateVideoKaraokeWordPosition([], 200)).toEqual({index: 0, fraction: 0});
+    expect(locateVideoKaraokeWordPosition(undefined, 200)).toEqual({index: 0, fraction: 0});
+    expect(locateVideoKaraokeWordPosition(null, 200)).toEqual({index: 0, fraction: 0});
     expect(locateVideoKaraokeWordPosition(words, Number.NaN)).toEqual({index: 0, fraction: 0});
     expect(locateVideoKaraokeWordPosition(words, 50)).toEqual({index: 0, fraction: 0});
     expect(locateVideoKaraokeWordPosition(words, 200)).toEqual({index: 0, fraction: 0.5});
@@ -636,6 +670,35 @@ describe('SenseVoice core contracts, cache routing, karaoke & cueTimeline', () =
     expect(locateVideoKaraokeWordPosition(words, 400)).toEqual({index: 2, fraction: 0});
     expect(locateVideoKaraokeWordPosition(words, 700)).toEqual({index: 2, fraction: 0.5});
     expect(locateVideoKaraokeWordPosition(words, 900)).toEqual({index: 3, fraction: 0});
+
+    // Non-monotonic, overlapping, inverted, and non-finite timings are normalized deterministically.
+    const messyWords = [
+      {text: '你', startMs: Number.NaN, endMs: 120},
+      {text: '好', startMs: 60, endMs: 240}, // overlaps previous word -> clamped to 120..240
+      {text: 'API', startMs: 300, endMs: Number.NaN}, // non-finite end -> 300..300
+      {text: 'test', startMs: 420, endMs: 300}, // inverted -> 420..420
+      {text: '!', startMs: 420, endMs: 540},
+    ];
+    expect(locateVideoKaraokeWordPosition(messyWords, 60)).toEqual({index: 0, fraction: 0.5});
+    expect(locateVideoKaraokeWordPosition(messyWords, 180)).toEqual({index: 1, fraction: 0.5});
+    expect(locateVideoKaraokeWordPosition(messyWords, 300)).toEqual({index: 3, fraction: 0});
+    expect(locateVideoKaraokeWordPosition(messyWords, 480)).toEqual({index: 4, fraction: 0.5});
+    expect(locateVideoKaraokeWordPosition(messyWords, 600)).toEqual({index: 5, fraction: 0});
+
+    // End-to-end SenseVoice 60 ms word timings -> locateVideoKaraokeWordPosition for CJK + Latin.
+    const svTokens = ['<blank>', '<|zh|>', '你', '好', '▁API', '！'];
+    const SV = svTokens.length;
+    const svRows = [oneHot(1, SV), oneHot(0, SV), oneHot(0, SV), oneHot(0, SV), oneHot(2, SV), oneHot(3, SV), oneHot(4, SV), oneHot(5, SV)];
+    const svDecoded = decodeSenseVoiceLogits(buildLogits(svRows, SV), svRows.length, SV, svTokens, {audioDurationMs: 500});
+    expect(svDecoded.words).toEqual([
+      {text: '你', startMs: 0, endMs: 60},
+      {text: '好', startMs: 60, endMs: 120},
+      {text: 'API！', startMs: 120, endMs: 240},
+    ]);
+    expect(locateVideoKaraokeWordPosition(svDecoded.words, 30)).toEqual({index: 0, fraction: 0.5});
+    expect(locateVideoKaraokeWordPosition(svDecoded.words, 90)).toEqual({index: 1, fraction: 0.5});
+    expect(locateVideoKaraokeWordPosition(svDecoded.words, 180)).toEqual({index: 2, fraction: 0.5});
+    expect(locateVideoKaraokeWordPosition(svDecoded.words, 240)).toEqual({index: 3, fraction: 0});
 
     // mergeVideoAiSubtitleCues preserves, merges, and clips words safely (and omits words when absent)
     const merged = mergeVideoAiSubtitleCues([

@@ -12,11 +12,14 @@ import {
     parseOffscreenRequest,
 } from '@/src/core/messaging/offscreen';
 import {isReadingAnnotationResult} from '@/src/core/messaging/readingAnnotation';
+import type {DirectMediaStreamingAsrRequest} from '@/src/features/video-subtitle/offscreen/streamingAsrOrchestrator';
 import {
     bindRouteDisposer,
     cancelRequest,
     createCancellableRequestTracker,
     errorMessage,
+    isRecord,
+    requiredString,
     respondWith,
     runCancellableRequest,
     validatedResult,
@@ -25,9 +28,71 @@ import {
     type OffscreenRouteMap,
 } from './shared';
 
+function parseOptionalFiniteNumber(value: unknown, field: string): number | undefined {
+    if (value === undefined) return undefined;
+    if (typeof value !== 'number' || !Number.isFinite(value)) {
+        throw new TypeError(`Offscreen ${field} 必须是有限数字`);
+    }
+    return value;
+}
+
+function parseDirectMediaStreamingRequest(message: Record<string, unknown>): DirectMediaStreamingAsrRequest {
+    const workerStreamId = requiredString(message.workerStreamId, 'workerStreamId');
+    const streamId = requiredString(message.streamId, 'streamId');
+    const targetTabId = message.targetTabId;
+    if (typeof targetTabId !== 'number' || !Number.isSafeInteger(targetTabId) || targetTabId < 0) {
+        throw new TypeError('Offscreen targetTabId 必须是非负整数');
+    }
+    const targetFrameId = message.targetFrameId;
+    if (targetFrameId !== undefined && (typeof targetFrameId !== 'number' || !Number.isSafeInteger(targetFrameId) || targetFrameId < 0)) {
+        throw new TypeError('Offscreen targetFrameId 必须是非负整数');
+    }
+    const generation = message.generation;
+    if (typeof generation !== 'number' || !Number.isSafeInteger(generation) || generation <= 0) {
+        throw new TypeError('Offscreen generation 必须是正整数');
+    }
+    const kind = message.kind;
+    if (kind !== 'url' && kind !== 'hls' && kind !== 'bilibili-dash') {
+        throw new TypeError('Offscreen direct media kind 无效');
+    }
+    const url = typeof message.url === 'string' ? message.url : undefined;
+    const candidateUrls = Array.isArray(message.candidateUrls)
+        ? message.candidateUrls.filter((item): item is string => typeof item === 'string')
+        : undefined;
+    let headers: Record<string, string> | undefined;
+    if (isRecord(message.headers)) {
+        headers = {};
+        for (const [k, v] of Object.entries(message.headers)) {
+            if (typeof v === 'string') headers[k] = v;
+        }
+    }
+    return {
+        workerStreamId,
+        targetTabId,
+        ...(targetFrameId !== undefined ? {targetFrameId} : {}),
+        streamId,
+        generation,
+        kind,
+        ...(url !== undefined ? {url} : {}),
+        ...(candidateUrls !== undefined ? {candidateUrls} : {}),
+        ...(headers !== undefined ? {headers} : {}),
+        ...(typeof message.dnrAvailable === 'boolean' ? {dnrAvailable: message.dnrAvailable} : {}),
+        ...(typeof message.model === 'string' ? {model: message.model} : {}),
+        ...(typeof message.sourceLanguage === 'string' ? {sourceLanguage: message.sourceLanguage} : {}),
+        ...(parseOptionalFiniteNumber(message.seekToMs, 'seekToMs') !== undefined ? {seekToMs: message.seekToMs as number} : {}),
+        ...(typeof message.enableVad === 'boolean' ? {enableVad: message.enableVad} : {}),
+        ...(parseOptionalFiniteNumber(message.firstWindowMs, 'firstWindowMs') !== undefined ? {firstWindowMs: message.firstWindowMs as number} : {}),
+        ...(parseOptionalFiniteNumber(message.windowMs, 'windowMs') !== undefined ? {windowMs: message.windowMs as number} : {}),
+        ...(parseOptionalFiniteNumber(message.overlapMs, 'overlapMs') !== undefined ? {overlapMs: message.overlapMs as number} : {}),
+        ...(parseOptionalFiniteNumber(message.expectedDurationMs, 'expectedDurationMs') !== undefined ? {expectedDurationMs: message.expectedDurationMs as number} : {}),
+        ...(typeof message.probeSubtitles === 'boolean' ? {probeSubtitles: message.probeSubtitles} : {}),
+    };
+}
+
 export function createMediaAndHighlightRoutes(dependencies: OffscreenMessageDependencies): OffscreenRouteMap {
     const readingRequests = createCancellableRequestTracker(256);
     const activeReadingAnnotations = readingRequests.active;
+    const activeDirectMediaStreams = new Map<string, AbortController>();
 
     const readingAnnotationGuard = (handler: OffscreenRouteHandler): OffscreenRouteHandler =>
         (message, sender, sendResponse) => {
@@ -77,6 +142,32 @@ export function createMediaAndHighlightRoutes(dependencies: OffscreenMessageDepe
             );
             return true;
         },
+        VIDEO_AI_STREAM_DIRECT_MEDIA: (message, _sender, sendResponse) => {
+            if (!dependencies.videoAi?.streamDirectMedia) {
+                sendResponse({success: false, error: '直连流式视频转写未启用'});
+                return true;
+            }
+            respondWith(
+                async () => {
+                    const request = parseDirectMediaStreamingRequest(message);
+                    if (activeDirectMediaStreams.has(request.workerStreamId)) {
+                        throw new Error('直连流式视频转写流标识重复');
+                    }
+                    const controller = new AbortController();
+                    activeDirectMediaStreams.set(request.workerStreamId, controller);
+                    try {
+                        return await dependencies.videoAi!.streamDirectMedia!(request, controller.signal);
+                    } finally {
+                        if (activeDirectMediaStreams.get(request.workerStreamId) === controller) {
+                            activeDirectMediaStreams.delete(request.workerStreamId);
+                        }
+                    }
+                },
+                sendResponse,
+                (result) => ({success: true, ...result}),
+            );
+            return true;
+        },
         VIDEO_AI_REMOVE_MODEL: (message, _sender, sendResponse) => {
             respondWith(async () => {
                 if (!dependencies.videoAi?.removeModel) throw new Error('模型清除不可用');
@@ -105,6 +196,13 @@ export function createMediaAndHighlightRoutes(dependencies: OffscreenMessageDepe
             respondWith(
                 () => {
                     const request = parseOffscreenRequest('VIDEO_AI_CANCEL', message);
+                    if (request.reason !== 'complete') {
+                        const active = activeDirectMediaStreams.get(request.streamId);
+                        if (active) {
+                            activeDirectMediaStreams.delete(request.streamId);
+                            active.abort();
+                        }
+                    }
                     return dependencies.videoAi!.cancel(request.streamId, request.reason || 'cancel');
                 },
                 sendResponse,
@@ -114,5 +212,9 @@ export function createMediaAndHighlightRoutes(dependencies: OffscreenMessageDepe
         },
     }, () => {
         readingRequests.dispose();
+        for (const controller of activeDirectMediaStreams.values()) {
+            controller.abort();
+        }
+        activeDirectMediaStreams.clear();
     });
 }

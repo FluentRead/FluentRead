@@ -18,6 +18,9 @@ export function createVideoSubtitleBackgroundRuntime() {
         ...createVideoReadingAnnotationHandlers({offscreen: extensionDomClient, runtimeId: browser.runtime.id}),
         ...createVideoSubtitleBackgroundHandlers({
             offscreen: extensionDomClient,
+            runtimeId: browser.runtime.id,
+            offscreenUrl: browser.runtime.getURL('/offscreen.html'),
+            sendTabMessage: (tabId, message, options) => browser.tabs.sendMessage(tabId, message, options),
             readNativeSettings: () => {
                 if (!hydrated || getConfigHydrationStatus() !== 'ready') throw new Error('字幕配置尚未安全加载，请稍后重试');
                 return {enabled: config.on && config.videoTranslationEnabled, provider: config.videoTranscriptionProvider,

@@ -1197,39 +1197,97 @@ describe('模型预热的有界首音频租期', () => {
         disposeLocalVideoTranscriber();
     });
 
-    it('routes sensevoice-small unsupported languages to Whisper small, downloads as q8, and avoids locking Whisper to WASM', async () => {
+    it('routes sensevoice-small unsupported languages to Whisper small only when ready, propagates 60ms words, downloads as q8, and avoids locking Whisper to WASM', async () => {
         installWorker();
         const cacheSpy = vi.spyOn(modelCache, 'cacheVideoAiModelFiles').mockResolvedValue(undefined);
+        const stateSpy = vi.spyOn(modelCache, 'readCachedVideoAiModelState').mockResolvedValue({
+            models: ['small'],
+            localModels: ['small'],
+            sharedModels: [],
+        });
         try {
             const dl = await prepareLocalVideoTranscriptionModel('sensevoice-small');
             expect(dl).toEqual({model: 'sensevoice-small', dtype: 'q8'});
             expect(cacheSpy).toHaveBeenCalledWith('sensevoice-small', 'q8', expect.any(Function), expect.anything());
+
+            // SenseVoice 单线程 WASM 完成不应污染后续 Whisper 的 preferredDevice（不强制 device: 'wasm'）。
+            const svWarm = prepareLocalVideoTranscriptionModel('sensevoice-small', {keepWarm: true, streamId: 'sv-stream'});
+            await drain();
+            const w1 = FakeWorker.instances[0]!;
+            w1.reply({requestId: w1.messages[0].requestId, success: true, model: 'sensevoice-small', backend: 'wasm', threads: 1, dtype: 'q8'});
+            await expect(svWarm).resolves.toMatchObject({model: 'sensevoice-small', backend: 'wasm', threads: 1});
+
+            // 60 ms 词级时间戳透传至 Offscreen 返回值，且不污染后续 Whisper 契约。
+            const svWords = [{text: '你', startMs: 0, endMs: 60}, {text: '好', startMs: 60, endMs: 120}];
+            const svRun = transcribeLocalVideoAudio({streamId: 'sv-stream', audioPcm16Base64: audio, model: 'sensevoice-small', sourceLanguage: 'zh'});
+            await drain();
+            expect(w1.messages[1]).toMatchObject({type: 'transcribe', model: 'sensevoice-small'});
+            expect(w1.messages[1].device).toBeUndefined();
+            w1.reply({
+                requestId: w1.messages[1].requestId,
+                success: true,
+                text: '你好',
+                segments: [{startMs: 0, endMs: 120, text: '你好', words: svWords}],
+                model: 'sensevoice-small',
+                backend: 'wasm',
+                threads: 1,
+            });
+            await expect(svRun).resolves.toMatchObject({
+                model: 'sensevoice-small',
+                text: '你好',
+                segments: [{startMs: 0, endMs: 120, text: '你好', words: svWords}],
+            });
+
+            // 未下载 Whisper small 时阻断回退，保留已预热的 SenseVoice Worker 且不污染设备偏好。
+            stateSpy.mockResolvedValueOnce({models: [], localModels: [], sharedModels: []});
+            await expect(transcribeLocalVideoAudio({
+                streamId: 'sv-stream',
+                audioPcm16Base64: audio,
+                model: 'sensevoice-small',
+                sourceLanguage: 'fr',
+            })).rejects.toThrow('Whisper Small 尚未下载');
+            expect(FakeWorker.instances).toHaveLength(1);
+            expect(w1.terminated).toBe(false);
+
+            // 缓存读取异常时也阻断回退并保留 SenseVoice Worker。
+            stateSpy.mockRejectedValueOnce(new Error('idb locked'));
+            await expect(transcribeLocalVideoAudio({
+                streamId: 'sv-stream',
+                audioPcm16Base64: audio,
+                model: 'sensevoice-small',
+                sourceLanguage: 'de',
+            })).rejects.toThrow('无法检查回退模型 Whisper Small');
+            expect(FakeWorker.instances).toHaveLength(1);
+            expect(w1.terminated).toBe(false);
+
+            // 检查就绪状态期间发生取消时不得拉起 Whisper small Worker。
+            let resolveCheck!: (val: {models: 'small'[]; localModels: 'small'[]; sharedModels: []}) => void;
+            stateSpy.mockReturnValueOnce(new Promise((resolve) => {resolveCheck = resolve;}));
+            const cancelledFallback = transcribeLocalVideoAudio({
+                streamId: 'sv-stream',
+                audioPcm16Base64: audio,
+                model: 'sensevoice-small',
+                sourceLanguage: 'es',
+            });
+            const cancelledAssertion = expect(cancelledFallback).rejects.toThrow('本地视频 AI 字幕已取消');
+            await drain();
+            await cancelLocalVideoTranscription('sv-stream');
+            resolveCheck({models: ['small'], localModels: ['small'], sharedModels: []});
+            await cancelledAssertion;
+            expect(FakeWorker.instances).toHaveLength(1);
+
+            // Whisper small 已就绪时，显式不受支持语种 ('fr') 在 offscreen 层切到 Whisper small，且不带 device: 'wasm'。
+            const frRun = transcribeLocalVideoAudio({streamId: 'sv-stream', audioPcm16Base64: audio, model: 'sensevoice-small', sourceLanguage: 'fr'});
+            await drain();
+            const w2 = FakeWorker.instances[1]!;
+            expect(w2.messages[0]).toMatchObject({type: 'transcribe', model: 'small', sourceLanguage: 'fr'});
+            expect(w2.messages[0].device).toBeUndefined();
+            w2.reply({requestId: w2.messages[0].requestId, success: true, text: 'Bonjour', segments: [], backend: 'webgpu'});
+            await expect(frRun).resolves.toMatchObject({model: 'small', text: 'Bonjour'});
+            disposeLocalVideoTranscriber();
         } finally {
             cacheSpy.mockRestore();
+            stateSpy.mockRestore();
         }
-
-        // SenseVoice 单线程 WASM 完成不应污染后续 Whisper 的 preferredDevice（不强制 device: 'wasm'）。
-        const svWarm = prepareLocalVideoTranscriptionModel('sensevoice-small', {keepWarm: true, streamId: 'sv-stream'});
-        await drain();
-        const w1 = FakeWorker.instances[0]!;
-        w1.reply({requestId: w1.messages[0].requestId, success: true, model: 'sensevoice-small', backend: 'wasm', threads: 1, dtype: 'q8'});
-        await expect(svWarm).resolves.toMatchObject({model: 'sensevoice-small', backend: 'wasm', threads: 1});
-
-        const svRun = transcribeLocalVideoAudio({streamId: 'sv-stream', audioPcm16Base64: audio, model: 'sensevoice-small', sourceLanguage: 'zh'});
-        await drain();
-        expect(w1.messages[1]).toMatchObject({type: 'transcribe', model: 'sensevoice-small'});
-        expect(w1.messages[1].device).toBeUndefined();
-        w1.reply({requestId: w1.messages[1].requestId, success: true, text: '你好', segments: [], model: 'sensevoice-small', backend: 'wasm', threads: 1});
-        await expect(svRun).resolves.toMatchObject({model: 'sensevoice-small', text: '你好'});
-
-        // 显式不受支持语种 ('fr') 在 offscreen 层直接切到 Whisper small，且不带 device: 'wasm'。
-        const frRun = transcribeLocalVideoAudio({streamId: 'sv-stream', audioPcm16Base64: audio, model: 'sensevoice-small', sourceLanguage: 'fr'});
-        await drain();
-        const w2 = FakeWorker.instances[1]!;
-        expect(w2.messages[0]).toMatchObject({type: 'transcribe', model: 'small', sourceLanguage: 'fr'});
-        expect(w2.messages[0].device).toBeUndefined();
-        w2.reply({requestId: w2.messages[0].requestId, success: true, text: 'Bonjour', segments: [], backend: 'webgpu'});
-        await expect(frRun).resolves.toMatchObject({model: 'small', text: 'Bonjour'});
-        disposeLocalVideoTranscriber();
     });
 });

@@ -28,6 +28,7 @@ import {isVideoSubtitleInTargetLanguage} from '../content/subtitleLanguage';
 import {serializeSubtitleFile, type SubtitleExportFormat} from '../content/subtitleExport';
 import {sanitizeSubtitleFilename, type VideoSubtitleCue} from '../content/youtubeSubtitleData';
 import {decodeLocalMediaToPcm16k, sliceLocalMediaWindows, type LocalMediaAudioSource, type LocalMediaDecodePorts} from './audioDecoder';
+import {validateLocalMediaFile} from './mediaValidation';
 import {
     LOCAL_MEDIA_BINARY_CHANNEL_NAME,
     type LocalMediaBinaryChannelMessage,
@@ -45,6 +46,34 @@ export interface LocalMediaBlobStreamWindow {
     readonly strippedSilenceMs?: number;
 }
 
+export interface LocalMediaStreamBlobCueWord {
+    readonly text: string;
+    readonly startMs: number;
+    readonly endMs: number;
+}
+
+export interface LocalMediaStreamBlobCue {
+    readonly startMs: number;
+    readonly endMs: number;
+    readonly text: string;
+    readonly words?: readonly LocalMediaStreamBlobCueWord[];
+}
+
+export interface LocalMediaStreamBlobCueDelta {
+    readonly sequence: number;
+    readonly windowStartMs: number;
+    readonly windowEndMs: number;
+    readonly cues: readonly LocalMediaStreamBlobCue[];
+    readonly strippedSilenceMs?: number;
+    readonly detectedLanguage?: string;
+    readonly languageConfidence?: number;
+    readonly model?: string;
+    readonly backend?: 'webgpu' | 'wasm';
+    readonly inferenceMs?: number;
+    readonly decodeMs?: number;
+    readonly audioDurationMs?: number;
+}
+
 export interface LocalMediaBlobStreamRequest {
     readonly streamId: string;
     readonly file: Blob;
@@ -55,6 +84,22 @@ export interface LocalMediaBlobStreamRequest {
     readonly onWindow?: (window: LocalMediaBlobStreamWindow) => Promise<void> | void;
 }
 
+export interface LocalMediaBlobStreamAsrRequest {
+    readonly streamId: string;
+    readonly file: Blob;
+    readonly model: string;
+    readonly sourceLanguage: string;
+    readonly seekToMs?: number;
+    readonly enableVad?: boolean;
+    readonly firstWindowMs?: number;
+    readonly windowMs?: number;
+    readonly overlapMs?: number;
+    readonly expectedDurationMs?: number;
+    readonly probeSubtitles?: boolean;
+    readonly signal: AbortSignal;
+    readonly onCueDelta?: (delta: LocalMediaStreamBlobCueDelta) => Promise<void> | void;
+}
+
 export interface LocalMediaBlobStreamResult {
     readonly handled: boolean;
     readonly subtitles?: readonly {readonly startMs: number; readonly endMs: number; readonly text: string}[];
@@ -62,11 +107,15 @@ export interface LocalMediaBlobStreamResult {
     readonly fallback?: 'whole-file' | 'pcm16';
     readonly fallbackReason?: string;
     readonly durationMs?: number;
+    readonly windowCount?: number;
+    readonly inferredWindows?: number;
+    readonly vadStrippedMs?: number;
+    readonly tier?: string;
 }
 
 export type LocalMediaDirectBlobChannelMessage =
     | {readonly kind: 'stream-blob-ping'; readonly requestId: string}
-    | {readonly kind: 'stream-blob-pong'; readonly requestId: string}
+    | {readonly kind: 'stream-blob-pong'; readonly requestId: string; readonly supportsStreamBlobAsr?: boolean}
     | {
         readonly kind: 'stream-blob';
         readonly requestId: string;
@@ -77,6 +126,26 @@ export type LocalMediaDirectBlobChannelMessage =
         readonly seekToMs?: number;
         readonly enableVad?: boolean;
         readonly backpressure?: boolean;
+    }
+    | {
+        readonly kind: 'stream-blob-asr';
+        readonly requestId: string;
+        readonly file: Blob;
+        readonly streamId?: string;
+        readonly model?: string;
+        readonly sourceLanguage?: string;
+        readonly seekToMs?: number;
+        readonly enableVad?: boolean;
+        readonly firstWindowMs?: number;
+        readonly windowMs?: number;
+        readonly overlapMs?: number;
+        readonly expectedDurationMs?: number;
+        readonly probeSubtitles?: boolean;
+    }
+    | {
+        readonly kind: 'stream-blob-cue-delta';
+        readonly requestId: string;
+        readonly delta: LocalMediaStreamBlobCueDelta;
     }
     | {
         readonly kind: 'stream-blob-window';
@@ -107,6 +176,7 @@ export interface LocalMediaDirectBinaryTransport {
         signal: AbortSignal;
     }): Promise<VideoTranscriptionResult | null>;
     streamBlob?(request: LocalMediaBlobStreamRequest): Promise<LocalMediaBlobStreamResult | null>;
+    streamBlobAsr?(request: LocalMediaBlobStreamAsrRequest): Promise<LocalMediaBlobStreamResult | null>;
     close(): void;
 }
 
@@ -118,21 +188,28 @@ interface BlobStreamEndpoint {
 
 /**
  * 基于 MessagePort 或同源 BroadcastChannel 发送零拷贝 File/Blob 引用，
- * 供 Offscreen BlobSource 按需 slice() 流式解封装；未握手成功时返回 null 供上层回退 Int16Array 路径。
+ * 供 Offscreen BlobSource 按需 slice() 流式解封装；支持 stream-blob-asr（仅回传 JSON cue 增量，0 B PCM IPC），
+ * 未握手或不支持时返回 null 供上层平滑回退。
  */
 export function createBlobStreamClient(
     endpoint: BlobStreamEndpoint,
     handshakeTimeoutMs: number = 120,
     requestTimeoutMs: number = 120_000,
-): {streamBlob(request: LocalMediaBlobStreamRequest): Promise<LocalMediaBlobStreamResult | null>; close(): void} {
+): {
+    streamBlob(request: LocalMediaBlobStreamRequest): Promise<LocalMediaBlobStreamResult | null>;
+    streamBlobAsr(request: LocalMediaBlobStreamAsrRequest): Promise<LocalMediaBlobStreamResult | null>;
+    close(): void;
+} {
     const pending = new Map<string, {
         resolve: (value: LocalMediaBlobStreamResult | null) => void;
         onWindow?: (window: LocalMediaBlobStreamWindow) => Promise<void> | void;
+        onCueDelta?: (delta: LocalMediaStreamBlobCueDelta) => Promise<void> | void;
         onTimeout: () => void;
         windowChain: Promise<void>;
         timer: ReturnType<typeof setTimeout>;
     }>();
     let readyPromise: Promise<boolean> | null = null;
+    let supportsStreamBlobAsr = false;
     let closed = false;
 
     const resetIdleTimer = (entry: {timer: ReturnType<typeof setTimeout>; onTimeout: () => void}) => {
@@ -146,9 +223,20 @@ export function createBlobStreamClient(
         const entry = pending.get(data.requestId);
         if (!entry) return;
         if (data.kind === 'stream-blob-pong') {
+            supportsStreamBlobAsr = data.supportsStreamBlobAsr === true;
             clearTimeout(entry.timer);
             pending.delete(data.requestId);
             entry.resolve({handled: true});
+            return;
+        }
+        if (data.kind === 'stream-blob-cue-delta') {
+            resetIdleTimer(entry);
+            const delta = data.delta;
+            entry.windowChain = entry.windowChain
+                .then(async () => {
+                    await entry.onCueDelta?.(delta);
+                })
+                .catch(() => undefined);
             return;
         }
         if (data.kind === 'stream-blob-window') {
@@ -201,34 +289,48 @@ export function createBlobStreamClient(
         return pendingHandshake;
     };
 
+    const sendStreamRequest = (
+        signal: AbortSignal,
+        messageBuilder: (requestId: string) => LocalMediaDirectBlobChannelMessage,
+        callbacks: {
+            onWindow?: (window: LocalMediaBlobStreamWindow) => Promise<void> | void;
+            onCueDelta?: (delta: LocalMediaStreamBlobCueDelta) => Promise<void> | void;
+        },
+    ): Promise<LocalMediaBlobStreamResult | null> => {
+        const requestId = `blob:${crypto.randomUUID()}`;
+        return new Promise<LocalMediaBlobStreamResult | null>((resolve) => {
+            const entry = {
+                resolve: (value: LocalMediaBlobStreamResult | null) => finish(value),
+                ...callbacks,
+                onTimeout: () => finish(null),
+                windowChain: Promise.resolve(),
+                timer: undefined as unknown as ReturnType<typeof setTimeout>,
+            };
+            const finish = (value: LocalMediaBlobStreamResult | null) => {
+                clearTimeout(entry.timer);
+                signal.removeEventListener('abort', onAbort);
+                pending.delete(requestId);
+                resolve(value);
+            };
+            const onAbort = () => {
+                endpoint.postMessage({kind: 'stream-blob-cancel', requestId} satisfies LocalMediaDirectBlobChannelMessage);
+                finish(null);
+            };
+            entry.timer = setTimeout(entry.onTimeout, requestTimeoutMs);
+            signal.addEventListener('abort', onAbort, {once: true});
+            pending.set(requestId, entry);
+            endpoint.postMessage(messageBuilder(requestId));
+        });
+    };
+
     return {
         async streamBlob(request): Promise<LocalMediaBlobStreamResult | null> {
             if (closed || request.signal.aborted) return null;
             const available = await ensureHandshake();
             if (!available || closed || request.signal.aborted) return null;
-            const requestId = `blob:${crypto.randomUUID()}`;
-            return new Promise<LocalMediaBlobStreamResult | null>((resolve) => {
-                const entry = {
-                    resolve: (value: LocalMediaBlobStreamResult | null) => finish(value),
-                    onWindow: request.onWindow,
-                    onTimeout: () => finish(null),
-                    windowChain: Promise.resolve(),
-                    timer: undefined as unknown as ReturnType<typeof setTimeout>,
-                };
-                const finish = (value: LocalMediaBlobStreamResult | null) => {
-                    clearTimeout(entry.timer);
-                    request.signal.removeEventListener('abort', onAbort);
-                    pending.delete(requestId);
-                    resolve(value);
-                };
-                const onAbort = () => {
-                    endpoint.postMessage({kind: 'stream-blob-cancel', requestId} satisfies LocalMediaDirectBlobChannelMessage);
-                    finish(null);
-                };
-                entry.timer = setTimeout(entry.onTimeout, requestTimeoutMs);
-                request.signal.addEventListener('abort', onAbort, {once: true});
-                pending.set(requestId, entry);
-                endpoint.postMessage({
+            return sendStreamRequest(
+                request.signal,
+                (requestId) => ({
                     kind: 'stream-blob',
                     requestId,
                     streamId: request.streamId,
@@ -238,12 +340,38 @@ export function createBlobStreamClient(
                     enableVad: true,
                     backpressure: true,
                     ...(request.seekToMs !== undefined ? {seekToMs: request.seekToMs} : {}),
-                } satisfies LocalMediaDirectBlobChannelMessage);
-            });
+                }),
+                {onWindow: request.onWindow},
+            );
+        },
+        async streamBlobAsr(request): Promise<LocalMediaBlobStreamResult | null> {
+            if (closed || request.signal.aborted) return null;
+            const available = await ensureHandshake();
+            if (!available || !supportsStreamBlobAsr || closed || request.signal.aborted) return null;
+            return sendStreamRequest(
+                request.signal,
+                (requestId) => ({
+                    kind: 'stream-blob-asr',
+                    requestId,
+                    streamId: request.streamId,
+                    file: request.file,
+                    model: request.model,
+                    sourceLanguage: request.sourceLanguage,
+                    enableVad: request.enableVad ?? true,
+                    probeSubtitles: request.probeSubtitles ?? true,
+                    ...(request.seekToMs !== undefined ? {seekToMs: request.seekToMs} : {}),
+                    ...(request.firstWindowMs !== undefined ? {firstWindowMs: request.firstWindowMs} : {}),
+                    ...(request.windowMs !== undefined ? {windowMs: request.windowMs} : {}),
+                    ...(request.overlapMs !== undefined ? {overlapMs: request.overlapMs} : {}),
+                    ...(request.expectedDurationMs !== undefined ? {expectedDurationMs: request.expectedDurationMs} : {}),
+                }),
+                {onCueDelta: request.onCueDelta},
+            );
         },
         close(): void {
             if (closed) return;
             closed = true;
+            supportsStreamBlobAsr = false;
             for (const entry of pending.values()) {
                 clearTimeout(entry.timer);
                 entry.resolve(null);
@@ -369,6 +497,15 @@ export function createDirectBinaryTranscriptionTransport(
             );
             return blobClient.streamBlob(request);
         },
+        async streamBlobAsr(request): Promise<LocalMediaBlobStreamResult | null> {
+            if (closed || request.signal.aborted) return null;
+            blobClient ??= createBlobStreamClient(
+                new BroadcastChannel(LOCAL_MEDIA_DIRECT_MEDIA_CHANNEL_NAME),
+                handshakeTimeoutMs,
+                requestTimeoutMs,
+            );
+            return blobClient.streamBlobAsr(request);
+        },
         close(): void {
             if (closed) return;
             closed = true;
@@ -380,6 +517,168 @@ export function createDirectBinaryTranscriptionTransport(
             pending.clear();
             channel.onmessage = null;
             channel.close();
+        },
+    };
+}
+
+export const LOCAL_MEDIA_CHECKPOINT_STORAGE_KEY = 'fluentread-local-media-checkpoints-v1' as const;
+export const MAX_LOCAL_MEDIA_CHECKPOINTS = 8;
+export const MAX_LOCAL_MEDIA_CHECKPOINT_CUES = 4_000;
+export const MAX_LOCAL_MEDIA_CHECKPOINT_BYTES = 512 * 1024;
+export const MAX_LOCAL_MEDIA_CHECKPOINT_AGE_MS = 7 * 24 * 60 * 60 * 1000;
+
+export interface LocalMediaCheckpointIdentity {
+    readonly key: string;
+    readonly fingerprint: string;
+    readonly provider: VideoTranscriptionProvider;
+    readonly model: VideoLocalTranscriptionModel | typeof NATIVE_QWEN_ASR_MODEL;
+    readonly sourceLanguage: string;
+    readonly nativeBaseUrl?: string;
+}
+
+export interface LocalMediaPartialCheckpoint extends LocalMediaCheckpointIdentity {
+    readonly version: 1;
+    readonly resumeAtMs: number;
+    readonly windowIndex: number;
+    readonly durationMs: number;
+    readonly cues: readonly VideoSubtitleCue[];
+    readonly updatedAt: number;
+}
+
+export interface LocalMediaCheckpointStore {
+    load(key: string): LocalMediaPartialCheckpoint | null;
+    save(checkpoint: LocalMediaPartialCheckpoint): void;
+    remove(key: string): void;
+}
+
+/** 根据文件指纹、推理方式、模型与源语言生成稳定的断点续传键。 */
+export function buildLocalMediaCheckpointKey(identity: Omit<LocalMediaCheckpointIdentity, 'key'>): string {
+    return JSON.stringify([
+        1,
+        identity.fingerprint,
+        identity.provider,
+        identity.model,
+        identity.sourceLanguage,
+        identity.provider === 'native-qwen' ? (identity.nativeBaseUrl ?? '') : '',
+    ]);
+}
+
+function isValidCheckpointCueArray(value: unknown): value is VideoSubtitleCue[] {
+    if (!Array.isArray(value) || value.length === 0 || value.length > MAX_LOCAL_MEDIA_CHECKPOINT_CUES) return false;
+    for (const item of value) {
+        if (!item || typeof item !== 'object') return false;
+        const cue = item as {startMs?: unknown; durationMs?: unknown; text?: unknown};
+        if (typeof cue.startMs !== 'number' || !Number.isFinite(cue.startMs)
+            || typeof cue.durationMs !== 'number' || !Number.isFinite(cue.durationMs)
+            || typeof cue.text !== 'string' || !cue.text.trim()) {
+            return false;
+        }
+    }
+    return true;
+}
+
+function isValidCheckpointEntry(key: string, value: unknown, now: number): value is LocalMediaPartialCheckpoint {
+    if (!value || typeof value !== 'object') return false;
+    const item = value as Partial<LocalMediaPartialCheckpoint>;
+    if (item.version !== 1 || item.key !== key) return false;
+    if (typeof item.fingerprint !== 'string' || !item.fingerprint) return false;
+    if (item.provider !== 'browser' && item.provider !== 'native-qwen') return false;
+    if (typeof item.model !== 'string' || !item.model) return false;
+    if (typeof item.sourceLanguage !== 'string' || !item.sourceLanguage) return false;
+    if (typeof item.resumeAtMs !== 'number' || !Number.isFinite(item.resumeAtMs) || item.resumeAtMs <= 0) return false;
+    if (typeof item.windowIndex !== 'number' || !Number.isInteger(item.windowIndex) || item.windowIndex < 0) return false;
+    if (typeof item.durationMs !== 'number' || !Number.isFinite(item.durationMs) || item.durationMs < 0) return false;
+    if (typeof item.updatedAt !== 'number' || !Number.isFinite(item.updatedAt)) return false;
+    if (now - item.updatedAt > MAX_LOCAL_MEDIA_CHECKPOINT_AGE_MS) return false;
+    return isValidCheckpointCueArray(item.cues);
+}
+
+function serializedByteLength(value: unknown): number {
+    return new TextEncoder().encode(JSON.stringify(value)).byteLength;
+}
+
+function readDefaultStorage(): Pick<Storage, 'getItem' | 'setItem'> | null {
+    try {
+        return typeof globalThis.localStorage === 'object' && globalThis.localStorage ? globalThis.localStorage : null;
+    } catch {
+        return null;
+    }
+}
+
+/** 创建有界（条数/字幕数/字节数/TTL）的本地媒体转写断点存储，默认使用 localStorage 并在不可用时安全退化。 */
+export function createLocalMediaCheckpointStore(
+    storage: Pick<Storage, 'getItem' | 'setItem'> | null = readDefaultStorage(),
+    now: () => number = () => Date.now(),
+): LocalMediaCheckpointStore {
+    const readMap = (timestamp: number): Record<string, LocalMediaPartialCheckpoint> => {
+        let raw: string | null;
+        try {
+            raw = storage!.getItem(LOCAL_MEDIA_CHECKPOINT_STORAGE_KEY);
+        } catch {
+            return {};
+        }
+        if (!raw) return {};
+        let parsed: unknown;
+        try {
+            parsed = JSON.parse(raw);
+        } catch {
+            return {};
+        }
+        if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {};
+        const result: Record<string, LocalMediaPartialCheckpoint> = {};
+        for (const [key, entry] of Object.entries(parsed as Record<string, unknown>)) {
+            if (isValidCheckpointEntry(key, entry, timestamp)) {
+                result[key] = entry;
+            }
+        }
+        return result;
+    };
+
+    const writeMap = (map: Record<string, LocalMediaPartialCheckpoint>): void => {
+        const sorted = Object.values(map).sort((left, right) => left.updatedAt - right.updatedAt);
+        while (sorted.length > MAX_LOCAL_MEDIA_CHECKPOINTS) sorted.shift();
+        const buildRecord = () => {
+            const record: Record<string, LocalMediaPartialCheckpoint> = {};
+            for (const entry of sorted) record[entry.key] = entry;
+            return record;
+        };
+        let record = buildRecord();
+        while (sorted.length > 0 && serializedByteLength(record) > MAX_LOCAL_MEDIA_CHECKPOINT_BYTES) {
+            sorted.shift();
+            record = buildRecord();
+        }
+        try {
+            storage!.setItem(LOCAL_MEDIA_CHECKPOINT_STORAGE_KEY, JSON.stringify(record));
+        } catch {
+            // 存储配额耗尽或受浏览器隐私策略限制时忽略写入，不中断转写主流程。
+        }
+    };
+
+    return {
+        load(key: string): LocalMediaPartialCheckpoint | null {
+            if (!storage) return null;
+            const timestamp = now();
+            const map = readMap(timestamp);
+            return map[key] ?? null;
+        },
+        save(checkpoint: LocalMediaPartialCheckpoint): void {
+            if (!storage) return;
+            const timestamp = now();
+            if (!isValidCheckpointEntry(checkpoint.key, checkpoint, timestamp)) return;
+            if (serializedByteLength(checkpoint) > MAX_LOCAL_MEDIA_CHECKPOINT_BYTES) return;
+            const map = readMap(timestamp);
+            map[checkpoint.key] = {
+                ...checkpoint,
+                cues: checkpoint.cues.map(({startMs, durationMs, text}) => ({startMs, durationMs, text})),
+            };
+            writeMap(map);
+        },
+        remove(key: string): void {
+            if (!storage) return;
+            const map = readMap(now());
+            if (!(key in map)) return;
+            delete map[key];
+            writeMap(map);
         },
     };
 }
@@ -425,6 +724,7 @@ export interface LocalMediaTranscriptionPorts {
     getTranslationService?: () => string;
     decode?: LocalMediaDecodePorts;
     directBinary?: LocalMediaDirectBinaryTransport | null;
+    checkpoints?: LocalMediaCheckpointStore | null;
     onUpdate(snapshot: LocalMediaSessionSnapshot): void;
 }
 
@@ -557,8 +857,12 @@ export class LocalMediaTranscriptionSession {
     private lastProgressEmitAt = 0;
     private readonly requests = new VideoAiRequestSession(`local-media:${crypto.randomUUID()}`);
     private readonly workerStreamIds = new Map<number, string>();
+    private readonly checkpointStore: LocalMediaCheckpointStore | null;
+    private activeCheckpointKey: string | null = null;
 
-    constructor(private readonly ports: LocalMediaTranscriptionPorts) {}
+    constructor(private readonly ports: LocalMediaTranscriptionPorts) {
+        this.checkpointStore = ports.checkpoints !== undefined ? ports.checkpoints : createLocalMediaCheckpointStore();
+    }
 
     getSnapshot(): LocalMediaSessionSnapshot {
         let translatedCount = 0;
@@ -606,10 +910,54 @@ export class LocalMediaTranscriptionSession {
             const nativeBaseUrl = this.ports.getNativeBaseUrl();
             const cacheRequest = await buildLocalMediaCacheRequest(source, provider, model, sourceLanguage, nativeBaseUrl);
             if (!this.isCurrent(revision, controller.signal)) return false;
+            const checkpointIdentity: LocalMediaCheckpointIdentity | null = cacheRequest
+                ? (() => {
+                    const fingerprint = (cacheRequest.source as {mediaId: string}).mediaId;
+                    const resolvedModel = cacheRequest.model as VideoLocalTranscriptionModel | typeof NATIVE_QWEN_ASR_MODEL;
+                    const base = {
+                        fingerprint,
+                        provider,
+                        model: resolvedModel,
+                        sourceLanguage,
+                        ...(provider === 'native-qwen' ? {nativeBaseUrl} : {}),
+                    };
+                    return {key: buildLocalMediaCheckpointKey(base), ...base};
+                })()
+                : null;
+            this.activeCheckpointKey = checkpointIdentity?.key ?? null;
+            const clearActiveCheckpoint = (): void => {
+                if (this.activeCheckpointKey) {
+                    this.checkpointStore?.remove(this.activeCheckpointKey);
+                }
+            };
+            const matchesCheckpointIdentity = (
+                candidate: LocalMediaPartialCheckpoint,
+                expected: LocalMediaCheckpointIdentity,
+            ): boolean => (
+                candidate.version === 1
+                && candidate.key === expected.key
+                && candidate.fingerprint === expected.fingerprint
+                && candidate.provider === expected.provider
+                && candidate.model === expected.model
+                && candidate.sourceLanguage === expected.sourceLanguage
+                && (expected.provider !== 'native-qwen' || candidate.nativeBaseUrl === expected.nativeBaseUrl)
+            );
+            let initialCheckpoint: LocalMediaPartialCheckpoint | null = null;
+            if (checkpointIdentity && this.checkpointStore) {
+                const candidate = this.checkpointStore.load(checkpointIdentity.key);
+                if (candidate) {
+                    if (matchesCheckpointIdentity(candidate, checkpointIdentity)) {
+                        initialCheckpoint = candidate;
+                    } else {
+                        this.checkpointStore.remove(checkpointIdentity.key);
+                    }
+                }
+            }
             if (cacheRequest) {
                 const cachedCues = await readLocalMediaCachedCues(this.ports.send, cacheRequest);
                 if (!this.isCurrent(revision, controller.signal)) return false;
                 if (cachedCues) {
+                    clearActiveCheckpoint();
                     this.cues = cachedCues;
                     const lastCue = cachedCues[cachedCues.length - 1]!;
                     this.durationMs = Math.max(0, lastCue.startMs + lastCue.durationMs);
@@ -671,6 +1019,7 @@ export class LocalMediaTranscriptionSession {
                 if (finalCues.length === 0) {
                     throw new Error('未识别出可读字幕，请确认媒体包含清晰人声或切换更大的本地模型后重试');
                 }
+                clearActiveCheckpoint();
                 if (cacheRequest) {
                     void Promise.resolve(this.ports.send({
                         type: VIDEO_AI_SUBTITLE_CACHE_SET_MESSAGE,
@@ -863,6 +1212,73 @@ export class LocalMediaTranscriptionSession {
                 }
             };
 
+            const persistCheckpoint = (resumeAtMs: number, windowIndex: number, cues: readonly VideoSubtitleCue[]): void => {
+                if (!checkpointIdentity || !this.checkpointStore || resumeAtMs <= 0 || cues.length === 0) return;
+                this.checkpointStore.save({
+                    version: 1,
+                    ...checkpointIdentity,
+                    resumeAtMs,
+                    windowIndex,
+                    durationMs: this.durationMs,
+                    cues,
+                    updatedAt: Date.now(),
+                });
+            };
+            const resetAndSeedFromCheckpoint = (): {resumeAtMs: number; baseWindowIndex: number} => {
+                stabilizer.reset();
+                cueMap.clear();
+                stableMerger.reset();
+                dirtyFromMs = Infinity;
+                attributedEndMs = 0;
+                this.windowIndex = 0;
+                this.windowCount = 0;
+                this.cues = [];
+                if (!initialCheckpoint) return {resumeAtMs: 0, baseWindowIndex: 0};
+                initialCheckpoint.cues.forEach((cue, index) => {
+                    const seeded: VideoAiStabilizedCue = {
+                        cueId: `checkpoint:${index}:${cue.startMs}`,
+                        startMs: cue.startMs,
+                        durationMs: cue.durationMs,
+                        text: cue.text,
+                        partial: false,
+                        availableAtMs: 0,
+                        spokenEndMs: cue.startMs + cue.durationMs,
+                    };
+                    cueMap.set(seeded.cueId!, seeded);
+                    attributedEndMs = Math.max(attributedEndMs, seeded.spokenEndMs);
+                });
+                this.cues = initialCheckpoint.cues.map(cue => ({...cue}));
+                this.durationMs = Math.max(this.durationMs, initialCheckpoint.durationMs);
+                this.windowIndex = initialCheckpoint.windowIndex;
+                this.windowCount = initialCheckpoint.windowIndex;
+                return {resumeAtMs: initialCheckpoint.resumeAtMs, baseWindowIndex: initialCheckpoint.windowIndex};
+            };
+            const validateResumeDuration = (durationMs: number | undefined): void => {
+                if (!initialCheckpoint || durationMs === undefined) return;
+                if (initialCheckpoint.resumeAtMs > durationMs + 1_000) {
+                    clearActiveCheckpoint();
+                    initialCheckpoint = null;
+                    throw new Error('本地转写断点与当前媒体时长不匹配，已清除旧断点，请重试');
+                }
+            };
+            const flushStableCues = (windowNum: number, progressValue: number, checkpointEndMs: number): void => {
+                this.windowIndex = windowNum;
+                this.progress = progressValue;
+                const nonPartial: VideoAiStabilizedCue[] = [];
+                for (const cue of cueMap.values()) {
+                    if (!cue.partial) nonPartial.push(cue);
+                }
+                const stable = stableMerger.merge(nonPartial, dirtyFromMs)
+                    .map(({startMs, durationMs, text}) => ({startMs, durationMs, text}));
+                dirtyFromMs = Infinity;
+                if (stable.length > 0) {
+                    this.cues = stable;
+                    enqueuePipelineCues(stable);
+                }
+                persistCheckpoint(checkpointEndMs, windowNum, this.cues);
+                this.emit();
+            };
+
             const ingestWindowResponse = (
                 item: {readonly startMs: number; readonly endMs: number; readonly pcm: Float32Array; readonly spliceMap?: SpeechSpliceMap},
                 response: {text: string; segments?: {startMs: number; endMs: number; text: string; words?: {text: string; startMs: number; endMs: number}[]}[]},
@@ -910,49 +1326,58 @@ export class LocalMediaTranscriptionSession {
                     text: response.text,
                     segments,
                 }));
-                this.windowIndex = windowNum;
-                this.progress = progressValue;
-                const nonPartial: VideoAiStabilizedCue[] = [];
-                for (const cue of cueMap.values()) {
-                    if (!cue.partial) nonPartial.push(cue);
-                }
-                const stable = stableMerger.merge(nonPartial, dirtyFromMs)
-                    .map(({startMs, durationMs, text}) => ({startMs, durationMs, text}));
-                dirtyFromMs = Infinity;
-                if (stable.length > 0) {
-                    this.cues = stable;
-                    enqueuePipelineCues(stable);
-                }
-                this.emit();
+                flushStableCues(windowNum, progressValue, item.endMs);
             };
 
-            if (directTransport?.streamBlob && provider !== 'native-qwen' && typeof Blob !== 'undefined' && source instanceof Blob) {
+            let resumeState = resetAndSeedFromCheckpoint();
+            let skipLegacyBlobStream = false;
+
+            if (directTransport?.streamBlobAsr && provider !== 'native-qwen' && typeof Blob !== 'undefined' && source instanceof Blob) {
                 let streamedError: unknown;
                 let streamedWindowCount = 0;
-                const streamResult = await directTransport.streamBlob({
+                const streamResult = await directTransport.streamBlobAsr({
                     streamId: directStreamId,
                     file: source,
                     model: identity.model,
                     sourceLanguage: identity.sourceLanguage,
+                    ...(resumeState.resumeAtMs > 0 ? {seekToMs: resumeState.resumeAtMs} : {}),
+                    enableVad: true,
+                    probeSubtitles: true,
                     signal: controller.signal,
-                    onWindow: async (item) => {
+                    onCueDelta: async (delta) => {
                         if (streamedError || !this.isCurrent(revision, controller.signal)) return;
                         try {
                             if (streamedWindowCount === 0) {
                                 this.phase = 'transcribing';
-                                this.progress = 0.2;
+                                this.progress = Math.max(this.progress, 0.2);
                             }
                             streamedWindowCount += 1;
-                            this.windowCount = Math.max(this.windowCount, streamedWindowCount);
-                            this.durationMs = Math.max(this.durationMs, item.endMs);
-                            allowPipeline = streamedWindowCount > 1;
-                            const response = await transcribeWindowPcm(item.pcm, directStreamId);
-                            if (!response) return;
-                            ingestWindowResponse(
-                                item,
-                                response,
-                                streamedWindowCount,
-                                Math.min(0.75, 0.2 + streamedWindowCount * 0.05),
+                            const totalWindows = resumeState.baseWindowIndex + streamedWindowCount;
+                            this.windowCount = Math.max(this.windowCount, totalWindows);
+                            this.durationMs = Math.max(this.durationMs, delta.windowEndMs);
+                            allowPipeline = totalWindows > 1;
+                            const windowDurationMs = Math.max(0, delta.windowEndMs - delta.windowStartMs);
+                            const segments = delta.cues.map(cue => ({
+                                startMs: Math.max(0, cue.startMs - delta.windowStartMs),
+                                endMs: Math.max(0, cue.endMs - delta.windowStartMs),
+                                text: cue.text,
+                            }));
+                            const text = segments.map(segment => segment.text).filter(Boolean).join(' ');
+                            attributedEndMs = Math.max(
+                                attributedEndMs,
+                                delta.windowStartMs + Math.max(0, ...segments.map(segment => segment.endMs)),
+                            );
+                            absorb(stabilizer.ingest({
+                                startMs: delta.windowStartMs,
+                                durationMs: windowDurationMs,
+                                availableAtMs: 0,
+                                text,
+                                segments,
+                            }));
+                            flushStableCues(
+                                totalWindows,
+                                Math.min(0.75, 0.2 + totalWindows * 0.05),
+                                delta.windowEndMs,
                             );
                         } catch (error) {
                             streamedError = error;
@@ -962,6 +1387,7 @@ export class LocalMediaTranscriptionSession {
                 if (!this.isCurrent(revision, controller.signal)) return false;
                 if (streamedError) throw streamedError;
                 if (streamResult?.handled) {
+                    validateResumeDuration(streamResult.durationMs);
                     if (streamResult.subtitles && streamResult.subtitles.length > 0) {
                         const subtitleCues: LocalMediaCue[] = streamResult.subtitles.map(cue => ({
                             startMs: cue.startMs,
@@ -979,16 +1405,83 @@ export class LocalMediaTranscriptionSession {
                     this.cancelBackendStream(revision, 'complete');
                     return await finalizeAndTranslate(finalCues, pipelineResults, pipelineErrors, waitForPipelineDrain);
                 }
-                stabilizer.reset();
-                cueMap.clear();
-                dirtyFromMs = Infinity;
-                attributedEndMs = 0;
-                this.windowIndex = 0;
-                this.windowCount = 0;
-                this.cues = [];
+                if (streamResult && !streamResult.fallback && streamResult.fallbackReason && streamResult.fallbackReason !== 'asr-orchestrator-unavailable') {
+                    throw new Error(streamResult.fallbackReason);
+                }
+                if (streamResult?.fallback === 'whole-file') {
+                    skipLegacyBlobStream = true;
+                }
+                resumeState = resetAndSeedFromCheckpoint();
+            }
+
+            if (!skipLegacyBlobStream && directTransport?.streamBlob && provider !== 'native-qwen' && typeof Blob !== 'undefined' && source instanceof Blob) {
+                let streamedError: unknown;
+                let streamedWindowCount = 0;
+                const streamResult = await directTransport.streamBlob({
+                    streamId: directStreamId,
+                    file: source,
+                    model: identity.model,
+                    sourceLanguage: identity.sourceLanguage,
+                    ...(resumeState.resumeAtMs > 0 ? {seekToMs: resumeState.resumeAtMs} : {}),
+                    signal: controller.signal,
+                    onWindow: async (item) => {
+                        if (streamedError || !this.isCurrent(revision, controller.signal)) return;
+                        try {
+                            if (streamedWindowCount === 0) {
+                                this.phase = 'transcribing';
+                                this.progress = 0.2;
+                            }
+                            streamedWindowCount += 1;
+                            const totalWindows = resumeState.baseWindowIndex + streamedWindowCount;
+                            this.windowCount = Math.max(this.windowCount, totalWindows);
+                            this.durationMs = Math.max(this.durationMs, item.endMs);
+                            allowPipeline = totalWindows > 1;
+                            const response = await transcribeWindowPcm(item.pcm, directStreamId);
+                            if (!response) return;
+                            ingestWindowResponse(
+                                item,
+                                response,
+                                totalWindows,
+                                Math.min(0.75, 0.2 + totalWindows * 0.05),
+                            );
+                        } catch (error) {
+                            streamedError = error;
+                        }
+                    },
+                });
+                if (!this.isCurrent(revision, controller.signal)) return false;
+                if (streamedError) throw streamedError;
+                if (streamResult?.handled) {
+                    validateResumeDuration(streamResult.durationMs);
+                    if (streamResult.subtitles && streamResult.subtitles.length > 0) {
+                        const subtitleCues: LocalMediaCue[] = streamResult.subtitles.map(cue => ({
+                            startMs: cue.startMs,
+                            durationMs: Math.max(100, cue.endMs - cue.startMs),
+                            text: cue.text,
+                        }));
+                        const last = subtitleCues[subtitleCues.length - 1]!;
+                        this.durationMs = streamResult.durationMs ?? Math.max(0, last.startMs + last.durationMs);
+                        this.cancelBackendStream(revision, 'complete');
+                        return await finalizeAndTranslate(subtitleCues);
+                    }
+                    absorb(stabilizer.flush(0, true));
+                    const finalCues: LocalMediaCue[] = finalizeTranscriptCues([...cueMap.values()]);
+                    if (streamResult.durationMs !== undefined) this.durationMs = streamResult.durationMs;
+                    this.cancelBackendStream(revision, 'complete');
+                    return await finalizeAndTranslate(finalCues, pipelineResults, pipelineErrors, waitForPipelineDrain);
+                }
+                resumeState = resetAndSeedFromCheckpoint();
+            }
+
+            if (typeof Blob !== 'undefined' && source instanceof Blob) {
+                const wholeFileCheck = validateLocalMediaFile({name: 'local-media.mp4', type: 'video/mp4', size: source.size});
+                if (!wholeFileCheck.ok) {
+                    throw new Error('文件超过 200 MB 上限，当前浏览器无法流式解封装，请先压缩或剪辑后再导入');
+                }
             }
 
             const decoded = await decodeLocalMediaToPcm16k(source, controller.signal, this.ports.decode);
+            validateResumeDuration(decoded.durationMs);
             this.durationMs = decoded.durationMs;
 
             const windows = sliceLocalMediaWindows(decoded.pcm, model);
@@ -1001,6 +1494,10 @@ export class LocalMediaTranscriptionSession {
             for (let index = 0; index < windows.length; index += 1) {
                 if (!this.isCurrent(revision, controller.signal)) return false;
                 const item = windows[index];
+                if (resumeState.resumeAtMs > 0 && item.endMs <= resumeState.resumeAtMs) {
+                    this.windowIndex = Math.max(this.windowIndex, index + 1);
+                    continue;
+                }
                 if (item.overlapMs === 0 && index > 0) {
                     absorb(stabilizer.flush(0, true));
                     stabilizer.reset(true);
@@ -1059,9 +1556,13 @@ export class LocalMediaTranscriptionSession {
         this.emit();
     }
 
-    reset(): void {
+    reset(options?: {readonly clearCheckpoint?: boolean}): void {
         if (this.disposed) return;
         this.abortActive('cancel');
+        if (options?.clearCheckpoint !== false && this.activeCheckpointKey) {
+            this.checkpointStore?.remove(this.activeCheckpointKey);
+            this.activeCheckpointKey = null;
+        }
         this.cues = [];
         this.phase = 'idle';
         this.progress = 0;

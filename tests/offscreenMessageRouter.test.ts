@@ -1769,4 +1769,129 @@ describe('Offscreen 本地模型可取消请求', () => {
             vi.resetModules();
         }
     });
+
+    it('VIDEO_AI_STREAM_DIRECT_MEDIA 校验参数、拒绝重复流、联动 VIDEO_AI_CANCEL 中止并在 dispose 时清理', async () => {
+        const disabled = createOffscreenMessageListener({
+            ...mocks,
+            ttsPlayer: {play: mocks.play, stop: mocks.stop, seek: mocks.seek},
+        });
+        await expect(dispatch({type: 'VIDEO_AI_STREAM_DIRECT_MEDIA'}, disabled)).resolves.toEqual({
+            handled: true,
+            response: {success: false, error: '直连流式视频转写未启用'},
+        });
+
+        let capturedSignal!: AbortSignal;
+        let finishStream!: (val: {handled: boolean; durationMs?: number}) => void;
+        const streamDirectMedia = vi.fn((_req: unknown, signal: AbortSignal) => {
+            capturedSignal = signal;
+            return new Promise<{handled: boolean; durationMs?: number}>((resolve) => { finishStream = resolve; });
+        });
+        const cancel = vi.fn(async () => undefined);
+        const router = createOffscreenMessageListener({
+            ...mocks,
+            ttsPlayer: {play: mocks.play, stop: mocks.stop, seek: mocks.seek},
+            videoAi: {
+                transcribe: vi.fn(async () => ({text: ''})),
+                prepare: vi.fn(async () => ({model: 'tiny' as const})),
+                cancel,
+                streamDirectMedia,
+            },
+        });
+
+        // 参数校验分支
+        for (const bad of [
+            {workerStreamId: '', streamId: 's', targetTabId: 1, generation: 1, kind: 'url'},
+            {workerStreamId: 'w', streamId: 's', targetTabId: -1, generation: 1, kind: 'url'},
+            {workerStreamId: 'w', streamId: 's', targetTabId: 1, targetFrameId: -1, generation: 1, kind: 'url'},
+            {workerStreamId: 'w', streamId: 's', targetTabId: 1, generation: 0, kind: 'url'},
+            {workerStreamId: 'w', streamId: 's', targetTabId: 1, generation: 1, kind: 'bad'},
+            {workerStreamId: 'w', streamId: 's', targetTabId: 1, generation: 1, kind: 'url', seekToMs: Number.NaN},
+        ]) {
+            const res = await dispatch({type: 'VIDEO_AI_STREAM_DIRECT_MEDIA', ...bad}, router);
+            expect((res.response as {success: boolean}).success).toBe(false);
+        }
+
+        // 启动合法请求（覆盖全部可选字段与 headers 过滤）
+        const pending = dispatch({
+            type: 'VIDEO_AI_STREAM_DIRECT_MEDIA',
+            workerStreamId: 'tab:1:s:generation:1',
+            targetTabId: 1,
+            targetFrameId: 2,
+            streamId: 's',
+            generation: 1,
+            kind: 'url',
+            url: 'https://video.example/a.mp4',
+            candidateUrls: ['https://video.example/b.mp4', 42],
+            headers: {'X-Ok': '1', 'X-Skip': 2},
+            dnrAvailable: false,
+            model: 'tiny',
+            sourceLanguage: 'en',
+            seekToMs: 1_000,
+            enableVad: true,
+            firstWindowMs: 4_000,
+            windowMs: 25_000,
+            overlapMs: 2_000,
+            expectedDurationMs: 10_000,
+            probeSubtitles: false,
+        }, router);
+        await vi.waitFor(() => expect(streamDirectMedia).toHaveBeenCalledTimes(1));
+        expect(streamDirectMedia.mock.calls[0]![0]).toEqual({
+            workerStreamId: 'tab:1:s:generation:1',
+            targetTabId: 1,
+            targetFrameId: 2,
+            streamId: 's',
+            generation: 1,
+            kind: 'url',
+            url: 'https://video.example/a.mp4',
+            candidateUrls: ['https://video.example/b.mp4'],
+            headers: {'X-Ok': '1'},
+            dnrAvailable: false,
+            model: 'tiny',
+            sourceLanguage: 'en',
+            seekToMs: 1_000,
+            enableVad: true,
+            firstWindowMs: 4_000,
+            windowMs: 25_000,
+            overlapMs: 2_000,
+            expectedDurationMs: 10_000,
+            probeSubtitles: false,
+        });
+
+        // 重复 workerStreamId 拒绝
+        const dup = await dispatch({
+            type: 'VIDEO_AI_STREAM_DIRECT_MEDIA',
+            workerStreamId: 'tab:1:s:generation:1',
+            targetTabId: 1,
+            streamId: 's',
+            generation: 1,
+            kind: 'hls',
+        }, router);
+        expect(dup.response).toEqual({success: false, error: '直连流式视频转写流标识重复'});
+
+        // VIDEO_AI_CANCEL reason='complete' 不中止；取消中止并调用 cancel
+        await dispatch({type: 'VIDEO_AI_CANCEL', streamId: 'tab:1:s:generation:1', reason: 'complete'}, router);
+        expect(capturedSignal.aborted).toBe(false);
+        await dispatch({type: 'VIDEO_AI_CANCEL', streamId: 'tab:1:s:generation:1'}, router);
+        expect(capturedSignal.aborted).toBe(true);
+        expect(cancel).toHaveBeenCalledWith('tab:1:s:generation:1', 'cancel');
+        finishStream({handled: false, fallbackReason: 'aborted'} as never);
+        expect((await pending).response).toEqual({success: true, handled: false, fallbackReason: 'aborted'});
+
+        // dispose() 中止活跃流
+        const pending2 = dispatch({
+            type: 'VIDEO_AI_STREAM_DIRECT_MEDIA',
+            workerStreamId: 'tab:1:s2:generation:1',
+            targetTabId: 1,
+            streamId: 's2',
+            generation: 1,
+            kind: 'bilibili-dash',
+            candidateUrls: ['https://a.bilivideo.com/1.m4s'],
+        }, router);
+        await vi.waitFor(() => expect(streamDirectMedia).toHaveBeenCalledTimes(2));
+        const sig2 = capturedSignal;
+        router.dispose();
+        expect(sig2.aborted).toBe(true);
+        finishStream({handled: true, durationMs: 1_000});
+        await pending2;
+    });
 });

@@ -6,6 +6,7 @@
  */
 import {
     probeEmbeddedSubtitleTracks,
+    STREAMING_AUDIO_SAMPLE_RATE,
     streamDecodedAudioWindows,
     type EmbeddedSubtitleCue,
     type EmbeddedSubtitleTrackResult,
@@ -27,6 +28,12 @@ import {
     createVadWindowTransform,
     type PackedStreamingAudioWindow,
 } from './vadPackedStreaming';
+import {
+    runStreamingAsrOrchestrator,
+    type StreamBlobAsrResultPayload,
+    type StreamBlobCueDelta,
+    type StreamingAsrTranscribeWindow,
+} from './streamingAsrOrchestrator';
 
 export const DIRECT_MEDIA_STREAM_CHANNEL_NAME = 'fluentread-direct-media-stream-v1' as const;
 
@@ -96,40 +103,105 @@ export interface DirectMediaDependencies {
     readonly fetch?: typeof fetch;
     readonly probeSubtitles?: (source: StreamingAudioSource, options?: {signal?: AbortSignal}) => Promise<EmbeddedSubtitleTrackResult | null>;
     readonly streamAudio?: (source: StreamingAudioSource, options: StreamingAudioDecodeOptions) => Promise<StreamingAudioDecodeResult>;
+    readonly decodeAudioData?: StreamingAudioDecodeOptions['decodeAudioData'];
     readonly withBilibiliReferrer?: <T>(url: string, operation: () => Promise<T>) => Promise<T>;
     readonly createVadTransform?: typeof createVadWindowTransform;
+    readonly transcribeWindow?: StreamingAsrTranscribeWindow;
 }
 
-interface DirectBlobChannelMessage {
+export interface DirectBlobChannelMessage {
     readonly kind:
         | 'stream-blob-ping'
         | 'stream-blob-pong'
         | 'stream-blob'
+        | 'stream-blob-asr'
         | 'stream-blob-window'
+        | 'stream-blob-cue-delta'
         | 'stream-blob-ack'
         | 'stream-blob-cancel'
         | 'stream-blob-result';
     readonly requestId: string;
+    readonly supportsStreamBlobAsr?: true;
+    readonly streamId?: string;
     readonly file?: Blob;
+    readonly model?: string;
+    readonly sourceLanguage?: string;
     readonly seekToMs?: number;
     readonly enableVad?: boolean;
     readonly backpressure?: boolean;
+    readonly firstWindowMs?: number;
+    readonly windowMs?: number;
+    readonly overlapMs?: number;
+    readonly expectedDurationMs?: number;
+    readonly probeSubtitles?: boolean;
     readonly sequence?: number;
     readonly window?: PackedStreamingAudioWindow;
-    readonly result?: {
-        readonly handled: boolean;
-        readonly subtitles?: readonly EmbeddedSubtitleCue[];
-        readonly language?: string;
-        readonly fallback?: 'whole-file' | 'pcm16';
-        readonly fallbackReason?: string;
-        readonly durationMs?: number;
-    };
+    readonly delta?: StreamBlobCueDelta;
+    readonly result?: StreamBlobAsrResultPayload;
 }
 
 interface MessageEndpoint {
     onmessage: ((event: MessageEvent<unknown>) => void) | null;
     postMessage(message: unknown): void;
     close(): void;
+}
+
+function createDecodeAbortError(): Error {
+    const error = new Error('Audio decode aborted');
+    error.name = 'AbortError';
+    return error;
+}
+
+function raceDecodeWithAbort(
+    work: Promise<AudioBuffer>,
+    signal?: AbortSignal,
+    onAbortCleanup?: () => void,
+): Promise<AudioBuffer> {
+    if (!signal) return work;
+    return new Promise<AudioBuffer>((resolve, reject) => {
+        const onAbort = () => {
+            onAbortCleanup?.();
+            reject(createDecodeAbortError());
+        };
+        signal.addEventListener('abort', onAbort, {once: true});
+        void work.then(resolve, reject).finally(() => signal.removeEventListener('abort', onAbort));
+    });
+}
+
+/**
+ * 构建默认 Tier-2 decodeAudioData 回调：优先使用 OfflineAudioContext，
+ * 缺失时回退 AudioContext / webkitAudioContext 并在中止或结束时显式 close()。
+ */
+export function createDefaultDecodeAudioData(): StreamingAudioDecodeOptions['decodeAudioData'] | undefined {
+    const scope = globalThis as {
+        OfflineAudioContext?: typeof OfflineAudioContext;
+        AudioContext?: typeof AudioContext;
+        webkitAudioContext?: typeof AudioContext;
+    };
+    if (typeof scope.OfflineAudioContext === 'function') {
+        const OfflineCtor = scope.OfflineAudioContext;
+        return (bytes, signal) => {
+            if (signal?.aborted) return Promise.reject(createDecodeAbortError());
+            const offline = new OfflineCtor(1, 1, STREAMING_AUDIO_SAMPLE_RATE);
+            return raceDecodeWithAbort(offline.decodeAudioData(bytes), signal);
+        };
+    }
+    const AudioCtor = scope.AudioContext ?? scope.webkitAudioContext;
+    if (typeof AudioCtor !== 'function') return undefined;
+    return async (bytes, signal) => {
+        if (signal?.aborted) throw createDecodeAbortError();
+        const context = new AudioCtor();
+        const closeContext = () => {
+            if (context.state !== 'closed' && typeof context.close === 'function') {
+                void context.close().catch(() => undefined);
+            }
+        };
+        try {
+            return await raceDecodeWithAbort(context.decodeAudioData(bytes), signal, closeContext);
+        } finally {
+            closeContext();
+        }
+    };
 }
 
 function isHttpUrl(value: string): boolean {
@@ -175,7 +247,9 @@ function createStatusTrackingFetch(baseFetch: typeof fetch, tracker: {httpStatus
 function buildDecodeOptions(
     request: DirectMediaCommonFields,
     options: DirectMediaStreamOptions,
+    deps: Pick<DirectMediaDependencies, 'decodeAudioData'> = {},
 ): StreamingAudioDecodeOptions {
+    const decodeAudioData = deps.decodeAudioData ?? createDefaultDecodeAudioData();
     return {
         ...(request.windowMs !== undefined ? {windowMs: request.windowMs} : {}),
         ...(request.firstWindowMs !== undefined ? {firstWindowMs: request.firstWindowMs} : {}),
@@ -184,6 +258,7 @@ function buildDecodeOptions(
         ...(request.seekToMs !== undefined ? {seekToMs: request.seekToMs} : {}),
         ...(options.signal ? {signal: options.signal} : {}),
         ...(options.userAgent !== undefined ? {userAgent: options.userAgent} : {}),
+        ...(decodeAudioData ? {decodeAudioData} : {}),
         onWindow: options.onWindow,
     };
 }
@@ -212,7 +287,7 @@ async function streamUrlCandidates(
     urls: readonly string[],
     request: DirectMediaCommonFields & {readonly headers?: Record<string, string>},
     options: DirectMediaStreamOptions,
-    deps: Required<Pick<DirectMediaDependencies, 'fetch' | 'probeSubtitles' | 'streamAudio'>>,
+    deps: Required<Pick<DirectMediaDependencies, 'fetch' | 'probeSubtitles' | 'streamAudio'>> & Pick<DirectMediaDependencies, 'decodeAudioData'>,
 ): Promise<DirectMediaResult> {
     const validUrls = [...new Set(urls.filter(isHttpUrl))];
     if (validUrls.length === 0) {
@@ -241,7 +316,7 @@ async function streamUrlCandidates(
         };
         const subtitles = await tryProbeSubtitles(source, sourceKind, shouldProbe, deps.probeSubtitles, options.signal);
         if (subtitles) return subtitles;
-        const decoded = await deps.streamAudio(source, buildDecodeOptions(request, options));
+        const decoded = await deps.streamAudio(source, buildDecodeOptions(request, options, deps));
         if (tracker.httpStatus !== undefined) {
             lastAuthStatus = tracker.httpStatus;
             lastReason = 'http-auth-required';
@@ -287,6 +362,7 @@ export async function streamDirectMediaSource(
         fetch: deps.fetch ?? fetch,
         probeSubtitles: deps.probeSubtitles ?? probeEmbeddedSubtitleTracks,
         streamAudio: deps.streamAudio ?? streamDecodedAudioWindows,
+        ...(deps.decodeAudioData !== undefined ? {decodeAudioData: deps.decodeAudioData} : {}),
     };
     const shouldProbe = request.probeSubtitles !== false;
 
@@ -294,7 +370,7 @@ export async function streamDirectMediaSource(
         const source: StreamingAudioSource = {kind: 'blob', file: request.file};
         const subtitles = await tryProbeSubtitles(source, 'blob', shouldProbe, resolvedDeps.probeSubtitles, options.signal);
         if (subtitles) return subtitles;
-        const decoded = await resolvedDeps.streamAudio(source, buildDecodeOptions(request, options));
+        const decoded = await resolvedDeps.streamAudio(source, buildDecodeOptions(request, options, resolvedDeps));
         if (isStreamingFallbackTier(decoded.tier)) {
             return {
                 status: 'fallback',
@@ -353,7 +429,7 @@ export async function streamDirectMediaSource(
         const run = async () => {
             const subtitles = await tryProbeSubtitles(source, 'bilibili-dash', shouldProbe, resolvedDeps.probeSubtitles, options.signal);
             if (subtitles) return {subtitles};
-            const decoded = await resolvedDeps.streamAudio(source, buildDecodeOptions(request, options));
+            const decoded = await resolvedDeps.streamAudio(source, buildDecodeOptions(request, options, resolvedDeps));
             return {decoded};
         };
         const outcome = deps.withBilibiliReferrer
@@ -518,7 +594,11 @@ function attachDirectMediaEndpoint(endpoint: MessageEndpoint, deps: DirectMediaD
         if (!data || typeof data !== 'object' || typeof data.requestId !== 'string') return;
         const requestId = data.requestId;
         if (data.kind === 'stream-blob-ping') {
-            endpoint.postMessage({kind: 'stream-blob-pong', requestId} satisfies DirectBlobChannelMessage);
+            endpoint.postMessage({
+                kind: 'stream-blob-pong',
+                requestId,
+                ...(deps.transcribeWindow ? {supportsStreamBlobAsr: true as const} : {}),
+            } satisfies DirectBlobChannelMessage);
             return;
         }
         if (data.kind === 'stream-blob-ack') {
@@ -532,6 +612,73 @@ function attachDirectMediaEndpoint(endpoint: MessageEndpoint, deps: DirectMediaD
                 activeControllers.delete(requestId);
                 controller.abort();
             }
+            return;
+        }
+        if (data.kind === 'stream-blob-asr') {
+            if (typeof Blob === 'undefined' || !(data.file instanceof Blob)) return;
+            if (!deps.transcribeWindow) {
+                endpoint.postMessage({
+                    kind: 'stream-blob-result',
+                    requestId,
+                    result: {handled: false, fallback: 'whole-file', fallbackReason: 'asr-orchestrator-unavailable'},
+                } satisfies DirectBlobChannelMessage);
+                return;
+            }
+            const controller = new AbortController();
+            activeControllers.set(requestId, controller);
+            const mediaRequest: DirectMediaRequest = {
+                kind: 'blob',
+                file: data.file,
+                ...(data.seekToMs !== undefined ? {seekToMs: data.seekToMs} : {}),
+                ...(data.firstWindowMs !== undefined ? {firstWindowMs: data.firstWindowMs} : {}),
+                ...(data.windowMs !== undefined ? {windowMs: data.windowMs} : {}),
+                ...(data.overlapMs !== undefined ? {overlapMs: data.overlapMs} : {}),
+                ...(data.expectedDurationMs !== undefined ? {expectedDurationMs: data.expectedDurationMs} : {}),
+                ...(data.probeSubtitles !== undefined ? {probeSubtitles: data.probeSubtitles} : {}),
+            };
+            void runStreamingAsrOrchestrator({
+                streamId: typeof data.streamId === 'string' && data.streamId.trim() ? data.streamId.trim() : requestId,
+                ...(data.model !== undefined ? {model: data.model} : {}),
+                ...(data.sourceLanguage !== undefined ? {sourceLanguage: data.sourceLanguage} : {}),
+                ...(data.enableVad !== undefined ? {enableVad: data.enableVad} : {}),
+                signal: controller.signal,
+                transcribeWindow: deps.transcribeWindow,
+                onCueDelta: (delta) => {
+                    endpoint.postMessage({
+                        kind: 'stream-blob-cue-delta',
+                        requestId,
+                        delta,
+                    } satisfies DirectBlobChannelMessage);
+                },
+                runPipelined: (pipelinedOpts) => streamDirectMediaPipelined<PackedStreamingAudioWindow>(
+                    mediaRequest,
+                    pipelinedOpts,
+                    deps,
+                ),
+            }).then(
+                (result) => {
+                    if (activeControllers.get(requestId) === controller) {
+                        activeControllers.delete(requestId);
+                    }
+                    if (controller.signal.aborted) return;
+                    endpoint.postMessage({kind: 'stream-blob-result', requestId, result} satisfies DirectBlobChannelMessage);
+                },
+                (error) => {
+                    if (activeControllers.get(requestId) === controller) {
+                        activeControllers.delete(requestId);
+                    }
+                    if (controller.signal.aborted) return;
+                    endpoint.postMessage({
+                        kind: 'stream-blob-result',
+                        requestId,
+                        result: {
+                            handled: false,
+                            fallback: 'whole-file',
+                            fallbackReason: error instanceof Error ? error.message : String(error),
+                        },
+                    } satisfies DirectBlobChannelMessage);
+                },
+            );
             return;
         }
         if (data.kind !== 'stream-blob' || typeof Blob === 'undefined' || !(data.file instanceof Blob)) return;

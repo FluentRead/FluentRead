@@ -120,7 +120,7 @@ function handleKeydown(event: KeyboardEvent, currentIndex: number) {
   grid-auto-flow: column;
   width: 100%;
   padding: 3px;
-  border: 1px solid var(--fr-color-line, var(--line));
+  border: 1px solid var(--fr-border-subtle, var(--line));
   border-radius: var(--fr-radius-md, 10px);
   background: var(--fr-field-bg, var(--surface-soft));
 }

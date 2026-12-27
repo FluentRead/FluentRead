@@ -276,6 +276,31 @@ describe('功能服务分配实际缓存模板归属', () => {
     expect(document.querySelectorAll('[data-feature-service]').length).toBe(4)
     expect(document.querySelector('.feature-service-ai-only')?.parentElement?.getAttribute('data-teleported')).toBe('false')
   })
+  it('功能服务列布局与常规 320px 右列对齐，无模型行右锚定并在中窄容器堆叠后铺满全宽', () => {
+    const filename = resolve(featurePath)
+    const {descriptor} = parse(readFileSync(filename, 'utf8'), {filename})
+    const css = descriptor.styles.map(style => style.content).join('\n')
+    expect(css).toContain('grid-template-columns: minmax(140px, 1fr) minmax(240px, 320px);')
+    expect(css).toContain('grid-template-columns: minmax(136px, 1fr) minmax(380px, 568px);')
+    expect(css).toContain('grid-template-columns: minmax(0, 240fr) minmax(0, 276fr) auto;')
+    expect(css).toMatch(/\.feature-services\.has-model-column\s+\.feature-service-control:not\(\.is-with-model\)\s+\.feature-service-select\s*\{\s*grid-column:\s*2;\s*\}/)
+    expect(css).toMatch(/\.feature-services\.has-model-column\s+\.feature-service-control:not\(\.is-with-model\)\s+\.feature-service-warning\s*\{\s*grid-column:\s*2\s*\/\s*-1;\s*\}/)
+
+    const mediumStart = css.indexOf('@container feature-services (max-width: 680px)')
+    const narrowStart = css.indexOf('@container feature-services (max-width: 460px)')
+    expect(mediumStart).toBeGreaterThan(-1)
+    expect(narrowStart).toBeGreaterThan(mediumStart)
+
+    const mediumBlock = css.slice(mediumStart, narrowStart)
+    expect(mediumBlock).toMatch(/\.feature-services\.has-model-column\s+\.feature-service-control:not\(\.is-with-model\)\s*\{\s*grid-template-columns:\s*minmax\(0,\s*1fr\)\s+auto;\s*\}/)
+    expect(mediumBlock).toMatch(/\.feature-services\.has-model-column\s+\.feature-service-control:not\(\.is-with-model\)\s+\.feature-service-select\s*\{\s*grid-column:\s*1;\s*\}/)
+    expect(mediumBlock).toMatch(/\.feature-services\.has-model-column\s+\.feature-service-control:not\(\.is-with-model\)\s+\.feature-service-connection\s*\{\s*grid-column:\s*2;\s*\}/)
+    expect(mediumBlock).toMatch(/\.feature-services\.has-model-column\s+\.feature-service-control:not\(\.is-with-model\)\s+\.feature-service-warning\s*\{\s*grid-column:\s*1\s*\/\s*-1;\s*\}/)
+
+    const narrowBlock = css.slice(narrowStart)
+    expect(narrowBlock).toMatch(/\.feature-services\.has-model-column\s+\.feature-service-select\s*\{\s*grid-column:\s*1;\s*\}/)
+    expect(narrowBlock).toMatch(/\.feature-services\.has-model-column\s+\.feature-service-warning\s*\{\s*grid-column:\s*1\s*\/\s*-1;\s*\}/)
+  })
 })
 
 describe('右键入口实际缓存模板与能力门禁', () => {

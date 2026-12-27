@@ -36,7 +36,8 @@ import {paginatePdfReadingPlan, type PdfReadingRegionDraw} from '../core/pdfText
 import {fitPdfBlockText, pdfOverlayBlocks} from '../core/pdfBlockFit';
 import {readPdfScanGraphics, cropPdfScanRegions, type PdfScanRegionImage} from './pdfScanPreview';
 import type {PdfScanGraphic} from '../core/pdfScanGraphics';
-import type {PdfTranslatedFigureImage} from '../core/pdfFigureImages';
+import {isBlockCoveredByFigureRect, type PdfTranslatedFigureImage} from '../core/pdfFigureImages';
+import type {Rectangle} from '../core/pdfLayoutGeometry';
 
 export type {PdfPageRasterizer, PdfRasterPageInput};
 
@@ -368,6 +369,7 @@ export function sampledPdfBlockColors(context: CanvasRenderingContext2D, x: numb
 function* paintPdfTranslationSteps(
     sourceCanvas: HTMLCanvasElement,
     input: PdfRasterPageInput,
+    coveredFigureRects?: readonly Rectangle[],
 ): Generator<void, {canvas: HTMLCanvasElement; overflowNotes: PdfOverflowNote[]; textItems: PdfRasterTextItem[]}> {
     // 原图编码完毕后可以原位绘制；导出不再同时保留两张全尺寸画布。
     const canvas = sourceCanvas;
@@ -391,7 +393,10 @@ function* paintPdfTranslationSteps(
     const textItems: PdfRasterTextItem[] = [];
     if (rotation) context.save();
     try {
-        const overlays = pdfOverlayBlocks({...input, segmentIndexes: input.blocks.map(block => block.segmentIndex)});
+        const rawOverlays = pdfOverlayBlocks({...input, segmentIndexes: input.blocks.map(block => block.segmentIndex)});
+        const overlays = coveredFigureRects?.length
+            ? rawOverlays.filter(entry => !coveredFigureRects.some(rect => isBlockCoveredByFigureRect(entry.block, rect)))
+            : rawOverlays;
         // 一页只读回一次像素；每段几十次 getImageData 会反复同步 GPU 并分配整个段落的像素副本。
         let snapshot: PdfPixelSnapshot | undefined;
         const paintedBlocks = [];
@@ -972,12 +977,12 @@ async function decodePdfFigureImagesForPage(
 async function overlayPdfFiguresOnSourceCanvas(
     sourceCanvas: HTMLCanvasElement,
     input: Pick<PdfRasterPageInput, 'pdfFigureImages' | 'pageNumber' | 'width' | 'height' | 'rotation' | 'signal'>,
-): Promise<void> {
+): Promise<Rectangle[]> {
     const decodedFigures = await decodePdfFigureImagesForPage(input.pdfFigureImages, input.pageNumber, input.signal);
     try {
-        if (!decodedFigures.length) return;
+        if (!decodedFigures.length) return [];
         const context = sourceCanvas.getContext('2d', {alpha: false});
-        if (!context) return;
+        if (!context) return [];
         const rotation = input.rotation ?? 0;
         const quarterTurn = rotation === 90 || rotation === 270;
         const virtualWidth = quarterTurn ? sourceCanvas.height : sourceCanvas.width;
@@ -998,6 +1003,7 @@ async function overlayPdfFiguresOnSourceCanvas(
                     figure.rect.height * scaleY,
                 );
             }
+            return decodedFigures.map(item => item.figure.rect);
         } finally {
             context.restore();
         }
@@ -1024,8 +1030,8 @@ export async function rasterizePdfTranslationPage(
         maxPixels: budget?.maxPixels ?? 5_500_000,
         willReadFrequently: true,
     });
-    await overlayPdfFiguresOnSourceCanvas(sourceCanvas, input);
-    const steps = paintPdfTranslationSteps(sourceCanvas, input);
+    const renderedFigureRects = await overlayPdfFiguresOnSourceCanvas(sourceCanvas, input);
+    const steps = paintPdfTranslationSteps(sourceCanvas, input, renderedFigureRects);
     try {
         input.signal?.throwIfAborted();
         let step = steps.next();

@@ -134,6 +134,16 @@ export interface DocumentTranslationRunnerContext {
   translateLegacy: (text: string) => string;
 }
 
+function isOcrRegionCoveredByRect(
+  region: {x: number; y: number; width: number; height: number},
+  rect: {x: number; y: number; width: number; height: number},
+): boolean {
+  if (!(region.width > 0) || !(region.height > 0) || !(rect.width > 0) || !(rect.height > 0)) return false;
+  const ox = Math.min(region.x + region.width, rect.x + rect.width) - Math.max(region.x, rect.x);
+  const oy = Math.min(region.y + region.height, rect.y + rect.height) - Math.max(region.y, rect.y);
+  return ox >= region.width * 0.7 && oy >= region.height * 0.7;
+}
+
 export async function executeDocumentTranslation(
   ctx: DocumentTranslationRunnerContext,
   restart = false,
@@ -288,13 +298,45 @@ export async function executeDocumentTranslation(
       }).catch(() => { /* 单页流式翻译失败由最终翻译阶段或 onFailure 统一兜底 */ });
     };
 
-    const hybridRegionPages = !glossaryTask && ctx.isPdfDocument()
+    const rawHybridRegionPages = !glossaryTask && ctx.isPdfDocument()
       ? pdfPagesWithOcrRegions(document).filter(index => {
         if (activePdfScope && !activePdfScope.pageIndexes.includes(index)) return false;
         const page = document?.binary?.kind === 'pdf' ? document.binary.pages[index] : undefined;
         return Boolean(page && !page.ocrRecognized);
       })
       : [];
+    let hybridDoc = document;
+    const hybridRegionPages: number[] = [];
+    if (rawHybridRegionPages.length && ctx.config.documentTranslateImages && document.binary?.kind === 'pdf') {
+      const pdfBinary = document.binary;
+      const figureTargetsByPage = new Map<number, Array<{x: number; y: number; width: number; height: number}>>();
+      for (const target of collectPdfFigureImageTargets(document)) {
+        const list = figureTargetsByPage.get(target.pageNumber);
+        if (list) list.push(target.rect);
+        else figureTargetsByPage.set(target.pageNumber, [target.rect]);
+      }
+      let patchedPages: typeof pdfBinary.pages | undefined;
+      for (const index of rawHybridRegionPages) {
+        const page = pdfBinary.pages[index];
+        const targetRects = figureTargetsByPage.get(page.pageNumber);
+        if (!targetRects?.length || !page.ocrRegions?.length) {
+          hybridRegionPages.push(index);
+          continue;
+        }
+        const uncovered = page.ocrRegions.filter(region => !targetRects.some(rect => isOcrRegionCoveredByRect(region, rect)));
+        if (!uncovered.length) continue;
+        hybridRegionPages.push(index);
+        if (uncovered.length < page.ocrRegions.length) {
+          patchedPages ??= [...pdfBinary.pages];
+          patchedPages[index] = {...page, ocrRegions: uncovered};
+        }
+      }
+      if (patchedPages) {
+        hybridDoc = {...document, binary: {...pdfBinary, pages: patchedPages}};
+      }
+    } else {
+      hybridRegionPages.push(...rawHybridRegionPages);
+    }
 
     if (scanned) {
       ctx.setActiveRecognitionStreamHooks({
@@ -332,7 +374,7 @@ export async function executeDocumentTranslation(
         ctx.showError(ctx.t('document.pdfReading.ocrIncomplete', {count: remainingOcrPages.length}));
       }
     } else if (hybridRegionPages.length) {
-      const hybridRecognized = await recognizeHybridPdfRegions(document, settings.sourceLanguage, {
+      const hybridRecognized = await recognizeHybridPdfRegions(hybridDoc, settings.sourceLanguage, {
         signal: controller.signal,
         startPage: ctx.pdfPage.value - 1,
         pageIndexes: hybridRegionPages,
@@ -350,7 +392,7 @@ export async function executeDocumentTranslation(
       });
       if (requestId !== ctx.getTranslationRequestId() || controller.signal.aborted) return;
       ctx.recognitionProgress.value = '';
-      commitRecognition(hybridRecognized);
+      if (hybridRecognized !== hybridDoc) commitRecognition(hybridRecognized);
       await streamingTranslationQueue;
       if (activePdfScope) {
         segmentIds = resolvePdfTranslationScope(document, ctx.pdfScopeMode.value, ctx.pdfPage.value, ctx.pdfScopeRangeInput.value).segmentIds;

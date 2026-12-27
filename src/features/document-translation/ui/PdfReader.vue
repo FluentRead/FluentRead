@@ -214,12 +214,12 @@
                       </div>
                     </div>
                     <template v-for="entry in overlayPages.get(layout.page.pageNumber)" :key="entry.id">
-                      <div v-if="entry.translated" class="pdf-translation-block" :class="{overflowing: entry.overflow, vertical: entry.vertical, heading: entry.role === 'heading', 'selection-expanded': expandedSelectionBlocks.has(entry.id)}" :style="entryBoxStyle(layout.page.pageNumber, entry)" :data-pdf-segment-index="entry.segmentIndex" :data-pdf-source-text="entry.source" :data-pdf-source-id="entry.id" :data-pdf-role="entry.role" data-i18n-ignore @pointerenter="showHighlight(layout, entry)">
+                      <div v-if="entry.translated && !isEntryCoveredByTranslatedFigure(layout.page.pageNumber, entry)" class="pdf-translation-block" :class="{overflowing: entry.overflow, vertical: entry.vertical, heading: entry.role === 'heading', 'selection-expanded': expandedSelectionBlocks.has(entry.id)}" :style="entryBoxStyle(layout.page.pageNumber, entry)" :data-pdf-segment-index="entry.segmentIndex" :data-pdf-source-text="entry.source" :data-pdf-source-id="entry.id" :data-pdf-role="entry.role" data-i18n-ignore @pointerenter="showHighlight(layout, entry)">
                         <i v-for="(rect, index) in entry.eraseStyles" :key="index" class="pdf-translation-erase" :style="rect" aria-hidden="true" />
                         <p class="pdf-translation-text" :style="entryTextStyle(layout.page.pageNumber, entry)" data-fluentread-pdf-lines><span v-for="(line, index) in entry.lines" :key="index" :class="{justified: line.justified}">{{ line.text }}</span></p>
                         <button v-if="entry.overflow || continuationBySegment.has(entry.segmentIndex)" type="button" class="pdf-full-passage-button" data-fluentread-pdf-decoration :aria-label="t(continuationBySegment.has(entry.segmentIndex) ? 'document.pdfReading.crossPageContext' : 'document.pdfReading.fullPassage')" :title="t(continuationBySegment.has(entry.segmentIndex) ? 'document.pdfReading.crossPageContext' : 'document.pdfReading.fullPassage')" @click.stop="openFullPassage(layout.page.pageNumber, entry.segmentIndex)"><svg viewBox="0 0 20 20" width="16" height="16" fill="none" aria-hidden="true"><path d="M10 5v11M3 4.5c2.4-.8 4.7-.5 7 1.2 2.3-1.7 4.6-2 7-1.2v10c-2.4-.8-4.7-.5-7 1.2-2.3-1.7-4.6-2-7-1.2z" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" /></svg></button>
                       </div>
-                      <span v-else-if="translating && entry.pending" class="pdf-translation-spinner" :class="{animated}" :data-loading-style="resolvedLoadingStyle" :style="entry.spinnerStyle" :data-pdf-pending-segment="entry.segmentIndex" data-fluentread-pdf-decoration role="status" :aria-label="t('document.pdfReading.translatingBlock')"><i class="pdf-spinner-glyph" /></span>
+                      <span v-else-if="translating && entry.pending && !isEntryCoveredByTranslatedFigure(layout.page.pageNumber, entry)" class="pdf-translation-spinner" :class="{animated}" :data-loading-style="resolvedLoadingStyle" :style="entry.spinnerStyle" :data-pdf-pending-segment="entry.segmentIndex" data-fluentread-pdf-decoration role="status" :aria-label="t('document.pdfReading.translatingBlock')"><i class="pdf-spinner-glyph" /></span>
                     </template>
                   </div>
                 </div>
@@ -313,7 +313,7 @@ import type {ParsedDocument, PdfDocumentBlock, PdfDocumentPage} from '@/src/feat
 import {fitPdfBlockText, pdfOverlayBlocks, type PdfBlockFit, type PdfOverlayBlock} from '@/src/features/document-translation/core/pdfBlockFit';
 import {buildPdfReadingPlan, type PdfReadingPlan, type PdfReadingPresentation, type PdfReadingRegionEntry, type PdfReadingTextEntry} from '@/src/features/document-translation/core/pdfReadingPlan';
 import {sampledPdfBlockColors, acquirePdfDocument, renderPdfFigureImage} from '@/src/features/document-translation/ui/pdfPreview';
-import {collectPdfFigureImageTargets, type PdfFigureImageTarget, type PdfTranslatedFigureImage} from '../core/pdfFigureImages';
+import {collectPdfFigureImageTargets, isBlockCoveredByFigureRect, type PdfFigureImageTarget, type PdfTranslatedFigureImage} from '../core/pdfFigureImages';
 import {FIGURE_LIGHTBOX_MAX_ZOOM, FIGURE_LIGHTBOX_MIN_ZOOM, computeFigureLightboxSize, computeSynchronizedScrollPosition, shouldPlaceFigureControlsInside, stepFigureLightboxZoom} from './pdfFigureLightbox';
 import {createHypothesisClient, injectHypothesisDocumentScript} from '@/src/features/hypothesis/public';
 import {installPdfHypothesisAdapter} from './pdfHypothesis';
@@ -1418,6 +1418,11 @@ function isFigurePending(key: string): boolean {
 }
 function isFigureShowingTranslation(key: string): boolean {
   return hasTranslatedFigure(key) && showTranslatedFigures.value && !originalFigureOverrides.value.has(key);
+}
+function isEntryCoveredByTranslatedFigure(pageNumber: number, entry: OverlayEntry): boolean {
+  const targets = figureTargetsByPage.value.get(pageNumber);
+  if (!targets?.length) return false;
+  return targets.some(target => isFigureShowingTranslation(target.key) && isBlockCoveredByFigureRect(entry.rect, target.rect));
 }
 function figureUrl(key: string): string {
   void figureUrlVersion.value;

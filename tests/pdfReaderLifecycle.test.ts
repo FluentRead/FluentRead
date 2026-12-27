@@ -3197,23 +3197,24 @@ describe('PDF figure hover controls and lightbox comparison', () => {
         page.preservedRegions = [
             {id: 'fig-chart', kind: 'figure', x: 40, y: 40, width: 220, height: 160, hasRasterImage: true},
             {id: 'fig-extra', kind: 'figure', x: 300, y: 40, width: 160, height: 140, hasRasterImage: true},
+            {id: 'fig-vector', kind: 'figure', x: 40, y: 300, width: 220, height: 160},
         ];
         page.blocks = [
             {
                 segmentIndex: 0, kind: 'figure-text', textAngle: -90,
-                x: 42, y: 70, width: 8, height: 60, fontSize: 7, lineHeight: 8, lineCount: 1,
+                x: 42, y: 330, width: 8, height: 60, fontSize: 7, lineHeight: 8, lineCount: 1,
                 fontFamily: 'sans', fontWeight: 400, textAlign: 'center',
-                lines: [{x: 40, y: 68, width: 12, height: 64, text: 'Accuracy (%)'}],
+                lines: [{x: 40, y: 328, width: 12, height: 64, text: 'Accuracy (%)'}],
             },
             {
                 segmentIndex: 1, kind: 'figure-text',
-                x: 60, y: 185, width: 190, height: 12, fontSize: 8, lineHeight: 9, lineCount: 1,
+                x: 60, y: 445, width: 190, height: 12, fontSize: 8, lineHeight: 9, lineCount: 1,
                 fontFamily: 'sans', fontWeight: 400, textAlign: 'left',
                 lines: [{
-                    x: 58, y: 184, width: 210, height: 18, text: 'Prefix text with inline formula suffix',
+                    x: 58, y: 444, width: 210, height: 18, text: 'Prefix text with inline formula suffix',
                     runs: [
-                        {x: 60, y: 185, width: 60, height: 10, text: 'Prefix text'},
-                        {x: 150, y: 185, width: 120, height: 25, text: 'suffix'},
+                        {x: 60, y: 445, width: 60, height: 10, text: 'Prefix text'},
+                        {x: 150, y: 445, width: 120, height: 25, text: 'suffix'},
                     ],
                 }],
             },
@@ -3252,7 +3253,7 @@ describe('PDF figure hover controls and lightbox comparison', () => {
         expect(verticalText.style.getPropertyValue('transform')).toContain('rotate(-90deg)');
         expect([...verticalText.querySelectorAll('span')].map(span => span.textContent)).toEqual(['准确率（%）']);
 
-        // 2. .pdf-translation-erase 基于 line.runs 生成 2 个独立擦除矩形，并约束在 figureRegion 边界内（right<=259.5, bottom<=199.5）
+        // 2. .pdf-translation-erase 基于 line.runs 生成 2 个独立擦除矩形，并约束在 figureRegion 边界内（right<=259.5, bottom<=459.5）
         const runBlock = root.querySelector('.pdf-translation-block[data-pdf-segment-index="1"]') as HTMLElement;
         const eraseRects = [...runBlock.querySelectorAll('.pdf-translation-erase')] as HTMLElement[];
         expect(eraseRects).toHaveLength(2);
@@ -3261,7 +3262,7 @@ describe('PDF figure hover controls and lightbox comparison', () => {
         const secondEraseTop = Number.parseFloat(eraseRects[1].style.top);
         const secondEraseHeight = Number.parseFloat(eraseRects[1].style.height);
         expect(60 + secondEraseLeft + secondEraseWidth).toBeLessThanOrEqual(259.51);
-        expect(185 + secondEraseTop + secondEraseHeight).toBeLessThanOrEqual(199.51);
+        expect(445 + secondEraseTop + secondEraseHeight).toBeLessThanOrEqual(459.51);
 
         // 3. 紧凑小字表格支持 minFontSize 下探与 minScaleX 横向轻压
         const tableBlock = root.querySelector('.pdf-translation-block[data-pdf-segment-index="2"]') as HTMLElement;
@@ -3504,5 +3505,72 @@ describe('Wave 3 PDF reader DOM reduction, dirty-batch reactivity, visible-page-
         // 5. Two lines separated by an intervening formula are NOT merged across the formula region.
         const splitErase = [...root.querySelectorAll('.pdf-translation-block[data-pdf-segment-index="4"] .pdf-translation-erase')] as HTMLElement[];
         expect(splitErase).toHaveLength(2);
+    });
+
+    it('never paints translation blocks, erase masks, or pending spinners over translated or raster figure overlays', async () => {
+        const doc = model(1);
+        if (doc.binary?.kind !== 'pdf') throw new Error('Expected PDF model');
+        const rasterRect = {x: 196, y: 72, width: 218, height: 322};
+        const targetOnlyRect = {x: 40, y: 420, width: 160, height: 100};
+        doc.segments = [
+            {id: 0, source: 'Add & Norm'},
+            {id: 1, source: 'Positional Encoding'},
+            {id: 2, source: 'Figure 1: The Transformer'},
+            {id: 3, source: 'Overlay Covered Block'},
+            {id: 4, source: 'Pending Covered Block'},
+        ];
+        doc.binary.pages[0].segmentIndexes = [0, 1, 2, 3, 4];
+        doc.binary.pages[0].preservedRegions = [
+            {id: 'figure-1', kind: 'figure', ...rasterRect, hasRasterImage: true, imageRect: rasterRect},
+            // Has hasRasterImage without imageRect so pdfOverlayBlocks keeps seg 3/4, testing reactive template suppression
+            {id: 'figure-2', kind: 'figure', ...targetOnlyRect, hasRasterImage: true},
+        ];
+        doc.binary.pages[0].blocks = [
+            {segmentIndex: 0, x: 240, y: 120, width: 80, height: 14, kind: 'text', fontSize: 10, lineHeight: 12, lineCount: 1, fontFamily: 'sans', fontWeight: 400, textAlign: 'left'},
+            {segmentIndex: 1, x: 220, y: 260, width: 90, height: 14, kind: 'text', fontSize: 10, lineHeight: 12, lineCount: 1, fontFamily: 'sans', fontWeight: 400, textAlign: 'left'},
+            {segmentIndex: 2, x: 196, y: 402, width: 218, height: 12, kind: 'caption', fontSize: 9, lineHeight: 11, lineCount: 1, fontFamily: 'sans', fontWeight: 400, textAlign: 'left'},
+            {segmentIndex: 3, x: 60, y: 440, width: 100, height: 14, kind: 'text', fontSize: 10, lineHeight: 12, lineCount: 1, fontFamily: 'sans', fontWeight: 400, textAlign: 'left'},
+            {segmentIndex: 4, x: 60, y: 470, width: 100, height: 14, kind: 'text', fontSize: 10, lineHeight: 12, lineCount: 1, fontFamily: 'sans', fontWeight: 400, textAlign: 'left'},
+        ];
+        const pngBytes = new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 1]);
+        const figureImages = {
+            '1:figure-1': {key: '1:figure-1', pageNumber: 1, regionId: 'figure-1', rect: rasterRect, bytes: pngBytes, format: 'png' as const, width: 218, height: 322, unchanged: false, lines: []},
+            '1:figure-2': {key: '1:figure-2', pageNumber: 1, regionId: 'figure-2', rect: targetOnlyRect, bytes: pngBytes, format: 'png' as const, width: 160, height: 100, unchanged: false, lines: []},
+        };
+        const {root} = mountReader(doc, 'bilingual', ['加法与标准化', '位置编码', '图 1：Transformer', '被覆盖译文', ''], {
+            figureImages,
+            translating: true,
+            canTranslateFigures: true,
+        });
+        await componentFlush(); flushFrames(); await componentFlush();
+
+        const fig1Overlay = root.querySelector('.pdf-figure-overlay[data-pdf-figure-key="1:figure-1"]')!;
+        expect(classes(fig1Overlay)).toContain('is-translated');
+        expect(fig1Overlay.querySelector('.pdf-figure-image-img')).toBeTruthy();
+        expect(fig1Overlay.querySelector('.pdf-figure-controls')).toBeTruthy();
+        // OCR blocks inside figure-1 imageRect are never rendered
+        expect(root.querySelector('[data-pdf-segment-index="0"]')).toBeNull();
+        expect(root.querySelector('[data-pdf-segment-index="1"]')).toBeNull();
+        // External caption outside imageRect remains rendered
+        expect(root.querySelector('.pdf-translation-block[data-pdf-segment-index="2"]')).toBeTruthy();
+        // Blocks covered by translated figure-2 (even without imageRect) and pending spinner are hidden while showing translation
+        expect(root.querySelector('[data-pdf-segment-index="3"]')).toBeNull();
+        expect(root.querySelector('[data-pdf-pending-segment="4"]')).toBeNull();
+
+        // Toggle figure-1 to "查看原图" -> OCR blocks inside imageRect still do NOT render garbled erase masks
+        const fig1Toggle = root.querySelector('.pdf-figure-overlay[data-pdf-figure-key="1:figure-1"] .pdf-figure-btn') as HTMLButtonElement;
+        click(fig1Toggle);
+        await componentFlush();
+        expect(classes(fig1Overlay)).not.toContain('is-translated');
+        expect(root.querySelector('[data-pdf-segment-index="0"]')).toBeNull();
+        expect(root.querySelector('[data-pdf-segment-index="1"]')).toBeNull();
+        expect(root.querySelector('.pdf-translation-block[data-pdf-segment-index="2"]')).toBeTruthy();
+
+        // Toggle figure-2 to "查看原图" -> targetOnlyRect block reactively reappears
+        const fig2Toggle = root.querySelector('.pdf-figure-overlay[data-pdf-figure-key="1:figure-2"] .pdf-figure-btn') as HTMLButtonElement;
+        click(fig2Toggle);
+        await componentFlush();
+        expect(root.querySelector('.pdf-translation-block[data-pdf-segment-index="3"]')).toBeTruthy();
+        expect(root.querySelector('[data-pdf-pending-segment="4"]')).toBeTruthy();
     });
 });

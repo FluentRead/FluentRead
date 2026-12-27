@@ -2378,4 +2378,64 @@ describe('Phase 2 Wave 1 PDF export hardening: zero-orphan, resource pruner, Tr/
         }
         expect(rawTtf.length).toBe(4);
     });
+
+    it('suppresses vector overlay blocks and prefetch strips covered by active translated figureImages while keeping external captions', async () => {
+        const src = await PDFDocument.create();
+        const helv = await src.embedFont(StandardFonts.Helvetica);
+        const page1 = src.addPage([420, 600]);
+        page1.drawText('InsideFigureLabel', {x: 120, y: 420, size: 12, font: helv});
+        page1.drawText('OutsideCaption', {x: 100, y: 240, size: 10, font: helv});
+        const srcBytes = await src.save();
+
+        const figRect = {x: 100, y: 100, width: 220, height: 220};
+        const doc: ParsedDocument = {
+            fileName: 'fig-suppress.pdf',
+            format: 'pdf',
+            label: 'PDF 文件',
+            parts: [],
+            segments: [
+                {id: 0, source: 'InsideFigureLabel'},
+                {id: 1, source: 'OutsideCaption'},
+            ],
+            binary: {
+                kind: 'pdf',
+                bytes: srcBytes,
+                pages: [{
+                    pageNumber: 1,
+                    width: 420,
+                    height: 600,
+                    segmentIndexes: [0, 1],
+                    blocks: [
+                        {segmentIndex: 0, x: 120, y: 168, width: 120, height: 14, kind: 'text', fontSize: 12, lineHeight: 14, lineCount: 1, fontFamily: 'sans', fontWeight: 400, textAlign: 'left'},
+                        {segmentIndex: 1, x: 100, y: 348, width: 140, height: 12, kind: 'caption', fontSize: 10, lineHeight: 12, lineCount: 1, fontFamily: 'sans', fontWeight: 400, textAlign: 'left'},
+                    ],
+                    // Deliberately omit imageRect to exercise activeFigures filtering in pdfVectorLayout.ts & pdfExport.ts prefetch
+                    preservedRegions: [{id: 'figure-1', kind: 'figure', ...figRect, hasRasterImage: true}],
+                }],
+            },
+        };
+
+        const out = await createDocumentDownload(doc, ['图内误识别文字', '图一题注'], 'translated', {
+            pdfVectorLayout: true,
+            pdfFontLoader: async () => fontBytes,
+            pdfFigureImages: {
+                '1:figure-1': {
+                    key: '1:figure-1',
+                    pageNumber: 1,
+                    regionId: 'figure-1',
+                    rect: figRect,
+                    bytes: onePixelPng,
+                    format: 'png',
+                    width: 220,
+                    height: 220,
+                    lines: [],
+                },
+            },
+        });
+        const outPdf = await PDFDocument.load(out.data as Uint8Array);
+        expect(countOrphanIndirectObjects(outPdf)).toBe(0);
+        const texts = await extractText(out.data as Uint8Array);
+        expect(texts[0]).not.toContain('图内误识别文字');
+        expect(texts[0]).toContain('图一题注');
+    });
 });

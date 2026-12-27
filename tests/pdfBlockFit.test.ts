@@ -294,4 +294,25 @@ describe('PDF layout overlay text fitting', () => {
         // Nested box completely inside lineWithInnerBox (100..120 <= 200) must not block expansion up to rightNeighbour (360)
         expect(overlays.find(entry => entry.block.segmentIndex === 2)!.spaceRight).toBeCloseTo(360 - 200 - 6);
     });
+
+    it('excludes blocks inside raster figure imageRect while preserving captions, external prose, and vector-only figure text', () => {
+        const rasterRect = {x: 196.559, y: 72.002, width: 218.88, height: 322.416};
+        const insideOcr = block(0, 240, 140, 90, 12, {kind: 'text'});
+        const insideRotatedOcr = block(1, 210, 200, 12, 60, {kind: 'text', textAngle: -90});
+        const captionBelow = block(2, 196.559, 405, 218.88, 12, {kind: 'caption', lineCount: 1});
+        const externalProse = block(3, 72, 430, 468, 24, {kind: 'text'});
+        const vectorLabel = block(4, 100, 520, 60, 10, {kind: 'figure-text', lineCount: 1});
+        const overlays = pdfOverlayBlocks(page(
+            [insideOcr, insideRotatedOcr, captionBelow, externalProse, vectorLabel],
+            {
+                width: 612,
+                height: 792,
+                preservedRegions: [
+                    {id: 'figure-1', kind: 'figure', ...rasterRect, hasRasterImage: true, imageRect: rasterRect},
+                    {id: 'figure-2', kind: 'figure', x: 80, y: 500, width: 140, height: 80},
+                ],
+            },
+        ));
+        expect(overlays.map(entry => entry.block.segmentIndex)).toEqual([2, 3, 4]);
+    });
 });

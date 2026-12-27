@@ -23,7 +23,7 @@ import {
     type PDFPage,
 } from 'pdf-lib';
 import type {PdfDocumentPage} from '@/src/features/document-translation/core/document';
-import type {PdfTranslatedFigureImage} from '../core/pdfFigureImages';
+import {isBlockCoveredByFigureRect, type PdfTranslatedFigureImage} from '../core/pdfFigureImages';
 import {fitPdfBlockText, pdfOverlayBlocks} from '../core/pdfBlockFit';
 import type {PdfMat6, PdfRgbColor, PdfStripRect} from '../core/pdfContentStrip';
 import type {PdfReadingPlan} from '../core/pdfReadingPlan';
@@ -181,6 +181,7 @@ export async function tryRenderVectorLayoutPage(request: VectorLayoutPageRequest
             const {block} = entry;
             const translation = visibleTranslations[block.segmentIndex] || '';
             if (!translation.trim() || ![block.x, block.y, block.width, block.height, block.fontSize].every(Number.isFinite)) return [];
+            if (activeFigures.some(fig => isBlockCoveredByFigureRect(block, fig.rect))) return [];
             const x = Math.max(0, Math.min(contentWidth - 1, block.x));
             const y = Math.max(0, Math.min(contentHeight - 1, block.y));
             const width = Math.max(1, Math.min(contentWidth - x, block.width + (block.lineCount <= 1 ? entry.spaceRight : 0)));

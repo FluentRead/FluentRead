@@ -7,6 +7,7 @@
  */
 import type {PdfDocumentBlock, PdfDocumentPage} from './document';
 import {pdfContentDimensions} from './pdfCoordinates';
+import {isBlockCoveredByFigureRect} from './pdfFigureImages';
 import {wrapPdfReadingText} from './pdfTextLayout';
 
 export interface PdfOverlayBlock {
@@ -77,6 +78,7 @@ export function pdfOverlayBlocks(page: PdfDocumentPage): PdfOverlayBlock[] {
     // 图内非可译标签、公式与数字单元格已由版面分析标记；图形包围盒常比可见图形大，不再按重叠面积排除正文。
     const regions = page.preservedRegions ?? [];
     const figureRegions = regions.filter(region => region.kind === 'figure');
+    const rasterImageRects = figureRegions.flatMap(region => region.hasRasterImage && region.imageRect ? [region.imageRect] : []);
     const neighbours: readonly PdfBox[] = [...page.blocks, ...regions, ...(page.layoutBoundaries ?? [])];
     const neighboursByX = [...neighbours].sort((a, b) => a.x - b.x);
     const neighboursByY = [...neighbours].sort((a, b) => a.y - b.y);
@@ -95,6 +97,8 @@ export function pdfOverlayBlocks(page: PdfDocumentPage): PdfOverlayBlock[] {
     const result: PdfOverlayBlock[] = [];
     for (const sourceBlock of page.blocks) {
         if (sourceBlock.preserveSource || PROTECTED_KINDS.has(sourceBlock.kind ?? '') || !(sourceBlock.width > 0) || !(sourceBlock.height > 0)) continue;
+        // 光栅插图内部（imageRect）禁止叠放不透明擦除遮罩；图注与外部正文位于 imageRect 之外，矢量图仍保留原有 figure-text 路径。
+        if (rasterImageRects.some(rect => isBlockCoveredByFigureRect(sourceBlock, rect))) continue;
         const isFigureText = sourceBlock.kind === 'figure-text';
         const centerX = sourceBlock.x + sourceBlock.width / 2;
         const centerY = sourceBlock.y + sourceBlock.height / 2;

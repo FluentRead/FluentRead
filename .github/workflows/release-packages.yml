@@ -139,7 +139,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     concurrency:
-      group: release-coverage-${{ github.ref }}
+      group: release-coverage-${{ github.ref }}-${{ matrix.shard }}
       cancel-in-progress: true
     strategy:
       fail-fast: false

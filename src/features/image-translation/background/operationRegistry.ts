@@ -18,6 +18,7 @@ export interface ImageOperationOptions {
     readonly inferenceBackend?: 'auto' | 'cpu';
     /** 仅由已复核的消息 sender 提供，不接受消息体自报来源。 */
     readonly documentUrl?: string;
+    readonly forceReferrer?: boolean;
     readonly manga?: true;
     readonly mangaViewport?: ImageViewport;
     readonly requestId: string;

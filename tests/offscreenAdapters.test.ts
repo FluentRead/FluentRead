@@ -463,6 +463,101 @@ describe('image translation Offscreen adapter', () => {
         await expect(adapter.fetchImage('https://pbs.twimg.com/media/demo.png')).rejects.toThrow('media custom');
     });
 
+    it('MangaLib 预置 Referer、forceReferrer 与 403 自动回退均通过临时 DNR 规则完成并清理', async () => {
+        const api = {updateSessionRules: vi.fn().mockResolvedValue(undefined)};
+        vi.stubGlobal('browser', {
+            runtime: {getURL: () => 'chrome-extension://own-extension/'},
+            declarativeNetRequest: api,
+        });
+        const controller = new AbortController();
+        const mangalibPage = 'https://mangalib.me/ru/281000--demo/read/v1/c1';
+        const mangalibImage = 'https://img3.cdnlibs.org//manga/demo/chapters/1/page.png';
+        send.mockResolvedValueOnce({success: true, image: 'data:image/jpeg;base64,mangalib'});
+        await expect(adapter.fetchImage(mangalibImage, {
+            requestId: 'mangalib-1',
+            signal: controller.signal,
+            timeoutMs: 3_000,
+            documentUrl: mangalibPage,
+        })).resolves.toBe('data:image/jpeg;base64,mangalib');
+        expect(api.updateSessionRules.mock.calls[0][0].addRules[0].action.requestHeaders)
+            .toEqual([{header: 'Referer', operation: 'set', value: 'https://mangalib.me/'}]);
+        expect(api.updateSessionRules.mock.calls[1][0]).toEqual({removeRuleIds: [2_001_460]});
+
+        // forceReferrer 强制安装源站 Referer
+        api.updateSessionRules.mockClear();
+        const otherImage = 'https://cdn.other-manga.example.net/p1.jpg';
+        const otherPage = 'https://other-manga.example.org/read/1';
+        send.mockResolvedValueOnce({success: true, image: 'data:image/jpeg;base64,forced'});
+        await expect(adapter.fetchImage(otherImage, {
+            requestId: 'forced-1',
+            signal: controller.signal,
+            timeoutMs: 3_000,
+            documentUrl: otherPage,
+            forceReferrer: true,
+        })).resolves.toBe('data:image/jpeg;base64,forced');
+        expect(api.updateSessionRules.mock.calls[0][0].addRules[0].action.requestHeaders)
+            .toEqual([{header: 'Referer', operation: 'set', value: 'https://other-manga.example.org/'}]);
+        expect(api.updateSessionRules.mock.calls[1][0]).toEqual({removeRuleIds: [2_001_460]});
+
+        // 非预置站点首次 403 时，自动带源站 Referer 重试一次
+        api.updateSessionRules.mockClear();
+        send
+            .mockResolvedValueOnce({success: false, error: '图片服务器返回 403'})
+            .mockResolvedValueOnce({success: true, image: 'data:image/jpeg;base64,recovered'});
+        await expect(adapter.fetchImage(otherImage, {
+            requestId: 'fallback-403',
+            signal: controller.signal,
+            timeoutMs: 3_000,
+            documentUrl: otherPage,
+        })).resolves.toBe('data:image/jpeg;base64,recovered');
+        expect(api.updateSessionRules.mock.calls[0][0].addRules[0].action.requestHeaders)
+            .toEqual([{header: 'Referer', operation: 'set', value: 'https://other-manga.example.org/'}]);
+        expect(api.updateSessionRules.mock.calls[1][0]).toEqual({removeRuleIds: [2_001_460]});
+
+        // 非 403、缺 documentUrl、已取消、非公网来源或无 DNR API 均不重试
+        api.updateSessionRules.mockClear();
+        send.mockResolvedValueOnce({success: false, error: '图片服务器返回 404'});
+        await expect(adapter.fetchImage(otherImage, {
+            requestId: 'no-retry-404',
+            signal: controller.signal,
+            timeoutMs: 3_000,
+            documentUrl: otherPage,
+        })).rejects.toThrow('图片服务器返回 404');
+        send.mockResolvedValueOnce({success: false, error: '图片服务器返回 403'});
+        await expect(adapter.fetchImage(otherImage, {
+            requestId: 'no-retry-no-doc',
+            signal: controller.signal,
+            timeoutMs: 3_000,
+        })).rejects.toThrow('图片服务器返回 403');
+        send.mockResolvedValueOnce({success: false, error: '图片服务器返回 403'});
+        await expect(adapter.fetchImage(otherImage, {
+            requestId: 'no-retry-file',
+            signal: controller.signal,
+            timeoutMs: 3_000,
+            documentUrl: 'file:///tmp/page.html',
+        })).rejects.toThrow('图片服务器返回 403');
+        const aborted = new AbortController();
+        send.mockImplementationOnce(async () => {
+            aborted.abort();
+            return {success: false, error: '图片服务器返回 403'};
+        });
+        await expect(adapter.fetchImage(otherImage, {
+            requestId: 'no-retry-aborted',
+            signal: aborted.signal,
+            timeoutMs: 3_000,
+            documentUrl: otherPage,
+        })).rejects.toThrow('图片服务器返回 403');
+        vi.stubGlobal('browser', {declarativeNetRequest: undefined});
+        send.mockResolvedValueOnce({success: false, error: '图片服务器返回 403'});
+        await expect(adapter.fetchImage(otherImage, {
+            requestId: 'no-retry-no-dnr',
+            signal: controller.signal,
+            timeoutMs: 3_000,
+            documentUrl: otherPage,
+        })).rejects.toThrow('图片服务器返回 403');
+        expect(api.updateSessionRules).not.toHaveBeenCalled();
+    });
+
     it('把图片 requestId、取消信号与超时预算传给 Offscreen client', async () => {
         const controller = new AbortController();
         send

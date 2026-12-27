@@ -12,9 +12,10 @@
   min-width: 0;
   margin: 0;
   padding: 3px;
-  border: 1px solid var(--fr-color-line, var(--line));
+  border: 1px solid var(--fr-card-border, var(--fr-border-subtle, var(--line)));
   border-radius: var(--fr-radius-md, 10px);
-  background: var(--fr-field-bg, var(--surface-soft));
+  background: var(--fr-color-surface, var(--surface));
+  box-shadow: var(--fr-card-shadow, var(--fr-shadow-xs));
   overflow-x: auto;
   scrollbar-width: thin;
   overscroll-behavior-x: contain;
@@ -49,9 +50,9 @@
   transform: scale(0.985);
 }
 .settings-subnavigation > button[aria-current] {
-  color: var(--fr-color-ink, var(--ink));
-  background: var(--fr-thumb-bg, var(--fr-color-surface, var(--surface)));
-  box-shadow: var(--fr-shadow-thumb, var(--fr-shadow-xs));
+  color: var(--fr-color-brand-strong, var(--brand-strong));
+  background: var(--fr-color-brand-soft, var(--brand-soft));
+  box-shadow: none;
   font-weight: 500;
 }
 .settings-subnavigation > button:focus-visible {

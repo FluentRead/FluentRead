@@ -525,14 +525,20 @@ describe('FluentRead Design System tokens & editorial guardrails', () => {
     expect(settingsPageCss).not.toContain('.modified-summary-trigger.has-changes {')
     expect(settingsPageCss).toContain('.settings-app .sidebar .modified-summary-trigger.has-changes .modified-summary-badge {\n  color: var(--fr-neutral-badge-ink, var(--muted));\n  background: var(--fr-neutral-badge-bg, var(--surface-soft));')
 
-    // Unified settings card surface & crisp border/divider hierarchy
+    // Unified crisp white settings card surface, hairline divider hierarchy, compact rose-anchored nav, and de-hazed Popup default skin
     const featureEnableCard = read('src/ui/components/FeatureEnableCard.vue')
     const settingsGroup = read('src/features/settings/ui/components/SettingsGroup.vue')
     const settingsItem = read('src/features/settings/ui/components/SettingsItem.vue')
+    const settingsNavCss = read('src/features/settings/ui/components/settings-navigation.css')
     expect(featureEnableCard).not.toContain('.feature-enable-card.enabled {')
-    expect(featureEnableCard).toContain('background: var(--fr-color-surface-soft, var(--surface-soft));')
+    expect(featureEnableCard).toContain('background: var(--fr-card-background, var(--surface));')
+    expect(settingsGroup).toContain('background: var(--fr-card-background, var(--surface));')
     expect(settingsGroup).toContain('border: 1px solid var(--fr-card-border, var(--line));')
-    expect(settingsGroup).toContain('background: var(--fr-color-line, var(--line));')
+    expect(settingsGroup).toContain('background: var(--fr-border-subtle, var(--line));')
     expect(settingsItem).toContain('.settings-item:not(.disabled):hover { background: var(--fr-nav-hover, var(--fr-color-surface-hover)); }')
+    expect(settingsNavCss).toContain('background: var(--fr-color-surface, var(--surface));')
+    expect(settingsNavCss).toContain('background: var(--fr-color-brand-soft, var(--brand-soft));')
+    expect(settingsPageCss).toContain('width: fit-content;')
+    expect(popupCss).not.toContain('.popup-shell[data-interface-skin="default"] .section-translate-button {\n  border-color: transparent;\n  background: var(--fr-field-bg')
   })
 })

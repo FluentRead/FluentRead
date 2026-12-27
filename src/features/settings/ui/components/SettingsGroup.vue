@@ -35,7 +35,7 @@ defineProps<{
   margin: 0 auto var(--fr-card-gap, 20px);
   border: 1px solid var(--fr-card-border, var(--line));
   border-radius: var(--fr-card-radius, var(--fr-radius-lg, 12px));
-  background: var(--fr-color-surface-soft, var(--surface-soft));
+  background: var(--fr-card-background, var(--surface));
   box-shadow: var(--fr-card-shadow, var(--fr-shadow-xs));
 }
 
@@ -59,7 +59,7 @@ defineProps<{
   bottom: 0;
   left: 0;
   height: 1px;
-  background: var(--fr-color-line, var(--line));
+  background: var(--fr-border-subtle, var(--line));
   pointer-events: none;
 }
 
@@ -104,7 +104,7 @@ defineProps<{
   right: 0;
   left: 0;
   height: 1px;
-  background: var(--fr-color-line, var(--line));
+  background: var(--fr-border-subtle, var(--line));
   pointer-events: none;
 }
 

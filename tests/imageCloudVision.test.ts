@@ -792,4 +792,80 @@ describe('Hybrid-B anchored SoM prompts and visionEngine grounding', () => {
         expect(transcribe.mode).toBe('transcribe');
         expect(transcribe.cacheKey.split(':')).toHaveLength(10);
     });
+
+    it('normalizes Hybrid-B anchors against sourceWidth/sourceHeight when upload is downscaled and guards mixed unanchored without dimensions', async () => {
+        const downscaledEngine = createUnifiedVisionEngine({
+            getConfig: () => createTestConfig(),
+            encodeImage: async () => ({
+                dataUrl: DOWNSCALED_IMAGE,
+                width: 1536,
+                height: 1024,
+                sourceWidth: 3000,
+                sourceHeight: 2000,
+            }),
+            translateWithImage: vi.fn(async () => JSON.stringify({
+                regions: [{anchorIndex: 0, source: 'Right', translation: '右侧', role: 'body', align: 'left'}],
+            })),
+        });
+        const large = await downscaledEngine.translate(SAMPLE_IMAGE, {
+            sourceLanguage: 'en',
+            targetLanguage: 'zh-Hans',
+            anchorBoxes: [{x0: 2000, y0: 400, x1: 2800, y1: 600}],
+            requestId: 'hb-source-dims',
+        });
+        expect(large.regions).toHaveLength(1);
+        expect(large.regions[0]?.bbox).toEqual([667, 200, 933, 300]);
+        expect(large.scaledRegions?.[0]?.pixelBbox).toEqual({x0: 2000, y0: 400, x1: 2800, y1: 600});
+
+        const mixedNoDimsEngine = createUnifiedVisionEngine({
+            getConfig: () => createTestConfig(),
+            translateWithImage: vi.fn(async () => JSON.stringify({
+                regions: [
+                    {anchorIndex: 0, source: 'Anchored', translation: '锚定', role: 'body', align: 'left'},
+                    {bbox: [10, 20, 300, 120], source: 'Extra', translation: '额外', role: 'body', align: 'left'},
+                ],
+            })),
+        });
+        const mixed = await mixedNoDimsEngine.translate(SAMPLE_IMAGE, {
+            sourceLanguage: 'en',
+            anchorBoxes: [{x0: 20, y0: 30, x1: 200, y1: 120}],
+            requestId: 'hb-mixed-nodims',
+        });
+        expect(mixed.regions).toHaveLength(2);
+        expect(mixed.scaledRegions).toBeUndefined();
+    });
+
+    it('skips prose braces before valid regions JSON, preserves writingMode, and skips caching 100%-dropped responses', async () => {
+        const prose = 'Format {x0, y0, x1, y1} as follows:\n{"note":"ignored"}\n{"regions":[{"bbox":[10,20,200,80],"source":"縦","translation":"竖","role":"body","align":"left","writingMode":"vertical"},{"bbox":[300,20,500,80],"source":"横","translation":"横","role":"body","align":"left","writingMode":"invalid"}]}';
+        const parsed = parseVisionResponse(prose, {mode: 'translate'});
+        expect(parsed.regions).toHaveLength(2);
+        expect(parsed.regions[0]?.writingMode).toBe('vertical');
+        expect(parsed.regions[1]?.writingMode).toBeUndefined();
+        expect(buildVisionTranslatePrompt({sourceLanguage: 'ja', targetLanguage: 'zh-Hans', profile: 'manga'}).systemPrompt)
+            .toContain('"writingMode":"horizontal|vertical"');
+
+        const setSpy = vi.fn();
+        const cache: VisionCachePort = {get: () => undefined, set: setSpy};
+        const dropAllEngine = createUnifiedVisionEngine({
+            getConfig: () => createTestConfig(),
+            cache,
+            translateWithImage: vi.fn(async () => JSON.stringify({
+                regions: [{bbox: [100, 100, 50, 50], source: 'Broken', translation: '坏'}],
+            })),
+        });
+        const dropped = await dropAllEngine.translate(SAMPLE_IMAGE, {sourceLanguage: 'en', requestId: 'drop-all'});
+        expect(dropped.regions).toHaveLength(0);
+        expect(dropped.droppedCount).toBe(1);
+        expect(setSpy).not.toHaveBeenCalled();
+
+        const genuinelyEmptyEngine = createUnifiedVisionEngine({
+            getConfig: () => createTestConfig(),
+            cache,
+            translateWithImage: vi.fn(async () => JSON.stringify({regions: []})),
+        });
+        const empty = await genuinelyEmptyEngine.translate(SAMPLE_IMAGE, {sourceLanguage: 'en', requestId: 'empty-ok'});
+        expect(empty.regions).toHaveLength(0);
+        expect(empty.droppedCount).toBe(0);
+        expect(setSpy).toHaveBeenCalledOnce();
+    });
 });

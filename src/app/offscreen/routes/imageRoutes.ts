@@ -34,6 +34,7 @@ import {
 type PreRecognizedRegion = NonNullable<Parameters<NonNullable<OffscreenMessageDependencies['renderPreRecognizedImage']>>[0]>['regions'][number];
 
 const VALID_REGION_ALIGNS = new Set(['left', 'center', 'right']);
+const VALID_WRITING_MODES = new Set(['horizontal', 'vertical']);
 
 function parsePreRecognizedRegions(value: unknown): PreRecognizedRegion[] {
     if (!Array.isArray(value)) {
@@ -59,6 +60,9 @@ function parsePreRecognizedRegions(value: unknown): PreRecognizedRegion[] {
         if (item.skipRender !== undefined && typeof item.skipRender !== 'boolean') {
             throw new TypeError('Offscreen region.skipRender 无效');
         }
+        if (item.writingMode !== undefined && (typeof item.writingMode !== 'string' || !VALID_WRITING_MODES.has(item.writingMode))) {
+            throw new TypeError('Offscreen region.writingMode 无效');
+        }
         return {
             bbox: [bbox[0], bbox[1], bbox[2], bbox[3]] as [number, number, number, number],
             source: item.source,
@@ -66,6 +70,7 @@ function parsePreRecognizedRegions(value: unknown): PreRecognizedRegion[] {
             ...(item.role !== undefined ? {role: item.role} : {}),
             ...(item.align !== undefined ? {align: item.align as 'left' | 'center' | 'right'} : {}),
             ...(item.skipRender !== undefined ? {skipRender: item.skipRender} : {}),
+            ...(item.writingMode !== undefined ? {writingMode: item.writingMode as 'horizontal' | 'vertical'} : {}),
         };
     });
 }
@@ -178,6 +183,7 @@ export function createImageRoutes(dependencies: OffscreenMessageDependencies): O
                     const image = requiredImage(message.image);
                     const sourceLanguage = requiredSourceLanguage(message.sourceLanguage);
                     const title = optionalTitle(message.title);
+                    const manga = message.manga === undefined ? undefined : requiredBoolean(message.manga, 'manga');
                     const preferRenderPlan = message.preferRenderPlan === undefined
                         ? undefined
                         : requiredBoolean(message.preferRenderPlan, 'preferRenderPlan');
@@ -189,6 +195,8 @@ export function createImageRoutes(dependencies: OffscreenMessageDependencies): O
                         title,
                         signal,
                         requestId,
+                        ...(manga ? {manga: true as const} : {}),
+                        ...(manga && message.mangaViewport !== undefined ? {mangaViewport: message.mangaViewport as ImageViewport} : {}),
                         ...(preferRenderPlan !== undefined ? {preferRenderPlan} : {}),
                     });
                 },

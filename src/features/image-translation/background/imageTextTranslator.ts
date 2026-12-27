@@ -625,12 +625,14 @@ export async function translateImageTexts(
     };
     const allowPartialFailure = message.allowPartialFailure === true;
     const partialFailures: ImageTextTranslationRegionFailure[] = [];
+    const failedRequestIndexes = new Set<number>();
     const sourceIndexOf = (requestIndex: number) => (
         compactSourceIndexes ? compactSourceIndexes[requestIndex]!
             : orderedRegions ? sourceIndexes[requestIndex]!
             : texts.indexOf(requestTexts[requestIndex]!)
     );
     const recordFailureAtRequestIndex = (requestIndex: number, errorText: string) => {
+        failedRequestIndexes.add(requestIndex);
         if (sourceToRequestPos) {
             sourceIndexes.forEach((sourceIndex, pos) => {
                 if (sourceToRequestPos[pos] === requestIndex) partialFailures.push({index: sourceIndex, error: errorText});
@@ -798,7 +800,9 @@ export async function translateImageTexts(
             const recordCompletedChunkPairs = (chunk: {start: number; texts: string[]}) => {
                 if (!useImageContext) return;
                 for (let offset = 0; offset < chunk.texts.length; offset++) {
-                    completedPairs.push({source: chunk.texts[offset]!, target: translations[chunk.start + offset]!});
+                    const requestIndex = chunk.start + offset;
+                    if (failedRequestIndexes.has(requestIndex)) continue;
+                    completedPairs.push({source: chunk.texts[offset]!, target: translations[requestIndex]!});
                 }
             };
             const chunks = chunkImageMultiSegmentRegions(requestTexts);

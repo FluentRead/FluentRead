@@ -409,7 +409,9 @@ describe('interface-control auto-single-translation fallback in bilingual mode',
         ]) {
             expect(shouldUseSingleTranslationInBilingualMode(document.getElementById(id)!), id).toBe(false);
         }
-        expect(classifyGenericCandidate(document.getElementById('short-link')!)).toBeNull();
+        expect(classifyGenericCandidate(document.getElementById('short-link')!)).toEqual({
+            kind: 'content', reason: 'generic-readable-label',
+        });
         expect(classifyGenericCandidate(document.getElementById('short-link')!, undefined, false, undefined, undefined, 'all'))
             .toEqual({kind: 'control', reason: 'generic-control'});
         expect(classifyGenericCandidate(document.getElementById('nav-p-inline-a')!, undefined, false, undefined, undefined, 'content', {includeSidebarRegions: true})).toBeNull();
@@ -678,9 +680,13 @@ describe('flex/grid-blockified labels, compact UI region symmetry, and tight-cli
             kind: 'content', reason: 'generic-readable-block',
         });
         expect(shouldUseSingleTranslationInBilingualMode(document.getElementById('inline-nowrap-a')!)).toBe(false);
-        expect(classifyGenericCandidate(document.getElementById('inline-nowrap-a')!, undefined, false, cache)).toBeNull();
+        expect(classifyGenericCandidate(document.getElementById('inline-nowrap-a')!, undefined, false, cache)).toEqual({
+            kind: 'content', reason: 'generic-readable-label',
+        });
         expect(shouldUseSingleTranslationInBilingualMode(document.getElementById('no-style-anchor')!)).toBe(false);
-        expect(classifyGenericCandidate(document.getElementById('no-style-anchor')!, undefined, false, cache)).toBeNull();
+        expect(classifyGenericCandidate(document.getElementById('no-style-anchor')!, undefined, false, cache)).toEqual({
+            kind: 'content', reason: 'generic-readable-label',
+        });
         for (const id of ['hard-clip-a', 'tight-height-a', 'tabindex-a']) {
             expect(shouldUseSingleTranslationInBilingualMode(document.getElementById(id)!), id).toBe(true);
             expect(classifyGenericCandidate(document.getElementById(id)!, undefined, false, cache), id).toEqual({
@@ -1440,6 +1446,67 @@ describe('flex/grid-blockified labels, compact UI region symmetry, and tight-cli
         expect(classifyGenericCandidate(get('excl-span'), (el) => el.id === 'excl-a')).toBeNull();
         expect(classifyGenericCandidate(get('timer-span'))).toBeNull();
         expect(classifyGenericCandidate(get('prose-desc-span'))).toBeNull();
+    });
+
+    it('keeps orphan inline anchors discoverable as bilingual content while yielding inline-text and plain-div anchors', () => {
+        const {document} = createStyledFixture(`
+            <main>
+                <section id="orphan-sec">
+                    <div>Block sibling</div>
+                    <a id="orphan-a" href="/orphan">Orphan link</a>
+                    <span id="inline-wrap"><a id="wrapped-orphan-a" href="/wrapped">Wrapped orphan</a></span>
+                </section>
+                <section id="inline-text-sec">
+                    <div>Block sibling</div>
+                    <span id="inline-text-wrap">Prefix <a id="inline-text-a" href="/inline-text">inline link</a></span>
+                </section>
+                <section id="block-text-sec">
+                    <div>Block sibling</div>
+                    Intro <a id="block-text-a" href="/block-text">block text link</a>
+                </section>
+                <div id="plain-div">
+                    <a id="plain-div-a" href="/plain">Plain div link</a>
+                </div>
+                <div id="action-bar">
+                    <a id="sibling-btn-a" href="/comment">Comment</a>
+                    <button>Share</button>
+                </div>
+            </main>
+        `, {
+            'orphan-a': {display: 'inline'},
+            'inline-wrap': {display: 'inline'},
+            'wrapped-orphan-a': {display: 'inline'},
+            'inline-text-wrap': {display: 'inline'},
+            'inline-text-a': {display: 'inline'},
+            'block-text-a': {display: 'inline'},
+            'plain-div-a': {display: 'inline'},
+            'sibling-btn-a': {display: 'inline'},
+        });
+        const get = (id: string) => document.getElementById(id)!;
+
+        // Orphan anchors beside block siblings keep content candidacy in default content scope.
+        expect(classifyGenericCandidate(get('orphan-a'))).toEqual({
+            kind: 'content', reason: 'generic-readable-label',
+        });
+        expect(classifyGenericCandidate(get('wrapped-orphan-a'))).toEqual({
+            kind: 'content', reason: 'generic-readable-label',
+        });
+        // Action/control bar with sibling button control keeps the standalone anchor discoverable.
+        expect(classifyGenericCandidate(get('sibling-btn-a'))).toEqual({
+            kind: 'content', reason: 'generic-readable-label',
+        });
+        // Detached ordinary anchor has no block parent and stays discoverable as content.
+        const detachedAnchor = document.createElement('a');
+        detachedAnchor.setAttribute('href', '/detached');
+        detachedAnchor.textContent = 'Detached link';
+        expect(classifyGenericCandidate(detachedAnchor)).toEqual({
+            kind: 'content', reason: 'generic-readable-label',
+        });
+        // Anchors with direct non-whitespace text siblings (inline or block) yield to inline runs.
+        expect(classifyGenericCandidate(get('inline-text-a'))).toBeNull();
+        expect(classifyGenericCandidate(get('block-text-a'))).toBeNull();
+        // Plain div without readable block children owns the whole block itself.
+        expect(classifyGenericCandidate(get('plain-div-a'))).toBeNull();
     });
 });
 

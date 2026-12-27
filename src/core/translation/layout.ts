@@ -872,6 +872,42 @@ function isCompactSensitiveAnchor(element: Element): boolean {
     return getElementTagName(element) === 'a' && !hasFocusableTabIndex(element);
 }
 
+function hasDirectNonWhitespaceText(
+    element: Element,
+    protectionOptions?: TranslationTextProtectionOptions,
+): boolean {
+    for (let child = element.firstChild; child; child = child.nextSibling) {
+        if (child.nodeType === 3 && readTranslationTextNode(child as Text, protectionOptions).trim().length > 0) {
+            return true;
+        }
+    }
+    return false;
+}
+
+/**
+ * 默认 `content` 范围内，未归属任何语义正文块且最近块级祖先因存在可读块级子节点而无法整体翻译的
+ * 独立普通 `<a>`（例如与块级元素并列或包在行内自定义元素中）保留为 `content` 候选，
+ * 既避免漏译又在双语模式下保留原文与译文；若行内链或块级宿主含直接文本兄弟，则让位给行内分段。
+ */
+function isOrphanReadableAnchor(
+    element: Element,
+    shouldStayOriginal?: (element: Element) => boolean,
+    protectionCache?: TranslationTextProtectionCache,
+    protectionOptions?: TranslationTextProtectionOptions,
+): boolean {
+    let current = element;
+    let parent = getComposedParent(current);
+    while (parent && !isBlockBoundary(parent)) {
+        if (hasDirectNonWhitespaceText(parent, protectionOptions)) return false;
+        current = parent;
+        parent = getComposedParent(current);
+    }
+    if (!parent) return true;
+    if (hasDirectNonWhitespaceText(parent, protectionOptions)) return false;
+    return hasReadableBlockChild(parent, shouldStayOriginal, protectionCache, protectionOptions) ||
+        hasNestedTranslationControl(parent, protectionOptions);
+}
+
 /**
  * 默认 `content` 范围内，普通内联/块级/可换行 `<a>` 仍属可读链接，不应被原位替换丢失原文；
  * 仅在紧凑 UI 区域（非正文祖先）、硬裁切/紧高度约束或 flex/grid + nowrap/pre 单行布局下按控件处理。
@@ -1340,7 +1376,12 @@ export function classifyGenericCandidate(
     }
 
     const block = blockBoundary || proseWrappingControl;
-    if (!block && (scope === 'content' ||
+    const orphanReadableAnchor = !block && scope === 'content' &&
+        labelInteractive &&
+        isCompactSensitiveAnchor(element) &&
+        !hasAllScopeSemanticOwner(element, shouldStayOriginal, protectionCache, protectionOptions) &&
+        isOrphanReadableAnchor(element, shouldStayOriginal, protectionCache, protectionOptions);
+    if (!block && !orphanReadableAnchor && (scope === 'content' ||
         hasAllScopeSemanticOwner(element, shouldStayOriginal, protectionCache, protectionOptions))) return null;
     if (scope === 'content' && !hasRawControlSemantics && blockBoundary &&
         shouldYieldToInlineFlexAnchor(element, shouldStayOriginal, protectionCache, protectionOptions)) {

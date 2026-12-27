@@ -108,25 +108,21 @@ export class InputTriggerSequenceController {
     ): Promise<void> {
         const {session, signal} = this;
         const {deps} = session;
-        const controlCleanupRange = isFormControl(element)
-            && this.triggerSequence?.kind === 'control'
-            && this.triggerSequence.element === element
-            ? {start: this.triggerSequence.insertedStart, end: this.triggerSequence.insertedStart + insertedSymbols.length}
-            : undefined;
+        const activeSequence = this.triggerSequence;
         this.resetKeyPresses();
         if (signal.aborted || !isInputElement(element) || element.isConnected === false) return;
         session.cancelActiveSession();
         const generation = deps.readConfigGeneration();
         const cleanupRequestId = session.activeRequestId;
         if (isFormControl(element)) {
+            const {insertedStart} = activeSequence as Extract<TriggerSequence, {kind: 'control'}>;
+            const controlCleanupRange = {start: insertedStart, end: insertedStart + insertedSymbols.length};
             const isCleanupCurrent = () => !signal.aborted
                 && cleanupRequestId === session.activeRequestId
                 && generation === deps.readConfigGeneration()
                 && session.isEnabled()
                 && !deps.isSiteDisabled();
-            const cleaned = controlCleanupRange
-                ? await session.writeOwnedText(element, '', isCleanupCurrent, 'replace', controlCleanupRange)
-                : await session.writeOwnedText(element, sourceText, isCleanupCurrent);
+            const cleaned = await session.writeOwnedText(element, '', isCleanupCurrent, 'replace', controlCleanupRange);
             if (!cleaned || cleanupRequestId !== session.activeRequestId
                 || generation !== deps.readConfigGeneration() || !session.isEnabled()) return;
             await this.onTriggerTranslation(element, sourceText);

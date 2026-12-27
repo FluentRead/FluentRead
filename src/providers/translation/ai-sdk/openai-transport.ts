@@ -81,12 +81,24 @@ function validatePayload(candidate: Record<string, unknown>): OpenAICompatiblePa
   };
 }
 
-function providerHeaders(service: string, apiKey: string): Record<string, string> | undefined {
+function isPerplexityApiHost(endpointUrl?: string): boolean {
+  if (!endpointUrl) return false;
+  try {
+    return new URL(endpointUrl).hostname.toLowerCase() === 'api.perplexity.ai';
+  } catch {
+    return false;
+  }
+}
+
+function providerHeaders(service: string, apiKey: string, endpointUrl?: string): Record<string, string> | undefined {
   const headers: Record<string, string> = {};
   if (service === services.azureOpenai && apiKey) headers['api-key'] = apiKey;
   if (service === services.openrouter) {
     headers['HTTP-Referer'] = 'https://read.thinkstu.com';
     headers['X-Title'] = 'FluentRead';
+  }
+  if (service === services.perplexity && isPerplexityApiHost(endpointUrl)) {
+    headers['X-Pplx-Integration'] = 'fluentread';
   }
   return Object.keys(headers).length > 0 ? headers : undefined;
 }
@@ -546,7 +558,7 @@ async function translateSingle(
     return await runPreparedRequest({
       endpoint,
       apiKey: service === services.azureOpenai ? undefined : apiKey || undefined,
-      headers: providerHeaders(service, apiKey),
+      headers: providerHeaders(service, apiKey, endpoint.exactEndpoint || endpoint.baseURL),
       requestBody,
       fetch: (input, init) => transportFetch(input, {
         ...init, headers: mergeCustomHeaders(init?.headers, customHeaders),

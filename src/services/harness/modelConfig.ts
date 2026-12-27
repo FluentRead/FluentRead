@@ -45,12 +45,24 @@ export function endpointFor(config: Config, service: string, model: string): Res
   return resolveOpenAICompatibleEndpoint(service, config);
 }
 
-export function serviceHeaders(service: string, apiKey: string): Record<string, string> | undefined {
+function isPerplexityApiHost(endpointUrl?: string): boolean {
+  if (!endpointUrl) return false;
+  try {
+    return new URL(endpointUrl).hostname.toLowerCase() === 'api.perplexity.ai';
+  } catch {
+    return false;
+  }
+}
+
+export function serviceHeaders(service: string, apiKey: string, endpointUrl?: string): Record<string, string> | undefined {
   const headers: Record<string, string> = {};
   if (service === services.azureOpenai && apiKey) headers['api-key'] = apiKey;
   if (service === services.openrouter) {
     headers['HTTP-Referer'] = 'https://read.thinkstu.com';
     headers['X-Title'] = 'FluentRead Harness';
+  }
+  if (service === services.perplexity && (!endpointUrl || isPerplexityApiHost(endpointUrl))) {
+    headers['X-Pplx-Integration'] = 'fluentread';
   }
   return Object.keys(headers).length ? headers : undefined;
 }

@@ -30,11 +30,24 @@ function fixture(url = 'https://example.test/controls', scope: 'content' | 'all'
     const core = createTranslationCore({url: new URL(url), scope});
     Object.defineProperty(window, 'getComputedStyle', {
         configurable: true,
-        value: (element: Element) => ({
-            display: element.getAttribute('data-display') ??
-                (['SPAN', 'A'].includes(element.tagName) ? 'inline' : 'block'),
-            getPropertyValue: () => '',
-        }),
+        value: (element: Element) => {
+            const isToolbarItem = element.parentElement?.id === 'toolbar';
+            return {
+                display: isToolbarItem
+                    ? 'inline-flex'
+                    : element.getAttribute('data-display') ??
+                        (['SPAN', 'A'].includes(element.tagName) ? 'inline' : 'block'),
+                whiteSpace: isToolbarItem ? 'nowrap' : '',
+                height: isToolbarItem ? '32px' : '',
+                lineHeight: isToolbarItem ? '20px' : '',
+                boxSizing: isToolbarItem ? 'border-box' : '',
+                paddingTop: isToolbarItem ? '0px' : '',
+                paddingBottom: isToolbarItem ? '0px' : '',
+                borderTopWidth: isToolbarItem ? '1px' : '',
+                borderBottomWidth: isToolbarItem ? '1px' : '',
+                getPropertyValue: () => '',
+            };
+        },
     });
     return {document, window, core};
 }
@@ -348,5 +361,80 @@ describe('交互控件翻译所有权回归', () => {
         expect(discovered).toContain(first);
         expect(discovered).not.toContain(second);
         expect(discovered.some((element) => element.textContent === 'Third paragraph added after invalidate.')).toBe(true);
+    });
+
+    it('keeps ordinary links outside prose tags in bilingual content mode without splitting sentences', () => {
+        const {document, window, core} = fixture();
+        document.body.innerHTML = `<main>
+            <div id="standalone"><a id="standalone-link" href="/docs">Help center</a></div>
+            <div id="inline-sentence">Read <a id="inline-link" href="/docs">the guide</a> now</div>
+            <section id="nested-section"><a id="nested-link" href="/a"><span>Nested</span> <strong>link</strong></a></section>
+            <div id="flex-wrap-host"><a id="flex-wrap-nested" href="/w" data-display="inline-flex"><span>Nested</span> <strong>flex link</strong></a></div>
+            <a id="flex-wrap-direct" href="/wt" data-display="flex">Wrapped link text</a>
+        </main>`;
+        Object.defineProperty(window, 'getComputedStyle', {
+            configurable: true,
+            value: (element: Element) => {
+                const parentDisplay = element.parentElement?.getAttribute('data-display') ?? '';
+                const isFlexGridChild = ['flex', 'inline-flex', 'grid', 'inline-grid'].includes(parentDisplay);
+                return {
+                    display: element.getAttribute('data-display') ??
+                        (isFlexGridChild
+                            ? 'block'
+                            : (['SPAN', 'A', 'STRONG'].includes(element.tagName) ? 'inline' : 'block')),
+                    whiteSpace: element.id.startsWith('flex-wrap-') ? 'normal' : '',
+                    getPropertyValue: () => '',
+                };
+            },
+        });
+
+        const candidates = core.discover(document);
+        for (const id of ['standalone', 'inline-sentence', 'nested-section', 'flex-wrap-host', 'flex-wrap-direct']) {
+            const container = document.getElementById(id)!;
+            expect(candidates.filter((candidate) => container.contains(candidate.element)), id)
+                .toEqual([expect.objectContaining({element: container, kind: 'content'})]);
+        }
+        const flexWrapNested = document.getElementById('flex-wrap-nested')!;
+        expect(classifyGenericCandidate(flexWrapNested.querySelector('span')!)).toBeNull();
+        expect(classifyGenericCandidate(flexWrapNested.querySelector('strong')!)).toBeNull();
+        expect(core.resolve(flexWrapNested.querySelector('strong')!.firstChild))
+            .toMatchObject({element: document.getElementById('flex-wrap-host'), kind: 'content'});
+        expect(extractTranslationText(document.getElementById('inline-sentence')!)).toBe('Read the guide now');
+        expect(core.resolve(document.getElementById('inline-link')!.firstChild))
+            .toMatchObject({element: document.getElementById('inline-sentence'), kind: 'content'});
+        expect(core.resolve(document.getElementById('nested-link')!.querySelector('strong')!))
+            .toMatchObject({element: document.getElementById('nested-section'), kind: 'content'});
+
+        // Verify bilingual render, restore, re-translate, and single-translation-only mode preserve href.
+        const standalone = document.getElementById('standalone')! as HTMLElement;
+        const link = document.getElementById('standalone-link')!;
+        const originalHTML = standalone.innerHTML;
+        for (let attemptIndex = 0; attemptIndex < 2; attemptIndex += 1) {
+            const attempt = beginTranslation(standalone, 'bilingual', 'content', false, 'Help center')!;
+            expect(markTranslationComplete(standalone, attempt.state, attempt.generation, false)).toBe(true);
+            const bilingual = document.createElement('span');
+            bilingual.className = 'fluent-read-bilingual-content';
+            bilingual.setAttribute('data-fr-translation-owned', 'true');
+            bilingual.textContent = '帮助中心';
+            standalone.appendChild(bilingual);
+            expect(link.textContent).toBe('Help center');
+            expect(link.getAttribute('href')).toBe('/docs');
+            expect(standalone.querySelector('.fluent-read-bilingual-content')?.textContent).toBe('帮助中心');
+            restoreTranslation(standalone);
+            expect(standalone.innerHTML).toBe(originalHTML);
+        }
+
+        const singleParts = collectLiveTranslationTextSlots(standalone, core.shouldStayOriginal);
+        expect(singleParts.map((part) => part.source)).toEqual(['Help center']);
+        const singleNodes = singleParts.map((part) => part.node);
+        const singleAttempt = beginTranslation(standalone, 'single', 'content', false, 'Help center', singleNodes)!;
+        expect(markTranslationComplete(standalone, singleAttempt.state, singleAttempt.generation, false)).toBe(true);
+        setLiveTranslationSourceSnapshot(standalone, singleNodes);
+        singleParts[0]!.node.nodeValue = '帮助中心';
+        setTextSlotsApplied(standalone, singleNodes);
+        expect(link.textContent).toBe('帮助中心');
+        expect(link.getAttribute('href')).toBe('/docs');
+        restoreTranslation(standalone);
+        expect(standalone.innerHTML).toBe(originalHTML);
     });
 });

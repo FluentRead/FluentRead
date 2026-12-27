@@ -2,7 +2,7 @@
  * @file src/core/translation/layout.ts
  *
  * 文件职责：判定页面元素的语义块、内联关系和可重组边界，为候选引擎选择合理翻译粒度并保护页面布局；站点非原子行内容器保留直属正文，受信 man 手册说明段在悬浮和全文中共享正文块边界，并在通用层识别旧式连续换行分段容器（含 inline font/span 包装）。
- * 主要内容：按统一的按钮语义（原生 button/option/optgroup、按钮型 input、ARIA 控件角色、按钮类名）与呈标签形态的交互外壳及紧凑导航/工具栏控件区分正文与控件，在标签形态判定中豁免被 flex/grid 块化的内联子标签并避免导航/工具栏控件被外层 `<a>`/`<li>` 误屏蔽（内层非交互标签主动让位于紧凑区域 `<a>` 控件），识别包裹语义正文块或长段多句正文卡片的伪按钮以保留双语阅读；导出紧凑单译文候选与双语紧裁切回退检测函数（跳过扩展自身双语译文产物并避开正文与 line-clamp）；识别 heading、block、inline、纯文本正文 pre、结构标签、嵌入式 aside、可选放开的侧边栏区域和 reparent 边界，保持交互控件对内部标签的翻译所有权，并在 tooltip 边界停止向外归属，限制直接子节点探测数量，复验已渲染候选时把已验证原文槽视为透明包装，提供候选目标、双语模式单译文降级判定、旧式双 br 分段屏障及内联 run 相关的布局函数。 可核对的公开符号包括 isSemanticHeadingElement、getElementDisplay、isBlockBoundary、isStructuralContainer、hasStructuralAncestor、isLongOrMultiSentenceProseText、isTranslationControlElement、shouldUseSingleTranslationInBilingualMode、isCompactSingleTranslationCandidate、hasTightBilingualClip、findTranslationControlOwner、hasDirectReadableText、hasReadableBlockChild、collectDoubleBrParagraphBarriers。
+ * 主要内容：按统一的按钮语义（原生 button/option/optgroup、按钮型 input、ARIA 控件角色、按钮类名）与呈标签形态的交互外壳及紧凑导航/工具栏控件区分正文与控件，在默认 `content` 范围内对无 `tabindex >= 0` 且无按钮语义的 `<a>` 仅在紧凑 UI 区域（非正文祖先）、硬裁切/紧高度或 flex/grid + nowrap/pre 单行约束下判为控件以保护普通链接双语对照，在标签形态判定中豁免被 flex/grid 块化的内联子标签并避免导航/工具栏控件被外层 `<a>`/`<li>` 误屏蔽（内层非交互标签主动让位于紧凑区域 `<a>` 控件），识别包裹语义正文块或长段多句正文卡片的伪按钮以保留双语阅读；导出紧凑单译文候选与双语紧裁切回退检测函数（跳过扩展自身双语译文产物并避开正文与 line-clamp）；识别 heading、block、inline、纯文本正文 pre、结构标签、嵌入式 aside、可选放开的侧边栏区域和 reparent 边界，保持交互控件对内部标签的翻译所有权，并在 tooltip 边界停止向外归属，限制直接子节点探测数量，复验已渲染候选时把已验证原文槽视为透明包装，提供候选目标、双语模式单译文降级判定、旧式双 br 分段屏障及内联 run 相关的布局函数。 可核对的公开符号包括 isSemanticHeadingElement、getElementDisplay、isBlockBoundary、isStructuralContainer、hasStructuralAncestor、isLongOrMultiSentenceProseText、isTranslationControlElement、shouldUseSingleTranslationInBilingualMode、isCompactSingleTranslationCandidate、hasTightBilingualClip、findTranslationControlOwner、hasDirectReadableText、hasReadableBlockChild、collectDoubleBrParagraphBarriers。
  * 模块边界：本文件属于可独立测试的 core 候选领域；可以读取传入 DOM 以计算结果，但不访问配置存储、不调用 provider、不注册页面监听器，也不负责译文渲染或 feature 生命周期。
  */
 
@@ -868,10 +868,103 @@ function hasAllScopeSemanticOwner(
     return result;
 }
 
+function isCompactSensitiveAnchor(element: Element): boolean {
+    return getElementTagName(element) === 'a' && !hasFocusableTabIndex(element);
+}
+
+function hasDirectNonWhitespaceText(
+    element: Element,
+    protectionOptions?: TranslationTextProtectionOptions,
+): boolean {
+    for (let child = element.firstChild; child; child = child.nextSibling) {
+        if (child.nodeType === 3 && readTranslationTextNode(child as Text, protectionOptions).trim().length > 0) {
+            return true;
+        }
+    }
+    return false;
+}
+
+/**
+ * 默认 `content` 范围内，未归属任何语义正文块且最近块级祖先因存在可读块级子节点而无法整体翻译的
+ * 独立普通 `<a>`（例如与块级元素并列或包在行内自定义元素中）保留为 `content` 候选，
+ * 既避免漏译又在双语模式下保留原文与译文；若行内链或块级宿主含直接文本兄弟，则让位给行内分段。
+ */
+function isOrphanReadableAnchor(
+    element: Element,
+    shouldStayOriginal?: (element: Element) => boolean,
+    protectionCache?: TranslationTextProtectionCache,
+    protectionOptions?: TranslationTextProtectionOptions,
+): boolean {
+    let current = element;
+    let parent = getComposedParent(current);
+    while (parent && !isBlockBoundary(parent)) {
+        if (hasDirectNonWhitespaceText(parent, protectionOptions)) return false;
+        current = parent;
+        parent = getComposedParent(current);
+    }
+    if (!parent) return true;
+    if (hasDirectNonWhitespaceText(parent, protectionOptions)) return false;
+    return hasReadableBlockChild(parent, shouldStayOriginal, protectionCache, protectionOptions) ||
+        hasNestedTranslationControl(parent, protectionOptions);
+}
+
+/**
+ * 默认 `content` 范围内，普通内联/块级/可换行 `<a>` 仍属可读链接，不应被原位替换丢失原文；
+ * 仅在紧凑 UI 区域（非正文祖先）、硬裁切/紧高度约束或 flex/grid + nowrap/pre 单行布局下按控件处理。
+ */
+function isCompactAnchorControl(
+    element: Element,
+    shouldStayOriginal?: (element: Element) => boolean,
+    protectionCache?: TranslationTextProtectionCache,
+    protectionOptions?: TranslationTextProtectionOptions,
+    preloadedStyle?: ClipStyleLike,
+): boolean {
+    if (hasCompactUIRegionAncestor(element) &&
+        !hasCompactUIRegionProseAncestor(element, shouldStayOriginal, protectionCache, protectionOptions)) {
+        return true;
+    }
+    const style = preloadedStyle ?? (getCachedComputedStyle(element) as ClipStyleLike | undefined);
+    if (!style) return false;
+    if (matchesHardClipCompactStyle(element, style) || matchesTightExplicitHeight(element, style)) {
+        return true;
+    }
+    const display = readStyleProp(style, style.display, 'display');
+    const whiteSpace = readStyleProp(style, style.whiteSpace, 'white-space');
+    return flexOrGridDisplays.has(display) && (whiteSpace === 'nowrap' || whiteSpace === 'pre');
+}
+
+/**
+ * 普通 `inline-flex`/`inline-grid` `<a>` 会被 CSS 块化其直接内联标签子项；
+ * 若子项抢先成为独立 `content` 块，会在水平链接行内各自插入双语行导致竖排挤压。
+ * 让位给非控件、非紧凑、未受保护的 `<a>` 及其外层块级宿主后，整句保持为单一双语块。
+ */
+function shouldYieldToInlineFlexAnchor(
+    element: Element,
+    shouldStayOriginal?: (element: Element) => boolean,
+    protectionCache?: TranslationTextProtectionCache,
+    protectionOptions?: TranslationTextProtectionOptions,
+): boolean {
+    if (!blockifiableInlineLabelTags.has(getElementTagName(element)) || hasFocusableTabIndex(element)) {
+        return false;
+    }
+    const parent = getComposedParent(element);
+    if (!parent || getElementTagName(parent) !== 'a' || isBlockBoundary(parent)) return false;
+    const parentStyle = getCachedComputedStyle(parent) as ClipStyleLike | undefined;
+    if (!parentStyle || !flexOrGridDisplays.has(readStyleProp(parentStyle, parentStyle.display, 'display'))) {
+        return false;
+    }
+    return !isRawTranslationControlElement(parent) &&
+        !shouldStayOriginal?.(parent) &&
+        !isProtectedTextElement(parent) &&
+        !isCompactAnchorControl(parent, shouldStayOriginal, protectionCache, protectionOptions, parentStyle) &&
+        !hasProseBlockDescendant(element) &&
+        !hasNestedTranslationControl(parent, protectionOptions);
+}
+
 /**
  * 判定元素在双语模式下是否应自动降级为紧凑单译文模式，避免第二行译文撑破固定高度的交互控件。
  * 覆盖原生/ARIA 控件（含 `<option>`/`<optgroup>`）、紧凑导航/工具栏标签以及标签形态的交互外壳；
- * 包裹长段或多句正文的按钮卡片、标题与正文块仍保持双语对照。
+ * 普通 `<a>` 链接、包裹长段或多句正文的按钮卡片、标题与正文块仍保持双语对照。
  */
 export function shouldUseSingleTranslationInBilingualMode(
     element: Element,
@@ -881,8 +974,10 @@ export function shouldUseSingleTranslationInBilingualMode(
     if (findTranslationControlOwner(element, protectionOptions) !== null) return true;
     if (isSemanticHeadingElement(element)) return false;
     if (isProseWrappingControl(element, protectionOptions)) return false;
-    if (isInteractiveSurface(element, protectionOptions)
-        && isControlLabelSurface(element, undefined, undefined, protectionOptions)) {
+    if (isInteractiveSurface(element, protectionOptions) &&
+        isControlLabelSurface(element, undefined, undefined, protectionOptions) &&
+        (!isCompactSensitiveAnchor(element) ||
+            isCompactAnchorControl(element, undefined, undefined, protectionOptions))) {
         return true;
     }
     return isBlockBoundary(element) &&
@@ -1248,14 +1343,21 @@ export function classifyGenericCandidate(
     const compactUIRegionControl = !hasRawControlSemantics && !semanticHeading && blockBoundary &&
         isCompactUIRegionControl(element, shouldStayOriginal, protectionCache, protectionOptions) &&
         !hasCompactUIRegionProseAncestor(element, shouldStayOriginal, protectionCache, protectionOptions);
-    const interactiveControl = !hasRawControlSemantics && (
-        (scope === 'all' && isAllScopeControl(element, protectionOptions)) ||
-        (isInteractiveSurface(element, protectionOptions) &&
-            isControlLabelSurface(element, shouldStayOriginal, protectionCache, protectionOptions))
-    );
+    const scopeAllInteractive = !hasRawControlSemantics &&
+        scope === 'all' &&
+        isAllScopeControl(element, protectionOptions);
+    const labelInteractive = !hasRawControlSemantics && !scopeAllInteractive &&
+        isInteractiveSurface(element, protectionOptions) &&
+        isControlLabelSurface(element, shouldStayOriginal, protectionCache, protectionOptions);
+    const interactiveControl = scopeAllInteractive || labelInteractive;
+    const ownsInteractiveControl = interactiveControl &&
+        !hasAllScopeSemanticOwner(element, shouldStayOriginal, protectionCache, protectionOptions) &&
+        (scopeAllInteractive ||
+            !isCompactSensitiveAnchor(element) ||
+            isCompactAnchorControl(element, shouldStayOriginal, protectionCache, protectionOptions));
     if ((hasRawControlSemantics && !proseWrappingControl) ||
         compactUIRegionControl ||
-        (interactiveControl && !hasAllScopeSemanticOwner(element, shouldStayOriginal, protectionCache, protectionOptions))) {
+        ownsInteractiveControl) {
         // 紧凑导航/工具栏内的非交互子标签（如 flex <a> 下的 blockified <span>）让位于外层 <a>，
         // 避免子标签在后序遍历中抢先成为独立候选。
         if (compactUIRegionControl && !interactiveControl &&
@@ -1274,8 +1376,17 @@ export function classifyGenericCandidate(
     }
 
     const block = blockBoundary || proseWrappingControl;
-    if (!block && (scope === 'content' ||
+    const orphanReadableAnchor = !block && scope === 'content' &&
+        labelInteractive &&
+        isCompactSensitiveAnchor(element) &&
+        !hasAllScopeSemanticOwner(element, shouldStayOriginal, protectionCache, protectionOptions) &&
+        isOrphanReadableAnchor(element, shouldStayOriginal, protectionCache, protectionOptions);
+    if (!block && !orphanReadableAnchor && (scope === 'content' ||
         hasAllScopeSemanticOwner(element, shouldStayOriginal, protectionCache, protectionOptions))) return null;
+    if (scope === 'content' && !hasRawControlSemantics && blockBoundary &&
+        shouldYieldToInlineFlexAnchor(element, shouldStayOriginal, protectionCache, protectionOptions)) {
+        return null;
+    }
     // GitHub Primer 等组件用 display:flex 的 span 排版按钮标签。后序发现必须等到
     // 控件本身再选 control，否则标签会抢先成为 content 并在固定高度按钮里插入双语行。
     const controlOwner = findTranslationControlOwner(element, protectionOptions);

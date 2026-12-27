@@ -370,6 +370,7 @@ describe('interface-control auto-single-translation fallback in bilingual mode',
                 </ul>
                 <h2 id="nav-heading">Quick Links</h2>
                 <p id="nav-prose">Browse the complete API reference documentation for version 2.0.</p>
+                <p id="nav-p-link-wrap"><a id="nav-p-inline-a" href="#nav-p">Nav paragraph link</a></p>
                 <article><div id="nav-article-item">Article digest</div></article>
                 <div role="article"><div id="nav-role-article-item">Role article digest</div></div>
             </nav>
@@ -397,17 +398,25 @@ describe('interface-control auto-single-translation fallback in bilingual mode',
 
         for (const id of [
             'nav-active', 'nav-nested', 'nav-link', 'toolbar-item', 'tab-btn', 'tab-div', 'menu-item', 'role-option',
-            'save-btn', 'save-label', 'input-btn', 'role-btn', 'btn-link', 'short-link', 'native-optgroup', 'native-option',
+            'save-btn', 'save-label', 'input-btn', 'role-btn', 'btn-link', 'native-optgroup', 'native-option',
         ]) {
             expect(shouldUseSingleTranslationInBilingualMode(document.getElementById(id)!), id).toBe(true);
         }
         expect(isTranslationControlElement(document.getElementById('input-btn')!)).toBe(true);
         for (const id of [
-            'nav-heading', 'nav-prose', 'nav-article-item', 'nav-role-article-item',
-            'toolbar-sentence', 'sentence-link', 'plain-inline',
+            'nav-heading', 'nav-prose', 'nav-p-inline-a', 'nav-article-item', 'nav-role-article-item',
+            'toolbar-sentence', 'short-link', 'sentence-link', 'plain-inline',
         ]) {
             expect(shouldUseSingleTranslationInBilingualMode(document.getElementById(id)!), id).toBe(false);
         }
+        expect(classifyGenericCandidate(document.getElementById('short-link')!)).toEqual({
+            kind: 'content', reason: 'generic-readable-label',
+        });
+        expect(classifyGenericCandidate(document.getElementById('short-link')!, undefined, false, undefined, undefined, 'all'))
+            .toEqual({kind: 'control', reason: 'generic-control'});
+        expect(classifyGenericCandidate(document.getElementById('nav-p-inline-a')!, undefined, false, undefined, undefined, 'content', {includeSidebarRegions: true})).toBeNull();
+        expect(classifyGenericCandidate(document.getElementById('nav-link')!, undefined, false, undefined, undefined, 'content', {includeSidebarRegions: true}))
+            .toEqual({kind: 'control', reason: 'generic-control'});
 
         const candidates = core.discover(document);
         const kindOf = (id: string) => candidates.find((candidate) => candidate.element.id === id)?.kind;
@@ -625,13 +634,19 @@ describe('flex/grid-blockified labels, compact UI region symmetry, and tight-cli
                 <a id="div-child-a" href="#div"><div id="div-child">Block child</div></a>
                 <a id="block-parent-a" href="#block"><span id="block-parent-span">Not flex parent</span></a>
                 <a id="wide-a" href="#wide"><span>Base</span></a>
+                <a id="plain-flex-wrap-a" href="#wrap">Wrapped flex link</a>
+                <a id="inline-nowrap-a" href="#nowrap">Inline nowrap</a>
+                <a id="no-style-anchor" href="#nostyle">No style</a>
+                <a id="hard-clip-a" href="#clip">Clipped link</a>
+                <a id="tight-height-a" href="#tight" style="height: 32px">Fixed height link</a>
+                <a id="tabindex-a" href="#focus" tabindex="0">Focusable link</a>
             </main>
         `, {
-            'tab-a': {display: 'flex'},
+            'tab-a': {display: 'flex', whiteSpace: 'nowrap'},
             'tab-span': {display: 'block'},
-            'nested-flex-a': {display: 'flex'},
+            'nested-flex-a': {display: 'flex', whiteSpace: 'nowrap'},
             'nested-flex-span': {display: 'flex'},
-            'grid-a': {display: 'inline-grid'},
+            'grid-a': {display: 'inline-grid', whiteSpace: 'pre'},
             'grid-strong': {display: 'block'},
             'prose-span-a': {display: 'inline-flex'},
             'prose-span': {display: 'block'},
@@ -640,7 +655,12 @@ describe('flex/grid-blockified labels, compact UI region symmetry, and tight-cli
             'block-parent-a': {display: 'block'},
             'block-parent-span': {display: 'block'},
             'wide-a': {display: 'flex'},
-        });
+            'plain-flex-wrap-a': {display: 'flex', whiteSpace: 'normal'},
+            'inline-nowrap-a': {display: 'inline', whiteSpace: 'nowrap'},
+            'hard-clip-a': {display: 'inline', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis'},
+            'tight-height-a': {display: 'inline', overflow: 'visible', height: '32px', lineHeight: '20px'},
+            'tabindex-a': {display: 'inline'},
+        }, {omitStyleIds: ['no-style-anchor']});
         const wideA = document.getElementById('wide-a')!;
         for (let i = 0; i < 129; i += 1) wideA.appendChild(document.createElement('span'));
 
@@ -654,6 +674,25 @@ describe('flex/grid-blockified labels, compact UI region symmetry, and tight-cli
         expect(shouldUseSingleTranslationInBilingualMode(document.getElementById('tab-a')!)).toBe(true);
         expect(shouldUseSingleTranslationInBilingualMode(document.getElementById('nested-flex-a')!)).toBe(true);
         expect(shouldUseSingleTranslationInBilingualMode(document.getElementById('grid-a')!)).toBe(true);
+        // Plain flex/inline/un-styled anchors remain bilingual content, while hard-clip, tight-height, and tabindex>=0 anchors stay controls.
+        expect(shouldUseSingleTranslationInBilingualMode(document.getElementById('plain-flex-wrap-a')!)).toBe(false);
+        expect(classifyGenericCandidate(document.getElementById('plain-flex-wrap-a')!, undefined, false, cache)).toEqual({
+            kind: 'content', reason: 'generic-readable-block',
+        });
+        expect(shouldUseSingleTranslationInBilingualMode(document.getElementById('inline-nowrap-a')!)).toBe(false);
+        expect(classifyGenericCandidate(document.getElementById('inline-nowrap-a')!, undefined, false, cache)).toEqual({
+            kind: 'content', reason: 'generic-readable-label',
+        });
+        expect(shouldUseSingleTranslationInBilingualMode(document.getElementById('no-style-anchor')!)).toBe(false);
+        expect(classifyGenericCandidate(document.getElementById('no-style-anchor')!, undefined, false, cache)).toEqual({
+            kind: 'content', reason: 'generic-readable-label',
+        });
+        for (const id of ['hard-clip-a', 'tight-height-a', 'tabindex-a']) {
+            expect(shouldUseSingleTranslationInBilingualMode(document.getElementById(id)!), id).toBe(true);
+            expect(classifyGenericCandidate(document.getElementById(id)!, undefined, false, cache), id).toEqual({
+                kind: 'control', reason: 'generic-control',
+            });
+        }
         // Prose descendants, non-inline div children, non-flex parents, and over-wide probes still fail label surface.
         expect(shouldUseSingleTranslationInBilingualMode(document.getElementById('prose-span-a')!)).toBe(false);
         expect(shouldUseSingleTranslationInBilingualMode(document.getElementById('div-child-a')!)).toBe(false);
@@ -1325,6 +1364,149 @@ describe('flex/grid-blockified labels, compact UI region symmetry, and tight-cli
         ]) {
             expect(hasTightBilingualClip(get(id)), id).toBe(false);
         }
+    });
+
+    it('yields blockified inline labels inside plain inline-flex/inline-grid anchors to the outer block candidate', () => {
+        const {document, core} = createStyledFixture(`
+            <main>
+                <div id="if-wrap"><a id="if-a" href="/if"><span id="if-span">Getting started</span> <strong id="if-strong">guide</strong></a></div>
+                <div id="ig-wrap"><a id="ig-a" href="/ig"><span id="ig-span">API</span> <strong id="ig-strong">reference</strong></a></div>
+                <div id="div-child-wrap"><a id="div-child-if-a" href="/d"><div id="div-child-if">Block child</div></a></div>
+                <div id="focus-wrap"><a id="focus-if-a" href="/f"><span id="focus-if-span" tabindex="0">Focusable sentence inside inline flex.</span></a></div>
+                <div id="plain-div-wrap"><div id="plain-div-parent"><span id="plain-div-span">Child</span></div></div>
+                <div id="block-flex-wrap"><a id="block-flex-a" href="/bf"><span id="block-flex-span">Flex block</span></a></div>
+                <div id="inline-parent-wrap"><a id="inline-parent-a" href="/ip"><span id="inline-parent-span">Inline parent</span></a></div>
+                <div id="omit-parent-wrap"><a id="omit-parent-a" href="/op"><span id="omit-parent-span">No parent style</span></a></div>
+                <div id="raw-btn-wrap"><a id="raw-btn-a" class="btn" href="/rb"><span id="raw-btn-span">First sentence inside button card. Second sentence stays bilingual.</span></a></div>
+                <div id="excl-wrap"><a id="excl-a" href="/ex"><span id="excl-span">Excluded anchor child</span></a></div>
+                <div id="timer-wrap"><a id="timer-a" role="timer" href="/tm"><span id="timer-span">Elapsed time</span></a></div>
+                <div id="compact-wrap"><a id="compact-a" href="/cp"><span id="compact-span">Compact tab</span></a></div>
+                <div id="prose-desc-wrap"><a id="prose-desc-a" href="/pd"><span id="prose-desc-span"><p>Nested prose</p></span></a></div>
+                <div id="nested-btn-wrap"><a id="nested-btn-a" href="/nb"><button id="nested-btn">Star</button><span id="nested-btn-span">Fork</span></a></div>
+            </main>
+        `, {
+            'if-a': {display: 'inline-flex', whiteSpace: 'normal'},
+            'if-span': {display: 'block'},
+            'if-strong': {display: 'block'},
+            'ig-a': {display: 'inline-grid', whiteSpace: 'normal'},
+            'ig-span': {display: 'block'},
+            'ig-strong': {display: 'block'},
+            'div-child-if-a': {display: 'inline-flex', whiteSpace: 'normal'},
+            'div-child-if': {display: 'block'},
+            'focus-if-a': {display: 'inline-flex', whiteSpace: 'normal'},
+            'focus-if-span': {display: 'block'},
+            'plain-div-span': {display: 'block'},
+            'block-flex-a': {display: 'flex', whiteSpace: 'normal'},
+            'block-flex-span': {display: 'block'},
+            'inline-parent-a': {display: 'inline', whiteSpace: 'normal'},
+            'inline-parent-span': {display: 'block'},
+            'omit-parent-span': {display: 'block'},
+            'raw-btn-a': {display: 'inline-flex', whiteSpace: 'normal'},
+            'raw-btn-span': {display: 'block'},
+            'excl-a': {display: 'inline-flex', whiteSpace: 'normal'},
+            'excl-span': {display: 'block'},
+            'timer-a': {display: 'inline-flex', whiteSpace: 'normal'},
+            'timer-span': {display: 'block'},
+            'compact-a': {display: 'inline-flex', whiteSpace: 'nowrap'},
+            'compact-span': {display: 'block'},
+            'prose-desc-a': {display: 'inline-flex', whiteSpace: 'normal'},
+            'prose-desc-span': {display: 'block'},
+            'nested-btn-a': {display: 'inline-flex', whiteSpace: 'normal'},
+            'nested-btn-span': {display: 'block'},
+        }, {omitStyleIds: ['omit-parent-a']});
+
+        const get = (id: string) => document.getElementById(id)!;
+        // Positive cases: inline-flex and inline-grid anchors keep one outer content candidate.
+        expect(classifyGenericCandidate(get('if-span'))).toBeNull();
+        expect(classifyGenericCandidate(get('if-strong'))).toBeNull();
+        expect(classifyGenericCandidate(get('ig-span'))).toBeNull();
+        expect(classifyGenericCandidate(get('ig-strong'))).toBeNull();
+        const discovered = core.discover(document);
+        for (const hostId of ['if-wrap', 'ig-wrap']) {
+            const host = get(hostId);
+            expect(discovered.filter((item) => host.contains(item.element)), hostId)
+                .toEqual([expect.objectContaining({element: host, kind: 'content'})]);
+        }
+
+        // Detached blockified span does not yield.
+        const detached = document.createElement('span');
+        detached.setAttribute('data-display', 'block');
+        detached.textContent = 'Detached';
+        expect(classifyGenericCandidate(detached)).toEqual({kind: 'content', reason: 'generic-readable-block'});
+
+        // Negative cases: none of these yield to a parent anchor as a plain inline-flex/inline-grid label.
+        for (const id of [
+            'div-child-if', 'focus-if-span', 'plain-div-span', 'block-flex-span',
+            'inline-parent-span', 'omit-parent-span', 'raw-btn-span',
+            'compact-span', 'nested-btn-span',
+        ]) {
+            expect(classifyGenericCandidate(get(id)), id).toEqual({kind: 'content', reason: 'generic-readable-block'});
+        }
+        // Excluded/protected parents and prose-block descendants also bypass yielding (then return null downstream).
+        expect(classifyGenericCandidate(get('excl-span'), (el) => el.id === 'excl-a')).toBeNull();
+        expect(classifyGenericCandidate(get('timer-span'))).toBeNull();
+        expect(classifyGenericCandidate(get('prose-desc-span'))).toBeNull();
+    });
+
+    it('keeps orphan inline anchors discoverable as bilingual content while yielding inline-text and plain-div anchors', () => {
+        const {document} = createStyledFixture(`
+            <main>
+                <section id="orphan-sec">
+                    <div>Block sibling</div>
+                    <a id="orphan-a" href="/orphan">Orphan link</a>
+                    <span id="inline-wrap"><a id="wrapped-orphan-a" href="/wrapped">Wrapped orphan</a></span>
+                </section>
+                <section id="inline-text-sec">
+                    <div>Block sibling</div>
+                    <span id="inline-text-wrap">Prefix <a id="inline-text-a" href="/inline-text">inline link</a></span>
+                </section>
+                <section id="block-text-sec">
+                    <div>Block sibling</div>
+                    Intro <a id="block-text-a" href="/block-text">block text link</a>
+                </section>
+                <div id="plain-div">
+                    <a id="plain-div-a" href="/plain">Plain div link</a>
+                </div>
+                <div id="action-bar">
+                    <a id="sibling-btn-a" href="/comment">Comment</a>
+                    <button>Share</button>
+                </div>
+            </main>
+        `, {
+            'orphan-a': {display: 'inline'},
+            'inline-wrap': {display: 'inline'},
+            'wrapped-orphan-a': {display: 'inline'},
+            'inline-text-wrap': {display: 'inline'},
+            'inline-text-a': {display: 'inline'},
+            'block-text-a': {display: 'inline'},
+            'plain-div-a': {display: 'inline'},
+            'sibling-btn-a': {display: 'inline'},
+        });
+        const get = (id: string) => document.getElementById(id)!;
+
+        // Orphan anchors beside block siblings keep content candidacy in default content scope.
+        expect(classifyGenericCandidate(get('orphan-a'))).toEqual({
+            kind: 'content', reason: 'generic-readable-label',
+        });
+        expect(classifyGenericCandidate(get('wrapped-orphan-a'))).toEqual({
+            kind: 'content', reason: 'generic-readable-label',
+        });
+        // Action/control bar with sibling button control keeps the standalone anchor discoverable.
+        expect(classifyGenericCandidate(get('sibling-btn-a'))).toEqual({
+            kind: 'content', reason: 'generic-readable-label',
+        });
+        // Detached ordinary anchor has no block parent and stays discoverable as content.
+        const detachedAnchor = document.createElement('a');
+        detachedAnchor.setAttribute('href', '/detached');
+        detachedAnchor.textContent = 'Detached link';
+        expect(classifyGenericCandidate(detachedAnchor)).toEqual({
+            kind: 'content', reason: 'generic-readable-label',
+        });
+        // Anchors with direct non-whitespace text siblings (inline or block) yield to inline runs.
+        expect(classifyGenericCandidate(get('inline-text-a'))).toBeNull();
+        expect(classifyGenericCandidate(get('block-text-a'))).toBeNull();
+        // Plain div without readable block children owns the whole block itself.
+        expect(classifyGenericCandidate(get('plain-div-a'))).toBeNull();
     });
 });
 

@@ -206,7 +206,7 @@ describe('full page site attribute boundary lifecycle', () => {
             .map(translated => ({scope, translated}))))(
         '原位控件译文 $translated 在 $scope 范围内不改变本代来源或候选资格', async ({scope, translated}) => {
             fixture.config.display = 0; fixture.config.translationScope = scope;
-            document.body.innerHTML = '<main><button id="menu">Menu</button><div><a id="topic" href="/topics/chromium">chromium</a></div></main>';
+            document.body.innerHTML = '<main><button id="menu">Menu</button><div><a id="topic" tabindex="0" href="/topics/chromium">chromium</a></div></main>';
             fixture.core = createTranslationCore({url: new URL('https://example.com'), scope});
             const owner = document.querySelector<HTMLElement>('#topic')!;
             const sourceNode = owner.firstChild!;

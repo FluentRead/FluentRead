@@ -864,12 +864,12 @@ onBeforeUnmount(() => { closeTools(); recordsGeneration += 1; restoreEpoch += 1;
   height: 28px;
   padding: 0;
   border-radius: 7px;
-  background: linear-gradient(135deg, #f45686, #e53268);
+  background: linear-gradient(135deg, #d4235a, #be1c50);
   color: #ffffff;
   font-weight: 700;
   line-height: 1;
 }
-.fr-reading-followup button:hover:not(:disabled) { background: linear-gradient(135deg, #eb4677, #d6265c); }
+.fr-reading-followup button:hover:not(:disabled) { background: linear-gradient(135deg, #c41e52, #ad1948); }
 .fr-reading-followup button:active:not(:disabled) { transform: scale(.95); }
 .fr-reading-more { margin-top: 4px; width: 100%; min-height: 32px; border: 1px solid var(--fr-reading-line) !important; background: var(--fr-reading-soft) !important; color: var(--fr-reading-ink) !important; font-size: 12px; font-weight: 500; }
 .fr-reading-more:hover:not(:disabled) { background: var(--fr-reading-hover) !important; }
@@ -889,7 +889,7 @@ onBeforeUnmount(() => { closeTools(); recordsGeneration += 1; restoreEpoch += 1;
   color: #f1f3f7;
 }
 .fr-dark-theme .fr-reading-tools :deep(.fr-reading-tool-list) { box-shadow: 0 14px 36px rgba(0, 0, 0, .52), 0 2px 8px rgba(0, 0, 0, .28); }
-.fr-dark-theme .fr-reading-followup button { background: linear-gradient(135deg, #f35484, #df2e63); }
+.fr-dark-theme .fr-reading-followup button { background: linear-gradient(135deg, #d4235a, #be1c50); }
 .fr-dark-theme .fr-reading-error { background: #3b2029; border-color: rgba(245, 163, 184, .24); color: #f5a3b8; }
 .fr-dark-theme .fr-reading-error button { background: #232833; border-color: rgba(245, 163, 184, .30); color: #f5a3b8; }
 @media (max-height: 420px) { .fr-reading-toolbar { padding-bottom: 4px; } .fr-reading-followup { margin-top: 4px; } }

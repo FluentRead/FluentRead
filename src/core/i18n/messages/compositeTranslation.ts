@@ -39,6 +39,9 @@ export const compositeTranslationChineseMessages = {
   "settings.services.composite.serviceType": "服务类型",
   "settings.services.composite.interfaceType": "兼容接口",
   "settings.services.composite.compositeType": "组合翻译",
+  "settings.services.interface.nameTooLong": "服务名称最多 {max} 个字符",
+  "settings.services.interface.endpointTooLong": "接口地址最多 {max} 个字符",
+  "settings.services.interface.modelTooLong": "模型标识最多 {max} 个字符",
 } as const;
 
 export const compositeTranslationMessages = {
@@ -78,6 +81,9 @@ export const compositeTranslationMessages = {
   "settings.services.composite.serviceType": "服務類型",
   "settings.services.composite.interfaceType": "相容接口",
   "settings.services.composite.compositeType": "組合翻譯",
+  "settings.services.interface.nameTooLong": "服務名稱最多 {max} 個字元",
+  "settings.services.interface.endpointTooLong": "介面位址最多 {max} 個字元",
+  "settings.services.interface.modelTooLong": "模型標識最多 {max} 個字元",
 },
   "en-US": {
     "settings.services.composite.add": "Add combination",
@@ -114,6 +120,9 @@ export const compositeTranslationMessages = {
     "settings.services.composite.serviceType": "Service type",
     "settings.services.composite.interfaceType": "Compatible endpoint",
     "settings.services.composite.compositeType": "Combined translation",
+    "settings.services.interface.nameTooLong": "Service name can be at most {max} characters",
+    "settings.services.interface.endpointTooLong": "Endpoint URL can be at most {max} characters",
+    "settings.services.interface.modelTooLong": "Model ID can be at most {max} characters",
   },
   "ja-JP": {
     "settings.services.composite.add": "組み合わせを追加",
@@ -150,6 +159,9 @@ export const compositeTranslationMessages = {
     "settings.services.composite.serviceType": "サービスの種類",
     "settings.services.composite.interfaceType": "互換インターフェース",
     "settings.services.composite.compositeType": "組み合わせ翻訳",
+    "settings.services.interface.nameTooLong": "サービス名は最大 {max} 文字までです",
+    "settings.services.interface.endpointTooLong": "エンドポイント URL は最大 {max} 文字までです",
+    "settings.services.interface.modelTooLong": "モデル ID は最大 {max} 文字までです",
   },
   "ko-KR": {
     "settings.services.composite.add": "조합 추가",
@@ -186,6 +198,9 @@ export const compositeTranslationMessages = {
     "settings.services.composite.serviceType": "서비스 유형",
     "settings.services.composite.interfaceType": "호환 인터페이스",
     "settings.services.composite.compositeType": "번역 조합",
+    "settings.services.interface.nameTooLong": "서비스 이름은 최대 {max}자까지 입력할 수 있습니다",
+    "settings.services.interface.endpointTooLong": "엔드포인트 URL은 최대 {max}자까지 입력할 수 있습니다",
+    "settings.services.interface.modelTooLong": "모델 ID는 최대 {max}자까지 입력할 수 있습니다",
   },
   "fr-FR": {
     "settings.services.composite.add": "Ajouter une combinaison",
@@ -222,6 +237,9 @@ export const compositeTranslationMessages = {
     "settings.services.composite.serviceType": "Type de service",
     "settings.services.composite.interfaceType": "Interface compatible",
     "settings.services.composite.compositeType": "Traduction combinée",
+    "settings.services.interface.nameTooLong": "Le nom du service ne peut pas dépasser {max} caractères",
+    "settings.services.interface.endpointTooLong": "L’adresse du point de terminaison ne peut pas dépasser {max} caractères",
+    "settings.services.interface.modelTooLong": "L’identifiant du modèle ne peut pas dépasser {max} caractères",
   },
   "ru-RU": {
     "settings.services.composite.add": "Добавить комбинацию",
@@ -258,6 +276,9 @@ export const compositeTranslationMessages = {
     "settings.services.composite.serviceType": "Тип сервиса",
     "settings.services.composite.interfaceType": "Совместимый интерфейс",
     "settings.services.composite.compositeType": "Комбинированный перевод",
+    "settings.services.interface.nameTooLong": "Название сервиса не должно превышать {max} символов",
+    "settings.services.interface.endpointTooLong": "Адрес endpoint не должен превышать {max} символов",
+    "settings.services.interface.modelTooLong": "ID модели не должен превышать {max} символов",
   },
   "es-ES": {
     "settings.services.composite.add": "Añadir combinación",
@@ -294,6 +315,9 @@ export const compositeTranslationMessages = {
     "settings.services.composite.serviceType": "Tipo de servicio",
     "settings.services.composite.interfaceType": "Interfaz compatible",
     "settings.services.composite.compositeType": "Traducción combinada",
+    "settings.services.interface.nameTooLong": "El nombre del servicio admite hasta {max} caracteres",
+    "settings.services.interface.endpointTooLong": "La URL del endpoint admite hasta {max} caracteres",
+    "settings.services.interface.modelTooLong": "El ID del modelo admite hasta {max} caracteres",
   }
 } as const;
 

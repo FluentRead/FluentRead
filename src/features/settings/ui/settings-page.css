@@ -344,7 +344,7 @@ h1 { margin-bottom: 6px; font-size: var(--fr-text-2xl, 24px); line-height: var(-
 
 @media (max-width: 700px) {
   body { min-width: 0; }
-  .settings-app { display: flex; height: 100vh; min-height: 0; flex-direction: column; overflow: hidden; }
+  .settings-app { display: flex; height: 100vh; height: 100dvh; min-height: 0; flex-direction: column; overflow: hidden; }
   .sidebar {
     position: static; flex-basis: auto; width: 100%; height: auto; padding: 16px 14px 14px;
     border-right: 0; border-bottom: 1px solid var(--line); backdrop-filter: blur(14px);

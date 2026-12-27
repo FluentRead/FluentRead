@@ -69,8 +69,16 @@
 :root[data-reduced-motion="true"] .settings-subnavigation > button { transition: none; }
 :root[data-reduced-motion="true"] .settings-subnavigation > button:active:not(:disabled) { transform: none; }
 
+@media (max-width: 700px) {
+  .settings-subnavigation {
+    padding-inline-end: 20px;
+    -webkit-mask-image: linear-gradient(to right, black 0, black calc(100% - 28px), transparent 100%);
+    mask-image: linear-gradient(to right, black 0, black calc(100% - 28px), transparent 100%);
+  }
+}
+
 @media (forced-colors: active) {
-  .settings-subnavigation { border: 1px solid CanvasText; }
+  .settings-subnavigation { border: 1px solid CanvasText; -webkit-mask-image: none; mask-image: none; }
   .settings-subnavigation > button[aria-current] {
     background: Highlight;
     color: HighlightText;

@@ -120,7 +120,7 @@ describe('FluentRead Design System tokens & editorial guardrails', () => {
     expect(contrast(light['--fr-color-brand-strong'], light['--fr-color-brand-soft'])).toBeGreaterThanOrEqual(4.5)
     expect(contrast(light['--fr-color-brand'], light['--fr-color-surface'])).toBeGreaterThanOrEqual(3.0)
     expect(contrast(light['--fr-color-brand'], light['--fr-color-brand-soft'])).toBeGreaterThanOrEqual(3.0)
-    expect(contrast('#ffffff', light['--fr-color-brand-action'])).toBeGreaterThanOrEqual(3.5)
+    expect(contrast('#ffffff', light['--fr-color-brand-action'])).toBeGreaterThanOrEqual(4.5)
 
     // Dark theme
     expect(contrast(dark['--fr-color-ink'], dark['--fr-color-surface'])).toBeGreaterThanOrEqual(10)
@@ -130,7 +130,7 @@ describe('FluentRead Design System tokens & editorial guardrails', () => {
     expect(contrast(dark['--fr-color-line'], dark['--fr-color-surface-soft'])).toBeGreaterThanOrEqual(1.35)
     expect(contrast(dark['--fr-color-brand-strong'], dark['--fr-color-surface'])).toBeGreaterThanOrEqual(4.5)
     expect(contrast(dark['--fr-color-brand'], dark['--fr-color-surface'])).toBeGreaterThanOrEqual(3.0)
-    expect(contrast('#ffffff', dark['--fr-color-brand-action'])).toBeGreaterThanOrEqual(3.5)
+    expect(contrast('#ffffff', dark['--fr-color-brand-action'])).toBeGreaterThanOrEqual(4.5)
 
     // Feedback text colors (strict AA >= 4.5:1)
     for (const kind of ['success', 'warning', 'danger', 'info']) {

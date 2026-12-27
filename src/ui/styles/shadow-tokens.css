@@ -8,10 +8,10 @@
 .fr-shadow-tokens {
   /* 品牌与核心操作色（与 src/ui/styles/tokens.css 亮色 1:1 对齐） */
   --fr-color-brand: #ef4776;
-  --fr-color-brand-action: #eb3a70;
-  --fr-color-brand-action-hover: #dc2d63;
-  --fr-color-brand-action-gradient: linear-gradient(135deg, #f45686, #e53268);
-  --fr-color-brand-action-gradient-hover: linear-gradient(135deg, #eb4677, #d6265c);
+  --fr-color-brand-action: #d4235a;
+  --fr-color-brand-action-hover: #be1c50;
+  --fr-color-brand-action-gradient: linear-gradient(135deg, #db2c62, #c41e52);
+  --fr-color-brand-action-gradient-hover: linear-gradient(135deg, #c91f54, #ad1948);
   --fr-color-brand-strong: #d4235a;
   --fr-color-brand-soft: #fff0f5;
   --fr-on-brand: #ffffff;
@@ -119,10 +119,10 @@
 .fr-shadow-tokens[data-theme="dark"],
 .fr-shadow-tokens.fr-dark-theme {
   --fr-color-brand: #f46590;
-  --fr-color-brand-action: #e6376b;
-  --fr-color-brand-action-hover: #ef4778;
-  --fr-color-brand-action-gradient: linear-gradient(135deg, #f35484, #df2e63);
-  --fr-color-brand-action-gradient-hover: linear-gradient(135deg, #f66591, #e83b6e);
+  --fr-color-brand-action: #d4235a;
+  --fr-color-brand-action-hover: #c41e52;
+  --fr-color-brand-action-gradient: linear-gradient(135deg, #db2c62, #c41e52);
+  --fr-color-brand-action-gradient-hover: linear-gradient(135deg, #c91f54, #ad1948);
   --fr-color-brand-strong: #ff85ab;
   --fr-color-brand-soft: rgba(244, 101, 144, .16);
   --fr-color-canvas: #14171c;
@@ -165,10 +165,10 @@
   :host([data-theme="auto"]),
   .fr-shadow-tokens[data-theme="auto"] {
     --fr-color-brand: #f46590;
-    --fr-color-brand-action: #e6376b;
-    --fr-color-brand-action-hover: #ef4778;
-    --fr-color-brand-action-gradient: linear-gradient(135deg, #f35484, #df2e63);
-    --fr-color-brand-action-gradient-hover: linear-gradient(135deg, #f66591, #e83b6e);
+    --fr-color-brand-action: #d4235a;
+    --fr-color-brand-action-hover: #c41e52;
+    --fr-color-brand-action-gradient: linear-gradient(135deg, #db2c62, #c41e52);
+    --fr-color-brand-action-gradient-hover: linear-gradient(135deg, #c91f54, #ad1948);
     --fr-color-brand-strong: #ff85ab;
     --fr-color-brand-soft: rgba(244, 101, 144, .16);
     --fr-color-canvas: #14171c;

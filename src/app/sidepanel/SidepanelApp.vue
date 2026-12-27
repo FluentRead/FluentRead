@@ -21,7 +21,7 @@ import {TranslationCenter} from '@/src/features/translation-center/public';
 import UiIcon from '@/src/ui/components/UiIcon.vue';
 import {useUiI18n} from '@/src/ui/i18n';
 import {config, subscribeConfig} from '@/src/services/config/store';
-import {applyInterfaceFont, registerInterfaceAppearanceRoot} from '@/src/ui/interfaceAppearance';
+import {applyInterfaceFont, applyInterfaceReducedMotion, registerInterfaceAppearanceRoot} from '@/src/ui/interfaceAppearance';
 
 const {t, translateLegacy} = useUiI18n();
 const navigationError = ref(false);
@@ -31,6 +31,7 @@ let unsubscribe: (() => void) | undefined;
 let releaseAppearance: (() => void) | undefined;
 function applyAppearance() {
   applyInterfaceFont(config.interfaceFont);
+  applyInterfaceReducedMotion(config.animations === false);
   document.documentElement.classList.toggle('dark', config.theme === 'dark' || (config.theme === 'auto' && darkMode.matches));
 }
 async function openSettings(section: string, service?: string) {

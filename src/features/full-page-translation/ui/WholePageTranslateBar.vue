@@ -421,10 +421,12 @@ onBeforeUnmount(() => {
   --fr-wpb-ink: #1f1f24;
   --fr-wpb-brand: #ef4776;
   --fr-wpb-brand-strong: #d4235a;
-  --fr-wpb-brand-hover: #dc2d63;
+  --fr-wpb-brand-action: #d4235a;
+  --fr-wpb-brand-action-hover: #b81d4e;
+  --fr-wpb-brand-hover: #b81d4e;
   --fr-wpb-on-brand: #ffffff;
   --fr-wpb-idle: #8c8c96;
-  --fr-wpb-warn-bg: #d97706;
+  --fr-wpb-warn-bg: #b45309;
   --fr-wpb-warn-ink: #b45309;
   --fr-wpb-badge-bg: rgba(20, 20, 24, 0.06);
   --fr-wpb-badge-ink: #4b5568;
@@ -460,7 +462,9 @@ onBeforeUnmount(() => {
 .fr-whole-page-bar.fr-dark {
   --fr-wpb-ink: #f2f2f5;
   --fr-wpb-brand-strong: #ff7ba0;
-  --fr-wpb-brand-hover: #f46590;
+  --fr-wpb-brand-action: #d4235a;
+  --fr-wpb-brand-action-hover: #c21e51;
+  --fr-wpb-brand-hover: #c21e51;
   --fr-wpb-warn-ink: #fbbf24;
   --fr-wpb-badge-bg: rgba(255, 255, 255, 0.1);
   --fr-wpb-badge-ink: #c8d0de;
@@ -482,6 +486,9 @@ onBeforeUnmount(() => {
 }
 
 .fr-wpb-status-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
   font-size: 12px;
   color: inherit;
 }
@@ -517,7 +524,7 @@ onBeforeUnmount(() => {
 }
 
 .fr-wpb-dot-ok {
-  background: var(--fr-wpb-brand);
+  background: var(--fr-wpb-brand-action);
   color: var(--fr-wpb-on-brand);
 }
 
@@ -624,9 +631,9 @@ onBeforeUnmount(() => {
 }
 
 .fr-wpb-seg-btn.is-active {
-  background: var(--fr-wpb-brand);
+  background: var(--fr-wpb-brand-action);
   color: var(--fr-wpb-on-brand);
-  box-shadow: 0 2px 8px rgba(239, 71, 118, 0.28);
+  box-shadow: 0 2px 8px rgba(212, 35, 90, 0.28);
 }
 
 .fr-wpb-lang-wrap {
@@ -723,13 +730,13 @@ onBeforeUnmount(() => {
 
 .fr-wpb-primary-action {
   border-color: transparent;
-  background: var(--fr-wpb-brand);
+  background: var(--fr-wpb-brand-action);
   color: var(--fr-wpb-on-brand);
 }
 
 .fr-wpb-primary-action:hover,
 .fr-dark .fr-wpb-primary-action:hover {
-  background: var(--fr-wpb-brand-hover);
+  background: var(--fr-wpb-brand-action-hover);
 }
 
 .fr-wpb-retry {
@@ -795,6 +802,16 @@ onBeforeUnmount(() => {
 @media (max-width: 760px) {
   .fr-whole-page-bar {
     border-radius: 18px;
+  }
+  .fr-wpb-brand {
+    flex-wrap: wrap;
+    justify-content: center;
+    max-width: 100%;
+    white-space: normal;
+  }
+  .fr-wpb-status-text {
+    white-space: normal;
+    overflow-wrap: anywhere;
   }
 }
 

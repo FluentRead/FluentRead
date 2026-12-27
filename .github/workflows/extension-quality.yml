@@ -95,14 +95,14 @@ jobs:
       affected_has_coverage: ${{ steps.shard_plan.outputs.has_coverage }}
     steps:
       - name: Checkout tested commit and diff history
-        uses: actions/checkout@v6
+        uses: actions/checkout@v7
         with:
           fetch-depth: 0
           persist-credentials: false
       - name: Set up pnpm
         uses: pnpm/action-setup@v6
       - name: Set up Node.js and dependency cache
-        uses: actions/setup-node@v6
+        uses: actions/setup-node@v7
         with:
           node-version-file: .nvmrc
           cache: pnpm
@@ -110,7 +110,7 @@ jobs:
         run: pnpm install --frozen-lockfile --ignore-scripts
       - name: Restore dependency graph cache
         id: dep-graph-cache
-        uses: actions/cache/restore@v4
+        uses: actions/cache/restore@v6
         with:
           path: .wxt/cache/dep-graph-v1.json
           key: fluentread-dep-graph-${{ runner.os }}-${{ hashFiles('.nvmrc', 'pnpm-lock.yaml', 'scripts/testing/dependency-graph.mjs') }}-${{ github.sha }}
@@ -148,7 +148,7 @@ jobs:
             fs.appendFileSync(process.env.GITHUB_OUTPUT, `shards=${JSON.stringify(shards)}\ncount=${shards.length}\nhas_coverage=${hasCoverage}\n`);
           '
       - name: Upload affected test plan for reuse
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: affected-plan
           path: coverage/affected-plan/plan.json
@@ -156,7 +156,7 @@ jobs:
           retention-days: 1
       - name: Save dependency graph cache on mainline
         if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.dep-graph-cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v4
+        uses: actions/cache/save@v6
         with:
           path: .wxt/cache/dep-graph-v1.json
           key: ${{ steps.dep-graph-cache.outputs.cache-primary-key }}
@@ -210,14 +210,14 @@ jobs:
       FLUENTREAD_TEST_CONCURRENCY: 1
     steps:
       - name: Checkout tested commit and diff history
-        uses: actions/checkout@v6
+        uses: actions/checkout@v7
         with:
           fetch-depth: 0
           persist-credentials: false
       - name: Set up pnpm
         uses: pnpm/action-setup@v6
       - name: Set up Node.js and dependency cache
-        uses: actions/setup-node@v6
+        uses: actions/setup-node@v7
         with:
           node-version-file: .nvmrc
           cache: pnpm
@@ -228,7 +228,7 @@ jobs:
           pnpm rebuild esbuild
           pnpm exec wxt prepare
       - name: Download precomputed affected test plan
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: affected-plan
           path: coverage/affected-plan/
@@ -282,7 +282,7 @@ jobs:
           fi
       - name: Upload sharded affected coverage map
         if: needs.plan-and-audit.outputs.affected_shard_count != '1' && needs.plan-and-audit.outputs.affected_has_coverage == 'true'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: affected-coverage-shard-${{ matrix.shard }}
           path: coverage/affected-shard-${{ matrix.shard }}/coverage-final.json
@@ -291,7 +291,7 @@ jobs:
           overwrite: true
       - name: Preserve affected test plan and coverage evidence
         if: always() && needs.plan-and-audit.outputs.affected_shard_count == '1'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: affected-test-evidence
           path: |
@@ -306,17 +306,17 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
-      - uses: actions/setup-node@v6
+      - uses: actions/setup-node@v7
         with:
           node-version-file: .nvmrc
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: affected-plan
           path: coverage/affected-plan/
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           pattern: affected-coverage-shard-*
           path: coverage/shards/
@@ -332,13 +332,13 @@ jobs:
     timeout-minutes: 30
     steps:
       - name: Checkout tested commit
-        uses: actions/checkout@v6
+        uses: actions/checkout@v7
         with:
           persist-credentials: false
       - name: Set up pnpm
         uses: pnpm/action-setup@v6
       - name: Set up Node.js and dependency cache
-        uses: actions/setup-node@v6
+        uses: actions/setup-node@v7
         with:
           node-version-file: .nvmrc
           cache: pnpm
@@ -350,7 +350,7 @@ jobs:
           pnpm exec wxt prepare
       - name: Restore verified typecheck cache
         id: typecheck-cache
-        uses: actions/cache/restore@v4
+        uses: actions/cache/restore@v6
         with:
           path: .wxt/cache/extension.tsbuildinfo
           key: fluentread-typecheck-${{ runner.os }}-${{ hashFiles('.nvmrc', 'pnpm-lock.yaml', 'pnpm-workspace.yaml', 'tsconfig.json') }}-${{ github.sha }}
@@ -360,7 +360,7 @@ jobs:
         run: node scripts/testing/run-ci-typecheck.mjs
       - name: Save verified typecheck cache on mainline
         if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.typecheck-cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v4
+        uses: actions/cache/save@v6
         with:
           path: .wxt/cache/extension.tsbuildinfo
           key: ${{ steps.typecheck-cache.outputs.cache-primary-key }}
@@ -376,13 +376,13 @@ jobs:
         target: [browsers, edge, userscript]
     steps:
       - name: Checkout tested commit
-        uses: actions/checkout@v6
+        uses: actions/checkout@v7
         with:
           persist-credentials: false
       - name: Set up pnpm
         uses: pnpm/action-setup@v6
       - name: Set up Node.js and dependency cache
-        uses: actions/setup-node@v6
+        uses: actions/setup-node@v7
         with:
           node-version-file: .nvmrc
           cache: pnpm
@@ -395,7 +395,7 @@ jobs:
       - name: Restore verified ZIP Zopfli cache
         if: matrix.target == 'browsers' || matrix.target == 'edge'
         id: zip-wasm-cache
-        uses: actions/cache/restore@v4
+        uses: actions/cache/restore@v6
         with:
           path: .wxt/zip-wasm-deflate
           key: fluentread-zip-wasm-deflate-${{ runner.os }}-${{ hashFiles('.nvmrc', 'pnpm-lock.yaml', 'scripts/wasm/compact-extension-zip.ts', 'scripts/wasm/zip-deflate-worker.cjs') }}-${{ github.sha }}
@@ -405,7 +405,7 @@ jobs:
       - name: Restore verified userscript gzip cache
         if: matrix.target == 'userscript'
         id: userscript-cache
-        uses: actions/cache/restore@v4
+        uses: actions/cache/restore@v6
         with:
           path: .wxt/cache/userscript-gzip
           key: fluentread-userscript-${{ runner.os }}-${{ hashFiles('.nvmrc', 'pnpm-lock.yaml', 'userscript/zopfliBuildWorker.cjs', 'userscript/buildGzip.ts', 'userscript/buildCompressionCache.ts') }}-${{ github.sha }}
@@ -433,19 +433,19 @@ jobs:
           node scripts/verify-userscript-build.mjs
       - name: Save verified ZIP Zopfli cache on mainline
         if: matrix.target == 'browsers' && github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.zip-wasm-cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v4
+        uses: actions/cache/save@v6
         with:
           path: .wxt/zip-wasm-deflate
           key: ${{ steps.zip-wasm-cache.outputs.cache-primary-key }}
       - name: Save verified userscript gzip cache on mainline
         if: matrix.target == 'userscript' && github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.userscript-cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v4
+        uses: actions/cache/save@v6
         with:
           path: .wxt/cache/userscript-gzip
           key: ${{ steps.userscript-cache.outputs.cache-primary-key }}
       - name: Preserve store preflight diagnostics on failure
         if: failure() && matrix.target != 'userscript'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: store-preflight-diagnostics-${{ matrix.target }}
           path: reports/release/preflight
@@ -459,13 +459,13 @@ jobs:
     timeout-minutes: 25
     steps:
       - name: Checkout tested commit
-        uses: actions/checkout@v6
+        uses: actions/checkout@v7
         with:
           persist-credentials: false
       - name: Set up pnpm
         uses: pnpm/action-setup@v6
       - name: Set up Node.js and dependency cache
-        uses: actions/setup-node@v6
+        uses: actions/setup-node@v7
         with:
           node-version-file: .nvmrc
           cache: pnpm
@@ -477,7 +477,7 @@ jobs:
           pnpm exec wxt prepare
       - name: Restore Zotero typecheck cache
         id: zotero-cache
-        uses: actions/cache/restore@v4
+        uses: actions/cache/restore@v6
         with:
           path: .wxt/cache/zotero.tsbuildinfo
           key: fluentread-zotero-typecheck-${{ runner.os }}-${{ hashFiles('.nvmrc', 'pnpm-lock.yaml', 'pnpm-workspace.yaml', 'tsconfig.json', 'integrations/zotero/tsconfig.json') }}-${{ github.sha }}
@@ -490,7 +490,7 @@ jobs:
           pnpm verify:zotero
       - name: Save Zotero typecheck cache on mainline
         if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.zotero-cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v4
+        uses: actions/cache/save@v6
         with:
           path: .wxt/cache/zotero.tsbuildinfo
           key: ${{ steps.zotero-cache.outputs.cache-primary-key }}
@@ -502,13 +502,13 @@ jobs:
     timeout-minutes: 15
     steps:
       - name: Checkout tested commit
-        uses: actions/checkout@v6
+        uses: actions/checkout@v7
         with:
           persist-credentials: false
       - name: Set up pnpm
         uses: pnpm/action-setup@v6
       - name: Set up Node.js and dependency cache
-        uses: actions/setup-node@v6
+        uses: actions/setup-node@v7
         with:
           node-version-file: .nvmrc
           cache: pnpm
@@ -520,7 +520,7 @@ jobs:
           pnpm exec wxt prepare
       - name: Restore Obsidian typecheck cache
         id: obsidian-cache
-        uses: actions/cache/restore@v4
+        uses: actions/cache/restore@v6
         with:
           path: .wxt/cache/obsidian.tsbuildinfo
           key: fluentread-obsidian-typecheck-${{ runner.os }}-${{ hashFiles('.nvmrc', 'pnpm-lock.yaml', 'pnpm-workspace.yaml', 'tsconfig.json', 'integrations/obsidian/tsconfig.json') }}-${{ github.sha }}
@@ -533,7 +533,7 @@ jobs:
           test -s integrations/obsidian/dist/manifest.json
       - name: Save Obsidian typecheck cache on mainline
         if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.obsidian-cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v4
+        uses: actions/cache/save@v6
         with:
           path: .wxt/cache/obsidian.tsbuildinfo
           key: ${{ steps.obsidian-cache.outputs.cache-primary-key }}

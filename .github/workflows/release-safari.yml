@@ -49,11 +49,11 @@ jobs:
     timeout-minutes: 30
     environment: store-release
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
       - uses: pnpm/action-setup@v6
-      - uses: actions/setup-node@v6
+      - uses: actions/setup-node@v7
         with:
           node-version-file: .nvmrc
           cache: pnpm
@@ -106,7 +106,7 @@ jobs:
             echo "- Validate only: \`${VALIDATE_ONLY:-true}\`"
           } >> "$GITHUB_STEP_SUMMARY"
       - name: Upload Safari App Store report
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: safari-appstore-report
           path: reports/release/safari/appstore-report.json

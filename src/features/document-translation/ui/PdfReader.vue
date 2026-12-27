@@ -1181,42 +1181,54 @@ function entryTextStyle(pageNumber: number, entry: OverlayEntry): Record<string,
   return foreground ? {...entry.textStyle, color: foreground} : entry.textStyle;
 }
 type EraseRect = {left: number; top: number; right: number; bottom: number};
-function clipEraseAgainstPreserved(rect: EraseRect, preserved: readonly {x: number; y: number; width: number; height: number}[]): EraseRect[] {
+type PreservedBox = {x: number; y: number; width: number; height: number; kind?: string};
+function clipEraseAgainstPreserved(rect: EraseRect, preserved: readonly PreservedBox[], unpaddedTop: number, unpaddedBottom: number): EraseRect[] {
   let pieces: EraseRect[] = [rect];
+  const lineH = Math.max(0, unpaddedBottom - unpaddedTop);
   for (const region of preserved) {
     const rLeft = region.x, rTop = region.y, rRight = region.x + region.width, rBottom = region.y + region.height;
+    const overlapY = Math.min(unpaddedBottom, rBottom) - Math.max(unpaddedTop, rTop);
+    if (overlapY < Math.min(lineH, region.height) * 0.35) continue;
     const next: EraseRect[] = [];
     for (const piece of pieces) {
       if (rRight <= piece.left || rLeft >= piece.right || rBottom <= piece.top || rTop >= piece.bottom) {next.push(piece); continue;}
+      if (rLeft <= piece.left && rRight >= piece.right) continue;
       // 保留区仅横向切分擦除带，避免抹掉行内/旁边的公式与插图。
-      if (rLeft > piece.left) next.push({left: piece.left, top: piece.top, right: rLeft, bottom: piece.bottom});
-      if (rRight < piece.right) next.push({left: rRight, top: piece.top, right: piece.right, bottom: piece.bottom});
+      if (rLeft - piece.left > 1.5) next.push({left: piece.left, top: piece.top, right: rLeft, bottom: piece.bottom});
+      if (piece.right - rRight > 1.5) next.push({left: rRight, top: piece.top, right: piece.right, bottom: piece.bottom});
     }
     pieces = next;
     if (!pieces.length) break;
   }
   return pieces;
 }
-function buildMergedEraseStyles(block: PdfDocumentBlock, boundary: {x: number; y: number; width: number; height: number} | undefined, preserved: readonly {x: number; y: number; width: number; height: number}[]): Array<Record<string, string>> {
-  const isFigureText = block.kind === 'figure-text';
-  const rawRects = isFigureText ? block.lines?.flatMap(line => line.runs?.length ? line.runs : [line]) : block.lines;
-  const sourceRects = rawRects?.length ? rawRects : [block];
+function buildMergedEraseStyles(block: PdfDocumentBlock, boundary: {x: number; y: number; width: number; height: number} | undefined, preserved: readonly PreservedBox[]): Array<Record<string, string>> {
+  const isFigureText = block.kind === 'figure-text', isTableCell = block.kind === 'table';
+  const cx = block.x + block.width / 2, cy = block.y + block.height / 2;
+  const clipRegions = isFigureText || isTableCell ? [] : preserved.filter(region =>
+    region.kind === 'formula' || (region.kind === 'figure' && !(cx >= region.x && cx <= region.x + region.width && cy >= region.y && cy <= region.y + region.height)));
+  const lines = block.lines?.length ? block.lines : [block];
   const minLeft = boundary ? boundary.x + 0.5 : -Infinity, minTop = boundary ? boundary.y + 0.5 : -Infinity;
   const maxRight = boundary ? boundary.x + boundary.width - 0.5 : Infinity, maxBottom = boundary ? boundary.y + boundary.height - 0.5 : Infinity;
   const clipped: EraseRect[] = [];
-  for (const rect of sourceRects) {
-    const base: EraseRect = {left: Math.max(rect.x - 1, minLeft), top: Math.max(rect.y - 1, minTop), right: Math.min(rect.x + rect.width + 1, maxRight), bottom: Math.min(rect.y + rect.height + 2, maxBottom)};
-    if (base.right <= base.left || base.bottom <= base.top) continue;
-    if (isFigureText || !preserved.length) clipped.push(base);
-    else clipped.push(...clipEraseAgainstPreserved(base, preserved));
+  for (const line of lines) {
+    const lineRects = (isFigureText || isTableCell) && 'runs' in line && line.runs?.length ? line.runs : [line];
+    for (const rect of lineRects) {
+      const base: EraseRect = {left: Math.max(rect.x - 1, minLeft), top: Math.max(rect.y - 1, minTop), right: Math.min(rect.x + rect.width + 1, maxRight), bottom: Math.min(rect.y + rect.height + 2, maxBottom)};
+      if (base.right <= base.left || base.bottom <= base.top) continue;
+      if (!clipRegions.length) clipped.push(base);
+      else clipped.push(...clipEraseAgainstPreserved(base, clipRegions, Math.max(rect.y, minTop), Math.min(rect.y + rect.height, maxBottom)));
+    }
   }
-  if (!isFigureText && clipped.length > 1) {
+  if (!isFigureText && !isTableCell && clipped.length > 1) {
     clipped.sort((a, b) => a.top - b.top || a.left - b.left);
     const merged: EraseRect[] = [clipped[0]];
     for (let i = 1; i < clipped.length; i += 1) {
       const prev = merged[merged.length - 1], curr = clipped[i];
-      if (curr.top <= prev.bottom + 2 && Math.abs(curr.left - prev.left) <= 2 && Math.abs(curr.right - prev.right) <= 2) {
-        prev.left = Math.min(prev.left, curr.left); prev.right = Math.max(prev.right, curr.right); prev.bottom = Math.max(prev.bottom, curr.bottom);
+      const nextLeft = Math.min(prev.left, curr.left), nextRight = Math.max(prev.right, curr.right), nextBottom = Math.max(prev.bottom, curr.bottom);
+      const hitsClip = clipRegions.length > 0 && clipRegions.some(r => nextLeft < r.x + r.width && nextRight > r.x && prev.top < r.y + r.height && nextBottom > r.y);
+      if (!hitsClip && curr.top <= prev.bottom + 2 && Math.abs(curr.left - prev.left) <= 2 && Math.abs(curr.right - prev.right) <= 2) {
+        prev.left = nextLeft; prev.right = nextRight; prev.bottom = nextBottom;
       } else merged.push(curr);
     }
     return merged.map(r => ({left: px(r.left - block.x), top: px(r.top - block.y), width: px(r.right - r.left), height: px(r.bottom - r.top)}));
@@ -1260,7 +1272,12 @@ const overlayPages = computed(() => {
       const source = segments[block.segmentIndex]?.source ?? '', value = translations[block.segmentIndex] ?? '';
       const translated = hasDistinctTranslation(source, value), id = `pdf-${page.pageNumber}-segment-${block.segmentIndex}`;
       const lines = block.lines?.length ? block.lines : [block], last = lines[lines.length - 1];
-      const spinnerSize = Math.max(10, Math.min(16, block.fontSize)), vertical = block.textAngle === -90 || block.textAngle === 90;
+      const explicitVertical = block.textAngle === -90 || block.textAngle === 90;
+      const inferredVertical = !explicitVertical && block.lineCount <= 1 && block.height > block.width * 2.2 && block.fontSize > block.width * 1.35 && source.replace(/\s+/gu, '').length >= 3;
+      const vertical = explicitVertical || inferredVertical, effectiveAngle = explicitVertical ? block.textAngle : -90;
+      const effectiveFontSize = inferredVertical ? Math.min(block.fontSize, Math.max(6, block.width * 0.85)) : block.fontSize;
+      const effectiveLineHeight = inferredVertical ? effectiveFontSize : block.lineHeight;
+      const spinnerSize = Math.max(10, Math.min(16, effectiveFontSize));
       const entry: OverlayEntry = {
         id, segmentIndex: block.segmentIndex, source, role: block.kind ?? 'text', translated, pending: !value.trim(), overflow: false, vertical, lines: [],
         rect: {x: block.x, y: block.y, width: block.width, height: block.height},
@@ -1269,15 +1286,15 @@ const overlayPages = computed(() => {
       };
       if (!translated) return entry;
       const singleLine = block.lineCount <= 1, width = block.width + (singleLine && !vertical ? spaceRight : 0), height = block.height + (vertical ? 0 : spaceBelow);
-      const boxWidth = vertical ? Math.max(height, block.fontSize * 6) : width, boxHeight = vertical ? Math.max(width, block.fontSize * 1.1) : height;
+      const boxWidth = vertical ? Math.max(height, effectiveFontSize * 6) : width, boxHeight = vertical ? Math.max(width, effectiveFontSize * 1.1) : height;
       const serif = textFont.value === 'auto' ? /serif|roman|times|song|ming/iu.test(block.fontFamily) && !/sans/iu.test(block.fontFamily) : textFont.value === 'serif';
       const family = serif ? SERIF_FAMILY : SANS_FAMILY;
-      const minBase = block.kind === 'figure-text' ? 3.2 : block.kind === 'table' || block.fontSize <= 8.5 ? 3.8 : 5;
+      const minBase = block.kind === 'figure-text' ? 3.2 : block.kind === 'table' || effectiveFontSize <= 8.5 ? 3.8 : 5;
       const minRatio = block.kind === 'figure-text' ? 0.55 : 0.45;
       let cached = fitCache.get(geometry);
       if (!cached || cached.text !== value || cached.style !== styleKey) {
         const measure = measureText(family);
-        const fit = fitPdfBlockText({text: value, width: Math.max(1, boxWidth * 0.985), height: boxHeight, fontSize: block.fontSize * textScale.value, lineHeight: (singleLine ? block.fontSize : block.lineHeight) * textScale.value, minFontSize: Math.max(minBase, block.fontSize * minRatio), weight: block.fontWeight, minScaleX: 0.84}, measure);
+        const fit = fitPdfBlockText({text: value, width: Math.max(1, boxWidth * 0.985), height: boxHeight, fontSize: effectiveFontSize * textScale.value, lineHeight: (singleLine ? effectiveFontSize : effectiveLineHeight) * textScale.value, minFontSize: Math.max(minBase, effectiveFontSize * minRatio), weight: block.fontWeight, minScaleX: 0.84}, measure);
         const justify = !vertical && !singleLine && block.textAlign === 'left' && block.kind !== 'heading', fitScaleX = fit.scaleX ?? 1;
         const fittedLines = vertical ? [{text: fit.lines.join(' ').trim(), justified: false}]
           : fit.lines.map((text, at) => ({text, justified: justify && at < fit.lines.length - 1 && Boolean(fit.lines[at + 1]) && measure(text, fit.fontSize, block.fontWeight) * fitScaleX >= width * 0.88}));
@@ -1294,7 +1311,7 @@ const overlayPages = computed(() => {
         const effectiveScale = measuredVerticalWidth > 0 ? Math.min(scaleX, Math.max(1, boxWidth * 0.985) / measuredVerticalWidth) : scaleX;
         const clampedScale = Math.round(Math.min(1, Math.max(0.5, effectiveScale)) * 1000) / 1000;
         textStyle.width = px(boxWidth);
-        textStyle.transform = clampedScale < 0.999 ? `translate(-50%, -50%) rotate(${block.textAngle}deg) scaleX(${clampedScale})` : `translate(-50%, -50%) rotate(${block.textAngle}deg)`;
+        textStyle.transform = clampedScale < 0.999 ? `translate(-50%, -50%) rotate(${effectiveAngle}deg) scaleX(${clampedScale})` : `translate(-50%, -50%) rotate(${effectiveAngle}deg)`;
       } else if (scaleX < 0.999) {
         textStyle.width = px(width / scaleX); textStyle.transform = `scaleX(${Math.round(scaleX * 1000) / 1000})`; textStyle.transformOrigin = '0 0';
       }

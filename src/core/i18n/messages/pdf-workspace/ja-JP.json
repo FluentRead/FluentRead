@@ -99,5 +99,10 @@
   "workspace.status.savingMaterial": "保存中…",
   "workspace.status.focusMode": "集中モード",
   "workspace.status.exitFocus": "集中モード終了",
-  "workspace.topbar.viewSourceUrl": "元のページを開く"
+  "workspace.topbar.viewSourceUrl": "元のページを開く",
+  "workspace.status.segments": "{total} 段落",
+  "workspace.cta.start": "翻訳開始",
+  "workspace.cta.retranslate": "再翻訳",
+  "workspace.cta.retranslateWithSettings": "新設定で翻訳",
+  "workspace.cta.exportShort": "エクスポート"
 }

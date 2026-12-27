@@ -40,10 +40,10 @@
 
       <div class="fr-doc-topbar-heading">
         <h1 class="fr-doc-topbar-title" data-i18n-ignore :title="title">{{ title }}</h1>
-        <p class="fr-doc-topbar-meta" role="status">
-          <span>{{ statusText }}</span>
-          <span v-if="showProgress && progressLabel" class="fr-doc-topbar-progress-text" data-testid="document-translation-count">{{ progressLabel }}</span>
-          <span v-if="translatedMetaLabel" class="fr-doc-topbar-meta-time" :title="translatedMetaTooltip" data-testid="document-translated-meta"> · {{ translatedMetaLabel }}</span>
+        <p class="fr-doc-topbar-meta" role="status" :title="statusTooltip || translatedMetaTooltip || progressLabel">
+          <span v-if="statusText">{{ statusText }}</span>
+          <span v-if="showProgress && compactProgressText" class="fr-doc-topbar-progress-text" data-testid="document-translation-count"><span v-if="statusText" class="fr-doc-topbar-sep" aria-hidden="true">·</span>{{ compactProgressText }}</span>
+          <span v-if="translatedMetaLabel" class="fr-doc-topbar-meta-time" :title="translatedMetaTooltip" data-testid="document-translated-meta"><span v-if="statusText || (showProgress && compactProgressText)" class="fr-doc-topbar-sep" aria-hidden="true">·</span>{{ translatedMetaLabel }}</span>
           <a
             v-if="articleSourceUrl"
             class="fr-doc-topbar-source-link"
@@ -116,11 +116,12 @@
 
       <div
         v-if="showPrimaryCta"
-        ref="ctaSplitRef"
+        ref="translateSplitRef"
         class="fr-doc-split-cta"
         :data-state="ctaState"
-        :class="{ 'is-open': openMenu === 'cta' }"
-        :data-testid="ctaState === 'complete' ? 'download-split-button' : 'translate-split-button'"
+        :data-emphasis="translateEmphasis"
+        :class="{ 'is-open': openMenu === 'translate' }"
+        data-testid="translate-split-button"
       >
         <button
           v-if="ctaState === 'running'"
@@ -133,19 +134,10 @@
           <span>{{ jitActive ? labels.jitRunning : labels.pausePercent }}</span>
         </button>
         <button
-          v-else-if="ctaState === 'complete'"
-          type="button"
-          class="fr-doc-split-primary is-complete"
-          data-testid="download-split-primary"
-          :disabled="!canDirectExport"
-          @click="emit('direct-download', 'bilingual')"
-        >
-          <span>{{ preparingDownload ? labels.exporting : labels.exportBilingual }}</span>
-        </button>
-        <button
           v-else
           type="button"
-          class="fr-doc-split-primary is-idle"
+          class="fr-doc-split-primary"
+          :class="`is-${translateEmphasis}`"
           data-testid="translate-split-primary"
           :disabled="translateDisabled"
           @click="emit('start-translation')"
@@ -157,167 +149,202 @@
         <button
           type="button"
           class="fr-doc-split-caret"
-          :class="`is-${ctaState}`"
+          :class="`is-${translateEmphasis}`"
           aria-haspopup="menu"
-          :aria-expanded="openMenu === 'cta'"
-          :aria-label="ctaState === 'complete' ? labels.moreExportActions : labels.moreTranslateActions"
-          :data-testid="ctaState === 'complete' ? 'download-split-caret' : 'translate-split-caret'"
-          :disabled="ctaState === 'complete' ? !canOpenExportMenu : (ctaState === 'idle' && translateDisabled)"
-          @click.stop="toggleMenu('cta')"
+          :aria-expanded="openMenu === 'translate'"
+          :aria-label="labels.moreTranslateActions"
+          data-testid="translate-split-caret"
+          :disabled="ctaState !== 'running' && translateDisabled"
+          @click.stop="toggleMenu('translate')"
+        >
+          <UiIcon name="chevron-down" :size="12" />
+        </button>
+
+        <div
+          v-if="openMenu === 'translate'"
+          class="fr-doc-cta-menu"
+          role="menu"
+          data-testid="translate-split-menu"
+          @keydown.esc.stop.prevent="closeMenus(true)"
+        >
+          <template v-if="ctaState === 'running'">
+            <button
+              type="button"
+              role="menuitem"
+              class="fr-doc-menu-item"
+              @click="closeMenus(false); emit('pause-translation')"
+            >
+              <span>{{ jitActive ? labels.stopJit : labels.pause }}</span>
+            </button>
+            <button
+              v-if="jitActive"
+              type="button"
+              role="menuitem"
+              class="fr-doc-menu-item"
+              data-testid="translate-menu-switch-full"
+              @click="closeMenus(false); emit('switch-to-full')"
+            >
+              <span>{{ labels.switchFull }}</span>
+            </button>
+            <button
+              v-else
+              type="button"
+              role="menuitem"
+              class="fr-doc-menu-item"
+              data-testid="translate-menu-switch-jit"
+              @click="closeMenus(false); emit('start-jit-translation')"
+            >
+              <span>{{ labels.jitLabel }}</span>
+            </button>
+          </template>
+          <template v-else>
+            <button
+              type="button"
+              role="menuitem"
+              class="fr-doc-menu-item is-stacked"
+              data-testid="translate-menu-jit"
+              :disabled="translateDisabled"
+              @click="closeMenus(false); emit('start-jit-translation')"
+            >
+              <span>{{ labels.jitLabel }}</span>
+              <small>{{ labels.jitHint }}</small>
+            </button>
+            <button
+              v-if="showResume"
+              type="button"
+              role="menuitem"
+              class="fr-doc-menu-item"
+              data-testid="translate-menu-resume"
+              @click="closeMenus(false); emit('resume-translation')"
+            >
+              <span>{{ labels.resume }}</span>
+            </button>
+            <button
+              v-if="showRetryFailed"
+              type="button"
+              role="menuitem"
+              class="fr-doc-menu-item"
+              data-testid="translate-menu-retry-failed"
+              @click="closeMenus(false); emit('resume-translation')"
+            >
+              <span>{{ labels.retryFailed }}</span>
+            </button>
+            <button
+              v-if="showRetranslateAll"
+              type="button"
+              role="menuitem"
+              class="fr-doc-menu-item is-stacked"
+              data-testid="translate-menu-retranslate-all"
+              @click="closeMenus(false); emit('retranslate-all')"
+            >
+              <span>{{ labels.retranslateAll }}</span>
+              <small>{{ labels.retranslateAllHint }}</small>
+            </button>
+            <template v-if="showPdfScope">
+              <div class="fr-doc-menu-sep" role="separator" />
+              <span class="fr-doc-menu-heading">{{ labels.pdfScopeHeading }}</span>
+              <button
+                type="button"
+                role="menuitemradio"
+                class="fr-doc-menu-item"
+                :aria-checked="pdfScopeMode === 'all'"
+                data-testid="translate-menu-scope-all"
+                @click="closeMenus(false); emit('select-pdf-scope', 'all')"
+              >
+                <span>{{ labels.pdfScopeAll }}</span>
+                <span v-if="pdfScopeMode === 'all'" aria-hidden="true">✓</span>
+              </button>
+              <button
+                type="button"
+                role="menuitemradio"
+                class="fr-doc-menu-item"
+                :aria-checked="pdfScopeMode === 'current'"
+                data-testid="translate-menu-scope-current"
+                @click="closeMenus(false); emit('select-pdf-scope', 'current')"
+              >
+                <span>{{ labels.pdfScopeCurrent }}</span>
+                <span v-if="pdfScopeMode === 'current'" aria-hidden="true">✓</span>
+              </button>
+              <button
+                type="button"
+                role="menuitemradio"
+                class="fr-doc-menu-item"
+                :aria-checked="pdfScopeMode === 'range'"
+                data-testid="translate-menu-scope-custom"
+                @click="closeMenus(false); emit('open-pdf-scope-settings')"
+              >
+                <span>{{ labels.pdfScopeCustom }}</span>
+                <span v-if="pdfScopeMode === 'range'" aria-hidden="true">✓</span>
+              </button>
+            </template>
+            <template v-if="showRerecognizePage">
+              <div class="fr-doc-menu-sep" role="separator" />
+              <button
+                type="button"
+                role="menuitem"
+                class="fr-doc-menu-item"
+                data-testid="translate-menu-rerecognize-page"
+                @click="closeMenus(false); emit('rerecognize-page')"
+              >
+                <span>{{ labels.rerecognizePage }}</span>
+              </button>
+            </template>
+          </template>
+        </div>
+      </div>
+
+      <div
+        v-if="showExportSplit"
+        ref="exportSplitRef"
+        class="fr-doc-split-cta"
+        :data-emphasis="exportEmphasis"
+        :class="{ 'is-open': openMenu === 'export' }"
+        data-testid="download-split-button"
+      >
+        <button
+          type="button"
+          class="fr-doc-split-primary"
+          :class="`is-${exportEmphasis}`"
+          data-testid="download-split-primary"
+          :disabled="!canDirectExport"
+          @click="emit('direct-download', 'bilingual')"
+        >
+          <span>{{ preparingDownload ? labels.exporting : (ctaState === 'complete' ? labels.exportBilingual : labels.exportShort) }}</span>
+        </button>
+
+        <span class="fr-doc-split-divider" aria-hidden="true" />
+        <button
+          type="button"
+          class="fr-doc-split-caret"
+          :class="`is-${exportEmphasis}`"
+          aria-haspopup="menu"
+          :aria-expanded="openMenu === 'export'"
+          :aria-label="labels.moreExportActions"
+          data-testid="download-split-caret"
+          :disabled="!canOpenExportMenu"
+          @click.stop="toggleMenu('export')"
         >
           <UiIcon name="chevron-down" :size="12" />
         </button>
 
         <DocumentExportMenu
-            v-if="openMenu === 'cta' && ctaState === 'complete'"
-            :can-direct-export="canDirectExport"
-            :show-original-option="showOriginalOption"
-            :show-pdf-options="isPdf"
-            :disabled="queueBusy"
-            :pdf-presentation="downloadPdfPresentation"
-            :pdf-quality-preset="downloadPdfQualityPreset"
-            :quality-presets="downloadPdfQualityPresets"
-            :labels="exportMenuLabels"
-            @close="closeMenus(true)"
-            @direct-download="closeMenus(false); emit('direct-download', $event)"
-            @download-original="closeMenus(false); emit('download-original')"
-            @export-archive="closeMenus(false); emit('export-archive')"
-            @update:pdf-presentation="emit('update:downloadPdfPresentation', $event)"
-            @update:pdf-quality-preset="emit('update:downloadPdfQualityPreset', $event)"
-            @more-options="closeMenus(false); emit('open-download')"
-          />
-
-          <div
-            v-else-if="openMenu === 'cta'"
-            class="fr-doc-cta-menu"
-            role="menu"
-            data-testid="translate-split-menu"
-            @keydown.esc.stop.prevent="closeMenus(true)"
-          >
-            <template v-if="ctaState === 'running'">
-              <button
-                type="button"
-                role="menuitem"
-                class="fr-doc-menu-item"
-                @click="closeMenus(false); emit('pause-translation')"
-              >
-                <span>{{ jitActive ? labels.stopJit : labels.pause }}</span>
-              </button>
-              <button
-                v-if="jitActive"
-                type="button"
-                role="menuitem"
-                class="fr-doc-menu-item"
-                data-testid="translate-menu-switch-full"
-                @click="closeMenus(false); emit('switch-to-full')"
-              >
-                <span>{{ labels.switchFull }}</span>
-              </button>
-              <button
-                v-else
-                type="button"
-                role="menuitem"
-                class="fr-doc-menu-item"
-                data-testid="translate-menu-switch-jit"
-                @click="closeMenus(false); emit('start-jit-translation')"
-              >
-                <span>{{ labels.jitLabel }}</span>
-              </button>
-            </template>
-            <template v-else>
-              <button
-                type="button"
-                role="menuitem"
-                class="fr-doc-menu-item is-stacked"
-                data-testid="translate-menu-jit"
-                :disabled="translateDisabled"
-                @click="closeMenus(false); emit('start-jit-translation')"
-              >
-                <span>{{ labels.jitLabel }}</span>
-                <small>{{ labels.jitHint }}</small>
-              </button>
-              <button
-                v-if="showResume"
-                type="button"
-                role="menuitem"
-                class="fr-doc-menu-item"
-                data-testid="translate-menu-resume"
-                @click="closeMenus(false); emit('resume-translation')"
-              >
-                <span>{{ labels.resume }}</span>
-              </button>
-              <button
-                v-if="showRetryFailed"
-                type="button"
-                role="menuitem"
-                class="fr-doc-menu-item"
-                data-testid="translate-menu-retry-failed"
-                @click="closeMenus(false); emit('resume-translation')"
-              >
-                <span>{{ labels.retryFailed }}</span>
-              </button>
-              <button
-                v-if="showRetranslateAll"
-                type="button"
-                role="menuitem"
-                class="fr-doc-menu-item is-stacked"
-                data-testid="translate-menu-retranslate-all"
-                @click="closeMenus(false); emit('retranslate-all')"
-              >
-                <span>{{ labels.retranslateAll }}</span>
-                <small>{{ labels.retranslateAllHint }}</small>
-              </button>
-              <template v-if="showPdfScope">
-                <div class="fr-doc-menu-sep" role="separator" />
-                <span class="fr-doc-menu-heading">{{ labels.pdfScopeHeading }}</span>
-                <button
-                  type="button"
-                  role="menuitemradio"
-                  class="fr-doc-menu-item"
-                  :aria-checked="pdfScopeMode === 'all'"
-                  data-testid="translate-menu-scope-all"
-                  @click="closeMenus(false); emit('select-pdf-scope', 'all')"
-                >
-                  <span>{{ labels.pdfScopeAll }}</span>
-                  <span v-if="pdfScopeMode === 'all'" aria-hidden="true">✓</span>
-                </button>
-                <button
-                  type="button"
-                  role="menuitemradio"
-                  class="fr-doc-menu-item"
-                  :aria-checked="pdfScopeMode === 'current'"
-                  data-testid="translate-menu-scope-current"
-                  @click="closeMenus(false); emit('select-pdf-scope', 'current')"
-                >
-                  <span>{{ labels.pdfScopeCurrent }}</span>
-                  <span v-if="pdfScopeMode === 'current'" aria-hidden="true">✓</span>
-                </button>
-                <button
-                  type="button"
-                  role="menuitemradio"
-                  class="fr-doc-menu-item"
-                  :aria-checked="pdfScopeMode === 'range'"
-                  data-testid="translate-menu-scope-custom"
-                  @click="closeMenus(false); emit('open-pdf-scope-settings')"
-                >
-                  <span>{{ labels.pdfScopeCustom }}</span>
-                  <span v-if="pdfScopeMode === 'range'" aria-hidden="true">✓</span>
-                </button>
-              </template>
-              <template v-if="showRerecognizePage">
-                <div class="fr-doc-menu-sep" role="separator" />
-                <button
-                  type="button"
-                  role="menuitem"
-                  class="fr-doc-menu-item"
-                  data-testid="translate-menu-rerecognize-page"
-                  @click="closeMenus(false); emit('rerecognize-page')"
-                >
-                  <span>{{ labels.rerecognizePage }}</span>
-                </button>
-              </template>
-            </template>
-          </div>
+          v-if="openMenu === 'export'"
+          :can-direct-export="canDirectExport"
+          :show-original-option="showOriginalOption"
+          :show-pdf-options="isPdf"
+          :disabled="queueBusy"
+          :pdf-presentation="downloadPdfPresentation"
+          :pdf-quality-preset="downloadPdfQualityPreset"
+          :quality-presets="downloadPdfQualityPresets"
+          :labels="exportMenuLabels"
+          @close="closeMenus(true)"
+          @direct-download="closeMenus(false); emit('direct-download', $event)"
+          @download-original="closeMenus(false); emit('download-original')"
+          @export-archive="closeMenus(false); emit('export-archive')"
+          @update:pdf-presentation="emit('update:downloadPdfPresentation', $event)"
+          @update:pdf-quality-preset="emit('update:downloadPdfQualityPreset', $event)"
+          @more-options="closeMenus(false); emit('open-download')"
+        />
       </div>
 
       <slot name="appearance" />
@@ -396,23 +423,13 @@
             </button>
             <div class="fr-doc-menu-sep" role="separator" />
             <button
-              v-if="ctaState !== 'complete' && canOpenExportMenu"
+              v-if="!showExportSplit && canOpenExportMenu"
               type="button"
               role="menuitem"
               class="fr-doc-menu-item"
               @click="closeMenus(false); emit('open-download')"
             >
               <span>{{ labels.moreExportActions }}</span>
-            </button>
-            <button
-              v-if="ctaState === 'complete' && showRetranslateAll"
-              type="button"
-              role="menuitem"
-              class="fr-doc-menu-item"
-              :disabled="translateDisabled"
-              @click="closeMenus(false); emit('retranslate-all')"
-            >
-              <span>{{ labels.retranslateAll }}</span>
             </button>
             <button
               type="button"
@@ -477,6 +494,7 @@ export interface WorkspaceTopbarLabels {
   pause: string;
   pausePercent: string;
   exportBilingual: string;
+  exportShort: string;
   exporting: string;
   moreTranslateActions: string;
   moreExportActions: string;
@@ -504,6 +522,8 @@ const props = defineProps<{
   progress: number;
   showProgress: boolean;
   progressLabel: string;
+  compactProgressText: string;
+  statusTooltip?: string;
   translatedMetaLabel?: string;
   translatedMetaTooltip?: string;
   articleSourceUrl?: string | null;
@@ -519,6 +539,7 @@ const props = defineProps<{
   presetLanguages: string;
   presetTooltip: string;
   ctaState: 'idle' | 'running' | 'complete';
+  hasTranslation: boolean;
   jitActive: boolean;
   showPrimaryCta: boolean;
   translateLabel: string;
@@ -577,10 +598,21 @@ const emit = defineEmits<{
 }>();
 
 const presetPillRef = ref<HTMLElement | null>(null);
-const ctaSplitRef = ref<HTMLElement | null>(null);
+const translateSplitRef = ref<HTMLElement | null>(null);
+const exportSplitRef = ref<HTMLElement | null>(null);
 const moreWrapRef = ref<HTMLElement | null>(null);
 const moreTriggerRef = ref<HTMLButtonElement | null>(null);
-const openMenu = ref<'cta' | 'more' | null>(null);
+const openMenu = ref<'translate' | 'export' | 'more' | null>(null);
+
+const translateEmphasis = computed<'primary' | 'running' | 'secondary'>(() =>
+  props.ctaState === 'running' ? 'running' : props.ctaState === 'complete' ? 'secondary' : 'primary',
+);
+const exportEmphasis = computed<'primary' | 'secondary'>(() =>
+  props.ctaState === 'complete' ? 'primary' : 'secondary',
+);
+const showExportSplit = computed(() =>
+  props.ctaState === 'complete' || (props.hasTranslation && props.ctaState !== 'running' && props.canOpenExportMenu),
+);
 
 const modeOptions = computed(() => [
   {value: 'source' as const, label: props.labels.modeSource},
@@ -588,7 +620,7 @@ const modeOptions = computed(() => [
   {value: 'translated' as const, label: props.labels.modeTranslated},
 ]);
 
-function toggleMenu(menu: 'cta' | 'more'): void {
+function toggleMenu(menu: 'translate' | 'export' | 'more'): void {
   openMenu.value = openMenu.value === menu ? null : menu;
 }
 
@@ -598,7 +630,8 @@ function closeMenus(restoreFocus = false): void {
   if (restoreFocus) {
     void nextTick(() => {
       if (prev === 'more') moreTriggerRef.value?.focus?.();
-      else ctaSplitRef.value?.querySelector<HTMLButtonElement>('.fr-doc-split-caret')?.focus?.();
+      else if (prev === 'export') exportSplitRef.value?.querySelector<HTMLButtonElement>('.fr-doc-split-caret')?.focus?.();
+      else translateSplitRef.value?.querySelector<HTMLButtonElement>('.fr-doc-split-caret')?.focus?.();
     });
   }
 }
@@ -606,7 +639,8 @@ function closeMenus(restoreFocus = false): void {
 function handleOutsidePointerDown(event: PointerEvent): void {
   const target = event.target as Node | null;
   if (!target) return;
-  if (openMenu.value === 'cta' && ctaSplitRef.value?.contains(target)) return;
+  if (openMenu.value === 'translate' && translateSplitRef.value?.contains(target)) return;
+  if (openMenu.value === 'export' && exportSplitRef.value?.contains(target)) return;
   if (openMenu.value === 'more' && moreWrapRef.value?.contains(target)) return;
   closeMenus(false);
 }
@@ -884,40 +918,53 @@ onBeforeUnmount(() => {
   border-radius: 0 var(--fr-radius-sm) var(--fr-radius-sm) 0;
 }
 
-.fr-doc-split-primary.is-idle,
-.fr-doc-split-caret.is-idle,
-.fr-doc-split-primary.is-complete,
-.fr-doc-split-caret.is-complete {
+.fr-doc-topbar-sep {
+  margin-inline: 4px;
+  opacity: 0.7;
+}
+
+.fr-doc-topbar-meta-time .fr-doc-topbar-sep,
+.fr-doc-topbar-progress-text .fr-doc-topbar-sep {
+  margin-inline-start: 0;
+}
+
+.fr-doc-split-primary.is-primary,
+.fr-doc-split-caret.is-primary {
   background: var(--fr-color-brand-action);
   color: var(--fr-on-brand);
 }
 
-.fr-doc-split-primary.is-idle:hover:not(:disabled),
-.fr-doc-split-caret.is-idle:hover:not(:disabled),
-.fr-doc-split-primary.is-complete:hover:not(:disabled),
-.fr-doc-split-caret.is-complete:hover:not(:disabled) {
+.fr-doc-split-primary.is-primary:hover:not(:disabled),
+.fr-doc-split-caret.is-primary:hover:not(:disabled) {
   background: var(--fr-color-brand-action-hover);
 }
 
 .fr-doc-split-primary.is-running,
-.fr-doc-split-caret.is-running {
+.fr-doc-split-caret.is-running,
+.fr-doc-split-primary.is-secondary,
+.fr-doc-split-caret.is-secondary {
   background: var(--fr-color-surface-soft);
   color: var(--fr-color-ink);
   border-top: 1px solid var(--fr-color-line);
   border-bottom: 1px solid var(--fr-color-line);
 }
 
-.fr-doc-split-primary.is-running {
+.fr-doc-split-primary.is-running,
+.fr-doc-split-primary.is-secondary {
   border-left: 1px solid var(--fr-color-line);
 }
 
-.fr-doc-split-caret.is-running {
+.fr-doc-split-caret.is-running,
+.fr-doc-split-caret.is-secondary {
   border-right: 1px solid var(--fr-color-line);
 }
 
-.fr-doc-split-primary.is-running:hover,
-.fr-doc-split-caret.is-running:hover {
+.fr-doc-split-primary.is-running:hover:not(:disabled),
+.fr-doc-split-caret.is-running:hover:not(:disabled),
+.fr-doc-split-primary.is-secondary:hover:not(:disabled),
+.fr-doc-split-caret.is-secondary:hover:not(:disabled) {
   background: var(--fr-color-surface-hover);
+  border-color: var(--fr-color-line-strong);
 }
 
 .fr-doc-split-primary:active:not(:disabled),
@@ -936,7 +983,8 @@ onBeforeUnmount(() => {
   background: color-mix(in srgb, var(--fr-on-brand) 24%, transparent);
 }
 
-.fr-doc-split-cta[data-state="running"] .fr-doc-split-divider {
+.fr-doc-split-cta[data-emphasis="running"] .fr-doc-split-divider,
+.fr-doc-split-cta[data-emphasis="secondary"] .fr-doc-split-divider {
   background: var(--fr-color-line);
 }
 

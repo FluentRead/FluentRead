@@ -502,6 +502,7 @@ async function mountHybridRenderPlan(
             if (getHybridCompositor(state) === compositor) {
                 setHybridCompositor(state, undefined);
                 attachHybridCompositorToOverlay(state, undefined);
+                syncImageOverlayTranslatedAttribute();
             }
         },
     });

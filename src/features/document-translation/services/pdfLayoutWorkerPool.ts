@@ -147,7 +147,7 @@ export function runPdfPagePipelineTask(input: PdfPagePipelineWorkerInput): PdfPa
             {width: input.width, height: input.height, transform: input.verticalText.transform},
             preservedRegions.filter(region => region.kind === 'figure'),
             input.graphics,
-            input.verticalText.bodyBlocks,
+            input.verticalText.bodyBlocks ?? horizontalBlocks,
         )
         : [];
     const blocks = verticalFigureBlocks.length

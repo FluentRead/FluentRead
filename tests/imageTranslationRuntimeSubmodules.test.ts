@@ -2204,17 +2204,66 @@ describe('Wave A1 hybrid overlay sync, safe interaction, lightbox synthesis & ex
         state.presentation = {element: img, kind: 'image'};
         bgSibling.remove();
 
-        // Occlusion hides hybrid compositor
+        // Owned hybrid compositor host above the image must not self-occlude (normal and manga modes)
+        document.elementsFromPoint = () => [host, img];
+        setVisible.mockClear();
+        updateOverlayPosition(state);
+        expect(setVisible).not.toHaveBeenCalledWith(false);
+        expect(syncPresentation).toHaveBeenLastCalledWith(expect.objectContaining({visible: true}));
+
+        // Real blocker beneath compositor host still hides hybrid compositor
         const blocker = document.createElement('div');
         document.body.appendChild(blocker);
-        document.elementsFromPoint = () => [blocker, img];
+        document.elementsFromPoint = () => [host, blocker, img];
         updateOverlayPosition(state);
         expect(setVisible).toHaveBeenCalledWith(false);
+
+        // Manga mode also exempts owned compositor host while hiding on real blocker beneath it
+        state.manga = true;
+        setVisible.mockClear();
+        document.elementsFromPoint = () => [host, img];
+        updateOverlayPosition(state);
+        expect(setVisible).not.toHaveBeenCalledWith(false);
+        expect(syncPresentation).toHaveBeenLastCalledWith(expect.objectContaining({visible: true}));
+        document.elementsFromPoint = () => [host, blocker, img];
+        updateOverlayPosition(state);
+        expect(setVisible).toHaveBeenCalledWith(false);
+        state.manga = false;
         blocker.remove();
 
-        // Destroyed handle auto-prunes from WeakMap
+        // Native <dialog> modal mounts compositor host on localHost.parentElement (the dialog), not inside closed shadow host
+        const dialog = document.createElement('dialog');
+        dialog.setAttribute('open', '');
+        dialog.matches = ((sel: string): boolean => sel === ':modal') as typeof dialog.matches;
+        document.body.appendChild(dialog);
+        const origOverlayHost = runtimeStore.imageOverlayHost!;
+        const prevPreview = runtimeStore.imagePreview;
+        runtimeStore.imagePreview = {
+            viewer: dialog,
+            state,
+            resource: {url: img.src, width: 300, height: 200},
+            bitmap: img,
+            revision: runtimeStore.configurationRevision,
+            declaredSrc: img.src,
+            variantLoading: false,
+        };
+        document.elementsFromPoint = () => [host, img];
+        updateOverlayPosition(state);
+        expect(syncPresentation).toHaveBeenLastCalledWith(expect.objectContaining({container: dialog}));
+        runtimeStore.imagePreview = prevPreview;
+        dialog.remove();
+        document.documentElement.appendChild(origOverlayHost);
+
+        // syncImageOverlayTranslatedAttribute tracks hybrid-only translated state (translatedImage === null)
+        syncImageOverlayTranslatedAttribute();
+        expect(origOverlayHost.getAttribute('data-fr-has-translated-images')).toBe('true');
+
+        // Destroyed handle auto-prunes from WeakMap and clears hasHybridCompositor
         destroyed = true;
         expect(getOverlayHybridCompositor(state)).toBeUndefined();
+        expect(state.hasHybridCompositor).toBe(false);
+        syncImageOverlayTranslatedAttribute();
+        expect(origOverlayHost.getAttribute('data-fr-has-translated-images')).toBeNull();
 
         // controlsDom / controls exportImage inside moreActions
         setButtonState(state, 'translated', '已翻译', undefined, undefined, false);

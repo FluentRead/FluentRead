@@ -88,10 +88,10 @@
   "workspace.mode.bilingual": "双语",
   "workspace.mode.translated": "译文",
   "workspace.status.ready": "准备就绪",
-  "workspace.status.translating": "正在翻译",
+  "workspace.status.translating": "翻译中",
   "workspace.status.paused": "已暂停",
   "workspace.status.failed": "翻译中断",
-  "workspace.status.complete": "翻译完成",
+  "workspace.status.complete": "已完成",
   "workspace.status.partial": "部分完成",
   "workspace.status.sameAsSource": "译文与原文相同，可换目标语言",
   "workspace.status.saveMaterial": "加入学习材料",
@@ -99,5 +99,10 @@
   "workspace.status.savingMaterial": "保存中…",
   "workspace.status.focusMode": "专注阅读",
   "workspace.status.exitFocus": "退出专注阅读",
-  "workspace.topbar.viewSourceUrl": "查看原网页"
+  "workspace.topbar.viewSourceUrl": "查看原网页",
+  "workspace.status.segments": "{total} 段",
+  "workspace.cta.start": "开始翻译",
+  "workspace.cta.retranslate": "重新翻译",
+  "workspace.cta.retranslateWithSettings": "按新设置翻译",
+  "workspace.cta.exportShort": "导出"
 }

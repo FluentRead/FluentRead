@@ -3176,5 +3176,42 @@ describe('438 类英文 INT8 懒加载二级会话与按页路由', () => {
         expect(abortedRelease).toHaveBeenCalledOnce();
         await port.destroy();
     });
+
+    it('检测到 ORTM FlatBuffer 模型时在冷启动与懒加载二级 EN 模型均强制使用 WASM EP 避免 WebGPU 崩溃', async () => {
+        mocks.gpu.mockResolvedValue({available: true, f16: true});
+        mocks.cpuCreate.mockReset();
+        const makeOrtBuf = () => {
+            const buf = new ArrayBuffer(16);
+            new Uint8Array(buf).set([0x14, 0x00, 0x00, 0x00, 0x4f, 0x52, 0x54, 0x4d]);
+            return buf;
+        };
+        const detOrt = {run: vi.fn(async () => ({out: {dims: [1, 1, 2], data: new Float32Array(2)}})), release: vi.fn(async () => undefined), outputNames: ['out']};
+        const recOrt = {run: vi.fn(async () => ({out: {dims: [1, 1, 2], data: new Float32Array(2)}})), release: vi.fn(async () => undefined), outputNames: ['out']};
+        mocks.sessions = [detOrt, recOrt];
+        mocks.assets.mockResolvedValueOnce({detection: makeOrtBuf(), recognition: new ArrayBuffer(4), charactersDictionary: new TextEncoder().encode('\n中\n').buffer});
+        const coldOrtPort = await createBrowserMangaOcr();
+        expect(mocks.options.mock.calls.at(-1)?.[0]?.session).toEqual(expect.objectContaining({
+            executionProviders: ['wasm'],
+            enableMemPattern: true,
+            preferredPrecision: 'fp32',
+        }));
+        await coldOrtPort.recognize('ort-cold', {flatten: true, noCache: true, strategy: 'per-box'});
+        await coldOrtPort.destroy();
+
+        const cjkPrimary = {run: vi.fn(async () => ({out: {dims: [1, 1, 2], data: new Float32Array(2)}})), release: vi.fn(async () => undefined), outputNames: ['out']};
+        const enOrtSecondary = {run: vi.fn(async () => ({out: {dims: [1, 1, 2], data: new Float32Array(2)}})), release: vi.fn(async () => undefined), outputNames: ['out']};
+        mocks.sessions = [undefined, cjkPrimary];
+        mocks.assets.mockResolvedValueOnce({detection: new ArrayBuffer(2), recognition: new ArrayBuffer(4), charactersDictionary: new TextEncoder().encode('\n中\n').buffer});
+        const port = await createBrowserMangaOcr();
+        expect(mocks.options.mock.calls.at(-1)?.[0]?.session?.executionProviders).toEqual([
+            {name: 'webgpu', preferredLayout: 'NCHW', validationMode: 'wgpuOnly'},
+            'wasm',
+        ]);
+        mocks.optionalEn.mockResolvedValueOnce({recognition: makeOrtBuf(), charactersDictionary: new TextEncoder().encode('\nA\n').buffer});
+        mocks.cpuCreate.mockResolvedValueOnce(enOrtSecondary);
+        await port.recognize('en-ort', {flatten: true, noCache: true, strategy: 'per-box', sourceLanguage: 'en'});
+        expect(mocks.cpuCreate).toHaveBeenCalledWith(expect.any(ArrayBuffer), expect.objectContaining({executionProviders: ['wasm'], graphOptimizationLevel: 'all'}));
+        await port.destroy();
+    });
 });
 

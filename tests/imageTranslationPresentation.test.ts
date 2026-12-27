@@ -109,6 +109,31 @@ describe('image presentation foreground ownership', () => {
         expect(isImagePresentationOccluded(image, visible, host)).toBe(true);
     });
 
+    it('exempts only the exact owned compositorHost reference and never trusts spoofed data attributes', () => {
+        const {image, document} = fixture();
+        const compositorHost = document.createElement('div');
+        compositorHost.setAttribute('data-fluent-read-ui', 'hybrid-image-compositor');
+        const hitRegion = document.createElement('span');
+        compositorHost.append(hitRegion);
+        const blocker = document.createElement('div');
+        const spoof = document.createElement('div');
+        spoof.setAttribute('data-fluent-read-ui', 'hybrid-image-compositor');
+
+        Object.assign(document, {elementsFromPoint: () => [hitRegion, compositorHost, image]});
+        expect(isImagePresentationOccluded(image, visible, null, image, null, undefined, false, compositorHost)).toBe(false);
+        expect(resolveMangaPresentationBounds(image, visible, null, image, null, compositorHost)).toEqual(visible);
+
+        // Real blocker beneath compositorHost still reports occluded
+        Object.assign(document, {elementsFromPoint: () => [compositorHost, blocker, image]});
+        expect(isImagePresentationOccluded(image, visible, null, image, null, undefined, false, compositorHost)).toBe(true);
+        expect(resolveMangaPresentationBounds(image, visible, null, image, null, compositorHost)).toBeNull();
+
+        // Unowned spoofed element is rejected even though it carries the same attribute
+        Object.assign(document, {elementsFromPoint: () => [spoof, image]});
+        expect(isImagePresentationOccluded(image, visible, null, image, null, undefined, false, compositorHost)).toBe(true);
+        expect(resolveMangaPresentationBounds(image, visible, null, image, null, compositorHost)).toBeNull();
+    });
+
     it('skips an explicitly unpainted foreground while still checking the element beneath it', () => {
         const {image, document} = fixture();
         const gesture = document.createElement('div'), blocker = document.createElement('div');

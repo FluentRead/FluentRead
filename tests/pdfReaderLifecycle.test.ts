@@ -3396,4 +3396,98 @@ describe('Wave 3 PDF reader DOM reduction, dirty-batch reactivity, visible-page-
         page1Gate.resolve();
         await vi.waitFor(() => expect(getOutline).toHaveBeenCalledOnce());
     });
+
+    it('preserves table cell erase rects, skips grazing preserved regions, clips inline formulas by run, and self-heals vertical margin blocks', async () => {
+        const doc = model(1);
+        doc.segments = [
+            {id: 0, source: 'Model A score', role: 'paragraph'},
+            {id: 1, source: 'Attention Is All You Need', role: 'heading'},
+            {id: 2, source: 'Before formula after', role: 'paragraph'},
+            {id: 3, source: 'arXiv:1706.03762', role: 'paragraph'},
+            {id: 4, source: 'Line one\nLine two', role: 'paragraph'},
+        ];
+        if (doc.binary?.kind !== 'pdf') throw new Error('Expected PDF model');
+        const page = doc.binary.pages[0];
+        page.segmentIndexes = [0, 1, 2, 3, 4];
+        page.preservedRegions = [
+            {id: 'tbl-1', kind: 'table', x: 30, y: 30, width: 220, height: 100},
+            {id: 'fig-graze', kind: 'figure', x: 20, y: 173, width: 200, height: 60},
+            {id: 'eq-inline', kind: 'formula', x: 100, y: 260, width: 30, height: 14},
+            {id: 'eq-between', kind: 'formula', x: 40, y: 330, width: 140, height: 2},
+        ];
+        page.blocks = [
+            {
+                segmentIndex: 0, x: 40, y: 50, width: 100, height: 12, fontSize: 10, lineHeight: 12, lineCount: 1,
+                fontFamily: 'sans', fontWeight: 400, textAlign: 'left', kind: 'table',
+                cellBounds: {x: 35, y: 45, width: 120, height: 24},
+                lines: [{x: 40, y: 50, width: 100, height: 12, text: 'Model A score', runs: [{x: 40, y: 50, width: 100, height: 12, text: 'Model A score'}]}],
+            },
+            {
+                segmentIndex: 1, x: 40, y: 160, width: 180, height: 12, fontSize: 12, lineHeight: 14, lineCount: 1,
+                fontFamily: 'serif', fontWeight: 700, textAlign: 'left', kind: 'heading',
+                lines: [{x: 40, y: 160, width: 180, height: 12, text: 'Attention Is All You Need'}],
+            },
+            {
+                segmentIndex: 2, x: 40, y: 260, width: 150, height: 12, fontSize: 10, lineHeight: 12, lineCount: 1,
+                fontFamily: 'serif', fontWeight: 400, textAlign: 'left', kind: 'text',
+                lines: [{
+                    x: 40, y: 260, width: 150, height: 12, text: 'Before formula after',
+                    runs: [
+                        {x: 40, y: 260, width: 50, height: 12, text: 'Before'},
+                        {x: 100, y: 260, width: 30, height: 12, text: 'formula'},
+                        {x: 140, y: 260, width: 50, height: 12, text: 'after'},
+                    ],
+                }],
+            },
+            {
+                segmentIndex: 3, x: 8, y: 400, width: 18, height: 160, fontSize: 136, lineHeight: 136, lineCount: 1,
+                fontFamily: 'sans', fontWeight: 400, textAlign: 'left', kind: 'text',
+                lines: [{x: 8, y: 400, width: 18, height: 160, text: 'arXiv:1706.03762'}],
+            },
+            {
+                segmentIndex: 4, x: 40, y: 318, width: 140, height: 26, fontSize: 10, lineHeight: 12, lineCount: 2,
+                fontFamily: 'serif', fontWeight: 400, textAlign: 'left', kind: 'text',
+                lines: [
+                    {x: 40, y: 318, width: 140, height: 12, text: 'Line one'},
+                    {x: 40, y: 332, width: 140, height: 12, text: 'Line two'},
+                ],
+            },
+        ];
+
+        const {root} = mountReader(doc, 'bilingual', [
+            '模型 A 分数',
+            '注意力即你所需',
+            '前 公式 后',
+            'arXiv:1706.03762 译',
+            '第一行\n第二行',
+        ]);
+        await componentFlush(); flushFrames(); await componentFlush();
+
+        // 1. Table cell inside preserved table region keeps its erase rect instead of being wiped out.
+        const tableErase = root.querySelectorAll('.pdf-translation-block[data-pdf-segment-index="0"] .pdf-translation-erase');
+        expect(tableErase).toHaveLength(1);
+
+        // 2. Grazing figure overlapping only the +2px bottom padding does not slice heading erase rect.
+        const headingErase = [...root.querySelectorAll('.pdf-translation-block[data-pdf-segment-index="1"] .pdf-translation-erase')] as HTMLElement[];
+        expect(headingErase).toHaveLength(1);
+        expect(Number.parseFloat(headingErase[0].style.width)).toBeGreaterThanOrEqual(180);
+
+        // 3. Inline formula splits line erase band around formula (x: 100..130, local 60..90) so formula stays untouched.
+        const formulaErase = [...root.querySelectorAll('.pdf-translation-block[data-pdf-segment-index="2"] .pdf-translation-erase')] as HTMLElement[];
+        expect(formulaErase).toHaveLength(2);
+        expect(Number.parseFloat(formulaErase[0].style.left) + Number.parseFloat(formulaErase[0].style.width)).toBeLessThanOrEqual(60.5);
+        expect(Number.parseFloat(formulaErase[1].style.left)).toBeGreaterThanOrEqual(89.5);
+
+        // 4. Tall narrow rotated margin block without textAngle self-heals into vertical rotate(-90deg) with sane fontSize.
+        const verticalBlock = root.querySelector('.pdf-translation-block[data-pdf-segment-index="3"]') as HTMLElement;
+        expect(classes(verticalBlock)).toContain('vertical');
+        const verticalText = verticalBlock.querySelector('.pdf-translation-text') as HTMLElement;
+        expect(verticalText.style.getPropertyValue('transform')).toContain('rotate(-90deg)');
+        expect(Number.parseFloat(verticalText.style.getPropertyValue('fontSize'))).toBeLessThanOrEqual(18);
+        expect(Number.parseFloat(verticalBlock.style.width)).toBeLessThanOrEqual(25);
+
+        // 5. Two lines separated by an intervening formula are NOT merged across the formula region.
+        const splitErase = [...root.querySelectorAll('.pdf-translation-block[data-pdf-segment-index="4"] .pdf-translation-erase')] as HTMLElement[];
+        expect(splitErase).toHaveLength(2);
+    });
 });

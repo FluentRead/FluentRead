@@ -159,14 +159,23 @@ function ocrAtoms(lines: readonly PdfOcrLine[], width: number, height: number): 
         const right = Math.min(width, line.x + line.width);
         const bottom = Math.min(height, line.y + line.height);
         if (right <= x || bottom <= y) return [];
+        const boxWidth = right - x;
+        const boxHeight = bottom - y;
+        const compactLen = text.replace(/\s+/gu, '').length;
+        const isTallNarrow = boxHeight > boxWidth * 2.2 && compactLen >= 3;
+        if (isTallNarrow && (x < width * 0.08 || right > width * 0.92) && /^arXiv:\s*\d{4}\.\d{4,5}/iu.test(text)) {
+            return [];
+        }
+        const rawFontSize = Number.isFinite(line.fontSize) && line.fontSize! > 0 ? line.fontSize! : boxHeight * 0.85;
+        const fontSize = isTallNarrow ? Math.min(rawFontSize, Math.max(1, boxWidth * 0.88)) : rawFontSize;
         return [{
             text,
             x,
             y,
-            width: right - x,
-            height: bottom - y,
-            baseline: Number.isFinite(line.baseline) && line.baseline! >= y && line.baseline! <= bottom ? line.baseline! : y + (bottom - y) * 0.8,
-            fontSize: Number.isFinite(line.fontSize) && line.fontSize! > 0 ? line.fontSize! : (bottom - y) * 0.85,
+            width: boxWidth,
+            height: boxHeight,
+            baseline: Number.isFinite(line.baseline) && line.baseline! >= y && line.baseline! <= bottom ? line.baseline! : y + boxHeight * 0.8,
+            fontSize,
             fontFamily: 'sans-serif',
         }];
     });

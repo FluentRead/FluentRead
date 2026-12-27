@@ -39,8 +39,10 @@ export function attachHybridCompositorToOverlay(
     state: ImageTranslationState,
     handle: HybridCompositorHandle | undefined,
 ): void {
-    if (handle && !handle.isDestroyed()) overlayHybridCompositors.set(state, handle);
+    const active = Boolean(handle && !handle.isDestroyed());
+    if (active) overlayHybridCompositors.set(state, handle!);
     else overlayHybridCompositors.delete(state);
+    state.hasHybridCompositor = active;
 }
 
 /** 读取当前仍存活且受覆盖层管理的混合合成器句柄。 */
@@ -49,6 +51,7 @@ export function getOverlayHybridCompositor(state: ImageTranslationState): Hybrid
     if (!handle) return undefined;
     if (handle.isDestroyed()) {
         overlayHybridCompositors.delete(state);
+        state.hasHybridCompositor = false;
         return undefined;
     }
     return handle;
@@ -432,7 +435,7 @@ function applyVisibleOverlayAndBitmap(
             scaleX,
             scaleY,
             theme: resolveControlTheme(),
-            container: localHost ?? document.documentElement,
+            container: localHost?.parentElement ?? document.documentElement,
             insideLink: Boolean(state.image.closest?.('a[href]')),
         });
     }
@@ -516,15 +519,16 @@ export function updateOverlayPosition(state: ImageTranslationState, scrollOnly =
         && style.visibility !== 'hidden' && style.visibility !== 'collapse' && style.display !== 'none' && metrics.opacity > 0;
     const visible = usable && right > left && bottom > top;
     const ignoreForeground = runtimeStore.imagePreview?.state === state ? ignorePreviewInputLayer(runtimeStore.imagePreview.viewer) : undefined;
+    const compositorHost = getOverlayHybridCompositor(state)?.host ?? null;
     let occluded = false, mangaEdgeClipped = false;
     if (visible) {
         if (state.manga) {
-            const adjusted = resolveMangaPresentationBounds(surface, {left, top, right, bottom}, runtimeStore.imageOverlayHost, state.image);
+            const adjusted = resolveMangaPresentationBounds(surface, {left, top, right, bottom}, runtimeStore.imageOverlayHost, state.image, null, compositorHost);
             if (adjusted) {mangaEdgeClipped = adjusted.top !== top || adjusted.bottom !== bottom; ({left, top, right, bottom} = adjusted);}
             else occluded = true;
         } else {
             occluded = isImagePresentationOccluded(surface, {left, top, right, bottom}, runtimeStore.imageOverlayHost, state.image, null, ignoreForeground,
-                metrics.transformed && style.pointerEvents !== 'none');
+                metrics.transformed && style.pointerEvents !== 'none', compositorHost);
         }
     }
     const bitmap = state.phase === 'translated' ? state.translatedImage : null;

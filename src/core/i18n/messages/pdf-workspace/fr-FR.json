@@ -99,5 +99,10 @@
   "workspace.status.savingMaterial": "Enregistrement…",
   "workspace.status.focusMode": "Mode lecture",
   "workspace.status.exitFocus": "Quitter",
-  "workspace.topbar.viewSourceUrl": "Voir la page d’origine"
+  "workspace.topbar.viewSourceUrl": "Voir la page d’origine",
+  "workspace.status.segments": "{total} segments",
+  "workspace.cta.start": "Traduire",
+  "workspace.cta.retranslate": "Retraduire",
+  "workspace.cta.retranslateWithSettings": "Traduire (nouveaux réglages)",
+  "workspace.cta.exportShort": "Exporter"
 }

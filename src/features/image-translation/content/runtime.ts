@@ -49,7 +49,7 @@ import {
     type ImageTranslationState,
 } from './runtimeState';
 import {getImageData, readAuthorizedImage, readPageImageInCors} from './runtimeImageData';
-import {updateOverlayPosition} from './runtimeOverlay';
+import {getOverlayHybridCompositor, updateOverlayPosition} from './runtimeOverlay';
 import {
     cacheResult,
     clearMangaCache,
@@ -572,7 +572,7 @@ function createMangaReadingBridge() {
                 }
             }
             return right > left && bottom > top
-                && resolveMangaPresentationBounds(surface, {left, top, right, bottom}, runtimeStore.imageOverlayHost, image, runtimeStore.mangaReadingOverlay?.host) !== null;
+                && resolveMangaPresentationBounds(surface, {left, top, right, bottom}, runtimeStore.imageOverlayHost, image, runtimeStore.mangaReadingOverlay?.host, (state ? getOverlayHybridCompositor(state)?.host : null) ?? null) !== null;
         },
         load: async (source: MangaReadingSource<HTMLElement | MangaImageSegment>, signal: AbortSignal): Promise<MangaReadingResult> => {
             if (signal.aborted) return {status: 'cancelled'};

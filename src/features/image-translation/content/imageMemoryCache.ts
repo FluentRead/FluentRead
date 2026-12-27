@@ -73,16 +73,40 @@ export function evictOffscreenActiveBitmaps<T extends EvictableBitmapEntry>(
     return evicted;
 }
 
-/** 判断某条 DOM 变更是否完全发生在 FluentRead 自有 UI 容器内部，以便跳过冗余的布局重算。 */
-export function isFluentReadUiMutationRecord(record: MutationRecord): boolean {
-    const target = record.target;
-    if (!target || target.nodeType !== 1) return false;
-    const element = target as Element & {dataset?: DOMStringMap};
+function isFluentReadUiNode(node: Node): boolean {
+    if (!node || node.nodeType !== 1) return false;
     try {
-        if (element.dataset?.fluentReadUi !== undefined) return true;
-        if (typeof element.closest === 'function' && element.closest('[data-fluent-read-ui]')) return true;
+        return (node as Element & {dataset?: DOMStringMap}).dataset?.fluentReadUi !== undefined;
     } catch {
         return false;
+    }
+}
+
+/** 判断某条 DOM 变更是否完全发生在 FluentRead 自有 UI 容器或节点上，以便跳过冗余的布局重算。 */
+export function isFluentReadUiMutationRecord(record: MutationRecord): boolean {
+    const target = record.target;
+    if (target && target.nodeType === 1) {
+        const element = target as Element & {dataset?: DOMStringMap};
+        try {
+            if (element.dataset?.fluentReadUi !== undefined) return true;
+            if (typeof element.closest === 'function' && element.closest('[data-fluent-read-ui]')) return true;
+        } catch {
+            return false;
+        }
+    }
+    if (record.type === 'childList') {
+        const added = record.addedNodes;
+        const removed = record.removedNodes;
+        const addedLen = added?.length ?? 0;
+        const removedLen = removed?.length ?? 0;
+        if (addedLen + removedLen === 0) return false;
+        for (let i = 0; i < addedLen; i++) {
+            if (!isFluentReadUiNode(added[i])) return false;
+        }
+        for (let i = 0; i < removedLen; i++) {
+            if (!isFluentReadUiNode(removed[i])) return false;
+        }
+        return true;
     }
     return false;
 }

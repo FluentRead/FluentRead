@@ -99,6 +99,8 @@ test('workflow uses the helper for complete compile and leaves global 4 GiB sett
     assert.match(deployDocs,/uses: actions\/checkout@v6\n\s+with:\n\s+persist-credentials: false/u);
     assert.match(release,/--verify-zotero-updates reports\/release\/zotero-updates\.json/u);
     assert.match(release,/--sync-zotero-updates reports\/release\/zotero-updates\.json/u);
+    assert.doesNotMatch(release,/fetch-depth:\s*\$\{\{[^}]*&&\s*0\s*\|\|/u);
+    assert.match(release,/git fetch --force origin refs\/heads\/main:refs\/remotes\/origin\/main\n\s+git merge-base --is-ancestor HEAD refs\/remotes\/origin\/main/u);
     const helper=readFileSync('scripts/testing/run-ci-typecheck.mjs','utf8');
     assert.match(helper,/\['-v', 'pnpm', 'compile'\]/u);
     // Phase 2 CI efficiency & safety contracts

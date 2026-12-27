@@ -12,6 +12,17 @@
               "strict_max_version": "10.*"
             }
           }
+        },
+        {
+          "version": "0.0.41",
+          "update_link": "https://github.com/FluentRead/FluentRead/releases/download/v0.0.45/fluent-read-0.0.45-zotero.xpi",
+          "update_hash": "sha256:66a15047fe057911f8b41d929d20d4fbe815fd1052cf4c16cc060a072c18617c",
+          "applications": {
+            "zotero": {
+              "strict_min_version": "7.0",
+              "strict_max_version": "10.*"
+            }
+          }
         }
       ]
     }

@@ -535,6 +535,13 @@ h1 { margin-bottom: 6px; font-size: var(--fr-text-2xl, 24px); line-height: var(-
   .settings-app .workspace:has(.translation-center-view) {
     padding-bottom: 0;
   }
+  .settings-app .workspace:has(.services-view) {
+    --settings-navigation-inset: 20px;
+  }
+  .settings-app .workspace:has(.translation-center-view) .settings-card.translation-center-view .translation-center {
+    padding-top: 0;
+    background: transparent;
+  }
   .settings-app .sidebar .brand { flex: none; padding-bottom: 10px; }
   .settings-app .sidebar .search-box { height: 34px; margin-bottom: 8px; }
   .settings-app .sidebar nav {
@@ -552,6 +559,11 @@ h1 { margin-bottom: 6px; font-size: var(--fr-text-2xl, 24px); line-height: var(-
   .settings-app .sidebar nav button:focus-visible { outline-offset: -3px; }
   .settings-app .sidebar .nav-icon { width: 22px; height: 22px; }
   .settings-app .sidebar nav strong { line-height: var(--fr-leading-ui, 1.45); overflow-wrap: anywhere; }
+}
+@media (max-width: 1100px) and (min-width: 701px) {
+  .settings-app .workspace:has(.services-view) {
+    --settings-navigation-inset: 14px;
+  }
 }
 
 .settings-app .topbar { min-height: 40px; margin-bottom: 18px; align-items: center; flex-direction: row; gap: 12px; }

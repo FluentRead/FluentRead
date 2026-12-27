@@ -61,5 +61,11 @@
   "document.landing.brandSub": "Document Translator",
   "document.landing.workspaceLoading": "Loading workspace…",
   "document.landing.pasteAria": "Paste a link, file, or text to import",
-  "document.landing.closeSample": "Hide"
+  "document.landing.closeSample": "Hide",
+  "document.landing.filterAll": "All",
+  "document.landing.filterPdf": "PDF",
+  "document.landing.filterEbook": "Books",
+  "document.landing.filterOther": "Other",
+  "document.landing.chipSubtitles": "Subtitles",
+  "document.landing.chipSnapshot": "Snapshot"
 }

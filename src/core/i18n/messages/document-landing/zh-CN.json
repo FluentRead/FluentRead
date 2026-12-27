@@ -61,5 +61,11 @@
   "document.landing.brandSub": "文档翻译",
   "document.landing.workspaceLoading": "正在加载阅读工作区…",
   "document.landing.pasteAria": "粘贴链接、文件或文本即可导入",
-  "document.landing.closeSample": "收起"
+  "document.landing.closeSample": "收起",
+  "document.landing.filterAll": "全部",
+  "document.landing.filterPdf": "PDF",
+  "document.landing.filterEbook": "电子书",
+  "document.landing.filterOther": "其他",
+  "document.landing.chipSubtitles": "字幕",
+  "document.landing.chipSnapshot": "双语快照"
 }

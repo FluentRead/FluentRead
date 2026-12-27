@@ -1,6 +1,6 @@
 <!--
  @file src/app/document-translation/components/WorkspaceTopbar.vue
- 文件职责：实现文档翻译工作台的 48px 单行三区顶部栏（Apple HIG / Meso macOS 克制壳层），彻底替换旧版多排工具栏与 display: contents 布局。
+ 文件职责：实现文档翻译工作台的 52px 单行三区顶部栏（V10 双栏 Studio 克制壳层），彻底替换旧版多排工具栏与 display: contents 布局。
  主要内容：左区包含返回首页、侧栏开关与文档标题/进度摘要；中区包含恒定 font-weight: 500 的三段式阅读模式控件（原文 | 双语 | 译文）与紧凑页码/控件插槽；右区包含配置预设胶囊、动态主操作拆分按钮（空闲：开始翻译/随读即译；运行：暂停 XX% 或随读 XX%；完成：导出双语）、统一 Aa 外观弹层、搜索开关与 ⋯ 更多菜单；底部以纯 GPU scaleX() 进度细线呈现进度。
  模块边界：零 Element Plus 依赖，仅消费 --fr-* 语义令牌并向 DocumentWorkspace 发射明确用户意图，不直接发起翻译或导出。
 -->
@@ -41,6 +41,7 @@
       <div class="fr-doc-topbar-heading">
         <h1 class="fr-doc-topbar-title" data-i18n-ignore :title="title">{{ title }}</h1>
         <p class="fr-doc-topbar-meta" role="status" :title="statusTooltip || translatedMetaTooltip || progressLabel">
+          <span v-if="hasStatusMeta" class="fr-doc-status-dot" :class="statusDotClass" aria-hidden="true" />
           <span v-if="statusText">{{ statusText }}</span>
           <span v-if="showProgress && compactProgressText" class="fr-doc-topbar-progress-text" data-testid="document-translation-count"><span v-if="statusText" class="fr-doc-topbar-sep" aria-hidden="true">·</span>{{ compactProgressText }}</span>
           <span v-if="translatedMetaLabel" class="fr-doc-topbar-meta-time" :title="translatedMetaTooltip" data-testid="document-translated-meta"><span v-if="statusText || (showProgress && compactProgressText)" class="fr-doc-topbar-sep" aria-hidden="true">·</span>{{ translatedMetaLabel }}</span>
@@ -539,6 +540,7 @@ const props = defineProps<{
   presetLanguages: string;
   presetTooltip: string;
   ctaState: 'idle' | 'running' | 'complete';
+  runState?: 'ready' | 'paused' | 'failed';
   hasTranslation: boolean;
   jitActive: boolean;
   showPrimaryCta: boolean;
@@ -613,6 +615,16 @@ const exportEmphasis = computed<'primary' | 'secondary'>(() =>
 const showExportSplit = computed(() =>
   props.ctaState === 'complete' || (props.hasTranslation && props.ctaState !== 'running' && props.canOpenExportMenu),
 );
+const hasStatusMeta = computed(() =>
+  Boolean(props.statusText || (props.showProgress && props.compactProgressText) || props.translatedMetaLabel || props.articleSourceUrl),
+);
+const statusDotClass = computed<'is-complete' | 'is-running' | 'is-paused' | 'is-failed' | 'is-idle'>(() => {
+  if (props.ctaState === 'complete') return 'is-complete';
+  if (props.ctaState === 'running') return 'is-running';
+  if (props.runState === 'failed') return 'is-failed';
+  if (props.runState === 'paused') return 'is-paused';
+  return 'is-idle';
+});
 
 const modeOptions = computed(() => [
   {value: 'source' as const, label: props.labels.modeSource},
@@ -658,13 +670,13 @@ onBeforeUnmount(() => {
 <style>
 .fr-doc-topbar {
   position: relative;
-  height: 48px;
+  height: 52px;
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
   align-items: center;
   gap: var(--fr-space-3);
-  padding: 0 var(--fr-space-3);
-  border-bottom: 1px solid var(--fr-color-line);
+  padding: 0 var(--fr-space-4);
+  border-bottom: 1px solid var(--fr-border-subtle);
   background: var(--fr-color-surface);
   color: var(--fr-color-ink);
   z-index: 40;
@@ -775,7 +787,7 @@ onBeforeUnmount(() => {
   margin: 0;
   display: flex;
   align-items: center;
-  gap: 4px;
+  gap: 5px;
   font-size: var(--fr-text-xs);
   line-height: 1.2;
   color: var(--fr-color-muted);
@@ -783,6 +795,31 @@ onBeforeUnmount(() => {
   overflow: hidden;
   text-overflow: ellipsis;
   font-variant-numeric: tabular-nums;
+}
+
+.fr-doc-status-dot {
+  width: 6px;
+  height: 6px;
+  flex-shrink: 0;
+  border-radius: var(--fr-radius-full);
+  background: var(--fr-color-muted);
+}
+
+.fr-doc-status-dot.is-complete {
+  background: var(--fr-success-indicator);
+}
+
+.fr-doc-status-dot.is-running {
+  background: var(--fr-color-brand);
+}
+
+.fr-doc-status-dot.is-paused,
+.fr-doc-status-dot.is-failed {
+  background: var(--fr-warning);
+}
+
+.fr-doc-status-dot.is-idle {
+  background: var(--fr-color-muted);
 }
 
 .fr-doc-topbar-source-link {
@@ -794,18 +831,19 @@ onBeforeUnmount(() => {
   text-decoration: underline;
 }
 
-.fr-doc-segmented {
+.fr-doc-topbar .fr-doc-segmented {
   display: inline-flex;
   align-items: center;
   gap: 2px;
   padding: 3px;
-  border: 1px solid var(--fr-color-line);
+  border: 1px solid var(--fr-border-subtle);
   border-radius: var(--fr-radius-md);
   background: var(--fr-field-bg);
 }
 
-.fr-doc-segmented-item {
+.fr-doc-topbar .fr-doc-segmented-item {
   min-height: 24px;
+  height: 24px;
   padding: 0 10px;
   border: 0;
   border-radius: var(--fr-radius-xs);
@@ -818,29 +856,32 @@ onBeforeUnmount(() => {
   transition: background-color var(--fr-duration-micro) var(--fr-ease-out), color var(--fr-duration-micro) var(--fr-ease-out);
 }
 
-.fr-doc-segmented-item:hover:not(:disabled):not(.selected) {
+.fr-doc-topbar .fr-doc-segmented-item:hover:not(:disabled):not(.selected) {
   color: var(--fr-color-ink);
 }
 
-.fr-doc-segmented-item.selected {
+.fr-doc-topbar .fr-doc-segmented-item.selected {
   background: var(--fr-thumb-bg);
   color: var(--fr-color-ink);
   box-shadow: var(--fr-shadow-thumb);
 }
 
-.fr-doc-segmented-item:disabled {
+.fr-doc-topbar .fr-doc-segmented-item:disabled {
   opacity: 0.45;
   cursor: not-allowed;
 }
 
-.fr-doc-preset-pill {
-  max-width: 210px;
+.fr-doc-topbar .fr-doc-preset-pill {
+  max-width: clamp(210px, 24vw, 320px);
+  min-width: 0;
+  flex-shrink: 1;
   min-height: 30px;
+  height: 30px;
   display: inline-flex;
   align-items: center;
-  gap: 5px;
-  padding: 0 var(--fr-space-2);
-  border: 1px solid var(--fr-color-line);
+  gap: 6px;
+  padding: 0 var(--fr-space-2) 0 10px;
+  border: 1px solid var(--fr-border-subtle);
   border-radius: var(--fr-radius-full);
   background: var(--fr-color-surface-soft);
   color: var(--fr-color-ink);
@@ -851,7 +892,7 @@ onBeforeUnmount(() => {
   transition: background-color var(--fr-duration-micro) var(--fr-ease-out), border-color var(--fr-duration-micro) var(--fr-ease-out);
 }
 
-.fr-doc-preset-pill:hover {
+.fr-doc-topbar .fr-doc-preset-pill:hover {
   background: var(--fr-color-surface-hover);
   border-color: var(--fr-color-line-strong);
 }
@@ -1020,7 +1061,7 @@ onBeforeUnmount(() => {
   gap: 2px;
   padding: var(--fr-space-1);
   border-radius: var(--fr-radius-lg);
-  border: 1px solid var(--fr-color-line);
+  border: 1px solid var(--fr-border-subtle);
   background: var(--fr-surface-elevated);
   color: var(--fr-color-ink);
   box-shadow: var(--fr-shadow-md);
@@ -1098,10 +1139,27 @@ onBeforeUnmount(() => {
   transform-origin: top right;
 }
 
-@media (max-width: 960px) {
+@media (max-width: 1100px) {
   .fr-doc-topbar {
-    grid-template-columns: auto minmax(0, 1fr) auto;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
     gap: var(--fr-space-2);
+    padding: 0 var(--fr-space-3);
+  }
+  .fr-doc-topbar-left {
+    flex: 1 1 auto;
+    min-width: 0;
+  }
+  .fr-doc-topbar-center,
+  .fr-doc-topbar-right {
+    flex: 0 0 auto;
+  }
+  .fr-doc-topbar-heading {
+    overflow: hidden;
+  }
+  .fr-doc-topbar .fr-doc-preset-pill {
+    max-width: 160px;
   }
   .fr-doc-preset-langs,
   .fr-doc-preset-sep,
@@ -1110,16 +1168,44 @@ onBeforeUnmount(() => {
   }
 }
 
+@media (max-width: 860px) {
+  .fr-doc-topbar .fr-doc-preset-pill {
+    flex-shrink: 0;
+    padding: 0 8px;
+    gap: 4px;
+  }
+  .fr-doc-preset-service {
+    display: none;
+  }
+}
+
 @media (max-width: 680px) {
   .fr-doc-topbar {
+    gap: var(--fr-space-1);
     padding: 0 var(--fr-space-2);
+  }
+  .fr-doc-topbar-left {
+    flex: 0 0 auto;
   }
   .fr-doc-topbar-heading {
     display: none;
   }
-  .fr-doc-preset-pill {
-    max-width: 112px;
+  .fr-doc-topbar .fr-doc-segmented-item {
+    padding: 0 7px;
+  }
+  .fr-doc-split-primary {
+    padding: 0 8px;
+  }
+  .fr-doc-split-caret {
+    width: 20px;
+  }
+  .fr-doc-topbar-icon-btn {
+    width: 28px;
+    height: 28px;
   }
 }
-@media (prefers-reduced-motion:reduce){.fr-doc-cta-menu,.fr-doc-topbar-progress i{transition:none!important;animation:none!important}}
+@media (prefers-reduced-motion:reduce){.fr-doc-cta-menu,.fr-doc-topbar-progress i,.fr-doc-cta-spinner{transition:none!important;animation:none!important}}
+:root[data-reduced-motion="true"] .fr-doc-cta-menu,
+:root[data-reduced-motion="true"] .fr-doc-topbar-progress i,
+:root[data-reduced-motion="true"] .fr-doc-cta-spinner{transition:none!important;animation:none!important}
 </style>

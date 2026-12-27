@@ -955,7 +955,7 @@ describe('preview.ts upgrades: TXT structure, Markdown features & appearance opt
         expect(document.querySelector('.reader-table-scroll > table.markdown-preview-table')).not.toBeNull();
         expect(document.querySelector('.reader-unit.is-pending')).not.toBeNull();
         expect(html).toContain('content-visibility: auto');
-        expect(html).toContain('#1c212b');
+        expect(html).toContain('#1c2028');
 
         // 未闭合 frontmatter 退回水平线；多行公式里包含无引用行也保持完整
         const unclosedFrontmatter = parseDocument('hr.md', '---\n\n> $$\nplain math\n> $$\n');

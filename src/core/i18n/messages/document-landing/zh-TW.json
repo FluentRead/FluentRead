@@ -61,5 +61,11 @@
   "document.landing.brandSub": "文件翻譯",
   "document.landing.workspaceLoading": "正在載入閱讀工作區…",
   "document.landing.pasteAria": "貼上連結、檔案或文字即可匯入",
-  "document.landing.closeSample": "收合"
+  "document.landing.closeSample": "收合",
+  "document.landing.filterAll": "全部",
+  "document.landing.filterPdf": "PDF",
+  "document.landing.filterEbook": "電子書",
+  "document.landing.filterOther": "其他",
+  "document.landing.chipSubtitles": "字幕",
+  "document.landing.chipSnapshot": "雙語快照"
 }

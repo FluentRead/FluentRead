@@ -1,6 +1,6 @@
 <!--
  @file src/app/document-translation/DocumentWorkspace.vue
- 文件职责：承载文档打开后的完整异步工作台（48px 单行三区 WorkspaceTopbar、单槽位 DocumentActivityPill、统一 Aa 外观弹层、可复用 DocumentConfigPopover、动态主操作拆分按钮、随读即译 JIT 调度、可折叠文件/目录侧栏、全格式阅读器与校订/导出弹窗），将冷启动首页与重型阅读/翻译运行时彻底解耦。
+ 文件职责：承载文档打开后的完整异步工作台（52px 单行三区 WorkspaceTopbar、单槽位 DocumentActivityPill、统一 Aa 外观弹层、可复用 DocumentConfigPopover、动态主操作拆分按钮、随读即译 JIT 调度、可折叠文件/目录侧栏、全格式阅读器与校订/导出弹窗），将冷启动首页与重型阅读/翻译运行时彻底解耦。
  主要内容：使用扁平 CSS Grid/Flex 取代旧版多层 display: contents + grid-row 布局；通过 translationBatchVersion 与 lastBatchSegmentIds 向 PdfReader 传递脏页批次信号并接收 visible-page-range 驱动 ±2 页随读即译；仅在活动弹层展开证据抽屉时惰性计算 requestEvidence；零 Element Plus 依赖，多列选择器与配置弹层全面使用 UiSelectLite。
  模块边界：与 DocumentApp 共享唯一的 documentTasks 任务实例和 history/historyCommitter 持久化实例；卸载与切换文档时完整释放阅读器、富文本监听、JIT 定时器、在途请求与导出/OCR 控制器。
 -->
@@ -35,6 +35,7 @@
       :preset-languages="presetLanguageDisplay"
       :preset-tooltip="presetTooltip"
       :cta-state="ctaState"
+      :run-state="runState"
       :has-translation="hasTranslation"
       :jit-active="jitModeActive"
       :show-primary-cta="Boolean(translating || jitModeActive || activeSegments.length || needsOcr)"
@@ -134,7 +135,7 @@
 
     <div class="fr-doc-workspace-body">
       <aside v-show="!focusMode && sidebarOpen" class="fr-doc-sidebar document-sidebar" :aria-label="translateLegacy('文件与目录')">
-        <div class="fr-doc-sidebar-tabs sidebar-tabs" role="tablist">
+        <div class="fr-doc-sidebar-tabs sidebar-tabs" :class="{ 'is-single-tab': !hasOutline }" role="tablist">
           <button
             type="button"
             role="tab"
@@ -1404,7 +1405,7 @@ const translatedMetaTooltip = computed(() => {
     ? t('document.landing.translatedWithServiceAt', {service: previousTranslatedServiceLabel.value, time: exactTime})
     : t('document.landing.translatedAt', {time: exactTime});
 });
-const statusMetaTooltip = computed(() => [translationProgressLabel.value, translatedMetaTooltip.value].filter(Boolean).join(' · '));
+const statusMetaTooltip = computed(() => [showTranslationProgress.value ? translationProgressLabel.value : '', translatedMetaTooltip.value].filter(Boolean).join(' · '));
 
 const originalDownloadSource = computed<OriginalDocumentDownloadSource | null>(() => {
   const item = activeTask.value;
@@ -3028,17 +3029,18 @@ defineExpose({
 <style>
 .fr-doc-workspace {
   position: relative;
-  height: 100vh;
-  display: grid;
-  grid-template-rows: 48px auto minmax(0, 1fr);
+  height: 100dvh;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
   overflow: hidden;
   background: var(--fr-color-canvas);
   color: var(--fr-color-ink);
   font-family: var(--interface-font-family, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif);
 }
 
-.fr-doc-workspace.is-focus {
-  grid-template-rows: minmax(0, 1fr);
+.fr-doc-workspace > :is(.fr-doc-topbar, .fr-doc-pdf-subbar) {
+  flex: none;
 }
 
 .fr-doc-focus-exit {
@@ -3075,14 +3077,15 @@ defineExpose({
   display: flex;
   align-items: center;
   gap: var(--fr-space-2);
-  min-height: 36px;
-  padding: 0 var(--fr-space-3);
+  min-height: 40px;
+  padding: var(--fr-space-1) var(--fr-space-4);
   border-bottom: 1px solid var(--fr-border-subtle);
-  background: var(--fr-color-surface-soft);
+  background: var(--fr-color-surface);
   overflow-x: auto;
 }
 
 .fr-doc-workspace-body {
+  flex: 1 1 0;
   display: flex;
   min-width: 0;
   min-height: 0;
@@ -3090,13 +3093,15 @@ defineExpose({
 }
 
 .fr-doc-sidebar {
-  width: 248px;
+  width: 268px;
   flex-shrink: 0;
   display: flex;
   flex-direction: column;
+  gap: var(--fr-space-3);
   min-height: 0;
-  border-right: 1px solid var(--fr-color-line);
-  background: var(--fr-color-surface-soft);
+  padding: var(--fr-space-3);
+  border-right: 1px solid var(--fr-border-subtle);
+  background: var(--fr-color-canvas);
   overflow: hidden;
 }
 
@@ -3104,21 +3109,26 @@ defineExpose({
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 2px;
-  margin: var(--fr-space-2);
-  padding: 2px;
-  border-radius: var(--fr-radius-sm);
+  margin: 0;
+  padding: 3px;
+  border: 1px solid var(--fr-border-subtle);
+  border-radius: var(--fr-radius-md);
   background: var(--fr-field-bg);
   flex-shrink: 0;
 }
 
+.fr-doc-sidebar-tabs.is-single-tab {
+  grid-template-columns: minmax(0, 1fr);
+}
+
 .fr-doc-sidebar-tabs button {
-  min-height: 28px;
+  min-height: 30px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   gap: 4px;
   border: 0;
-  border-radius: var(--fr-radius-xs);
+  border-radius: calc(var(--fr-radius-md) - 3px);
   background: transparent;
   color: var(--fr-color-muted);
   font-size: var(--fr-text-xs);
@@ -3138,13 +3148,29 @@ defineExpose({
   color: var(--fr-color-muted);
 }
 
-.fr-doc-sidebar-action {
-  margin: var(--fr-space-2);
+.fr-doc-sidebar .fr-doc-sidebar-action {
+  width: 100%;
+  min-height: 36px;
+  margin: var(--fr-space-2) 0 0;
+  border: 1px dashed var(--fr-color-line-strong);
+  border-radius: var(--fr-radius-lg);
+  background: var(--fr-color-surface);
+  color: var(--fr-color-ink);
+  font-size: var(--fr-text-sm);
+  font-weight: 500;
+  cursor: pointer;
+  transition: border-color var(--fr-duration-micro) var(--fr-ease-out), background-color var(--fr-duration-micro) var(--fr-ease-out), color var(--fr-duration-micro) var(--fr-ease-out);
+}
+
+.fr-doc-sidebar .fr-doc-sidebar-action:hover:not(:disabled) {
+  border-color: var(--fr-color-brand);
+  background: var(--fr-color-brand-soft);
+  color: var(--fr-color-brand-on-soft);
 }
 
 .fr-doc-sidebar-columns {
   margin-top: auto;
-  padding: var(--fr-space-2) var(--fr-space-3);
+  padding: var(--fr-space-2) 0 0;
   border-top: 1px solid var(--fr-border-subtle);
 }
 
@@ -3169,7 +3195,7 @@ defineExpose({
 @media (max-width: 760px) {
   .fr-doc-sidebar {
     position: absolute;
-    top: 48px;
+    top: 52px;
     bottom: 0;
     left: 0;
     z-index: 60;
@@ -3177,5 +3203,7 @@ defineExpose({
     box-shadow: var(--fr-shadow-lg);
   }
 }
-@media (prefers-reduced-motion:reduce){.fr-doc-sidebar-tabs button{transition:none!important}}
+@media (prefers-reduced-motion:reduce){.fr-doc-sidebar-tabs button,.fr-doc-sidebar .fr-doc-sidebar-action{transition:none!important}}
+:root[data-reduced-motion="true"] .fr-doc-sidebar-tabs button,
+:root[data-reduced-motion="true"] .fr-doc-sidebar .fr-doc-sidebar-action{transition:none!important}
 </style>

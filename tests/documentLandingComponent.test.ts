@@ -136,18 +136,26 @@ const flush = async () => {
     }
 };
 
-function makeSummary(id: string, name: string, updatedAt: number): DocumentHistorySummary {
-    return {id, name, format: 'pdf', size: 128, total: 10, completed: 4, updatedAt};
+function makeSummary(id: string, name: string, updatedAt: number, format = 'pdf'): DocumentHistorySummary {
+    return {id, name, format, size: 128, total: 10, completed: 4, updatedAt};
 }
 
-function makeItem(id: string, name: string, updatedAt: number, percent = 40, tone = 'progress'): DocumentLandingHistoryItem {
+function makeItem(
+    id: string,
+    name: string,
+    updatedAt: number,
+    percent = 40,
+    tone = 'progress',
+    overrides: Partial<{format: string; progressBadge: string; detailLine: string}> = {},
+): DocumentLandingHistoryItem {
+    const format = overrides.format ?? 'pdf';
     return {
-        entry: makeSummary(id, name, updatedAt),
-        formatLabel: 'PDF',
-        formatTone: 'pdf',
+        entry: makeSummary(id, name, updatedAt, format),
+        formatLabel: format.toUpperCase(),
+        formatTone: format === 'pdf' ? 'coral' : 'teal',
         progress: {percent, tone},
-        progressBadge: `${percent}%`,
-        detailLine: 'detail',
+        progressBadge: overrides.progressBadge ?? (tone === 'ocr' ? 'OCR' : tone === 'complete' ? '100%' : tone === 'progress' ? `${percent}%` : ''),
+        detailLine: overrides.detailLine ?? 'detail',
     };
 }
 
@@ -337,13 +345,35 @@ describe('document-translation index lazy loaders and DocumentLanding component'
                 if (typeof handler === 'function') handler(ev);
             }
         };
+        const nestedTarget = {};
+        const dropTarget = {};
+        let nestedPrevented = false;
+        invoke(drop.props.onKeydown, {key: 'Enter', target: nestedTarget, currentTarget: dropTarget, preventDefault() { nestedPrevented = true; }});
+        expect(nestedPrevented).toBe(false);
+        invoke(drop.props.onKeydown, {key: ' ', target: dropTarget, currentTarget: dropTarget, preventDefault() {}});
         invoke(drop.props.onKeydown, {key: 'Enter', preventDefault() {}});
-        invoke(drop.props.onKeydown, {key: ' ', preventDefault() {}});
+        invoke(drop.props.onKeydown, {key: ' '});
+        expect(walk(root).filter(n => n.props.class === 'doc-landing-chip').map(textOf)).toEqual([
+            'PDF',
+            'EPUB',
+            'Office',
+            'Markdown',
+            'document.landing.chipSubtitles',
+            'document.landing.chipSnapshot',
+        ]);
         const studio = find(root, n => String(n.props.class).includes('doc-landing-studio'))!;
         drop.props.onDragover({preventDefault() {}});
         await flush();
         expect(String(drop.props.class)).toContain('is-dragging');
         expect(String(studio.props.class)).toContain('is-dragging');
+        drop.props.onDragleave({preventDefault() {}, currentTarget: {contains: () => true}, relatedTarget: {}});
+        await flush();
+        expect(String(drop.props.class)).toContain('is-dragging');
+        drop.props.onDragleave({preventDefault() {}, currentTarget: {contains: () => false}, relatedTarget: {}});
+        await flush();
+        expect(String(drop.props.class)).not.toContain('is-dragging');
+        drop.props.onDragover({preventDefault() {}});
+        await flush();
         drop.props.onDragleave({preventDefault() {}});
         await flush();
         expect(String(drop.props.class)).not.toContain('is-dragging');
@@ -386,7 +416,7 @@ describe('document-translation index lazy loaders and DocumentLanding component'
 
         expect(textOf(find(root, n => n.props.class === 'doc-landing-paste-status')!)).toBe('Pasted text');
         expect(textOf(find(root, n => n.props.class === 'doc-landing-error')!)).toBe('Import failed');
-        expect(emitted.filter(e => e.event === 'open-file-picker')).toHaveLength(5);
+        expect(emitted.filter(e => e.event === 'open-file-picker')).toHaveLength(6);
         expect(emitted.filter(e => e.event === 'drop-files')).toEqual([
             {event: 'drop-files', args: [[droppedFile]]},
             {event: 'drop-files', args: [[]]},
@@ -394,7 +424,7 @@ describe('document-translation index lazy loaders and DocumentLanding component'
         expect(emitted).toContainEqual({event: 'update:onlinePdfUrl', args: ['https://example.test/b.pdf']});
         expect(emitted).toContainEqual({event: 'open-online-url', args: []});
 
-        // Busy importing indeterminate & determinate + queueBusy click guard + errorMessage fallback + empty glossary branch
+        // Busy importing indeterminate & determinate + queueBusy click/keydown guard + errorMessage fallback + empty glossary branch
         const busyIndet = mountLanding(baseProps({
             queueBusy: true,
             openingFile: true,
@@ -407,7 +437,9 @@ describe('document-translation index lazy loaders and DocumentLanding component'
         await vi.dynamicImportSettled();
         await flush();
         expect(find(busyIndet.root, n => n.props['data-testid'] === 'stub-glossary')).toBeUndefined();
-        find(busyIndet.root, n => String(n.props.class).includes('doc-landing-drop'))!.props.onClick({target: {closest: () => null}});
+        const busyDrop = find(busyIndet.root, n => String(n.props.class).includes('doc-landing-drop'))!;
+        busyDrop.props.onClick({target: {closest: () => null}});
+        invoke(busyDrop.props.onKeydown, {key: 'Enter', preventDefault() {}});
         expect(busyIndet.emitted).toEqual([]);
         expect(find(busyIndet.root, n => n.props.role === 'progressbar')!.props['aria-valuenow']).toBe(0);
         expect(find(busyIndet.root, n => n.props.class === 'doc-landing-progress-bar')!.props.style).toBeUndefined();
@@ -466,11 +498,11 @@ describe('document-translation index lazy loaders and DocumentLanding component'
         ]);
 
         const items = [
-            makeItem('1', 'now.pdf', now - 10_000, 45, 'progress'),
-            makeItem('2', 'mins.pdf', now - 5 * 60_000, 100, 'progress'),
-            makeItem('3', 'hrs.pdf', now - 3 * 3_600_000, 0, 'idle'),
-            makeItem('4', 'days.pdf', now - 4 * 86_400_000, 0, 'idle'),
-            makeItem('5', 'old.pdf', now - 45 * 86_400_000, 0, 'idle'),
+            makeItem('1', 'now.pdf', now - 10_000, 45, 'progress', {format: 'pdf', detailLine: '4 / 10 · 128 KB'}),
+            makeItem('2', 'done.epub', now - 5 * 60_000, 100, 'complete', {format: 'epub', detailLine: 'Done · 256 KB'}),
+            makeItem('3', 'scan.pdf', now - 3 * 3_600_000, 0, 'ocr', {format: 'pdf', detailLine: 'OCR pending'}),
+            makeItem('4', 'subs.srt', now - 4 * 86_400_000, 0, 'idle', {format: 'srt', progressBadge: '', detailLine: ''}),
+            makeItem('5', 'old.pdf', now - 45 * 86_400_000, 100, 'progress', {format: 'pdf', progressBadge: '', detailLine: 'Archived'}),
         ];
         const populated = mountLanding(baseProps({historyEntries: entries, visibleHistoryItems: items}));
         await flush();
@@ -481,7 +513,42 @@ describe('document-translation index lazy loaders and DocumentLanding component'
         expect(times[3]).toContain('document.landing.daysAgo');
         expect(times[4].length).toBeGreaterThan(0);
 
-        expect(walk(populated.root).filter(n => n.props.class === 'doc-landing-history-progress')).toHaveLength(1);
+        const bars = walk(populated.root).filter(n => n.props.class === 'doc-landing-history-progress');
+        expect(bars).toHaveLength(2);
+        expect(bars[0].children[0].props.class).toBe('is-progress');
+        expect(bars[1].children[0].props.class).toBe('is-complete');
+        expect(walk(populated.root).filter(n => String(n.props.class).includes('doc-landing-history-status')).map(textOf)).toEqual([
+            '45%',
+            '100%',
+            'OCR',
+        ]);
+        expect(walk(populated.root).filter(n => n.props.class === 'doc-landing-history-detail').map(textOf)).toEqual([
+            '4 / 10 · 128 KB',
+            'Done · 256 KB',
+            'OCR pending',
+            'Archived',
+        ]);
+
+        // Filter pills: pdf / ebook / other / all + empty match reset
+        expect(find(populated.root, n => n.props['data-testid'] === 'landing-history-filters')).toBeTruthy();
+        find(populated.root, n => n.props['data-testid'] === 'landing-history-filter-pdf')!.props.onClick();
+        await flush();
+        expect(walk(populated.root).filter(n => n.props.class === 'doc-landing-history-title').map(textOf)).toEqual(['now.pdf', 'scan.pdf', 'old.pdf']);
+        find(populated.root, n => n.props['data-testid'] === 'landing-history-filter-ebook')!.props.onClick();
+        await flush();
+        expect(walk(populated.root).filter(n => n.props.class === 'doc-landing-history-title').map(textOf)).toEqual(['done.epub']);
+        find(populated.root, n => n.props['data-testid'] === 'landing-history-filter-other')!.props.onClick();
+        await flush();
+        expect(walk(populated.root).filter(n => n.props.class === 'doc-landing-history-title').map(textOf)).toEqual(['subs.srt']);
+        find(populated.root, n => n.props['data-testid'] === 'landing-history-filter-all')!.props.onClick();
+        await flush();
+        expect(walk(populated.root).filter(n => n.props.class === 'doc-landing-history-title')).toHaveLength(5);
+
+        // Single entry hides filter pills
+        const single = mountLanding(baseProps({historyEntries: [entries[0]], visibleHistoryItems: [items[0]]}));
+        await flush();
+        expect(find(single.root, n => n.props['data-testid'] === 'landing-history-filters')).toBeUndefined();
+
         find(populated.root, n => n.props.class === 'doc-landing-history-open')!.props.onClick();
         find(populated.root, n => n.props.class === 'doc-landing-history-remove')!.props.onClick();
         expect(populated.emitted).toEqual([

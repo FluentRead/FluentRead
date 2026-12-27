@@ -402,7 +402,7 @@ onBeforeUnmount(() => {
   gap: var(--fr-space-3);
   padding: var(--fr-space-3);
   border-radius: var(--fr-radius-lg);
-  border: 1px solid var(--fr-color-line);
+  border: 1px solid var(--fr-border-subtle);
   background: var(--fr-surface-elevated);
   color: var(--fr-color-ink);
   box-shadow: var(--fr-shadow-md);
@@ -424,8 +424,9 @@ onBeforeUnmount(() => {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 2px;
-  padding: 2px;
-  border-radius: var(--fr-radius-sm);
+  padding: 3px;
+  border: 1px solid var(--fr-border-subtle);
+  border-radius: var(--fr-radius-md);
   background: var(--fr-field-bg);
 }
 
@@ -457,8 +458,8 @@ onBeforeUnmount(() => {
 .fr-doc-theme-chip {
   min-height: 28px;
   padding: 0 var(--fr-space-1);
-  border: 1px solid var(--fr-color-line);
-  border-radius: var(--fr-radius-xs);
+  border: 1px solid var(--fr-border-subtle);
+  border-radius: var(--fr-radius-sm);
   background: var(--fr-color-surface-soft);
   color: var(--fr-color-muted);
   font-size: var(--fr-text-xs);
@@ -485,8 +486,9 @@ onBeforeUnmount(() => {
   display: inline-flex;
   align-items: center;
   gap: 2px;
-  padding: 2px;
-  border-radius: var(--fr-radius-sm);
+  padding: 3px;
+  border: 1px solid var(--fr-border-subtle);
+  border-radius: var(--fr-radius-md);
   background: var(--fr-field-bg);
 }
 
@@ -537,9 +539,21 @@ onBeforeUnmount(() => {
   color: var(--fr-color-muted);
 }
 
+.fr-doc-appearance-seg button:focus-visible,
+.fr-doc-theme-chip:focus-visible,
+.fr-doc-stepper button:focus-visible,
+.fr-doc-appearance-range-row input:focus-visible,
+.fr-doc-appearance-switch-row .fr-doc-switch-input:focus-visible {
+  outline: var(--fr-focus-width) solid var(--fr-focus-color);
+  outline-offset: 2px;
+}
+
 .fr-doc-appearance-popover {
   animation: fr-doc-pop-in var(--fr-duration-fast) var(--fr-ease-out);
   transform-origin: top right;
 }
-@media (prefers-reduced-motion:reduce){.fr-doc-appearance-popover{animation:none!important}}
+@media (prefers-reduced-motion:reduce){.fr-doc-appearance-popover,.fr-doc-appearance-seg button,.fr-doc-theme-chip{animation:none!important;transition:none!important}}
+:root[data-reduced-motion="true"] .fr-doc-appearance-popover,
+:root[data-reduced-motion="true"] .fr-doc-appearance-seg button,
+:root[data-reduced-motion="true"] .fr-doc-theme-chip{animation:none!important;transition:none!important}
 </style>

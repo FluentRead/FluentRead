@@ -61,5 +61,11 @@
   "document.landing.brandSub": "문서 번역",
   "document.landing.workspaceLoading": "작업 공간 불러오는 중…",
   "document.landing.pasteAria": "링크, 파일 또는 텍스트를 붙여넣어 가져오기",
-  "document.landing.closeSample": "닫기"
+  "document.landing.closeSample": "닫기",
+  "document.landing.filterAll": "전체",
+  "document.landing.filterPdf": "PDF",
+  "document.landing.filterEbook": "전자책",
+  "document.landing.filterOther": "기타",
+  "document.landing.chipSubtitles": "자막",
+  "document.landing.chipSnapshot": "스냅샷"
 }

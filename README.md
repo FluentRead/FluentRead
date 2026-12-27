@@ -1,113 +1,104 @@
 <div align="center">
 
-<img src="./assets/brand/icon-512.png" alt="FluentRead" width="96" />
+<img src="./assets/brand/icon-512.png" alt="FluentRead" width="84" />
 
 # FluentRead
 
 **Closer languages. A bigger world.**
 
-An open-source browser extension for bilingual translation.
+An open-source, free browser extension for bilingual translation.
 
-[Install](#installation) · [Website](https://read.thinkstu.com/en/) · [User guide](https://read.thinkstu.com/en/guide/) · [Sponsorship](#sponsorship) · [Privacy policy](https://read.thinkstu.com/en/guide/privacy) · [简体中文](./misc/README_ZH.md) · [LINUX DO Community](https://linux.do) · [GPL-3.0](./LICENSE)
+[**Chrome**](https://chromewebstore.google.com/detail/djnlaiohfaaifbibleebjggkghlmcpcj) · [**Edge**](https://microsoftedge.microsoft.com/addons/detail/kakgmllfpjldjhcnkghpplmlbnmcoflp) · [**Firefox**](https://addons.mozilla.org/en-US/firefox/addon/%E6%B5%81%E7%95%85%E9%98%85%E8%AF%BB/) · [Safari](./docs/en/guide/mobile-safari.md) · [Userscript](./docs/en/guide/userscript.md)
 
-</div>
+[Website](https://read.thinkstu.com/en/) · [User Guide](https://read.thinkstu.com/en/guide/) · [▶ 56s Intro](https://read.thinkstu.com/videos/fluentread-promo-en.mp4) · [Full Video (Bilibili)](https://www.bilibili.com/video/BV1qhHJ6uEiF/) · [简体中文](./misc/README_ZH.md) · [GPL-3.0](./LICENSE)
 
-FluentRead is an open-source, privacy-first reading, translation, and language-learning workspace for the web. It displays translations alongside original webpages and brings together local offline AI models, PaddleOCR + LaMa manga & image translation, 19-format document translation (up to 300 MB PDF, native `.doc`/`.ppt`/`.xls`, and scanned PDF OCR), video & meeting subtitles with local Whisper/Qwen3 ASR, offline dictionaries with AnkiConnect & re-encounter review, a writing assistant, and a keyboard-first global command palette.
+<br />
 
-We began developing FluentRead in January 2024. Since then, FluentRead has remained open source and free to use.
-
-<div align="center">
-
-[![FluentRead introduction video](./docs/public/videos/fluentread-promo-en-poster.webp)](https://read.thinkstu.com/videos/fluentread-promo-en.mp4)
-
-[▶ Watch the 56-second introduction](https://read.thinkstu.com/videos/fluentread-promo-en.mp4)
-
-For a closer look, [watch the full official introduction (4+ minutes, in Chinese on Bilibili)](https://www.bilibili.com/video/BV1qhHJ6uEiF/).
+<a href="./docs/public/screenshots/en/readme-hero-en.png"><img src="./docs/public/screenshots/en/readme-hero-en.png" alt="FluentRead overview: bilingual webpage reading, image and manga translation, document translation, and flexible translation engines" width="820" /></a>
 
 </div>
 
-<table align="center"><tr><td>
-<a href="./docs/public/screenshots/en/translation.webp"><img src="./docs/public/screenshots/en/translation.webp" alt="FluentRead bilingual webpage translation" width="600" /></a>
-</td></tr></table>
+---
 
-## Features
+## Highlights
 
-| Feature | Description |
-| --- | --- |
-| Webpage translation & Smart Highlighting | Full-page bilingual or translation-only reading, hover/selection/section translation, original-text restoration, per-site rules, and zero-download pure-local cross-paragraph TF-IDF smart highlighting. |
-| Global Command Palette & Scenario Onboarding | Press `Alt+K` (customizable) from any page to search and run actions with Chinese/English/Pinyin matching, or jump-start with 5 scenario presets (Academic Papers, Tech Docs, Social Feeds, Manga, Videos & Learning). |
-| Local offline AI & translation engines | Free engines, DeepL, OpenAI/Claude/Gemini/DeepSeek, local Ollama / LM Studio, and on-device browser translation, with glossaries, custom prompts, translation styles, and 8 UI languages (`简体中文`, `繁體中文`, English, 日本語, 한국어, Français, Русский, Español). |
-| Manga, image & area translation | PaddleOCR text detection and LaMa background inpainting for seamless continuous manga reading, webpage image translation, and area screenshot translation. |
-| 19-format document translation | Translate PDF (up to 300 MB, including scanned PDF OCR), ePub, Word (`.docx`/`.doc`), PowerPoint (`.pptx`/`.ppt`), Excel (`.xlsx`/`.xls`), LaTeX, Markdown, HTML, TXT, JSON/CSV/TSV, and SRT/VTT/ASS/LRC subtitles — with side-by-side bilingual reading, inline revision editing, and export. |
-| Video & meeting subtitles + local ASR | Bilingual subtitles for YouTube, X, Bilibili, and online meetings, with local Whisper and Qwen3-ASR offline transcription when native captions are unavailable. |
-| AI reading card & learning loop | Contextual meaning, sentence analysis, and follow-up Q&A; built-in offline dictionaries, vocabulary book, AnkiConnect sync, and "Re-encounter" passive review when saved words reappear on the web. |
-| Writing assistant & privacy protection | Input-box translation and polishing directly inside web editors, paired with automatic redaction of sensitive data before cloud translation requests. |
-| E2EE cloud sync & ecosystem | Optional end-to-end encrypted sync via Google Drive, OneDrive, Dropbox, GitHub Gist, Browser Native Sync, or WebDAV; available across Chrome, Edge, Firefox, Safari, Userscript, and companion [integrations](./integrations/) for Obsidian, Zotero, and Thunderbird. |
+- **Natural bilingual webpage reading** — Full-page bilingual or translation-only mode, hover/selection/section translation, instant original-text restoration, and per-site rules that keep page layouts clean.
+- **Documents, images & manga** — Side-by-side translation and export across 19 document formats (PDF, ePub, Word, PPT, Excel, Markdown, subtitles, and more), plus in-place image, manga, and area screenshot translation.
+- **Open source, free & flexible engines** — Open source and free since January 2024; start immediately with built-in free engines, connect DeepL or AI models (OpenAI, Claude, Gemini, DeepSeek), or run local Ollama / on-device models—with custom glossaries and styles.
+- **Built for video, learning & writing** — Bilingual subtitles for YouTube, X, Bilibili, and meetings, contextual AI reading cards, offline dictionaries with Anki sync, input-box polishing, and an `Alt+K` command palette.
 
-See the [user guide](https://read.thinkstu.com/en/guide/) for instructions and supported formats. AI explanations require a configured AI service. Third-party pricing and availability depend on the provider.
+<details>
+<summary><strong>Full feature list, supported formats &amp; ecosystem</strong></summary>
 
-## Installation
+- **Webpage & writing** — Full-page bilingual or translation-only reading, hover/selection/section translation, original-text restoration, per-site rules, zero-download pure-local cross-paragraph TF-IDF smart highlighting, input-box translation and polishing, and automatic sensitive-data redaction before cloud requests.
+- **19 document formats** — PDF (up to 300 MB, including scanned PDF OCR), ePub, Word (`.docx`/`.doc`), PowerPoint (`.pptx`/`.ppt`), Excel (`.xlsx`/`.xls`), LaTeX, Markdown, HTML, TXT, JSON/CSV/TSV, and SRT/VTT/ASS/LRC subtitles — with side-by-side bilingual reading, inline revision editing, and export.
+- **Manga, images & video** — PaddleOCR text detection and LaMa background inpainting for seamless continuous manga reading, webpage image translation, and area screenshot translation; bilingual subtitles for YouTube, X, Bilibili, and online meetings with local Whisper and Qwen3-ASR offline transcription when native captions are unavailable.
+- **Learning & customization** — Contextual AI reading cards with sentence analysis and follow-up Q&A, built-in offline dictionaries, wordbook, AnkiConnect sync, Re-encounter passive review, glossaries, custom prompts, translation styles, and 8 UI languages (`简体中文`, `繁體中文`, English, 日本語, 한국어, Français, Русский, Español).
+- **Sync & integrations** — Optional end-to-end encrypted cloud sync via Google Drive, OneDrive, Dropbox, GitHub Gist, Browser Native Sync, and WebDAV, plus companion [integrations](./integrations/) for Obsidian, Zotero, and Thunderbird.
 
-[Chrome](https://chromewebstore.google.com/detail/djnlaiohfaaifbibleebjggkghlmcpcj) · [Edge](https://microsoftedge.microsoft.com/addons/detail/kakgmllfpjldjhcnkghpplmlbnmcoflp) · [Firefox](https://addons.mozilla.org/en-US/firefox/addon/%E6%B5%81%E7%95%85%E9%98%85%E8%AF%BB/) · [Safari](./docs/en/guide/mobile-safari.md) · [Userscript](./docs/en/guide/userscript.md) · [Integrations (Obsidian / Zotero / Thunderbird)](./integrations/)
+See the [User Guide](https://read.thinkstu.com/en/guide/) for instructions and supported formats. AI explanations require a configured AI service; third-party pricing and availability depend on the provider.
 
-1. Install the extension and refresh the webpage.
-2. Open FluentRead, pick your interface language (8 languages including Simplified & Traditional Chinese), and optionally apply a scenario preset (Academic Papers, Tech Docs, Social Feeds, Manga, or Videos & Learning).
-3. Click “Translate page” or press `Alt+K` anytime to open the Global Command Palette.
+</details>
 
-Store updates may arrive at different times. The userscript provides core webpage translation features. See the [installation guide](https://read.thinkstu.com/en/guide/getting-started) for browser and feature availability.
+## Quick Start
 
-## Sponsorship
+1. Install the extension from a store above and refresh the webpage you want to read.
+2. Open FluentRead, pick your interface language, and optionally apply a scenario preset (Academic Papers, Tech Docs, Social Feeds, Manga, or Videos & Learning).
+3. Click **Translate page**, or press `Alt+K` anytime to open the Global Command Palette.
 
-The project is currently funded mainly out of pocket, with a few hundred US dollars spent each month on maintenance. We believe FluentRead can make the world a little better.
+Store updates may arrive at different times; the userscript covers core webpage translation. See the [installation guide](https://read.thinkstu.com/en/guide/getting-started) for browser and feature availability.
 
-Thank you to [**bilibili Index-Translate**](https://index-translate.bilibili.com/) for becoming FluentRead’s first sponsor.
+## Privacy & License
 
-[Become a sponsor](https://read.thinkstu.com/en/guide/support#sponsorship) · [Email us](mailto:a1914493943@gmail.com?subject=FluentRead%20sponsorship) · [Add on WeChat](https://read.thinkstu.com/support/wechat-contact.jpg)
+- **Local-first by default** — Settings and learning records stay on your device; optional automatic redaction masks sensitive content before cloud translation requests.
+- **Encrypted cloud sync (optional)** — Sync settings via Google Drive, OneDrive, Dropbox, GitHub Gist, Browser Native Sync, or [WebDAV](https://read.thinkstu.com/en/guide/webdav) with end-to-end encryption (`PBKDF2-SHA256` + `HKDF` + `AES-256-GCM`). Wordbooks and API keys are off by default (opt-in); chat history, translation cache, and usage statistics are excluded. See the [Privacy Policy](https://read.thinkstu.com/en/guide/privacy) for full encryption boundaries, provider scopes, and data removal details.
+- **Open source** — Released under [GPL-3.0](./LICENSE). See [third-party notices](./public/third-party-notices/) for component attribution and licenses.
 
-## Local development
+## Contributing & Local Development
 
-Use the Node.js version in `.nvmrc` to match CI. Run pnpm through Corepack to use the version pinned in `package.json` even when your shell has an older global pnpm.
+Report bugs or suggest ideas via [Issues](https://github.com/FluentRead/FluentRead/issues), contribute PRs for code, documentation, interface translations, and [website adaptation](./docs/en/config/site-adaptation.md), or join discussions on [LINUX DO](https://linux.do).
+
+<details>
+<summary><strong>Local development &amp; build commands</strong></summary>
+
+Use the Node.js version in `.nvmrc` and run pnpm through Corepack to match the version pinned in `package.json`:
 
 ```sh
 nvm install
 corepack pnpm install --frozen-lockfile
+corepack pnpm dev        # Start local development
+corepack pnpm zip        # Build and package the Chrome extension
+corepack pnpm storybook  # Preview components and design system
 ```
 
-- `corepack pnpm dev` starts local development.
-- `corepack pnpm zip` builds and packages the Chrome extension.
+[Extension source](./src/) · [Integrations](./integrations/) · [Documentation source](./docs/) · [Component previews](./docs/development/storybook/) · [Tests](./tests/) · [Other browsers](./docs/maintainers/releases.md#本地打包) · [Firefox source review](./scripts/amo/README.md)
 
-[Extension code](./src/) · [Integrations](./integrations/) · [Documentation source](./docs/) · [Component previews](./docs/development/storybook/) · [Tests](./tests/)
+</details>
 
-[Other browsers](./docs/maintainers/releases.md#本地打包) · [Firefox source review](./scripts/amo/README.md)
+## Sponsorship & Support
 
-## Contributing
+FluentRead currently costs several hundred US dollars per month to maintain, and all sponsorships go entirely toward project maintenance. Thank you to everyone who supports the project.
 
-Report bugs and propose changes through [Issues](https://github.com/FluentRead/FluentRead/issues). Pull requests for code, documentation, interface translations, and [website adaptation](./docs/en/config/site-adaptation.md) are welcome.
+Special thanks to [**bilibili Index-Translate**](https://index-translate.bilibili.com/) for becoming FluentRead’s first sponsor.
 
-## Design system
-
-Run `corepack pnpm storybook` to inspect live Vue components, interface skins, and interactive states locally. See [Design system & component previews](./docs/en/guide/design-system.md). Run `corepack pnpm docs:build:site` to build the documentation site together with Storybook.
-
-## Support
-
-FluentRead is an open-source project whose continued development is made possible by the generous support of its community. Voluntary contributions are welcome through either service.
+- **Sponsorship**: [Become a sponsor](https://read.thinkstu.com/en/guide/support#sponsorship) · [Email us](mailto:a1914493943@gmail.com?subject=FluentRead%20sponsorship) · [Add on WeChat](https://read.thinkstu.com/support/wechat-contact.jpg)
 
 <table>
 <tr><th>WeChat Support</th><th>Ko-fi · International</th></tr>
 <tr>
-<td align="center"><a href="./misc/approve.jpg"><img src="./misc/approve.jpg" width="220" alt="Thinkstu’s WeChat support code" /></a><br />Scan with WeChat. Click the image to enlarge.</td>
-<td align="center"><a href="https://ko-fi.com/thinkstu"><strong>Support thinkstu on Ko-fi ↗</strong></a><br /><br />ko-fi.com/thinkstu</td>
+<td align="center"><a href="./misc/approve.jpg"><img src="./misc/approve.jpg" width="200" alt="Thinkstu’s WeChat support code" /></a><br /><sub>Scan with WeChat. Click to enlarge.</sub></td>
+<td align="center"><a href="https://ko-fi.com/thinkstu"><strong>Support thinkstu on Ko-fi ↗</strong></a><br /><br /><sub>ko-fi.com/thinkstu</sub></td>
 </tr>
 </table>
 
 ## Acknowledgments
 
-FluentRead grows alongside a vibrant open-source community. We are grateful to the following projects and their contributors for their openness and generosity:
+FluentRead grows alongside a vibrant open-source community. We are grateful to the following projects and their contributors:
 
 - [Read Frog](https://github.com/mengxi-ream/read-frog)
 - [KISS Translator](https://github.com/fishjar/kiss-translator)
 - [Duo Translator](https://github.com/linuxscreen/duo-translator)
-- [InfoLens](https://github.com/dqy08/InfoLens) — Smart Highlighting is inspired by its heatmap reading-cue idea (Apache-2.0)
+- [InfoLens](https://github.com/dqy08/InfoLens)
 
 <!-- contributors:start -->
 <a href="https://github.com/FluentRead/FluentRead/graphs/contributors">
@@ -124,12 +115,6 @@ FluentRead grows alongside a vibrant open-source community. We are grateful to t
 <!-- contributors:end -->
 
 Thank you to everyone who has contributed to FluentRead, including the many we couldn't name here, and to every user for embracing a product that is still far from perfect. We hope to keep building together with you, and to bring a little more good into the world.
-
-## License and privacy
-
-FluentRead is released under [GPL-3.0](./LICENSE). See [third-party notices](./public/third-party-notices/) for component attribution and licenses.
-
-FluentRead is local-first with no account required—settings and learning records stay on your device by default, and cloud translation uses your chosen provider. Optional end-to-end encrypted cloud sync supports Google Drive, OneDrive, Dropbox, GitHub Gist, Browser Native Sync, and [WebDAV](https://read.thinkstu.com/en/guide/webdav) (`PBKDF2-SHA256` + `HKDF` + `AES-256-GCM`), with wordbooks and API keys off by default (opt-in) and chat history, translation cache, and usage statistics excluded. See the [privacy policy](https://read.thinkstu.com/en/guide/privacy) for full encryption boundaries, provider scopes, and data removal instructions.
 
 ## Star History
 

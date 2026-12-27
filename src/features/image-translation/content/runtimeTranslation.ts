@@ -55,6 +55,7 @@ import {attachHybridCompositorToOverlay, updateOverlayPosition} from './runtimeO
 import {
     cacheResult,
     clearMangaCache,
+    clearPersistentRenderPlanCache,
     clearWarmTasks,
     deleteCachedResult,
     getCachedRenderPlan,
@@ -669,8 +670,17 @@ async function performImageTranslation(state: ImageTranslationState): Promise<vo
     }
     if (!forceRetranslate && state.manga && lightResult(state.image)) {
         setButtonState(state, 'loading', IMAGE_LOADING_MESSAGE, imageLoadingProgress('rendering'), 'rendering', false);
-        await warmMangaPage(state.image);
-        return;
+        await warmMangaPage(state.image, {allowInactive: true});
+        // Re-read state after await because warmMangaPage mutates state.phase asynchronously.
+        const current = runtimeStore.states.get(state.image);
+        if (current === state && current.phase === 'loading') {
+            if (config.useCache && lightResult(state.image)) {
+                restoreImageTranslation(state);
+                return;
+            }
+        } else {
+            return;
+        }
     }
     deleteCachedResult(state.image);
     state.imageUnchanged = false; state.unchangedReason = undefined; state.retryWhenSegmentationReady = undefined;
@@ -887,6 +897,7 @@ export function watchTranslationConfiguration(): () => void {
         singleImageSameLanguageAttempt = null;
         dismissSameLanguageNotice('image');
         clearMangaCache();
+        void clearPersistentRenderPlanCache();
         for (const state of runtimeStore.activeStates) {
             if (!state.abortController && !(state.phase === 'loading' && state.translationTask)) continue;
             state.abortController?.abort();

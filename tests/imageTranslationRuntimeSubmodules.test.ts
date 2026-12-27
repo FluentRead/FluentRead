@@ -124,7 +124,7 @@ import {
     ignorePreviewInputLayer,
     updateOverlayPosition,
 } from '@/src/features/image-translation/content/runtimeOverlay';
-import {HYBRID_COMPOSITOR_HOST_ATTR} from '@/src/features/image-translation/content/hybridCompositor';
+import {HYBRID_COMPOSITOR_HOST_ATTR, type HybridCompositorHandle} from '@/src/features/image-translation/content/hybridCompositor';
 import {
     beginPendingPreview,
     clearPendingPreview,
@@ -599,6 +599,17 @@ describe('runtimeImageData edge branches', () => {
             blob: async () => {vi.advanceTimersByTime(60); return new Blob([minimalPng], {type: 'image/png'});},
         });
         await expect(getImageData(blobImg, {timeoutMs: 50})).rejects.toThrow('图片读取超时');
+
+        // Real fetch AbortError triggered by internal timeout must report timeout, not user cancel
+        (globalThis.fetch as ReturnType<typeof vi.fn>).mockImplementationOnce((_src: string, init?: RequestInit) => new Promise((_resolve, reject) => {
+            init?.signal?.addEventListener('abort', () => reject(Object.assign(new Error('Aborted'), {name: 'AbortError'})));
+            vi.advanceTimersByTime(60);
+        }));
+        await expect(getImageData(blobImg, {timeoutMs: 50})).rejects.toThrow('图片读取超时');
+
+        // Unrelated AbortError without caller abort or timeout still maps to cancel
+        (globalThis.fetch as ReturnType<typeof vi.fn>).mockRejectedValueOnce(Object.assign(new Error('Aborted'), {name: 'AbortError'}));
+        await expect(getImageData(blobImg, {timeoutMs: 50})).rejects.toThrow('图片翻译已取消');
 
         // FileReader remaining <= 0 and double-settle (saved onload invoked after timeout!)
         vi.spyOn(performance, 'now').mockReturnValueOnce(0).mockReturnValueOnce(10).mockReturnValueOnce(100);
@@ -2575,6 +2586,260 @@ describe('Wave A1 hybrid overlay sync, safe interaction, lightbox synthesis & ex
             (globalThis as unknown as Record<string, unknown>).browser = prevBrowser;
             (globalThis as unknown as Record<string, unknown>).createImageBitmap = origBitmap;
             (globalThis as unknown as Record<string, unknown>).Image = origImg;
+            vi.restoreAllMocks();
+        }
+    });
+
+    it('Batch 2 回归：保护 pendingPreview 位图、释放 blob URL、合成线性变换矩阵并避免自遮挡与 warmMangaPage 死锁', async () => {
+        const {isSurfaceReferenced, deleteCachedResult, releaseSurface, deleteCachedRenderPlan, saveCachedRenderPlan, saveLightResult} = await import('@/src/features/image-translation/content/runtimeCache');
+        const {persistentRenderCache} = await import('@/src/features/image-translation/runtime/content/persistentRenderCache');
+        const {customModelString} = await import('@/src/core/config/catalog');
+        const origRevoke = URL.revokeObjectURL;
+        const revokeSpy = vi.fn();
+        Object.defineProperty(URL, 'revokeObjectURL', {value: revokeSpy, configurable: true});
+        const origGetComputed = window.getComputedStyle;
+        const origEfp = document.elementsFromPoint;
+        const origRaf = window.requestAnimationFrame;
+        try {
+            // 1. isSurfaceReferenced protects pendingPreview.bitmap & imagePreview.bitmap; clearPendingPreview revokes unreferenced blob
+            const bitmap = makeImg(document, 'blob:https://example.test/preview-owned');
+            const srcImg = makeImg(document, 'https://example.test/preview-src.png');
+            const state = makeFakeState(srcImg);
+            state.translatedImage = bitmap;
+            runtimeStore.activeStates.add(state);
+            runtimeStore.resultCache.set(srcImg, {
+                sourceIdentity: state.sourceIdentity,
+                configurationIdentity: 'cfg',
+                translatedImage: bitmap,
+                imageUnchanged: false,
+                lines: [],
+                pixels: 100,
+                manga: false,
+                invalidate: () => {},
+            });
+            runtimeStore.pendingPreview = {
+                sourceImage: srcImg,
+                resource: {url: srcImg.src, width: 100, height: 100},
+                bitmap,
+                lines: [],
+                existingViewers: new Set(),
+                revision: runtimeStore.configurationRevision,
+                controller: new AbortController(),
+                openingAnimations: new WeakSet(),
+                loadedImages: new WeakSet(),
+                timer: 0,
+            };
+            expect(isSurfaceReferenced(null)).toBe(false);
+            expect(isSurfaceReferenced(bitmap)).toBe(true);
+            runtimeStore.activeStates.delete(state);
+            deleteCachedResult(srcImg);
+            releaseSurface(state);
+            expect(revokeSpy).not.toHaveBeenCalled();
+            expect(bitmap.getAttribute('src')).toBe('blob:https://example.test/preview-owned');
+            clearPendingPreview();
+            expect(revokeSpy).toHaveBeenCalledWith('blob:https://example.test/preview-owned');
+
+            // 2. deleteCachedRenderPlan evicts L3 and tolerates rejecting delete; customModel only applies when selected model is customModelString
+            const delSpy = vi.spyOn(persistentRenderCache, 'delete').mockRejectedValueOnce(new Error('idb del fail'));
+            saveCachedRenderPlan('https://example.test/l3-evict.png', 'cfg-a', {
+                renderPlan: {width: 10, height: 10, isOpaquePage: true, mode: 'vector-overlay', vectorErases: [], highlightErases: [], texturePatches: [], textBlocks: []},
+                lines: [],
+                imageUnchanged: false,
+            });
+            expect(() => deleteCachedRenderPlan('https://example.test/l3-evict.png')).not.toThrow();
+            expect(delSpy).toHaveBeenCalledOnce();
+            rawConfig.service = 'openai';
+            rawConfig.model = {openai: customModelString};
+            rawConfig.customModel = {openai: 'my-custom'};
+            deleteCachedRenderPlan('https://example.test/l3-evict.png', 'cfg-a');
+            expect(delSpy).toHaveBeenCalledTimes(2);
+            delSpy.mockRestore();
+
+            // 3. composeLinearTransformMatrix zeros translation, composes ancestor matrix, preserves non-matrix transform
+            const parent = document.createElement('div');
+            const img = makeImg(document, 'https://example.test/xform.png');
+            Object.defineProperty(img, 'offsetWidth', {value: 200, configurable: true});
+            Object.defineProperty(img, 'offsetHeight', {value: 100, configurable: true});
+            img.getBoundingClientRect = () => makeRect(10, 20, 200, 100);
+            parent.appendChild(img);
+            document.body.appendChild(parent);
+            const xState = makeFakeState(img);
+            xState.phase = 'translated';
+            const syncPresentation = vi.fn();
+            const host = document.createElement('div');
+            const compositor = {
+                host,
+                setVisible: vi.fn(),
+                syncPresentation,
+                destroy: vi.fn(),
+                isDestroyed: () => false,
+                isVisible: () => true,
+                showOriginal: vi.fn(),
+                setRenderPlan: vi.fn(),
+                update: vi.fn(),
+                exportCompositeBlob: vi.fn(),
+            } as unknown as HybridCompositorHandle;
+            attachHybridCompositorToOverlay(xState, compositor);
+
+            const makeStyle = (overrides: Record<string, string>) => {
+                const base = origGetComputed.call(window, img);
+                return {
+                    ...base,
+                    display: 'block',
+                    visibility: 'visible',
+                    opacity: '1',
+                    transform: 'none',
+                    translate: 'none',
+                    rotate: 'none',
+                    scale: 'none',
+                    perspective: 'none',
+                    zoom: '1',
+                    overflowX: 'visible',
+                    overflowY: 'visible',
+                    getPropertyValue: (prop: string) => overrides[prop] ?? '',
+                    ...overrides,
+                } as unknown as CSSStyleDeclaration;
+            };
+            // Pure translation must NOT enable transform stage
+            runtimeStore.mounted = true;
+            document.elementsFromPoint = () => [img];
+            window.getComputedStyle = ((el: Element) => el === img
+                ? makeStyle({transform: 'matrix(1, 0, 0, 1, -100, -50)', translate: '40px 10px'})
+                : makeStyle({})) as typeof getComputedStyle;
+            updateOverlayPosition(xState);
+            expect(syncPresentation).toHaveBeenLastCalledWith(expect.objectContaining({stageWidth: 0, translate: '', transform: ''}));
+
+            // Rotated image + translated ancestor matrix -> zeroed translation in composed matrix
+            window.getComputedStyle = ((el: Element) => {
+                if (el === img) return makeStyle({transform: 'matrix(0, 1, -1, 0, 50, 60)', translate: '20px 30px'});
+                if (el === parent) return makeStyle({transform: 'matrix(2, 0, 0, 2, 100, 200)'});
+                return makeStyle({});
+            }) as typeof getComputedStyle;
+            updateOverlayPosition(xState);
+            expect(syncPresentation).toHaveBeenLastCalledWith(expect.objectContaining({
+                stageWidth: 200,
+                transform: 'matrix(0, 2, -2, 0, 0, 0)',
+                translate: '',
+            }));
+
+            // Non-matrix transform falls back cleanly (both on surface and on ancestor)
+            window.getComputedStyle = ((el: Element) => el === img
+                ? makeStyle({transform: 'rotate(15deg)'})
+                : makeStyle({})) as typeof getComputedStyle;
+            updateOverlayPosition(xState);
+            expect(syncPresentation).toHaveBeenLastCalledWith(expect.objectContaining({
+                stageWidth: 200,
+                transform: 'rotate(15deg)',
+                translate: '',
+            }));
+            window.getComputedStyle = ((el: Element) => el === parent
+                ? makeStyle({transform: 'skew(10deg)'})
+                : makeStyle({})) as typeof getComputedStyle;
+            updateOverlayPosition(xState);
+            expect(syncPresentation).toHaveBeenLastCalledWith(expect.objectContaining({
+                stageWidth: 200,
+                transform: 'skew(10deg)',
+                translate: '',
+            }));
+
+            // Individual rotate property without transform matrix
+            window.getComputedStyle = ((el: Element) => el === img
+                ? makeStyle({transform: 'none', rotate: '12deg'})
+                : makeStyle({})) as typeof getComputedStyle;
+            updateOverlayPosition(xState);
+            expect(syncPresentation).toHaveBeenLastCalledWith(expect.objectContaining({
+                stageWidth: 200,
+                transform: '',
+                rotate: '12deg',
+                translate: '',
+            }));
+
+            // 4. updateImagePreview exempts owned hybrid compositor hosts (and falls through to ignorePreviewLayer for non-owned elements)
+            const viewer = document.createElement('div');
+            viewer.setAttribute('role', 'dialog');
+            viewer.style.position = 'fixed';
+            viewer.getBoundingClientRect = () => makeRect(0, 0, 800, 600);
+            const previewImg = makeImg(document, img.src);
+            Object.defineProperty(previewImg, 'naturalWidth', {value: 200, configurable: true});
+            Object.defineProperty(previewImg, 'naturalHeight', {value: 100, configurable: true});
+            Object.defineProperty(previewImg, 'complete', {value: true, configurable: true});
+            previewImg.getBoundingClientRect = () => makeRect(0, 0, 300, 200);
+            const emptyLayer = document.createElement('div');
+            emptyLayer.style.position = 'absolute';
+            emptyLayer.style.backgroundColor = 'rgba(0, 0, 0, 0)';
+            viewer.appendChild(emptyLayer);
+            viewer.appendChild(previewImg);
+            document.body.appendChild(viewer);
+            runtimeStore.activeStates.add(xState);
+            runtimeStore.pendingPreview = {
+                sourceImage: srcImg,
+                resource: {url: img.src, width: 200, height: 100},
+                bitmap: makeImg(document, 'data:image/png;base64,ok'),
+                lines: [],
+                existingViewers: new Set(),
+                viewer,
+                revision: runtimeStore.configurationRevision,
+                controller: new AbortController(),
+                openingAnimations: new WeakSet(),
+                loadedImages: new WeakSet([previewImg]),
+                timer: 0,
+            };
+            window.getComputedStyle = origGetComputed;
+            document.elementsFromPoint = () => [host, emptyLayer, previewImg, viewer];
+            runtimeStore.mounted = true;
+            window.requestAnimationFrame = ((cb: FrameRequestCallback) => {cb(0); return 1;}) as typeof requestAnimationFrame;
+            updateImagePreview();
+            expect(runtimeStore.imagePreview?.state.image).toBe(previewImg);
+
+            // 5. warmMangaPage early exit resets loading phase instead of deadlocking (and falls through when cache is disabled mid-warm)
+            const mangaImg = makeImg(document, 'https://example.test/manga-deadlock.png');
+            document.body.appendChild(mangaImg);
+            const mState = makeFakeState(mangaImg);
+            mState.manga = true;
+            runtimeStore.states.set(mangaImg, mState);
+            runtimeStore.activeStates.add(mState);
+            saveLightResult(mState, {width: 100, height: 100, patches: [], lines: []}, configurationIdentity(true));
+            const hiddenDesc = Object.getOwnPropertyDescriptor(document, 'hidden');
+            Object.defineProperty(document, 'hidden', {value: true, configurable: true});
+            try {
+                await translateImage(mState);
+                expect(mState.phase).toBe('idle');
+            } finally {
+                if (hiddenDesc) Object.defineProperty(document, 'hidden', hiddenDesc);
+                else delete (document as unknown as Record<string, unknown>).hidden;
+            }
+            const mangaImg2 = makeImg(document, 'https://example.test/manga-fallthrough.png');
+            document.body.appendChild(mangaImg2);
+            const mState2 = makeFakeState(mangaImg2);
+            mState2.manga = true;
+            runtimeStore.states.set(mangaImg2, mState2);
+            runtimeStore.activeStates.add(mState2);
+            saveLightResult(mState2, {width: 100, height: 100, patches: [], lines: []}, configurationIdentity(true));
+            mocks.translate.mockRejectedValueOnce(new Error('fallthrough-ok'));
+            Object.defineProperty(document, 'hidden', {value: true, configurable: true});
+            try {
+                const warmPromise = translateImage(mState2);
+                rawConfig.useCache = false;
+                await warmPromise;
+                expect(mState2.phase).toBe('error');
+            } finally {
+                rawConfig.useCache = true;
+                if (hiddenDesc) Object.defineProperty(document, 'hidden', hiddenDesc);
+                else delete (document as unknown as Record<string, unknown>).hidden;
+            }
+            mangaImg2.remove();
+            runtimeStore.states.delete(mangaImg2);
+            parent.remove();
+            viewer.remove();
+            mangaImg.remove();
+            runtimeStore.states.delete(mangaImg);
+            runtimeStore.activeStates.clear();
+            runtimeStore.imagePreview = null;
+        } finally {
+            Object.defineProperty(URL, 'revokeObjectURL', {value: origRevoke, configurable: true});
+            window.getComputedStyle = origGetComputed;
+            document.elementsFromPoint = origEfp;
+            window.requestAnimationFrame = origRaf;
             vi.restoreAllMocks();
         }
     });

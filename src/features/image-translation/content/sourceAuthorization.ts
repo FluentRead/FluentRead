@@ -41,9 +41,13 @@ export async function withImageSourceAuthorization<T>(
                 .every((value, index) => value === identity[index])});
         return false;
     };
-    const cleanup = () => browser.runtime.onMessage.removeListener(listener);
+    const port = browser.runtime.onMessage;
+    const cleanup = () => {
+        try { port.removeListener(listener); }
+        catch { /* 扩展重载时上下文已失效，避免覆盖原始错误或二次抛错。 */ }
+    };
     if (signal?.aborted) throw Object.assign(new Error('图片翻译已取消'), {name: 'AbortError'});
-    browser.runtime.onMessage.addListener(listener);
+    port.addListener(listener);
     signal?.addEventListener('abort', cleanup, {once: true});
     try { return await operation(requestId); }
     finally { cleanup(); signal?.removeEventListener('abort', cleanup); }

@@ -318,6 +318,38 @@ function isPrefixPair(left: string, right: string): boolean {
   return first === second || first.startsWith(second) || second.startsWith(first);
 }
 
+/** 去除相邻双行滚动字幕（>120ms）的首尾重复行，避免两句尾巴与开头拼进同一译文。 */
+function dedupeRollingLineOverlap(cues: VideoSubtitleCue[]): VideoSubtitleCue[] {
+  const result: VideoSubtitleCue[] = [];
+  let previousLines: string[] = [];
+  for (const cue of cues) {
+    const currentLines = cue.text.split('\n').map((line) => line.trim()).filter(Boolean);
+    const previous = result[result.length - 1];
+    if (
+      previous
+      && currentLines.length > 1
+      && previousLines.length > 0
+      && cue.startMs <= previous.startMs + Math.max(previous.durationMs, 500) + 1000
+    ) {
+      const maxOverlap = Math.min(previousLines.length, currentLines.length - 1);
+      let overlap = 0;
+      for (let size = maxOverlap; size >= 1; size -= 1) {
+        const matches = currentLines.slice(0, size).every((line, index) => (
+          normalizeCueComparisonText(line).toLocaleLowerCase()
+          === normalizeCueComparisonText(previousLines[previousLines.length - size + index]!).toLocaleLowerCase()
+        ));
+        if (matches) { overlap = size; break; }
+      }
+      previousLines = currentLines;
+      result.push(overlap > 0 ? {...cue, text: currentLines.slice(overlap).join('\n')} : cue);
+      continue;
+    }
+    previousLines = currentLines;
+    result.push(cue);
+  }
+  return result;
+}
+
 /** 同一时间点的增量 cue 只保留最长版本，避免短词抢先命中并阻断完整句预翻译。 */
 function collapseIncrementalCues(cues: VideoSubtitleCue[]): VideoSubtitleCue[] {
   const result: VideoSubtitleCue[] = [];
@@ -550,7 +582,7 @@ export function finalizeVideoSubtitleCues(cues: VideoSubtitleCue[]): VideoSubtit
     withDurations.push({ ...cue, durationMs });
   });
   // 词流合并可能新产生增量前缀关系；每次有效转换都减少 cue 数，有限收敛保证重复调用幂等。
-  let result = withDurations;
+  let result = dedupeRollingLineOverlap(withDurations);
   while (true) {
     const finalized = mergeWordStreamCues(collapseIncrementalCues(result));
     if (finalized.length === result.length) return finalized;
@@ -584,6 +616,9 @@ export function getYoutubeVideoId(locationLike: Pick<Location, 'hostname' | 'pat
     const url = new URL(locationLike.pathname + locationLike.search, `https://${locationLike.hostname}`);
     if (url.pathname.startsWith('/embed/')) return url.pathname.match(/^\/embed\/([\w-]{11})\/?$/u)?.[1] || '';
     if (url.pathname.startsWith('/live/')) return url.pathname.match(/^\/live\/([\w-]{11})\/?$/u)?.[1] || '';
+    if (url.pathname.startsWith('/shorts/')) {
+      return url.searchParams.get('v') || url.pathname.match(/^\/shorts\/([^/]+)\/?$/u)?.[1] || '';
+    }
     return url.searchParams.get('v') || url.pathname.split('/').filter(Boolean).pop() || '';
   } catch {
     return '';

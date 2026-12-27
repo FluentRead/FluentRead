@@ -805,7 +805,9 @@
       "tests/trackCacheHydration.test.ts",
       "tests/platformCaptionLifecycle.test.ts",
       "tests/videoBundleSplitModules.test.ts",
-      "tests/singleSlotCopy.test.ts"
+      "tests/singleSlotCopy.test.ts",
+      "tests/youtubeShortsCaptions.test.ts",
+      "tests/youtubeShortsLayout.test.ts"
     ],
     "functional": [
       "tests/affectedTests.test.ts",

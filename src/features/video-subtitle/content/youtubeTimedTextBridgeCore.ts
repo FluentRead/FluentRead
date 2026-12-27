@@ -172,6 +172,22 @@ export function isYoutubePlayerUrl(value: string, baseHref: string): boolean {
     }
 }
 
+function readYoutubePageVideoId(href: string): string {
+    try {
+        return getYoutubePageVideoId(new URL(href));
+    } catch {
+        return '';
+    }
+}
+
+function getTimedTextVideoId(url: string, baseHref: string): string {
+    try {
+        return new URL(url, baseHref).searchParams.get('v') || '';
+    } catch {
+        return '';
+    }
+}
+
 function isSameOriginUrl(left: string, right: string): boolean {
     try {
         return new URL(left).origin === new URL(right).origin;
@@ -289,10 +305,17 @@ export function installYoutubeTimedTextBridgeCore(
         || environment.resourcePolicy.matches === isYoutubeTimedTextUrl;
     const payloadFor = environment.resourcePolicy?.payload ?? createYoutubeTimedTextPayload;
     const isSamePage = environment.resourcePolicy?.isSamePage ?? defaultIsSamePage;
-    const replayCache = new Map<string, {payload: TimedTextPayload; pageHref: string}>();
+    const replayCache = new Map<string, {payload: TimedTextPayload; pageHref: string; videoId: string}>();
     const playerTracksCache = new Map<string, YoutubePlayerTracksPayload>();
     let replayResponseChars = 0;
     const replayEnabled = environment.resourcePolicy?.replayLatest === true;
+    const getMatchedTimedTextVideoId = (url: string, href: string): string =>
+        capturePlayerTracks ? getTimedTextVideoId(url, href) : '';
+    const canCaptureTimedText = (url: string, requestHref: string, currentHref: string): boolean => (
+        getMatchedTimedTextVideoId(url, requestHref)
+            ? isSameOriginUrl(requestHref, currentHref)
+            : isSamePage(requestHref, currentHref)
+    );
     const responseScope = new AbortController();
     const readResponseText = async (response: ReturnType<YoutubeFetchResponsePort['clone']>): Promise<string | null> => {
         const limit = environment.resourcePolicy?.maxResponseBytes ?? MAX_CLONED_RESPONSE_BYTES;
@@ -349,7 +372,7 @@ export function installYoutubeTimedTextBridgeCore(
             playerTracksCache.delete(oldestId);
         }
     };
-    const rememberReplayPayload = (payload: TimedTextPayload, href: string) => {
+    const rememberReplayPayload = (payload: TimedTextPayload, href: string, videoId = '') => {
         if (!replayEnabled) return;
         const pageHref = payload.pageHref || href;
         const previous = replayCache.get(payload.url);
@@ -359,6 +382,7 @@ export function installYoutubeTimedTextBridgeCore(
         replayCache.set(payload.url, {
             payload: payload.pageHref ? payload : {...payload, pageHref},
             pageHref,
+            videoId,
         });
         replayResponseChars += payload.responseText.length;
         while (replayCache.size > MAX_REPLAY_RESOURCE_COUNT || replayResponseChars > MAX_REPLAY_RESPONSE_CHARS) {
@@ -379,14 +403,16 @@ export function installYoutubeTimedTextBridgeCore(
     const replayLatest = () => {
         if (!replayEnabled) return;
         const currentHref = environment.getHref();
-        let currentVideoId = '';
-        try { currentVideoId = getYoutubePageVideoId(new URL(currentHref)); } catch { currentVideoId = ''; }
+        const currentVideoId = readYoutubePageVideoId(currentHref);
         if (currentVideoId) {
             const playerTracks = playerTracksCache.get(currentVideoId);
             if (playerTracks) safePost(playerTracks);
         }
-        for (const {payload, pageHref} of replayCache.values()) {
-            if (!isSamePage(pageHref, currentHref)) continue;
+        for (const {payload, pageHref, videoId} of replayCache.values()) {
+            const matched = videoId
+                ? Boolean(currentVideoId && videoId === currentVideoId && isSameOriginUrl(pageHref, currentHref))
+                : isSamePage(pageHref, currentHref);
+            if (!matched) continue;
             safePost(payload);
         }
     };
@@ -402,10 +428,15 @@ export function installYoutubeTimedTextBridgeCore(
             safePost(playerPayload);
             return;
         }
-        if (!isSamePage(href, currentHref)) return;
+        if (!canCaptureTimedText(url, href, currentHref)) return;
         const payload = payloadFor(url, responseText, href);
         if (!payload) return;
-        rememberReplayPayload(payload, href);
+        const timedTextVideoId = getMatchedTimedTextVideoId(url, href);
+        rememberReplayPayload(payload, href, timedTextVideoId);
+        if (timedTextVideoId) {
+            // 预加载邻近 Short 时先缓存等待切入后回放，避免提前投递到旧视频页。
+            if (readYoutubePageVideoId(currentHref) !== timedTextVideoId) return;
+        }
         safePost(payload);
     };
 
@@ -416,7 +447,7 @@ export function installYoutubeTimedTextBridgeCore(
         if (!active) return response;
         const currentHref = environment.getHref();
         const isPlayer = capturePlayerTracks && isYoutubePlayerUrl(requestUrl, requestHref) && isSameOriginUrl(requestHref, currentHref);
-        const isMatched = isSamePage(requestHref, currentHref) && matches(requestUrl, requestHref);
+        const isMatched = matches(requestUrl, requestHref) && canCaptureTimedText(requestUrl, requestHref, currentHref);
         if (isPlayer || isMatched) {
             try {
                 void readResponseText(response.clone())

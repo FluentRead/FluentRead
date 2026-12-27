@@ -20,6 +20,7 @@ import type {VideoTranslationCache} from './translationCache';
 import type {VideoSubtitleCue} from './youtubeSubtitleData';
 import {
     VIDEO_AI_CAPTION_CONTAINER_ID,
+    VIDEO_CAPTION_CONTAINER_SELECTOR,
     VIDEO_CAPTION_MAX_WAIT_MS,
     VIDEO_CAPTION_STABILITY_MS,
     VIDEO_NORMALIZED_CAPTION_CLASS,
@@ -154,6 +155,15 @@ export function createRuntimeTranslationPipeline(ports: RuntimeTranslationPipeli
 
     const resolvePlayer = () => getPlayer() || (isYt() ? findVideoPlayer() : null);
 
+    const resolveCaptionContainer = (): HTMLElement | null => {
+        if (isYt()) {
+            const activePlayer = getPlayer();
+            const scoped = activePlayer?.querySelector<HTMLElement>(VIDEO_CAPTION_CONTAINER_SELECTOR);
+            if (scoped) return scoped;
+        }
+        return findCaptionContainer();
+    };
+
     const visibleTranslation = (translation: string, source: string): string =>
         hasDistinctTranslation(normalizeVideoCaptionText(source), normalizeVideoCaptionText(translation)) ? translation
             : normalizeVideoSubtitleDisplayMode(cfg.videoSubtitleDisplayMode) === 'translation-only' ? source : '';
@@ -238,7 +248,7 @@ export function createRuntimeTranslationPipeline(ports: RuntimeTranslationPipeli
             if (video()?.seeking || !canTx()) return;
             progressiveTranslation = result;
 
-            const currentContainer = findCaptionContainer();
+            const currentContainer = resolveCaptionContainer();
             const currentSource = readText(currentContainer);
             const currentCue = mapCue(currentSource ? selectProgressiveCue(currentSource) : findActiveProgressiveCue());
             const currentCueKey = currentCue ? getProgressiveCueKey(currentCue) : '';
@@ -277,7 +287,7 @@ export function createRuntimeTranslationPipeline(ports: RuntimeTranslationPipeli
                         lastTranslatedSource = nextSource;
                         lastTranslatedText = result;
                         const shown = visibleTranslation(result, nextSource);
-                        const currentContainer = findCaptionContainer();
+                        const currentContainer = resolveCaptionContainer();
                         if (!currentContainer || readText(currentContainer) !== nextSource) continue;
                         if (isMedia()) { renderSynchronizedXCaption(currentContainer, nextSource, result); continue; }
                         if (!shown) continue;
@@ -286,7 +296,7 @@ export function createRuntimeTranslationPipeline(ports: RuntimeTranslationPipeli
                     } catch (error) {
                         if (!dead() && !isStale(requestGeneration, requestMediaEpoch, requestVideo)) {
                             if (isMedia()) {
-                                const container = findCaptionContainer();
+                                const container = resolveCaptionContainer();
                                 if (container && readText(container) === nextSource) renderSynchronizedXCaption(container, nextSource);
                             }
                             ui();
@@ -345,7 +355,7 @@ export function createRuntimeTranslationPipeline(ports: RuntimeTranslationPipeli
         const startedAt = decision.resetStartedAt ? nowMs : stableCaptionStartedAt!;
         cancelStableCaption();
         if (decision.delayMs === 0) {
-            const container = findCaptionContainer();
+            const container = resolveCaptionContainer();
             if (container && player && readText(container) === source) {
                 commitStableCaption(source, overlay.isConnected ? overlay : getOrCreateTranslationOverlay(player), container, player);
             }
@@ -362,7 +372,7 @@ export function createRuntimeTranslationPipeline(ports: RuntimeTranslationPipeli
             stableCaptionOverlay = null;
             stableCaptionStartedAt = undefined;
             if (dead() || !nextSource || requestMediaEpoch !== epoch()) return;
-            const container = findCaptionContainer();
+            const container = resolveCaptionContainer();
             const activePlayer = resolvePlayer();
             if (!container || !activePlayer || readText(container) !== nextSource) return;
             commitStableCaption(nextSource, nextOverlay?.isConnected ? nextOverlay : getOrCreateTranslationOverlay(activePlayer), container, activePlayer);
@@ -374,7 +384,7 @@ export function createRuntimeTranslationPipeline(ports: RuntimeTranslationPipeli
         if (hide()) { reset(); return; }
         if (isYt() && video()?.seeking) { reset(); return; }
 
-        const container = syncedXContainer || (isMedia() ? syncX() : null) || findCaptionContainer();
+        const container = syncedXContainer || (isMedia() ? syncX() : null) || resolveCaptionContainer();
         if (!container) {
             unobs();
             reset();

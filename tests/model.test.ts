@@ -44,14 +44,36 @@ describe('中英双向划词配置', () => {
 });
 
 describe('双击/三击选词触发配置', () => {
-    it('默认开启，未显式保存或旧版配置保持开启，只有明确的布尔 false 才关闭', () => {
+    it('默认开启，旧配置首次升级强制开启并写入迁移标记，标记写入后尊重明确的布尔 false', () => {
         expect(new Config().selectionTranslatorMultiClick).toBe(true);
+        expect(new Config().selectionTranslatorMultiClickDefaultMigrated).toBe(true);
         expect(normalizeConfig({}).selectionTranslatorMultiClick).toBe(true);
+        expect(normalizeConfig({}).selectionTranslatorMultiClickDefaultMigrated).toBe(true);
         expect(normalizeConfig({selectionTranslatorMultiClick: undefined}).selectionTranslatorMultiClick).toBe(true);
         expect(normalizeConfig({selectionTranslatorMultiClick: true}).selectionTranslatorMultiClick).toBe(true);
-        expect(normalizeConfig({selectionTranslatorMultiClick: false}).selectionTranslatorMultiClick).toBe(false);
+        expect(normalizeConfig({selectionTranslatorMultiClick: false})).toMatchObject({
+            selectionTranslatorMultiClick: true,
+            selectionTranslatorMultiClickDefaultMigrated: true,
+        });
+        expect(normalizeConfig({
+            selectionTranslatorMultiClick: false,
+            selectionTranslatorMultiClickDefaultMigrated: false,
+        })).toMatchObject({
+            selectionTranslatorMultiClick: true,
+            selectionTranslatorMultiClickDefaultMigrated: true,
+        });
+        expect(normalizeConfig({
+            selectionTranslatorMultiClick: false,
+            selectionTranslatorMultiClickDefaultMigrated: true,
+        })).toMatchObject({
+            selectionTranslatorMultiClick: false,
+            selectionTranslatorMultiClickDefaultMigrated: true,
+        });
         for (const value of ['false', 0, null, undefined, {}]) {
-            expect(normalizeConfig({selectionTranslatorMultiClick: value as unknown as boolean}).selectionTranslatorMultiClick).toBe(true);
+            expect(normalizeConfig({
+                selectionTranslatorMultiClick: value as unknown as boolean,
+                selectionTranslatorMultiClickDefaultMigrated: true,
+            }).selectionTranslatorMultiClick).toBe(true);
         }
     });
 });

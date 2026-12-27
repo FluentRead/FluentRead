@@ -405,6 +405,7 @@ export class Config {
     selectionTranslatorDelay: number; // 选区稳定后显示划词翻译入口的延迟（毫秒）
     selectionTranslatorAutoDismiss: boolean; // 继续阅读或复制原文时收起，避免浮层长时间遮挡页面
     selectionTranslatorMultiClick: boolean; // 允许双击/三击选词自动触发划词翻译，默认开启，可关闭以减少误触
+    selectionTranslatorMultiClickDefaultMigrated: boolean; // 双击/三击选词默认开启的一次性迁移标记
     selectionTranslatorBidirectional: boolean; // 中英目标下为同语言选区提供反向划词入口
     selectionDictionarySource: WordDictionarySourceSetting; // auto 保留本地优先；指定后只查询所选词典
     declare selectionDictionaryRecipe: string; // 扩展主动选定的配方；空值继续使用内置词典
@@ -670,6 +671,7 @@ export class Config {
         this.selectionTranslatorDelay = DEFAULT_SELECTION_TRANSLATOR_DELAY;
         this.selectionTranslatorAutoDismiss = true;
         this.selectionTranslatorMultiClick = true; // 默认开启双击/三击自动触发，用户可按需关闭以减少误触
+        this.selectionTranslatorMultiClickDefaultMigrated = true;
         this.selectionTranslatorBidirectional = false; // 保留默认的同语言跳过，用户可按需开启双向入口
         this.selectionDictionarySource = 'auto';
         if (import.meta.env?.BROWSER !== 'userscript') {

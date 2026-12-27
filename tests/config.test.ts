@@ -118,7 +118,7 @@ describe('翻译服务启用状态配置', () => {
 describe('配置补丁中的迁移标记保护', () => {
     it('忽略对后台迁移标记的补丁，并比较重复引用的对象图', () => {
         const current = new Config();
-        const patch = createConfigPatch({service: 'google', aiPlatformDefaultRemovalMigrated: false}, current, false, new Set(Object.keys(current)));
+        const patch = createConfigPatch({service: 'google', aiPlatformDefaultRemovalMigrated: false, selectionTranslatorMultiClickDefaultMigrated: false}, current, false, new Set(Object.keys(current)));
         expect(patch).toEqual({service: 'google'});
         const shared = {};
         expect(configPatchValuesEqual({first: shared, second: shared}, {first: {}, second: {}})).toBe(true);
@@ -801,6 +801,41 @@ describe('统一配置存储', () => {
             'local:config',
             expect.objectContaining({ videoService: '', videoServiceDefaultMigrated: true }),
         );
+    });
+
+    it('旧配置首次启动强制开启双击/三击选词触发并持久化迁移标记，后续显式关闭保持生效', async () => {
+        const configStore = await loadConfigModule({
+            ...storedConfig,
+            selectionTranslatorMultiClick: false,
+        });
+
+        await configStore.configReady;
+
+        expect(configStore.config.selectionTranslatorMultiClick).toBe(true);
+        expect(configStore.config.selectionTranslatorMultiClickDefaultMigrated).toBe(true);
+        expect(storageMock.setItem).toHaveBeenCalledWith(
+            'local:config',
+            expect.objectContaining({
+                selectionTranslatorMultiClick: true,
+                selectionTranslatorMultiClickDefaultMigrated: true,
+            }),
+        );
+
+        const patch = createConfigPatch(
+            {selectionTranslatorMultiClick: false, selectionTranslatorMultiClickDefaultMigrated: false},
+            configStore.config,
+            false,
+            new Set(Object.keys(configStore.config)),
+        );
+        expect(patch).toEqual({selectionTranslatorMultiClick: false});
+
+        await configStore.saveConfig({
+            ...configStore.config,
+            selectionTranslatorMultiClick: false,
+        });
+
+        expect(configStore.config.selectionTranslatorMultiClick).toBe(false);
+        expect(configStore.config.selectionTranslatorMultiClickDefaultMigrated).toBe(true);
     });
 
     it('非法的视频字幕显示配置回退到双语和显示状态', async () => {

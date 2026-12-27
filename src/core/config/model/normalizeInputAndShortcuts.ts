@@ -191,7 +191,11 @@ function normalizeSelectionAndTts(normalized: Config, source: Partial<Config>): 
     normalized.selectionTranslatorAutoDismiss = typeof source.selectionTranslatorAutoDismiss === 'boolean'
         ? source.selectionTranslatorAutoDismiss
         : true;
-    normalized.selectionTranslatorMultiClick = source.selectionTranslatorMultiClick !== false;
+    // 旧配置首次升级强制开启双击/三击选词触发；标记写入后尊重用户后续的手动关闭。
+    normalized.selectionTranslatorMultiClick = source.selectionTranslatorMultiClickDefaultMigrated !== true
+        ? true
+        : source.selectionTranslatorMultiClick !== false;
+    normalized.selectionTranslatorMultiClickDefaultMigrated = true;
     // 兼容上一版“触发方式 + 可选快捷键”配置，并将最终状态收敛为单一触发方式。
     if (!hasExplicitSelectionTrigger
         && ['direct', 'icon', 'dot'].includes(normalized.selectionTranslatorTrigger)

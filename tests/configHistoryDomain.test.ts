@@ -221,11 +221,13 @@ describe('配置 schema 与历史纯状态机', () => {
             count: 2,
             persistCredentials: false,
             videoServiceDefaultMigrated: false,
+            selectionTranslatorMultiClickDefaultMigrated: false,
         });
         expect(snapshot).not.toHaveProperty('token');
         expect(snapshot).not.toHaveProperty('count');
         expect(snapshot).not.toHaveProperty('persistCredentials');
         expect(snapshot).not.toHaveProperty('videoServiceDefaultMigrated');
+        expect(snapshot).not.toHaveProperty('selectionTranslatorMultiClickDefaultMigrated');
 
         const restored = restoreRestorableConfig(snapshot, {
             ...baseConfig,
@@ -234,12 +236,14 @@ describe('配置 schema 与历史纯状态机', () => {
             count: 42,
             persistCredentials: true,
             videoServiceDefaultMigrated: true,
+            selectionTranslatorMultiClickDefaultMigrated: true,
         });
         expect(restored).toMatchObject({
             to: 'ja',
             token: {openai: 'current-secret'},
             count: 42,
             videoServiceDefaultMigrated: true,
+            selectionTranslatorMultiClickDefaultMigrated: true,
         });
         expect(restored).not.toHaveProperty('persistCredentials');
 
@@ -247,9 +251,16 @@ describe('配置 schema 与历史纯状态机', () => {
             ...baseConfig,
             videoService: 'deeplx',
             videoServiceDefaultMigrated: true,
+            selectionTranslatorMultiClick: false,
         });
         expect(deepLxSnapshot.videoService).toBe('deeplx');
-        expect(restoreRestorableConfig(deepLxSnapshot, baseConfig).videoService).toBe('deeplx');
+        expect(deepLxSnapshot.selectionTranslatorMultiClick).toBe(false);
+        expect(deepLxSnapshot).not.toHaveProperty('selectionTranslatorMultiClickDefaultMigrated');
+        expect(restoreRestorableConfig(deepLxSnapshot, baseConfig)).toMatchObject({
+            videoService: 'deeplx',
+            selectionTranslatorMultiClick: false,
+            selectionTranslatorMultiClickDefaultMigrated: true,
+        });
         expect(toRestorableConfig(null)).toMatchObject({videoService: ''});
     });
 

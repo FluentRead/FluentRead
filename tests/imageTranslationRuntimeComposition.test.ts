@@ -81,11 +81,12 @@ describe('图片后台依赖装配',()=>{
         })).rejects.toMatchObject({name: 'AbortError'});
         const close = vi.fn();
         const convertToBlob = vi.fn(async () => new Blob([new Uint8Array([0xff, 0xd8])], {type: 'image/jpeg'}));
+        const fillRect = vi.fn();
         vi.stubGlobal('OffscreenCanvas', class {
             width = 0;
             height = 0;
             constructor(w: number, h: number) { this.width = w; this.height = h; }
-            getContext() { return {drawImage: vi.fn()}; }
+            getContext() { return {fillStyle: '', fillRect, drawImage: vi.fn()}; }
             convertToBlob = convertToBlob;
         });
         vi.stubGlobal('createImageBitmap', vi.fn(async () => ({width: 3072, height: 1536, close})));
@@ -93,6 +94,7 @@ describe('图片后台依赖装配',()=>{
         await dependencies.translateWithVision!('data:image/png;base64,AA==', {
             sourceLanguage: 'en', targetLanguage: 'zh-Hans', requestId: 'rt-jpeg', bypassCache: true,
         });
+        expect(fillRect).toHaveBeenCalledWith(0, 0, 1536, 768);
         expect(convertToBlob).toHaveBeenCalledWith({type: 'image/jpeg', quality: 0.85});
         expect(close).toHaveBeenCalledOnce();
         await expect(dependencies.translateWithVision!('data:image/svg+xml,<svg/>', {

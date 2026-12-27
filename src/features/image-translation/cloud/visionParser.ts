@@ -7,8 +7,10 @@
 import {
     VISION_REGION_ALIGNS,
     VISION_REGION_ROLES,
+    VISION_WRITING_MODES,
     type VisionRegionAlign,
     type VisionRegionRole,
+    type VisionWritingMode,
 } from './visionPrompt';
 
 export interface ParsedVisionRegion {
@@ -18,6 +20,7 @@ export interface ParsedVisionRegion {
     readonly role: VisionRegionRole;
     readonly align: VisionRegionAlign;
     readonly skipRender: boolean;
+    readonly writingMode?: VisionWritingMode;
 }
 
 export interface ParsedVisionResult {
@@ -38,6 +41,7 @@ export interface ScaledPixelBox {
 
 const VALID_ROLES = new Set<string>(VISION_REGION_ROLES);
 const VALID_ALIGNS = new Set<string>(VISION_REGION_ALIGNS);
+const VALID_WRITING_MODES = new Set<string>(VISION_WRITING_MODES);
 const ROLE_ALIASES = new Map<string, VisionRegionRole>([
     ['title', 'heading'],
     ['header', 'heading'],
@@ -52,6 +56,8 @@ const DEDUP_IOU_THRESHOLD = 0.85;
 const CODE_FENCE_RE = /```(?:json)?\s*([\s\S]*?)```/giu;
 
 function findBalancedJson(input: string): string | undefined {
+    let firstValidJson: string | undefined;
+    let firstInvalidBalanced: string | undefined;
     for (let start = 0; start < input.length; start += 1) {
         const opener = input[start];
         if (opener !== '{' && opener !== '[') continue;
@@ -77,12 +83,21 @@ function findBalancedJson(input: string): string | undefined {
                 if (depth === 0) {
                     const slice = input.slice(start, index + 1);
                     if (opener === '[' && !/^\[\s*(?:\{|\])/u.test(slice)) break;
-                    return slice;
+                    try {
+                        const parsed: unknown = JSON.parse(slice);
+                        if (Array.isArray(parsed) || (parsed && typeof parsed === 'object' && Array.isArray((parsed as {regions?: unknown}).regions))) {
+                            return slice;
+                        }
+                        firstValidJson ??= slice;
+                    } catch {
+                        firstInvalidBalanced ??= slice;
+                    }
+                    break;
                 }
             }
         }
     }
-    return undefined;
+    return firstValidJson ?? firstInvalidBalanced;
 }
 
 /** 从带代码围栏或前后说明文字的模型响应中提取首个完整 JSON 片段。 */
@@ -214,7 +229,18 @@ export function parseVisionResponse(raw: string, options: VisionParseOptions = {
             droppedCount += 1;
             continue;
         }
-        regions.push({bbox, source, translation, role, align, skipRender});
+        const writingMode = typeof record.writingMode === 'string' && VALID_WRITING_MODES.has(record.writingMode.trim().toLowerCase())
+            ? record.writingMode.trim().toLowerCase() as VisionWritingMode
+            : undefined;
+        regions.push({
+            bbox,
+            source,
+            translation,
+            role,
+            align,
+            skipRender,
+            ...(writingMode ? {writingMode} : {}),
+        });
     }
 
     return {regions, droppedCount};

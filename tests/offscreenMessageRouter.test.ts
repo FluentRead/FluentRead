@@ -401,13 +401,15 @@ describe('Offscreen 消息静态路由', () => {
             ttsPlayer: {play: mocks.play, stop: mocks.stop, seek: mocks.seek},
             renderPreRecognizedImage,
         });
-        const regions = [{bbox: [10, 20, 300, 120] as [number, number, number, number], source: 'Hello', translation: '你好', role: 'body', align: 'center' as const, skipRender: false}];
+        const regions = [{bbox: [10, 20, 300, 120] as [number, number, number, number], source: 'Hello', translation: '你好', role: 'body', align: 'center' as const, skipRender: false, writingMode: 'vertical' as const}];
         await expect(dispatch({
             type: 'FLUENT_READ_IMAGE_RENDER_PRE_RECOGNIZED_OFFSCREEN',
             image: 'data:image/png,x',
             sourceLanguage: 'en',
             title: 'Page',
             regions,
+            manga: true,
+            mangaViewport: {top: 0, bottom: 800, left: 0, right: 600},
             preferRenderPlan: true,
         }, customHandler)).resolves.toEqual({handled: true, response: {success: true, image: 'data:image/png,redrawn', lines: [{text: '你好'}]}});
         expect(renderPreRecognizedImage).toHaveBeenCalledWith({
@@ -417,6 +419,8 @@ describe('Offscreen 消息静态路由', () => {
             title: 'Page',
             signal: expect.any(AbortSignal),
             requestId: expect.any(String),
+            manga: true,
+            mangaViewport: {top: 0, bottom: 800, left: 0, right: 600},
             preferRenderPlan: true,
         });
         const minimalRegion = [{bbox: [0, 0, 10, 10] as [number, number, number, number], source: 'a', translation: 'b'}];
@@ -425,6 +429,7 @@ describe('Offscreen 消息静态路由', () => {
             image: 'data:image/png,x',
             sourceLanguage: 'en',
             regions: minimalRegion,
+            manga: false,
         }, customHandler)).resolves.toMatchObject({handled: true, response: {success: true}});
         expect(renderPreRecognizedImage).toHaveBeenLastCalledWith({
             image: 'data:image/png,x',
@@ -434,6 +439,13 @@ describe('Offscreen 消息静态路由', () => {
             signal: expect.any(AbortSignal),
             requestId: expect.any(String),
         });
+        await expect(dispatch({
+            type: 'FLUENT_READ_IMAGE_RENDER_PRE_RECOGNIZED_OFFSCREEN',
+            image: 'data:image/png,x',
+            sourceLanguage: 'en',
+            regions: minimalRegion,
+            manga: 'yes',
+        }, customHandler)).resolves.toMatchObject({handled: true, response: {success: false, error: expect.stringContaining('manga')}});
         for (const badRegions of [
             'not-array',
             [null],
@@ -442,6 +454,7 @@ describe('Offscreen 消息静态路由', () => {
             [{bbox: [0, 0, 10, 10], source: 'a', translation: 'b', role: 1}],
             [{bbox: [0, 0, 10, 10], source: 'a', translation: 'b', align: 'justify'}],
             [{bbox: [0, 0, 10, 10], source: 'a', translation: 'b', skipRender: 'yes'}],
+            [{bbox: [0, 0, 10, 10], source: 'a', translation: 'b', writingMode: 'diagonal'}],
         ]) {
             await expect(dispatch({
                 type: 'FLUENT_READ_IMAGE_RENDER_PRE_RECOGNIZED_OFFSCREEN',

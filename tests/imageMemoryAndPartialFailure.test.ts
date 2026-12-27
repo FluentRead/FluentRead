@@ -853,6 +853,33 @@ describe('imageTextTranslator 单段部分失败隔离（allowPartialFailure）'
         expect(keptAfterFatal.translations.slice(24)).toEqual(texts.slice(24));
         expect(keptAfterFatal.failedRegions).toHaveLength(2);
 
+        // 第 1 批回退单段恢复且某段失败时，失败原文不得混入第 2 批 carry-over 术语表
+        const chunkTexts = Array.from({length: 26}, (_, index) => index === 0 ? 'Settings Menu' : `AI paragraph ${index + 1} text`);
+        const chunk2Discourses: string[] = [];
+        const excluded = await translateImageTexts(
+            chunkTexts, 'Page',
+            {
+                getTranslationService: () => 'openai',
+                supportsBatchTranslation: () => false,
+                supportsAIMultiSegment: () => true,
+                isTextContextEnabled: () => true,
+                translateTexts: async req => {
+                    if (Array.isArray(req.origin)) {
+                        if (req.origin.length === 24) throw Object.assign(new Error('HTTP 503'), {statusCode: 503});
+                        chunk2Discourses.push(req.discourseContext ?? '');
+                        return req.origin.map(item => `译:${item}`);
+                    }
+                    if (req.origin === 'Settings Menu') throw new Error('rate limit');
+                    return `单:${req.origin}`;
+                },
+            },
+            {requestId: 'req-ai-no-failed-carryover', timeoutMs: 30_000, signal},
+            {type: 'fluentReadImageTranslateTexts', allowPartialFailure: true},
+        );
+        expect(excluded.translations[0]).toBe('Settings Menu');
+        expect(excluded.failedRegions).toEqual([{index: 0, error: 'rate limit'}]);
+        expect(chunk2Discourses[0] ?? '').not.toContain('Settings Menu');
+
         // 第 1 批与单段恢复均全败时早停，不再请求第 2 批
         const aiChunkSizes: number[] = [];
         await expect(translateImageTexts(

@@ -144,6 +144,9 @@ export async function encodeVisionUploadJpeg(
     try {
         const ctx = canvas.getContext('2d') as CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D | null;
         if (!ctx) throw new Error('无法创建 2D 画布上下文');
+        // JPEG 无透明通道，预先铺白底避免透明 PNG 黑字变成黑底黑字。
+        ctx.fillStyle = '#ffffff';
+        ctx.fillRect(0, 0, width, height);
         ctx.drawImage(source as CanvasImageSource, 0, 0, width, height);
         const blob = await encodeCanvasToBlob(canvas, 'image/jpeg', quality);
         const bytes = new Uint8Array(await blob.arrayBuffer());

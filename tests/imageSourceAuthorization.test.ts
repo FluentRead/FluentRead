@@ -1,8 +1,8 @@
 import {afterEach, describe, expect, it, vi} from 'vitest';
 import {withImageSourceAuthorization, IMAGE_SOURCE_VALIDATION_MESSAGE_TYPE} from '@/src/features/image-translation/content/sourceAuthorization';
-import {withPixivImageReferrer} from '@/src/features/image-translation/background/pixivImageReferrer';
+import {isPixivImageReferrerEligible, withPixivImageReferrer} from '@/src/features/image-translation/background/pixivImageReferrer';
 import {createImageSourceVerifier, imageTranslationSourceTransport} from '@/src/features/image-translation/background/offscreenAdapter';
-import {createImageTranslationBackgroundHandlers, IMAGE_FETCH_MESSAGE_TYPE, IMAGE_CANCEL_MESSAGE_TYPE} from '@/src/features/image-translation/background/handlers';
+import {createImageTranslationBackgroundHandlers, IMAGE_FETCH_MESSAGE_TYPE, IMAGE_CANCEL_MESSAGE_TYPE, IMAGE_TRANSLATE_MESSAGE_TYPE} from '@/src/features/image-translation/background/handlers';
 
 const url = 'https://z-cdn-media.chatglm.cn/article/chart.png';
 const documentUrl = 'https://z.ai/blog/article';
@@ -194,5 +194,69 @@ describe('后台跨域图片来源复核', () => {
         verify.mockImplementationOnce(async () => {await handlers.find(item => item.type === IMAGE_CANCEL_MESSAGE_TYPE)!.handle({type: IMAGE_CANCEL_MESSAGE_TYPE, requestId: 'cancelled'});});
         await expect(handler.handle({...request, requestId: 'cancelled'}, owner)).rejects.toThrow('取消');
         expect(fetchImage).not.toHaveBeenCalled();
+    });
+
+    it('Pixiv 本地 PaddleOCR 直传 srcUrl 时先带真实来源预取 data URL，避免 403', async () => {
+        const pixivUrl = 'https://i.pximg.net/img-original/123_p0.jpg';
+        const pixivPage = 'https://www.pixiv.net/artworks/123';
+        expect(isPixivImageReferrerEligible(pixivUrl, pixivPage)).toBe(true);
+        expect(isPixivImageReferrerEligible(url, documentUrl)).toBe(false);
+        const fetchImage = vi.fn(async () => 'data:image/png;base64,pixiv');
+        const translateImage = vi.fn(async () => ({image: 'data:image/png;base64,done', lines: []}));
+        const assertImageSource = vi.fn(async () => {});
+        const handlers = createImageTranslationBackgroundHandlers({
+            translateImage,
+            fetchImage,
+            assertImageSource,
+            getImageOcrEngine: () => 'paddle',
+            getTranslationService: () => 'google',
+            supportsBatchTranslation: () => false,
+            translateTexts: async () => '',
+            downloadLanguages: async () => {},
+            markLanguagesDownloaded: async () => [],
+        });
+        const translateHandler = handlers.find(item => item.type === IMAGE_TRANSLATE_MESSAGE_TYPE)!;
+        await expect(translateHandler.handle({
+            type: IMAGE_TRANSLATE_MESSAGE_TYPE,
+            image: '',
+            srcUrl: pixivUrl,
+            sourceLanguage: 'ja',
+            requestId: 'pixiv-local-1',
+        }, {sender: {tab: {id: 7}, frameId: 0, url: pixivPage}})).resolves.toMatchObject({success: true, image: 'data:image/png;base64,done'});
+        expect(fetchImage).toHaveBeenCalledWith(pixivUrl, expect.objectContaining({documentUrl: pixivPage}));
+        expect(translateImage).toHaveBeenCalledWith('data:image/png;base64,pixiv', 'ja', '', expect.not.objectContaining({url: pixivUrl}));
+
+        // Hybrid 模式下本地 Pixiv 预取后，post-local hybrid-b 回退调用 Vision 时复用 fetchedImage，不重复 fetch
+        fetchImage.mockClear();
+        translateImage.mockReset();
+        translateImage.mockResolvedValueOnce({
+            image: 'data:image/png;base64,local-low-conf',
+            ocrConfidence: 0.4,
+            lines: [{text: 'hello', bbox: {x0: 10, y0: 10, x1: 100, y1: 40}}],
+        } as never);
+        const hybridHandlers = createImageTranslationBackgroundHandlers({
+            translateImage,
+            fetchImage,
+            assertImageSource,
+            getImageOcrEngine: () => 'hybrid',
+            isVisionOcrConfigured: () => true,
+            isPrivacyImageAllowed: () => true,
+            translateWithVision: vi.fn(async () => ({
+                mode: 'translate' as const, service: 'openai', model: 'gpt-4.1-mini', cacheKey: 'k', cached: false, regions: [], droppedCount: 0,
+            })),
+            getTranslationService: () => 'google',
+            supportsBatchTranslation: () => false,
+            translateTexts: async () => '',
+            downloadLanguages: async () => {},
+            markLanguagesDownloaded: async () => [],
+        });
+        await hybridHandlers.find(item => item.type === IMAGE_TRANSLATE_MESSAGE_TYPE)!.handle({
+            type: IMAGE_TRANSLATE_MESSAGE_TYPE,
+            image: '',
+            srcUrl: pixivUrl,
+            sourceLanguage: 'en',
+            requestId: 'pixiv-hybrid-reuse',
+        }, {sender: {tab: {id: 7}, frameId: 0, url: pixivPage}});
+        expect(fetchImage).toHaveBeenCalledTimes(1);
     });
 });

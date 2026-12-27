@@ -11,16 +11,21 @@ type RulesPort = Pick<typeof browser.declarativeNetRequest, 'updateSessionRules'
 type SessionRule = DeclarativeNetRequest.Rule;
 let tail: Promise<unknown> = Promise.resolve();
 
-export function withPixivImageReferrer<T>(source: string, documentUrl: string | undefined, operation: () => Promise<T>,
-    api?: RulesPort, extensionId?: string): Promise<T> {
-    let eligible = false;
+export function isPixivImageReferrerEligible(source: string, documentUrl?: string): boolean {
     try {
         const page = new URL(documentUrl || 'about:blank'), image = new URL(source);
-        eligible = page.protocol === 'https:' && ['pixiv.net','www.pixiv.net'].includes(page.hostname)
+        return page.protocol === 'https:' && ['pixiv.net','www.pixiv.net'].includes(page.hostname)
             && /^\/(?:[a-z]{2}\/)?artworks\/\d+\/?$/.test(page.pathname)
             && image.protocol === 'https:' && image.hostname === 'i.pximg.net' && !image.port && !image.username && !image.password;
-    } catch { /* 非 Pixiv 请求沿用原有读取；来源授权与 URL 策略已经在调用方验证。 */ }
-    if (!eligible) return operation();
+    } catch {
+        /* 非 Pixiv 请求沿用原有读取；来源授权与 URL 策略已经在调用方验证。 */
+        return false;
+    }
+}
+
+export function withPixivImageReferrer<T>(source: string, documentUrl: string | undefined, operation: () => Promise<T>,
+    api?: RulesPort, extensionId?: string): Promise<T> {
+    if (!isPixivImageReferrerEligible(source, documentUrl)) return operation();
     const port = api ?? browser.declarativeNetRequest;
     if (!port?.updateSessionRules) return operation();
     const id = extensionId ?? new URL(browser.runtime.getURL('')).hostname;

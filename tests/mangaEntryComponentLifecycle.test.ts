@@ -730,4 +730,20 @@ describe('manga entry telemetry, hold-to-peek original, and theme propagation', 
     expect(read).toHaveBeenCalledTimes(2);
     expect(find(value => value.tag === 'pre' && value.text === '自动刷新译文')).toBeDefined();
   });
+
+  it('completedCount 归零时同步退出 peeking 状态并通知 onPeekOriginal(false)', async () => {
+    const onPeekOriginal = vi.fn();
+    const {panel, props, tick} = await mountEntry('hover');
+    props.onPeekOriginal = onPeekOriginal;
+    props.status.active = true;
+    props.status.completed = 2;
+    await tick();
+    panel.startPeek({isTrusted: true, button: 0, isPrimary: true, pointerType: 'mouse'});
+    expect(panel.peeking).toBe(true);
+    expect(onPeekOriginal).toHaveBeenLastCalledWith(true);
+
+    props.status.completed = 0;
+    expect(panel.peeking).toBe(false);
+    expect(onPeekOriginal).toHaveBeenLastCalledWith(false);
+  });
 });

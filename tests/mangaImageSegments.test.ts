@@ -388,4 +388,26 @@ describe('超长漫画图片的稳定分段与原始分辨率',()=>{
         f2.decoded[2].onload!();await tB2;
         f.runtime.dispose();f2.runtime.dispose();
     });
+
+    it('decodeImageData 15 秒超时后中止 decodeSignal，迟到的 createImageBitmap 立即 close 不泄漏', async () => {
+        vi.useFakeTimers();
+        let resolveBitmap!: (bmp: {width: number; height: number; close: ReturnType<typeof vi.fn>}) => void;
+        vi.stubGlobal('createImageBitmap', vi.fn(() => new Promise(resolve => { resolveBitmap = resolve; })));
+        const f = fixture();
+        f.taint();
+        const segment = f.segments()[0];
+        const task = f.runtime.translate(segment);
+        const rejection = expect(task).rejects.toThrow('漫画图片加载超时');
+        await flush();
+        f.decoded[0].onload!();
+        await flush();
+        await vi.advanceTimersByTimeAsync(15_000);
+        await rejection;
+        const lateBitmap = {width: 800, height: 15744, close: vi.fn()};
+        resolveBitmap(lateBitmap);
+        await flush();
+        expect(lateBitmap.close).toHaveBeenCalledOnce();
+        f.runtime.dispose();
+        expect(vi.getTimerCount()).toBe(0);
+    });
 });

@@ -114,14 +114,16 @@ export function createMangaImageSegments(ports: Omit<Parameters<typeof createMan
         context.getImageData(0, 0, 1, 1);
     }
 
-    function decodeImageData(segment: MangaImageSegment, data: string, signal: AbortSignal, onLoaded: (image: HTMLImageElement) => Promise<void> | void): Promise<void> {
+    function decodeImageData(segment: MangaImageSegment, data: string, signal: AbortSignal, onLoaded: (image: HTMLImageElement, decodeSignal: AbortSignal) => Promise<void> | void): Promise<void> {
         return new Promise<void>((resolve, reject) => {
             const image = new Image();
+            const decodeController = new AbortController();
             let settled = false;
             const finish = (error?: unknown) => {
                 if (settled) return;
                 settled = true;
                 clearTimeout(timeout); signal.removeEventListener('abort', abort);
+                decodeController.abort();
                 image.onload = image.onerror = null; image.src = '';
                 if (error) reject(error); else resolve();
             };
@@ -132,7 +134,7 @@ export function createMangaImageSegments(ports: Omit<Parameters<typeof createMan
                 try {
                     signal.throwIfAborted();
                     if (!identity(segment)) throw new Error('漫画图片来源已更换');
-                    Promise.resolve(onLoaded(image)).then(() => finish(), error => finish(error));
+                    Promise.resolve(onLoaded(image, decodeController.signal)).then(() => finish(), error => finish(error));
                 } catch (error) { finish(error); }
             };
             image.onerror = () => finish(new Error('漫画图片无法读取'));
@@ -168,9 +170,9 @@ export function createMangaImageSegments(ports: Omit<Parameters<typeof createMan
                     if (!identity(segment)) throw new Error('漫画图片来源已更换');
                     if (typeof createImageBitmap !== 'function') return {fingerprint: key, data, users: 0, evicted: false};
                     let bitmap: ImageBitmap | undefined;
-                    await decodeImageData(segment, data, controller.signal, async image => {
+                    await decodeImageData(segment, data, controller.signal, async (image, decodeSignal) => {
                         const created = await createImageBitmap(image);
-                        if (controller.signal.aborted || !identity(segment)) { created.close(); throw new Error('漫画图片来源已更换'); }
+                        if (decodeSignal.aborted || !identity(segment)) { created.close(); throw new Error('漫画图片来源已更换'); }
                         bitmap = created;
                     });
                     return {fingerprint: key, bitmap: bitmap!, users: 0, evicted: false};

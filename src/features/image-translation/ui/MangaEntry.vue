@@ -287,6 +287,7 @@ watch(() => [props.settings.to,props.settings.service], closeReading);
 watch(() => props.status.active, active => {close();if (!active) {stopPeek();closeReading();}}, {flush:'sync'});
 watch(() => props.status.areaFallback, () => {stopPeek();close();closeReading();}, {flush:'sync'});
 watch(() => props.status.available, available => {if (!available) {stopPeek();close();closeReading();}}, {flush:'sync'});
+watch(completedCount, count => {if (count <= 0) stopPeek();}, {flush:'sync'});
 watch(() => [props.status.completed ?? 0, props.status.pending] as const, ([completed, pending], [prevCompleted, prevPending]) => {
   if (completed > prevCompleted || (prevPending && !pending)) reader.value?.refreshPending?.();
 });

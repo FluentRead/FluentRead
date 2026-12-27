@@ -345,7 +345,7 @@ describe('audit 49 E real Vue client model settings', () => {
         ports.message.mockImplementation(async()=>({success:true,ready:true,inpaintingReady:false,segmentationReady:cache.has(asset.url),bytes:cache.has(asset.url)?asset.bytes:0}));
         const first=await mount(MangaModelSettings);
         const input=first.container.querySelector<HTMLInputElement>('input[type="file"]')!;
-        expect(input.getAttribute('accept')).toBe('.onnx,.txt');
+        expect(input.getAttribute('accept')).toBe('.onnx,.ort,.txt');
         Object.defineProperty(input,'files',{configurable:true,value:[{name:asset.file,size:asset.bytes,arrayBuffer:async()=>buffer}]});
         input.dispatchEvent(new Event('change'));await settle();
         expect(await cache.get(asset.url)!.arrayBuffer()).toBe(buffer);

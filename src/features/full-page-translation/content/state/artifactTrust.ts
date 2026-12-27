@@ -1,7 +1,7 @@
 /**
  * @file src/features/full-page-translation/content/state/artifactTrust.ts
  * 文件职责：管理双语译文工件的宿主写回熔断预算、兼容属性漂移判定及可信快照完整性复验。
- * 主要内容：提供写回手势代次与熔断预算增删查继承、roving tabindex/字体修正/ShortPixel 等无害漂移规范化比较、wrapper 外层属性校验、工件信任等级（trusted/drift/tampered）与在位归属判定。
+ * 主要内容：提供写回手势代次与熔断预算增删查继承、roving tabindex/字体修正/ShortPixel/Dark Reader 内联标记等无害漂移规范化比较、wrapper 外层属性校验、工件信任等级（trusted/drift/tampered）与在位归属判定。
  * 模块边界：不直接执行工件重挂、布局租约调整或状态清除；仅依赖同目录 types.ts、sourceStructureSignature.ts 与 core/translation 只读接口。
  */
 import {
@@ -177,10 +177,120 @@ export function currentBilingualSourceStructureMatches(
  * 或可见性，不能被当成宿主删除译文。Font Rendering 的粗体修正会在
  * wrapper 及行内后代添加 ultimate-bold-correct 属性或 class；这同样只是字体标记。
  * ShortPixel 也会给新插入的译文及其后代补写值为 1 的 data-spai-bg-prepared；
- * 该扫描标记不改变正文，不能让每次插入都消耗译文修复预算。只在精确 HTML
- * 不同时克隆比较。漂移判定可额外忽略链接 title 的增删改，
- * 但 href、事件、可见性与其他属性仍须保持，不能把所有属性变化都当作页面装饰。
+ * Dark Reader 动态模式会在元素上补写空值 data-darkreader-inline-* 属性并在 style
+ * 中写入 --darkreader-inline-* 变量；这些兼容标记不改变正文，不能让每次插入都
+ * 消耗译文修复预算。只在精确 HTML 不同时克隆比较。漂移判定可额外忽略链接 title
+ * 的增删改，但 href、事件、可见性与其他属性仍须保持，不能把所有属性变化都当作页面装饰。
  */
+const DARK_READER_INLINE_ATTR = /^data-darkreader-inline-[a-z0-9-]+$/u;
+const DARK_READER_INLINE_CSS_VAR = /^--darkreader-inline-[a-z0-9-]+$/u;
+
+function isIgnoredHostDriftAttribute(name: string, value: string): boolean {
+    return (name === 'ultimate-bold-correct' && value === '') ||
+        (name === 'data-spai-bg-prepared' && value === '1') ||
+        (DARK_READER_INLINE_ATTR.test(name) && value === '');
+}
+
+/**
+ * 按 CSS 词法边界切分内联声明，跳过注释、引号、括号与反斜杠转义内的分号。
+ * 未闭合注释/引号/括号或多余右括号返回 null，交由调用方回退原始字符串比较。
+ */
+function splitCssDeclarations(style: string): string[] | null {
+    const declarations: string[] = [];
+    let start = 0;
+    let quote: '"' | "'" | null = null;
+    let parenDepth = 0;
+    for (let i = 0; i < style.length; i += 1) {
+        const ch = style[i]!;
+        if (ch === '\\') {
+            i += 1;
+            continue;
+        }
+        if (quote) {
+            if (ch === quote) quote = null;
+            continue;
+        }
+        if (ch === '/' && style[i + 1] === '*') {
+            const end = style.indexOf('*/', i + 2);
+            if (end === -1) return null;
+            i = end + 1;
+            continue;
+        }
+        if (ch === '"' || ch === "'") {
+            quote = ch;
+            continue;
+        }
+        if (ch === '(') {
+            parenDepth += 1;
+            continue;
+        }
+        if (ch === ')') {
+            if (parenDepth === 0) return null;
+            parenDepth -= 1;
+            continue;
+        }
+        if (ch === ';' && parenDepth === 0) {
+            declarations.push(style.slice(start, i));
+            start = i + 1;
+        }
+    }
+    if (quote || parenDepth > 0) return null;
+    declarations.push(style.slice(start));
+    return declarations;
+}
+
+const cssCanonicalizerProbes = new WeakMap<Document, HTMLElement>();
+
+function parseHostDriftStyle(value: string | null): string[] | null {
+    if (value === null) return [];
+    const declarations = splitCssDeclarations(value);
+    if (declarations === null) return null;
+    const kept: string[] = [];
+    for (const declaration of declarations) {
+        const trimmed = declaration.trim();
+        if (!trimmed) continue;
+        const colon = trimmed.indexOf(':');
+        if (colon === -1) return null;
+        const rawProp = trimmed.slice(0, colon).trim();
+        const prop = rawProp.startsWith('--') ? rawProp : rawProp.toLowerCase();
+        if (DARK_READER_INLINE_CSS_VAR.test(prop)) continue;
+        const rawVal = trimmed.slice(colon + 1).trim();
+        const importantMatch = rawVal.match(/^([\s\S]*?)\s*!\s*important$/iu);
+        const normalizedVal = importantMatch ? `${importantMatch[1]!.trim()}!important` : rawVal;
+        kept.push(`${prop}:${normalizedVal}`);
+    }
+    return kept;
+}
+
+function canonicalizeCssDeclaration(declaration: string, doc: Document | undefined): string {
+    if (typeof doc?.implementation?.createHTMLDocument !== 'function') return declaration;
+    let probe = cssCanonicalizerProbes.get(doc);
+    if (!probe) {
+        probe = doc.implementation.createHTMLDocument('').createElement('span');
+        cssCanonicalizerProbes.set(doc, probe);
+    }
+    probe.style.cssText = declaration;
+    const serialized = probe.style.cssText;
+    probe.style.cssText = '';
+    return serialized || declaration;
+}
+
+export function hostDriftStylesEqual(
+    left: string | null,
+    right: string | null,
+    doc: Document | undefined = globalThis.document,
+): boolean {
+    if (left === right) return true;
+    const leftDecls = parseHostDriftStyle(left);
+    const rightDecls = parseHostDriftStyle(right);
+    if (leftDecls === null || rightDecls === null || leftDecls.length !== rightDecls.length) return false;
+    return leftDecls.every((declaration, index) => {
+        const other = rightDecls[index]!;
+        return declaration === other ||
+            canonicalizeCssDeclaration(declaration, doc) === canonicalizeCssDeclaration(other, doc);
+    });
+}
+
 function normalizeHostDriftClass(value: string | null): string | null {
     if (value === null || !value.includes('ultimate-bold-correct')) return value;
     const tokens = value.split(/\s+/u).filter((token) => token && token !== 'ultimate-bold-correct');
@@ -198,10 +308,18 @@ function normalizedElementDriftAttributes(
         const attr = attrs[i]!;
         const name = attr.name;
         const value = attr.value;
-        if (name === 'data-spai-bg-prepared' && value === '1') continue;
+        if (isIgnoredHostDriftAttribute(name, value)) continue;
         if (name === 'data-fr-bilingual-sentence-formula') continue;
         if (allowLinkTitleDrift && isAnchor && name === 'title') continue;
-        if (name === 'ultimate-bold-correct' && value === '') continue;
+        if (name === 'style') {
+            const declarations = parseHostDriftStyle(value);
+            if (declarations === null) {
+                result.set(name, value);
+            } else if (declarations.length > 0) {
+                result.set(name, declarations.join(';'));
+            }
+            continue;
+        }
         if (name === 'tabindex' && isAnchor) {
             if (value !== '-1' && value !== '0') return null;
             continue;
@@ -245,7 +363,10 @@ function bilingualContentMatchesWithHostTabOrder(
         const rightAttrs = normalizedElementDriftAttributes(rightEl, allowLinkTitleDrift);
         if (!leftAttrs || !rightAttrs || leftAttrs.size !== rightAttrs.size) return false;
         for (const [name, value] of leftAttrs) {
-            if (rightAttrs.get(name) !== value) return false;
+            const other = rightAttrs.get(name);
+            if (name === 'style'
+                ? !hostDriftStylesEqual(value, other ?? null, artifact.ownerDocument)
+                : other !== value) return false;
         }
         if (leftEl.childNodes.length !== rightEl.childNodes.length) return false;
         for (let i = leftEl.childNodes.length - 1; i >= 0; i -= 1) {
@@ -281,16 +402,15 @@ function bilingualWrapperAttributesMatch(artifact: HTMLElement, state: Translati
     if (!template || !artifact.matches(BILINGUAL_ARTIFACT_SELECTOR)) return false;
     // 模板外层与自身比较恒真；内容快照和复制工件复验仍由原有路径执行。
     if (artifact === template) return true;
+    if (!hostDriftStylesEqual(artifact.getAttribute('style'), template.getAttribute('style'), artifact.ownerDocument)) return false;
     const templateAttributes = new Map(Array.from(template.attributes, ({name, value}) => [name, value]));
     for (const {name, value} of Array.from(artifact.attributes)) {
-        if (name === 'ultimate-bold-correct' && value === '') continue;
-        if (name === 'data-spai-bg-prepared' && value === '1') continue;
-        if (name !== 'class' && templateAttributes.get(name) !== value) return false;
+        if (name === 'class' || name === 'style' || isIgnoredHostDriftAttribute(name, value)) continue;
+        if (templateAttributes.get(name) !== value) return false;
     }
     for (const [name, value] of templateAttributes) {
-        if (name === 'ultimate-bold-correct' && value === '') continue;
-        if (name === 'data-spai-bg-prepared' && value === '1') continue;
-        if (name !== 'class' && artifact.getAttribute(name) !== value) return false;
+        if (name === 'class' || name === 'style' || isIgnoredHostDriftAttribute(name, value)) continue;
+        if (artifact.getAttribute(name) !== value) return false;
     }
     const trustedClasses = new Set(Array.from(template.classList).filter((name) => name !== 'ultimate-bold-correct'));
     if (Array.from(trustedClasses).some((name) => !artifact.classList.contains(name))) return false;

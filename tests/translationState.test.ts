@@ -2530,6 +2530,56 @@ describe('独立双语状态机的观察器与恢复边界', () => {
         } finally {restoreTranslation(owner);}
     });
 
+    it('Dark Reader 连续注入、关闭与样式表切换超过修复预算后仍完整保留译文', async () => {
+        const {isBilingualArtifactHostWriteBudgetCapitulated} = await import('@/src/features/full-page-translation/content/state');
+        const {document, owner, commit} = fixture('<div><p id="owner">Read <a href="/doc" style="color:red">docs</a>.</p></div>');
+        const {attempt, wrapper} = commit();
+        wrapper.innerHTML = '阅读 <a href="/doc" style="color:red">文档</a>。<svg><path style="fill:black"></path></svg>';
+        attempt.state.bilingualHTML = wrapper.innerHTML;
+        attempt.state.bilingualOuterHTML = wrapper.outerHTML;
+        attempt.state.bilingualContentTemplate = wrapper.cloneNode(true) as HTMLElement;
+        const link = wrapper.querySelector('a')!;
+        const path = wrapper.querySelector('path')!;
+        const drStyle = document.createElement('style');
+        drStyle.className = 'darkreader darkreader--inline';
+        try {
+            const colors = ['#3391ff', '#4da3ff', '#66b2ff', '#80c1ff', '#99d0ff', '#b3dfff'];
+            for (const [index, color] of colors.entries()) {
+                drStyle.textContent = `[data-darkreader-inline-color] { color: var(--darkreader-inline-color) !important; } /* ${index} */`;
+                if (index % 2 === 0) document.head.append(drStyle);
+                else document.body.append(drStyle);
+                wrapper.setAttribute('data-darkreader-inline-color', '');
+                wrapper.setAttribute('style', `--darkreader-inline-color: ${color};`);
+                link.setAttribute('data-darkreader-inline-color', '');
+                link.setAttribute('style', `color: red; --darkreader-inline-color: ${color} !important;`);
+                path.setAttribute('data-darkreader-inline-fill', '');
+                path.setAttribute('style', `fill: black; --darkreader-inline-fill: ${color};`);
+                expect(tryRepairBilingualTranslationArtifact(owner, attempt.state)).toBe('repaired');
+                expect(attempt.state.bilingualContent).toBe(wrapper);
+                expect(isBilingualArtifactHostWriteBudgetCapitulated(
+                    owner, attempt.state.sourceText, attempt.state.sourceStructureSignature!,
+                    attempt.state.translationInvocationIdentity, attempt.state.scope,
+                )).toBe(false);
+                // 模拟关闭 Dark Reader 后移除属性但保留空 style="" 或压缩格式
+                wrapper.removeAttribute('data-darkreader-inline-color');
+                wrapper.setAttribute('style', '');
+                link.removeAttribute('data-darkreader-inline-color');
+                link.setAttribute('style', 'color:red');
+                path.removeAttribute('data-darkreader-inline-fill');
+                path.setAttribute('style', 'fill:black');
+                drStyle.remove();
+                expect(tryRepairBilingualTranslationArtifact(owner, attempt.state)).toBe('repaired');
+                expect(attempt.state.bilingualContent).toBe(wrapper);
+            }
+            expect(getTranslationState(owner)).toBe(attempt.state);
+            expect(wrapper.isConnected).toBe(true);
+            expect(wrapper.textContent).toBe('阅读 文档。');
+        } finally {
+            drStyle.remove();
+            restoreTranslation(owner);
+        }
+    });
+
     it('持续篡改译文达到预算后通知上层并恢复原文，不继续写回宿主', async () => {
         const {setBilingualArtifactCapitulationHandler}=await import('@/src/features/full-page-translation/content/state');
         const {owner,emit,checkpoint,commit}=fixture();const {attempt}=commit();const capitulate=vi.fn();setBilingualArtifactCapitulationHandler(capitulate);

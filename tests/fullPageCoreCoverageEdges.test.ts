@@ -52,6 +52,8 @@ import {
     getTranslationSourceStructureSignature,
 } from '@/src/features/full-page-translation/content/state/sourceStructureSignature';
 import {
+    bilingualArtifactTrust,
+    hostDriftStylesEqual,
     isBilingualArtifactHostWriteBudgetCapitulated,
     isTrustedBilingualArtifactWithHostClass,
 } from '@/src/features/full-page-translation/content/state/artifactTrust';
@@ -595,6 +597,217 @@ describe('full-page core runtime/state edge coverage', () => {
         expect(isTrustedBilingualArtifactWithHostClass(artifact, state)).toBe(false);
         artifact.classList.remove('notranslate');
         expect(isBilingualArtifactHostWriteBudgetCapitulated(doc.getElementById('p')!, 'hi', 's64:1:1:1', undefined, undefined)).toBe(false);
+    });
+
+    it('artifactTrust: normalizes Dark Reader inline markers safely without masking real style or attribute tampering', () => {
+        expect(hostDriftStylesEqual(null, null)).toBe(true);
+        expect(hostDriftStylesEqual(null, '')).toBe(true);
+        expect(hostDriftStylesEqual('', null)).toBe(true);
+        expect(hostDriftStylesEqual('', '   ;  ')).toBe(true);
+        expect(hostDriftStylesEqual(null, '--darkreader-inline-color: #3391ff; --darkreader-inline-bgcolor: #181a1b !important;')).toBe(true);
+        expect(hostDriftStylesEqual('color:red', 'color: red; --darkreader-inline-color: #3391ff;')).toBe(true);
+        expect(hostDriftStylesEqual('COLOR: red', 'color: red;')).toBe(true);
+        expect(hostDriftStylesEqual('color: red ! important', 'color:red!important')).toBe(true);
+        expect(hostDriftStylesEqual('content: "x !important"', 'content: "x!important"')).toBe(false);
+        expect(hostDriftStylesEqual('content: "x !important" !important', 'content: "x !important"!important')).toBe(true);
+        // 引号、转义、括号与注释边界不得吞掉真实样式或伪造 Dark Reader 声明
+        expect(hostDriftStylesEqual('content: ";--darkreader-inline-x:1"', '')).toBe(false);
+        expect(hostDriftStylesEqual("content: ';--darkreader-inline-x:1'", '')).toBe(false);
+        expect(hostDriftStylesEqual('content: "a\\";--darkreader-inline-x:1"', 'content: "a\\""')).toBe(false);
+        expect(hostDriftStylesEqual('background: url(a;b)', 'background: url(a;b); --darkreader-inline-bgimage: none')).toBe(true);
+        expect(hostDriftStylesEqual('background: url(a(b;c))', 'background: url(a(b;c)); --darkreader-inline-color: #fff')).toBe(true);
+        expect(hostDriftStylesEqual('background: url(a\\;b)', 'background: url(a\\;b)')).toBe(true);
+        expect(hostDriftStylesEqual('background: url(a\\;b)', 'background: url(a)')).toBe(false);
+        expect(hostDriftStylesEqual('color: red /* ok */; --darkreader-inline-color: #fff', 'color:red /* ok */')).toBe(true);
+        expect(hostDriftStylesEqual('/* --darkreader-inline-x: 1 */', null)).toBe(false);
+        expect(hostDriftStylesEqual('/*x*/--darkreader-inline-x:1', null)).toBe(false);
+        expect(hostDriftStylesEqual('/* open', null)).toBe(false);
+        expect(hostDriftStylesEqual('content: "open', null)).toBe(false);
+        expect(hostDriftStylesEqual("content: 'open", null)).toBe(false);
+        expect(hostDriftStylesEqual('background: url(open', null)).toBe(false);
+        expect(hostDriftStylesEqual('background: url(a))', null)).toBe(false);
+        expect(hostDriftStylesEqual('not-a-decl; --darkreader-inline-color: #fff', null)).toBe(false);
+        expect(hostDriftStylesEqual('color: red\\', 'color: red\\')).toBe(true);
+        expect(hostDriftStylesEqual('color: red\\', 'color: red')).toBe(false);
+        // 真实样式修改、声明重排与自定义属性大小写敏感必须保留为不等
+        expect(hostDriftStylesEqual('color:red', 'color:blue')).toBe(false);
+        expect(hostDriftStylesEqual('color:red', 'display:none')).toBe(false);
+        expect(hostDriftStylesEqual('color:red', null)).toBe(false);
+        expect(hostDriftStylesEqual('display:block;display:none', 'display:none;display:block')).toBe(false);
+        expect(hostDriftStylesEqual('--Color:red', '--color:red')).toBe(false);
+
+        const template = doc.createElement('span');
+        template.className = 'fluent-read-bilingual-content';
+        template.setAttribute('data-fr-translation-owned', 'true');
+        template.setAttribute('lang', 'zh-Hans');
+        template.innerHTML = '<a href="/doc" style="color:red">文档</a><span>正文</span><svg><path style="fill:black"></path></svg>';
+        const artifact = template.cloneNode(true) as HTMLElement;
+        const state = {
+            bilingualContentTemplate: template,
+            bilingualHTML: template.innerHTML,
+        } as unknown as TranslationState;
+
+        // 模板与自身比较恒真
+        expect(isTrustedBilingualArtifactWithHostClass(template, state)).toBe(true);
+        // wrapper（原本无 style）与后代（<a>、<span>、<svg><path>）注入 Dark Reader 标记均保持 trusted
+        artifact.setAttribute('data-darkreader-inline-color', '');
+        artifact.setAttribute('style', '--darkreader-inline-color: #e8e6e3;');
+        const link = artifact.querySelector('a')!;
+        link.setAttribute('data-darkreader-inline-color', '');
+        link.setAttribute('style', 'color: red; --darkreader-inline-color: #3391ff !important;');
+        const span = artifact.querySelector('span')!;
+        span.setAttribute('data-darkreader-inline-bgcolor', '');
+        span.setAttribute('style', '--darkreader-inline-bgcolor: #181a1b;');
+        const path = artifact.querySelector('path')!;
+        path.setAttribute('data-darkreader-inline-fill', '');
+        path.setAttribute('style', 'fill: black; --darkreader-inline-fill: #e8e6e3;');
+        expect(bilingualArtifactTrust(artifact, state)).toBe('trusted');
+
+        // 模板含 Dark Reader 标记、artifact 卸载/移除标记后同样保持 trusted
+        const markedTemplate = artifact.cloneNode(true) as HTMLElement;
+        const cleanArtifact = template.cloneNode(true) as HTMLElement;
+        const markedState = {
+            bilingualContentTemplate: markedTemplate,
+            bilingualHTML: markedTemplate.innerHTML,
+        } as unknown as TranslationState;
+        expect(bilingualArtifactTrust(cleanArtifact, markedState)).toBe('trusted');
+
+        // Dark Reader 标记 + 链接 title 漂移组合判定为 drift
+        link.setAttribute('title', 'Wikipedia preview');
+        expect(bilingualArtifactTrust(artifact, state)).toBe('drift');
+        link.removeAttribute('title');
+
+        // 非空 data-darkreader-inline-*、其他 data-darkreader-* 属性与真实篡改必须拒绝
+        artifact.setAttribute('data-darkreader-inline-color', 'x');
+        expect(bilingualArtifactTrust(artifact, state)).toBe('tampered');
+        artifact.setAttribute('data-darkreader-inline-color', '');
+        artifact.setAttribute('data-darkreader-mode', 'dynamic');
+        expect(bilingualArtifactTrust(artifact, state)).toBe('tampered');
+        artifact.removeAttribute('data-darkreader-mode');
+        artifact.setAttribute('data-darkreader-scheme', 'dark');
+        expect(bilingualArtifactTrust(artifact, state)).toBe('tampered');
+        artifact.removeAttribute('data-darkreader-scheme');
+        artifact.setAttribute('style', 'display:none; --darkreader-inline-color: #e8e6e3;');
+        expect(bilingualArtifactTrust(artifact, state)).toBe('tampered');
+        artifact.setAttribute('style', '--darkreader-inline-color: #e8e6e3;');
+        link.setAttribute('data-darkreader-inline-color', 'x');
+        expect(bilingualArtifactTrust(artifact, state)).toBe('tampered');
+        link.setAttribute('data-darkreader-inline-color', '');
+        link.setAttribute('data-darkreader-mode', 'dynamic');
+        expect(bilingualArtifactTrust(artifact, state)).toBe('tampered');
+        link.removeAttribute('data-darkreader-mode');
+        link.setAttribute('href', '/evil');
+        expect(bilingualArtifactTrust(artifact, state)).toBe('tampered');
+        link.setAttribute('href', '/doc');
+        span.textContent = '篡改';
+        expect(bilingualArtifactTrust(artifact, state)).toBe('tampered');
+        span.textContent = '正文';
+        artifact.classList.add('fluent-read-forged');
+        expect(bilingualArtifactTrust(artifact, state)).toBe('tampered');
+        artifact.classList.remove('fluent-read-forged');
+        // wrapper 原有 style 被篡改/移除时拒绝
+        template.setAttribute('style', 'color:red');
+        expect(bilingualArtifactTrust(artifact, state)).toBe('tampered');
+        artifact.setAttribute('style', 'color: red; --darkreader-inline-color: #e8e6e3;');
+        expect(bilingualArtifactTrust(artifact, state)).toBe('trusted');
+
+        // 惰性 CSSOM 规范化：模板原始 hex/简写被浏览器 re-serialize 为 rgb()/0px（含 Dark Reader 卸载后）
+        const canonicalMap = new Map<string, string>([
+            ['color:#224488', 'color: rgb(34, 68, 136);'],
+            ['color:rgb(34, 68, 136)', 'color: rgb(34, 68, 136);'],
+            ['color:rgb(34, 68, 137)', 'color: rgb(34, 68, 137);'],
+            ['background:#fff', 'background: rgb(255, 255, 255);'],
+            ['background:rgb(255, 255, 255)', 'background: rgb(255, 255, 255);'],
+            ['border:1px solid #ccc', 'border: 1px solid rgb(204, 204, 204);'],
+            ['border:1px solid rgb(204, 204, 204)', 'border: 1px solid rgb(204, 204, 204);'],
+            ['margin:0 4px', 'margin: 0px 4px;'],
+            ['margin:0px 4px', 'margin: 0px 4px;'],
+            ['display:none', 'display: none;'],
+        ]);
+        let cssText = '';
+        const createHTMLDocument = vi.fn(() => ({
+            createElement: () => ({
+                style: {
+                    get cssText() { return cssText; },
+                    set cssText(next: string) { cssText = next ? (canonicalMap.get(next) ?? '') : ''; },
+                },
+            }),
+        }));
+        const cssomDoc = {implementation: {createHTMLDocument}} as unknown as Document;
+        expect(hostDriftStylesEqual(
+            'color: #224488; font-size: 15px',
+            'color: rgb(34, 68, 136); font-size: 15px; --darkreader-inline-color: #8fb4ff !important;',
+            cssomDoc,
+        )).toBe(true);
+        // Dark Reader 关闭后移除变量但保留浏览器 re-serialize 结果
+        expect(hostDriftStylesEqual('color: #224488; font-size: 15px', 'color: rgb(34, 68, 136); font-size: 15px;', cssomDoc)).toBe(true);
+        expect(hostDriftStylesEqual('background: #fff', 'background: rgb(255, 255, 255);', cssomDoc)).toBe(true);
+        expect(hostDriftStylesEqual('border: 1px solid #ccc', 'border: 1px solid rgb(204, 204, 204);', cssomDoc)).toBe(true);
+        expect(hostDriftStylesEqual('margin: 0 4px', 'margin: 0px 4px;', cssomDoc)).toBe(true);
+        // 真实颜色差异、无效声明值差异、额外无效声明与 display:none 均拒绝
+        expect(hostDriftStylesEqual('color: #224488', 'color: rgb(34, 68, 137)', cssomDoc)).toBe(false);
+        expect(hostDriftStylesEqual('invalid-prop: 1', 'invalid-prop: 2', cssomDoc)).toBe(false);
+        expect(hostDriftStylesEqual('color: #224488; invalid-prop: 1', 'color: rgb(34, 68, 136)', cssomDoc)).toBe(false);
+        expect(hostDriftStylesEqual('color: #224488', 'display: none', cssomDoc)).toBe(false);
+        // WeakMap 按 Document 复用同一个惰性探针
+        expect(createHTMLDocument).toHaveBeenCalledTimes(1);
+        // 缺少 createHTMLDocument 时回退为原始声明比较
+        expect(hostDriftStylesEqual('color: #224488', 'color: rgb(34, 68, 136)', {} as Document)).toBe(false);
+        expect(hostDriftStylesEqual('color: #224488', 'color: #224488; --darkreader-inline-color: #8fb4ff', {} as Document)).toBe(true);
+
+        // 子节点公式元素 style 被 CSSOM re-serialize（含 unparseable style 与单侧缺失 style 对照）
+        const formulaDoc = parseHTML('<html><body><p>x</p></body></html>').document;
+        const origImpl = formulaDoc.implementation;
+        let formulaCssText = '';
+        Object.defineProperty(formulaDoc, 'implementation', {
+            configurable: true,
+            value: {
+                createHTMLDocument: () => ({
+                    createElement: () => ({
+                        style: {
+                            get cssText() { return formulaCssText; },
+                            set cssText(next: string) { formulaCssText = next ? (canonicalMap.get(next) ?? '') : ''; },
+                        },
+                    }),
+                }),
+            },
+        });
+        try {
+            const formulaTpl = formulaDoc.createElement('span');
+            formulaTpl.className = 'fluent-read-bilingual-content';
+            formulaTpl.setAttribute('data-fr-translation-owned', 'true');
+            formulaTpl.innerHTML = '<span class="katex" style="color: #224488; font-size: 15px">x</span><em data-note="1">y</em>';
+            const formulaArt = formulaTpl.cloneNode(true) as HTMLElement;
+            const formulaState = {
+                bilingualContentTemplate: formulaTpl,
+                bilingualHTML: formulaTpl.innerHTML,
+            } as unknown as TranslationState;
+            const katex = formulaArt.querySelector('.katex')!;
+            katex.setAttribute('data-darkreader-inline-color', '');
+            katex.setAttribute('style', 'color: rgb(34, 68, 136); font-size: 15px; --darkreader-inline-color: #8fb4ff !important;');
+            expect(bilingualArtifactTrust(formulaArt, formulaState)).toBe('trusted');
+            katex.setAttribute('style', 'color: rgb(34, 68, 137); font-size: 15px; --darkreader-inline-color: #8fb4ff !important;');
+            expect(bilingualArtifactTrust(formulaArt, formulaState)).toBe('tampered');
+            // 不可解析 style 保持原文回退比较（相同保留，不同拒绝）
+            katex.setAttribute('style', '/* open');
+            formulaTpl.querySelector('.katex')!.setAttribute('style', '/* open');
+            formulaState.bilingualHTML = formulaTpl.innerHTML;
+            expect(bilingualArtifactTrust(formulaArt, formulaState)).toBe('trusted');
+            katex.setAttribute('style', '/* open2');
+            expect(bilingualArtifactTrust(formulaArt, formulaState)).toBe('tampered');
+            // 同数量属性但一侧有 style、另一侧无 style 仍拒绝（覆盖 rightAttrs.get('style') ?? null）
+            const tplEm = formulaTpl.querySelector('em')!;
+            const artEm = formulaArt.querySelector('em')!;
+            formulaTpl.querySelector('.katex')!.setAttribute('style', 'color: #224488; font-size: 15px');
+            formulaState.bilingualHTML = formulaTpl.innerHTML;
+            katex.setAttribute('style', 'color: rgb(34, 68, 136); font-size: 15px;');
+            artEm.removeAttribute('data-note');
+            artEm.setAttribute('style', 'color: #224488');
+            expect(tplEm.hasAttribute('data-note')).toBe(true);
+            expect(bilingualArtifactTrust(formulaArt, formulaState)).toBe('tampered');
+        } finally {
+            Object.defineProperty(formulaDoc, 'implementation', {configurable: true, value: origImpl});
+        }
     });
 
     it('layoutOverrides & ownershipIndex: guards missing state, disconnected/removed owners, and empty style release', () => {

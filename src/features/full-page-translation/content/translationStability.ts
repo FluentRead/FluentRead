@@ -598,7 +598,10 @@ export function isOwnCurrentArtifactAddition(
     return mutation.addedNodes.length > 0 && Array.from(mutation.addedNodes).every((node) =>
         node === state.spinner || node === state.retryWrapper ||
         state.singleTextSlotHosts?.some(({host}) => node === host) === true ||
-        node === state.bilingualContent && state.bilingualContent.outerHTML === state.bilingualOuterHTML);
+        node === state.bilingualContent && (
+            state.bilingualContent.outerHTML === state.bilingualOuterHTML ||
+            isTrustedBilingualArtifactWithHostClass(state.bilingualContent, state)
+        ));
 }
 
 /** 精确识别所有目标的 spinner 事务，以及控件原位回写的最终 Text。 */

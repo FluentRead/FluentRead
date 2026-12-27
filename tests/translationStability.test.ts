@@ -1813,4 +1813,47 @@ describe('仅译文 flex/grid 标签的候选范围复验', () => {
         expect(extractCandidateSourceText({element: owner, kind: 'content', manualChunk: true} as any, core, undefined)).toBe('Hello visual range');
         expect(extractCandidateSourceText({element: owner, kind: 'content'} as any, core, undefined)).toBe('Hello visual range');
     });
+
+    it('isOwnCurrentArtifactAddition 与工件校验接受 Dark Reader 内联标记但拒绝真实篡改', () => {
+        const {document} = parseHTML('<html><body><p>source</p></body></html>');
+        const owner = document.querySelector<HTMLElement>('p')!;
+        const wrapper = document.createElement('span');
+        wrapper.className = 'fluent-read-bilingual-content';
+        wrapper.setAttribute('data-fr-translation-owned', 'true');
+        wrapper.innerHTML = '<a href="/original" style="color:red">译文链接</a>';
+        owner.appendChild(wrapper);
+        const snapshot = state({
+            phase: 'translated',
+            bilingualContent: wrapper,
+            bilingualHTML: wrapper.innerHTML,
+            bilingualOuterHTML: wrapper.outerHTML,
+            bilingualContentTemplate: wrapper.cloneNode(true) as HTMLElement,
+        });
+        const record = {addedNodes: [wrapper]} as unknown as MutationRecord;
+        expect(isOwnCurrentArtifactAddition(record, snapshot)).toBe(true);
+
+        const link = wrapper.querySelector('a')!;
+        wrapper.setAttribute('data-darkreader-inline-color', '');
+        wrapper.setAttribute('style', '--darkreader-inline-color: #e8e6e3;');
+        link.setAttribute('data-darkreader-inline-color', '');
+        link.setAttribute('style', 'color: red; --darkreader-inline-color: #3391ff !important;');
+        expect(isOwnCurrentArtifactAddition(record, snapshot)).toBe(true);
+        expect(isTranslationArtifactCurrent(owner, snapshot)).toBe(true);
+
+        // Dark Reader + 链接 title 漂移组合保留为 kept
+        link.setAttribute('title', 'Wikipedia tooltip');
+        expect(isTranslationArtifactCurrent(owner, snapshot)).toBe(false);
+        expect(isBilingualArtifactKept(owner, snapshot)).toBe(true);
+        link.removeAttribute('title');
+
+        // 真实篡改与非空/无关 Dark Reader 属性继续被拒绝
+        wrapper.setAttribute('style', 'display:none; --darkreader-inline-color: #e8e6e3;');
+        expect(isOwnCurrentArtifactAddition(record, snapshot)).toBe(false);
+        wrapper.setAttribute('style', '--darkreader-inline-color: #e8e6e3;');
+        wrapper.setAttribute('data-darkreader-inline-color', 'bad');
+        expect(isOwnCurrentArtifactAddition(record, snapshot)).toBe(false);
+        wrapper.setAttribute('data-darkreader-inline-color', '');
+        wrapper.setAttribute('data-darkreader-mode', 'dynamic');
+        expect(isOwnCurrentArtifactAddition(record, snapshot)).toBe(false);
+    });
 });

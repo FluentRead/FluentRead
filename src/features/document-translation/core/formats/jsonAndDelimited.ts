@@ -138,7 +138,8 @@ export function setAtPath(root: unknown, path: Array<string | number>, value: un
     path.slice(0, -1).forEach((key) => {
         current = current[key] as Record<string | number, unknown>;
     });
-    current[path[path.length - 1]] = value;
+    // JSON 的 __proto__ 是普通键；不能通过赋值触发对象原型 setter。
+    Object.defineProperty(current, path[path.length - 1], {value, enumerable: true, writable: true, configurable: true});
     return root;
 }
 

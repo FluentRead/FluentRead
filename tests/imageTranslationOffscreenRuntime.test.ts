@@ -6,7 +6,7 @@ import type {MangaRegion} from '@/src/features/image-translation/core/mangaRegio
 import type {ImageViewport} from '@/src/shared/image/types';
 import {page,word} from './helpers/imageTypographyFixture';
 
-const mocks = vi.hoisted(() => ({recognize: vi.fn(), inpaint: vi.fn(), realRepairSync: undefined as unknown as typeof import('@/src/features/image-translation/inpainting/pipeline').runUnifiedBackgroundRepairSync, background: vi.fn(), draw: vi.fn(), mangaRecognize:vi.fn(), repair:vi.fn(), prewarm:vi.fn(), inpaintPatch:vi.fn(), mangaDraw:vi.fn(), sampleManga:vi.fn(), alphaProtection:vi.fn(), encode:vi.fn(), setBackend:vi.fn(), prepare:vi.fn(), inferRequest:vi.fn()}));
+const mocks = vi.hoisted(() => ({recognize: vi.fn(), inpaint: vi.fn(), realRepairSync: undefined as unknown as typeof import('@/src/features/image-translation/inpainting/pipeline').runUnifiedBackgroundRepairSync, realSplitMultiLineParagraphBox: undefined as unknown as typeof import('@/src/features/image-translation/layout/pageLayoutTree').splitMultiLineParagraphBox, splitRows: undefined as unknown as ReturnType<typeof vi.fn>, background: vi.fn(), draw: vi.fn(), mangaRecognize:vi.fn(), repair:vi.fn(), prewarm:vi.fn(), inpaintPatch:vi.fn(), mangaDraw:vi.fn(), sampleManga:vi.fn(), alphaProtection:vi.fn(), encode:vi.fn(), setBackend:vi.fn(), prepare:vi.fn(), inferRequest:vi.fn()}));
 function drawArguments(index = 0) {
     const args = mocks.draw.mock.calls[index].slice(1, 14);
     while (args.length && args.at(-1) === undefined) args.pop();
@@ -33,6 +33,12 @@ vi.mock('@/src/features/image-translation/inpainting/pipeline', async importOrig
     const actual = await importOriginal<typeof import('@/src/features/image-translation/inpainting/pipeline')>();
     mocks.realRepairSync = actual.runUnifiedBackgroundRepairSync;
     return {...actual, runUnifiedBackgroundRepairSync: mocks.inpaint};
+});
+vi.mock('@/src/features/image-translation/layout/pageLayoutTree', async importOriginal => {
+    const actual = await importOriginal<typeof import('@/src/features/image-translation/layout/pageLayoutTree')>();
+    mocks.realSplitMultiLineParagraphBox = actual.splitMultiLineParagraphBox;
+    mocks.splitRows = vi.fn(actual.splitMultiLineParagraphBox);
+    return {...actual, splitMultiLineParagraphBox: mocks.splitRows};
 });
 vi.mock('@/src/features/image-translation/rendering/rendering', async importOriginal => ({...await importOriginal<typeof import('@/src/features/image-translation/rendering/rendering')>(),
     getImageTextBackgroundColor: mocks.background, drawTranslatedImageText: mocks.draw,
@@ -3136,7 +3142,7 @@ describe('Phase 1+2 unified pipeline & renderPreRecognizedImageInOffscreen', () 
             sourceLanguage: 'en',
             regions: [
                 {bbox: [100, 200, 800, 400], source: 'Frontier AI', translation: '前沿人工智能'},
-                {bbox: [100, 200, 800, 400], source: 'Overlay', translation: 'Overlay', skipRender: true},
+                {bbox: [100, 625, 300, 850], source: 'Overlay', translation: 'Overlay', skipRender: true},
             ],
         });
         expect(full.image).toBe('data:image/png;base64,translated');
@@ -4165,6 +4171,178 @@ describe('Wave B1 offscreenRuntime reliability, LaMa, speculative overlap, Visio
             sourceText: 'Bubble two failed',
             translationFailed: true,
         });
+    });
+
+    it('guards speculative repair rejections, protects inactive logo/skipRender overlaps, and estimates manga bubble fontSize', async () => {
+        // 1. P1 #16: translateImageTextsInExtension throw propagates original error even if speculative repair rejects
+        const w = 240, h = 140;
+        const pixels = opaqueAlphaPixels(w, h);
+        for (let y = 30; y < 50; y += 1) {
+            for (let x = 20; x < 180; x += 6) pixels.set([20, 20, 20, 255], (y * w + x) * 4);
+        }
+        const unhandled: unknown[] = [];
+        const onUnhandled = (reason: unknown) => { unhandled.push(reason); };
+        process.on('unhandledRejection', onUnhandled);
+        const origRepairSync = mocks.inpaint.getMockImplementation();
+        mocks.inpaint.mockImplementation(() => { throw new Error('speculative boom'); });
+        const origSendMessage = sendMessage.getMockImplementation();
+        try {
+            ordinaryAlphaCanvas(w, h, pixels);
+            mocks.mangaRecognize.mockResolvedValueOnce([
+                {text: 'Speculative line', bbox: {x0: 20, y0: 26, x1: 184, y1: 54}},
+            ]);
+            sendMessage.mockImplementation((message, callback) => {
+                if (message.type === 'fluentReadImageTranslateTexts') {
+                    setTimeout(() => callback({success: false, error: 'translate failed first'}), 10);
+                    return;
+                }
+                callback(undefined);
+            });
+            await expect(translateImageInOffscreen(
+                'spec-reject', 'en', 'Page', undefined, 'spec-reject', false, 'paddle',
+            )).rejects.toThrow('translate failed first');
+            await new Promise(resolve => setTimeout(resolve, 20));
+            expect(unhandled).toEqual([]);
+        } finally {
+            process.off('unhandledRejection', onUnhandled);
+            if (origSendMessage) sendMessage.mockImplementation(origSendMessage);
+            else sendMessage.mockReset();
+            if (origRepairSync) mocks.inpaint.mockImplementation(origRepairSync);
+            else mocks.inpaint.mockReset();
+        }
+
+        // 2. P1 #17: non-manga renderPreRecognizedImageInOffscreen protects logos/skipRender/unchanged regions
+        ordinaryAlphaCanvas(w, h, pixels);
+        const fullyCovered = await renderPreRecognizedImageInOffscreen({
+            image: 'data:image/png;base64,fully-covered',
+            sourceLanguage: 'en',
+            preferRenderPlan: true,
+            regions: [
+                {bbox: [100, 150, 800, 450], source: 'Hello', translation: '你好'},
+                {bbox: [100, 150, 800, 450], source: 'BRAND', translation: '品牌', role: 'logo'},
+            ],
+        });
+        expect(fullyCovered).toMatchObject({image: '', imageUnchanged: true, renderSkipped: false});
+        expect(fullyCovered.lines[0]?.renderSkipped).toBe(true);
+        expect(fullyCovered.lines[1]?.renderSkipped).toBe(true);
+
+        // Residual thinner than 2px is skipped cleanly
+        ordinaryAlphaCanvas(w, h, pixels);
+        const tinyResidual = await renderPreRecognizedImageInOffscreen({
+            image: 'data:image/png;base64,tiny-residual',
+            sourceLanguage: 'en',
+            preferRenderPlan: true,
+            regions: [
+                {bbox: [100, 200, 500, 400], source: 'Edge', translation: '边缘'},
+                {bbox: [105, 200, 500, 400], source: 'Mask', translation: '遮罩', skipRender: true},
+            ],
+        });
+        expect(tinyResidual).toMatchObject({image: '', imageUnchanged: true, renderSkipped: false});
+
+        // Partial overlaps from left/right/top/bottom clip strictly outside logo guard boxes
+        ordinaryAlphaCanvas(w, h, pixels);
+        const clippedPlan = await renderPreRecognizedImageInOffscreen({
+            image: 'data:image/png;base64,partial-clip',
+            sourceLanguage: 'en',
+            preferRenderPlan: true,
+            regions: [
+                {bbox: [100, 150, 900, 450], source: 'Headline', translation: '标题'},
+                {bbox: [700, 150, 900, 450], source: 'R', translation: 'R', role: 'logo'},
+                {bbox: [100, 150, 200, 450], source: 'L', translation: 'L', skipRender: true},
+                {bbox: [200, 150, 700, 200], source: 'T', translation: 'T', skipRender: true},
+                {bbox: [200, 400, 700, 450], source: 'B', translation: 'B', skipRender: true},
+                // Interior guard generates both left (smaller) and right (larger) candidates
+                {bbox: [250, 200, 320, 400], source: 'M', translation: 'M', skipRender: true},
+            ],
+        });
+        expect(clippedPlan.renderPlan?.textBlocks).toHaveLength(1);
+        const clippedBlock = clippedPlan.renderPlan!.textBlocks[0];
+        expect(clippedBlock.bbox.x0).toBeGreaterThanOrEqual(76);
+        expect(clippedBlock.bbox.x1).toBeLessThanOrEqual(168);
+
+        // Interior guard on the right side picks left (larger) candidate over right (smaller)
+        ordinaryAlphaCanvas(w, h, pixels);
+        const leftPick = await renderPreRecognizedImageInOffscreen({
+            image: 'data:image/png;base64,partial-clip-left',
+            sourceLanguage: 'en',
+            preferRenderPlan: true,
+            regions: [
+                {bbox: [100, 150, 900, 450], source: 'Headline', translation: '标题'},
+                {bbox: [600, 150, 700, 450], source: 'M2', translation: 'M2', skipRender: true},
+            ],
+        });
+        expect(leftPick.renderPlan?.textBlocks[0].bbox.x1).toBeLessThanOrEqual(144);
+
+        // 3. P1 #18: manga renderPreRecognizedImageInOffscreen estimates single-line fontSize for multi-line bubbles
+        const mh = 240;
+        const multiRowPixels = opaqueAlphaPixels(w, mh);
+        // 3 distinct dark text bands inside [24..144, 24..168]
+        for (const [y0, y1] of [[30, 50], [72, 92], [114, 134]]) {
+            for (let y = y0; y < y1; y += 1) {
+                for (let x = 32; x < 136; x += 4) multiRowPixels.set([10, 10, 10, 255], (y * w + x) * 4);
+            }
+        }
+        mocks.mangaDraw.mockClear();
+        mocks.repair.mockResolvedValueOnce(multiRowPixels);
+        ordinaryAlphaCanvas(w, mh, multiRowPixels);
+        await renderPreRecognizedImageInOffscreen({
+            image: 'data:image/png;base64,manga-multiline-font',
+            sourceLanguage: 'en',
+            manga: true,
+            regions: [
+                // Horizontal multi-line bubble where splitMultiLineParagraphBox splits rows
+                {bbox: [100, 100, 600, 700], source: 'Line one two three four', translation: '三行漫画对白文本'},
+                // Horizontal tall bubble without pixel rows (fallback aspect/char estimation)
+                {bbox: [620, 100, 960, 700], source: 'Long dialogue line inside tall bubble', translation: '高气泡长对白'},
+                // Vertical multi-char bubble (fontSize <= bubble width, not full height)
+                {bbox: [100, 720, 300, 980], source: 'あいうえおかきく', translation: '竖排多字气泡'},
+            ],
+        });
+        const drawnLines = mocks.mangaDraw.mock.calls.at(-1)?.[4] as Array<{text: string; fontSize: number}>;
+        expect(drawnLines).toHaveLength(3);
+        expect(drawnLines[0].fontSize).toBeLessThan(60);
+        expect(drawnLines[1].fontSize).toBeLessThan(60);
+        expect(drawnLines[2].fontSize).toBeLessThanOrEqual(48);
+    });
+
+    it('skips entries whose splitMultiLineParagraphBox returns empty rows without crashing', async () => {
+        const w = 240;
+        const h = 160;
+        const pixels = opaqueAlphaPixels(w, h);
+        try {
+            // Partial empty rows: first region returns [], second region uses real splitter.
+            mocks.splitRows.mockReturnValueOnce([]);
+            ordinaryAlphaCanvas(w, h, pixels);
+            const partial = await renderPreRecognizedImageInOffscreen({
+                image: 'data:image/png;base64,empty-row-partial',
+                sourceLanguage: 'en',
+                preferRenderPlan: true,
+                regions: [
+                    {bbox: [100, 100, 400, 250], source: 'Ghost', translation: '幽灵'},
+                    {bbox: [100, 450, 700, 650], source: 'Hello', translation: '你好'},
+                ],
+            });
+            expect(partial.lines[0].renderSkipped).toBe(true);
+            expect(partial.renderPlan?.textBlocks).toHaveLength(1);
+            expect(partial.renderPlan?.textBlocks[0].text).toBe('你好');
+
+            // All entries return []: exits cleanly with imageUnchanged: true and renderSkipped: true on the line.
+            mocks.splitRows.mockReturnValueOnce([]);
+            ordinaryAlphaCanvas(w, h, pixels);
+            const allEmpty = await renderPreRecognizedImageInOffscreen({
+                image: 'data:image/png;base64,empty-row-all',
+                sourceLanguage: 'en',
+                preferRenderPlan: true,
+                regions: [
+                    {bbox: [100, 100, 400, 250], source: 'Ghost', translation: '幽灵'},
+                ],
+            });
+            expect(allEmpty.imageUnchanged).toBe(true);
+            expect(allEmpty.image).toBe('');
+            expect(allEmpty.lines[0].renderSkipped).toBe(true);
+        } finally {
+            mocks.splitRows.mockImplementation(mocks.realSplitMultiLineParagraphBox);
+        }
     });
 });
 

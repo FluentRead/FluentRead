@@ -541,6 +541,9 @@ describe('persistentRenderCache core', () => {
         expect(await cache.put('old', payload)).toBe(true);
         fake.records.set('bad-non-object', 'oops' as unknown as Record<string, unknown>);
         fake.records.set('bad-record', {key: 'bad-record', bytes: 'nope', lastAccessedAt: 1, expiresAt: 999_999});
+        fake.records.set('bad-bytes-nan', {key: 'bad-bytes-nan', bytes: Number.NaN, lastAccessedAt: 1, expiresAt: 999_999, payload});
+        fake.records.set('bad-bytes-inf', {key: 'bad-bytes-inf', bytes: Number.POSITIVE_INFINITY, lastAccessedAt: 1, expiresAt: 999_999, payload});
+        fake.records.set('bad-bytes-neg', {key: 'bad-bytes-neg', bytes: -1, lastAccessedAt: 1, expiresAt: 999_999, payload});
         fake.records.set('bad-payload-type', {key: 'bad-payload-type', bytes: 10, lastAccessedAt: 2, expiresAt: 999_999, payload: null});
         fake.records.set('bad-plan', {key: 'bad-plan', bytes: 10, lastAccessedAt: 3, expiresAt: 999_999, payload: {renderPlan: null, lines: [], imageUnchanged: false}});
         fake.records.set('bad-mode', {
@@ -552,15 +555,24 @@ describe('persistentRenderCache core', () => {
         });
         expect(await cache.get('bad-non-object')).toBeUndefined();
         expect(await cache.get('bad-record')).toBeUndefined();
+        expect(await cache.get('bad-bytes-nan')).toBeUndefined();
+        expect(await cache.get('bad-bytes-inf')).toBeUndefined();
+        expect(await cache.get('bad-bytes-neg')).toBeUndefined();
         expect(await cache.get('bad-payload-type')).toBeUndefined();
         expect(await cache.get('bad-plan')).toBeUndefined();
         expect(await cache.get('bad-mode')).toBeUndefined();
 
         fake.records.set('corrupt-on-write', {key: 'corrupt-on-write', bytes: 'oops', lastAccessedAt: 0, expiresAt: 999_999});
+        fake.records.set('nan-on-write', {key: 'nan-on-write', bytes: Number.NaN, lastAccessedAt: 0, expiresAt: 999_999});
+        fake.records.set('inf-on-write', {key: 'inf-on-write', bytes: Number.POSITIVE_INFINITY, lastAccessedAt: 0, expiresAt: 999_999});
+        fake.records.set('neg-on-write', {key: 'neg-on-write', bytes: -10, lastAccessedAt: 0, expiresAt: 999_999});
         clock += 2_000;
         expect(await cache.put('fresh', payload)).toBe(true);
         expect(fake.records.has('old')).toBe(false);
         expect(fake.records.has('corrupt-on-write')).toBe(false);
+        expect(fake.records.has('nan-on-write')).toBe(false);
+        expect(fake.records.has('inf-on-write')).toBe(false);
+        expect(fake.records.has('neg-on-write')).toBe(false);
         expect(fake.records.has('fresh')).toBe(true);
     });
 

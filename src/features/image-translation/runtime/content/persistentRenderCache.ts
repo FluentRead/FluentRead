@@ -119,6 +119,8 @@ function isValidRecord(value: unknown): value is PersistentRenderPlanRecord {
     const record = value as Record<string, unknown>;
     return typeof record.key === 'string'
         && typeof record.bytes === 'number'
+        && Number.isFinite(record.bytes)
+        && record.bytes >= 0
         && typeof record.lastAccessedAt === 'number'
         && typeof record.expiresAt === 'number'
         && isValidPayload(record.payload);
@@ -269,6 +271,8 @@ export function createPersistentRenderCache(options: PersistentRenderCacheOption
                     if (!record
                         || typeof record.key !== 'string'
                         || typeof record.bytes !== 'number'
+                        || !Number.isFinite(record.bytes)
+                        || record.bytes < 0
                         || typeof record.expiresAt !== 'number'
                         || record.expiresAt <= timestamp) {
                         cursor.delete();

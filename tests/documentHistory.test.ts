@@ -2048,4 +2048,60 @@ describe('document history storage', () => {
         } as unknown as IDBFactory;
         expect(await createDocumentHistory(undefFactory).list()).toEqual([]);
     });
+
+    it('guards cacheCandidate on legacy XML rehydration without rawBytes and throws explicitly on null ZIP entries', async () => {
+        const {default: JSZip} = await import('jszip');
+        const {parseDocx} = await import('@/src/features/document-translation/services/docxBinary');
+        const docxBytes = await new JSZip()
+            .file('[Content_Types].xml', '<Types/>')
+            .file('word/document.xml', '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>Rehydrate Me</w:t></w:r></w:p></w:body></w:document>')
+            .generateAsync({type: 'uint8array'});
+        const doc = await parseDocx('rehydrate.docx', docxBytes);
+
+        // 1. Legacy record with inline bytes + parsedXmlStripped=true + no rawBytes store entry
+        const factory = new IDBFactory();
+        const writer = createDocumentHistory(factory);
+        expect(await writer.save(record('legacy-noraw', 1, {bytes: docxBytes, format: 'docx', parsed: doc, parsedVersion: 27}))).toBe(true);
+        const db = await new Promise<IDBDatabase>((resolve, reject) => {
+            const req = factory.open('FluentReadDocumentHistory', 4);
+            req.onsuccess = () => resolve(req.result);
+            req.onerror = () => reject(req.error);
+        });
+        const meta = await new Promise<any>((resolve, reject) => {
+            const req = db.transaction('documents', 'readonly').objectStore('documents').get('legacy-noraw');
+            req.onsuccess = () => resolve(req.result);
+            req.onerror = () => reject(req.error);
+        });
+        delete meta.storageVersion;
+        meta.bytes = docxBytes;
+        await new Promise<void>((resolve, reject) => {
+            const tx = db.transaction(['documents', 'rawBytes'], 'readwrite');
+            tx.objectStore('documents').put(meta);
+            tx.objectStore('rawBytes').delete('legacy-noraw');
+            tx.oncomplete = () => resolve();
+            tx.onabort = () => reject(tx.error);
+        });
+        db.close();
+        const loaded = await createDocumentHistory(factory).loadChecked('legacy-noraw');
+        expect(loaded.status).toBe('ok');
+        expect((loaded.status === 'ok' ? loaded.record?.parsed as any : null)?.binary?.parts?.[0]?.source).toContain('Rehydrate Me');
+
+        // 2. Null ZIP entry during rehydration throws an explicit error instead of returning null
+        const archiveMod = await import('@/src/features/document-translation/services/archive');
+        const origOpen = archiveMod.openArchiveReader;
+        const openSpy = vi.spyOn(archiveMod, 'openArchiveReader').mockImplementationOnce(async (bytes, label, signal) => {
+            const real = await origOpen(bytes, label, signal);
+            return {...real, readText: async () => null};
+        });
+        try {
+            const errFactory = new IDBFactory();
+            const errHistory = createDocumentHistory(errFactory);
+            expect(await errHistory.save(record('zip-null-entry', 1, {bytes: docxBytes, format: 'docx', parsed: doc, parsedVersion: 27}))).toBe(true);
+            const readerHistory = createDocumentHistory(errFactory);
+            await expect(readerHistory.loadChecked('zip-null-entry')).resolves.toEqual({status: 'unavailable'});
+            expect(openSpy).toHaveBeenCalledOnce();
+        } finally {
+            openSpy.mockRestore();
+        }
+    });
 });

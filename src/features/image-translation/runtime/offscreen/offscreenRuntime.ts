@@ -1705,6 +1705,9 @@ export async function translateImageInOffscreen(
                 && !translatable.some(({line}) => line.vertical || line.quarterTurn)
                 ? runSpeculativeWebRepair(webContext, translatable, guards, options?.preferRenderPlan === true, specCancel, signal)
                 : undefined;
+            // 立即挂接观察者，避免翻译仍在进行或随后抛错时投机任务先一步 reject 触发 unhandledRejection；
+            // 原 specPromise 本身在翻译成功后仍会被 await，不会吞掉真实异常。
+            specPromise?.catch(() => undefined);
             try {
                 const result = await translateImageTextsInExtension(translatable.map(({line}) => line.text), title, requestId, signal, labels);
                 targetLanguage = result.targetLanguage;
@@ -1752,6 +1755,59 @@ export async function translateImageInOffscreen(
         releaseSource();
         releaseCapturedCanvas(capturedWeb);
     }
+}
+
+function clipBoxOutsideGuards(box: ImageBox, guards: readonly ImageBox[]): ImageBox | null {
+    let current = box;
+    for (const guard of guards) {
+        if (!boxesIntersect(current, guard)) continue;
+        const candidates: ImageBox[] = [];
+        if (guard.x0 > current.x0) candidates.push({x0: current.x0, y0: current.y0, x1: guard.x0, y1: current.y1});
+        if (guard.x1 < current.x1) candidates.push({x0: guard.x1, y0: current.y0, x1: current.x1, y1: current.y1});
+        if (guard.y0 > current.y0) candidates.push({x0: current.x0, y0: current.y0, x1: current.x1, y1: guard.y0});
+        if (guard.y1 < current.y1) candidates.push({x0: current.x0, y0: guard.y1, x1: current.x1, y1: current.y1});
+        if (candidates.length === 0) return null;
+        let best = candidates[0];
+        let bestArea = (best.x1 - best.x0) * (best.y1 - best.y0);
+        for (let i = 1; i < candidates.length; i += 1) {
+            const area = (candidates[i].x1 - candidates[i].x0) * (candidates[i].y1 - candidates[i].y0);
+            if (area > bestArea) {
+                best = candidates[i];
+                bestArea = area;
+            }
+        }
+        if (best.x1 - best.x0 < 2 || best.y1 - best.y0 < 2) return null;
+        current = best;
+    }
+    return current;
+}
+
+function estimateMangaBubbleFontSize(
+    pixels: Uint8ClampedArray,
+    width: number,
+    height: number,
+    box: ImageBox,
+    text: string,
+    vertical: boolean,
+): number {
+    const bw = Math.max(1, box.x1 - box.x0);
+    const bh = Math.max(1, box.y1 - box.y0);
+    if (!vertical) {
+        const rows = splitMultiLineParagraphBox(pixels, width, height, box);
+        if (rows.length > 1) {
+            const rowHeights = rows.map(row => Math.max(1, row.y1 - row.y0)).sort((a, b) => a - b);
+            return Math.max(8, Math.round(rowHeights[rowHeights.length >> 1]));
+        }
+    }
+    const charCount = Math.max(1, text.replace(/\s+/gu, '').length);
+    if (vertical) {
+        const colCapacity = Math.max(1, Math.min(charCount, Math.ceil(bh / Math.max(8, bw * 0.45))));
+        return Math.max(8, Math.min(bw, Math.round(bh / colCapacity)));
+    }
+    const aspectLines = Math.round(bh / Math.max(12, bw * 0.45));
+    const textLines = Math.ceil(Math.sqrt(charCount * (bh / bw)));
+    const estLines = Math.max(1, aspectLines, textLines);
+    return Math.max(8, Math.min(bh, Math.round(bh / estLines)));
 }
 
 /** 接收云端视觉结构化 1-RTT 译文，执行多行拆框、单遍像素贴合、透明保护、统一笔画修补、竖排/漫画图块与混合渲染计划生成。 */
@@ -1828,7 +1884,14 @@ export async function renderPreRecognizedImageInOffscreen(
                     text: entry.input.source,
                     bbox: entry.pixelBox,
                     sourceBoxes: [entry.pixelBox],
-                    fontSize: Math.max(8, Math.round(entry.pixelBox.y1 - entry.pixelBox.y0)),
+                    fontSize: estimateMangaBubbleFontSize(
+                        sourcePixels.data,
+                        width,
+                        height,
+                        entry.pixelBox,
+                        entry.input.source,
+                        entry.vertical,
+                    ),
                     ...(entry.input.align ? {textAlign: entry.input.align} : {}),
                     ...(entry.vertical ? {vertical: true as const} : {}),
                     ...(!entry.active ? {preserveSource: true as const} : {}),
@@ -1846,7 +1909,25 @@ export async function renderPreRecognizedImageInOffscreen(
             );
         }
 
-        if (activeEntries.some(entry => mightNeedRareImageFont(entry.input.translation))) {
+        const inactiveEntries = validRegions.filter(entry => !entry.active);
+        const inactiveGuardBoxes = inactiveEntries.map(entry => entry.pixelBox);
+        const guardedEntries: typeof activeEntries = [];
+        const guardedReadingIndices: number[] = [];
+        for (const entry of activeEntries) {
+            const readingIndex = validRegions.indexOf(entry);
+            const clipped = clipBoxOutsideGuards(entry.pixelBox, inactiveGuardBoxes);
+            if (!clipped) {
+                readingLines[readingIndex].renderSkipped = true;
+                continue;
+            }
+            guardedEntries.push(clipped === entry.pixelBox ? entry : {...entry, pixelBox: clipped});
+            guardedReadingIndices.push(readingIndex);
+        }
+        if (guardedEntries.length === 0) {
+            return {image: '', imageUnchanged: true, lines: readingLines, renderSkipped: false};
+        }
+
+        if (guardedEntries.some(entry => mightNeedRareImageFont(entry.input.translation))) {
             await prepareRareImageFont(input.signal);
             throwIfImageOperationAborted(input.signal);
         }
@@ -1854,11 +1935,17 @@ export async function renderPreRecognizedImageInOffscreen(
         reportProgress(input.requestId, 'rendering');
         const glyphInputs: LayoutLineInput[] = [];
         const entrySlices: Array<{start: number; count: number}> = [];
-        for (const entry of activeEntries) {
+        const guardedActiveEntries: typeof activeEntries = [];
+        for (let idx = 0; idx < guardedEntries.length; idx += 1) {
+            const entry = guardedEntries[idx];
             const start = glyphInputs.length;
             const rowBoxes = entry.vertical
                 ? [entry.pixelBox]
                 : splitMultiLineParagraphBox(sourcePixels.data, width, height, entry.pixelBox);
+            if (rowBoxes.length === 0) {
+                readingLines[guardedReadingIndices[idx]].renderSkipped = true;
+                continue;
+            }
             for (const box of rowBoxes) {
                 glyphInputs.push({
                     text: entry.input.source,
@@ -1866,7 +1953,11 @@ export async function renderPreRecognizedImageInOffscreen(
                     ...(entry.vertical ? {vertical: true} : {}),
                 });
             }
+            guardedActiveEntries.push(entry);
             entrySlices.push({start, count: rowBoxes.length});
+        }
+        if (guardedActiveEntries.length === 0) {
+            return {image: '', imageUnchanged: true, lines: readingLines, renderSkipped: false};
         }
 
         const glyphAnalysis = analyzePageGlyphs(
@@ -1877,7 +1968,7 @@ export async function renderPreRecognizedImageInOffscreen(
             {includeStrokeMasks: true},
         );
 
-        const rawParagraphs: LayoutParagraph[] = activeEntries.map((entry, idx) => {
+        const rawParagraphs: LayoutParagraph[] = guardedActiveEntries.map((entry, idx) => {
             const {start, count} = entrySlices[idx];
             const rowGlyphs = glyphAnalysis.lines.slice(start, start + count);
             const sourceBoxes = rowGlyphs.map(glyph => glyph.tightBox);
@@ -1927,13 +2018,13 @@ export async function renderPreRecognizedImageInOffscreen(
         });
         const paragraphs: LayoutParagraph[] = rawParagraphs.map((para, idx) => ({
             ...para,
-            align: activeEntries[idx].vertical
+            align: guardedActiveEntries[idx].vertical
                 ? 'center'
-                : (activeEntries[idx].input.align ?? inferredAlignments.get(para.id) ?? 'left'),
+                : (guardedActiveEntries[idx].input.align ?? inferredAlignments.get(para.id) ?? 'left'),
         }));
 
-        const activeRegions: ImageTextRegion[] = activeEntries.map((entry, idx) => ({
-            text: activeEntries[idx].input.translation.trim(),
+        const activeRegions: ImageTextRegion[] = guardedActiveEntries.map((entry, idx) => ({
+            text: guardedActiveEntries[idx].input.translation.trim(),
             bbox: paragraphs[idx].bbox,
             sourceBoxes: [...paragraphs[idx].sourceBoxes],
             fontSize: estimateLayoutParagraphFontSize(paragraphs[idx]),
@@ -1954,9 +2045,9 @@ export async function renderPreRecognizedImageInOffscreen(
             const activeTranslations: string[] = [];
             const verticalIndices: number[] = [];
 
-            for (let idx = 0; idx < activeEntries.length; idx += 1) {
+            for (let idx = 0; idx < guardedActiveEntries.length; idx += 1) {
                 throwIfImageOperationAborted(input.signal);
-                const entry = activeEntries[idx];
+                const entry = guardedActiveEntries[idx];
                 const para = paragraphs[idx];
                 const region = activeRegions[idx];
                 let bounds = para.bbox;
@@ -1986,17 +2077,24 @@ export async function renderPreRecognizedImageInOffscreen(
                 }
             }
 
-            const repairRegions: StrokeRepairRegion[] = glyphAnalysis.lines.map(glyph => ({
-                bbox: glyph.tightBox,
-                sourceBoxes: [glyph.tightBox],
-                ...(glyph.strokeMask !== undefined ? {strokeMask: glyph.strokeMask, strokeMaskBox: glyph.strokeMaskBox} : {}),
-            }));
+            const repairRegions: StrokeRepairRegion[] = [
+                ...glyphAnalysis.lines.map(glyph => ({
+                    bbox: glyph.tightBox,
+                    sourceBoxes: [glyph.tightBox],
+                    ...(glyph.strokeMask !== undefined ? {strokeMask: glyph.strokeMask, strokeMaskBox: glyph.strokeMaskBox} : {}),
+                })),
+                ...inactiveEntries.map(entry => ({
+                    bbox: entry.pixelBox,
+                    sourceBoxes: [entry.pixelBox],
+                    preserveSource: true,
+                })),
+            ];
 
             const drawSpecialItems = () => {
-                const indices = protection ? activeEntries.map((_, idx) => idx) : verticalIndices;
+                const indices = protection ? guardedActiveEntries.map((_, idx) => idx) : verticalIndices;
                 for (const idx of indices) {
                     throwIfImageOperationAborted(input.signal);
-                    const entry = activeEntries[idx];
+                    const entry = guardedActiveEntries[idx];
                     const para = paragraphs[idx];
                     const bounds = activeBounds[idx];
                     const region = activeRegions[idx];

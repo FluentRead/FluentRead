@@ -250,6 +250,39 @@ export function getParsedZipIndex(bytes: Uint8Array): ParsedZipIndex | null {
     return index;
 }
 
+const DEFLATE_RAW_DECOMPRESS_SUPPORT = new WeakMap<Function, boolean>();
+const DEFLATE_RAW_COMPRESS_SUPPORT = new WeakMap<Function, boolean>();
+
+function supportsDeflateRawDecompression(): boolean {
+    if (typeof DecompressionStream !== 'function') return false;
+    const cached = DEFLATE_RAW_DECOMPRESS_SUPPORT.get(DecompressionStream);
+    if (cached !== undefined) return cached;
+    let supported = false;
+    try {
+        void new DecompressionStream('deflate-raw');
+        supported = true;
+    } catch {
+        supported = false;
+    }
+    DEFLATE_RAW_DECOMPRESS_SUPPORT.set(DecompressionStream, supported);
+    return supported;
+}
+
+function supportsDeflateRawCompression(): boolean {
+    if (typeof CompressionStream !== 'function') return false;
+    const cached = DEFLATE_RAW_COMPRESS_SUPPORT.get(CompressionStream);
+    if (cached !== undefined) return cached;
+    let supported = false;
+    try {
+        void new CompressionStream('deflate-raw');
+        supported = true;
+    } catch {
+        supported = false;
+    }
+    DEFLATE_RAW_COMPRESS_SUPPORT.set(CompressionStream, supported);
+    return supported;
+}
+
 /** 仅对标准非 ZIP64、非加密、无 data-descriptor、无重复项且环境支持 deflate-raw 流的归档走原生直读。 */
 export function canReadZipIndexDirectly(index: ParsedZipIndex | null): index is ParsedZipIndex {
     return Boolean(
@@ -257,7 +290,7 @@ export function canReadZipIndexDirectly(index: ParsedZipIndex | null): index is 
         && index.canSplice
         && !index.hasDataDescriptors
         && !index.hasUnsupportedMethod
-        && (!index.hasDeflateEntries || typeof DecompressionStream === 'function'),
+        && (!index.hasDeflateEntries || supportsDeflateRawDecompression()),
     );
 }
 
@@ -396,7 +429,7 @@ async function readArchiveEntryTextFromIndex(
         }
         return UTF8_DECODER.decode(slice);
     }
-    if (entry.method === 8 && typeof DecompressionStream === 'function') {
+    if (entry.method === 8 && supportsDeflateRawDecompression()) {
         const stream = new Blob([slice as BlobPart]).stream().pipeThrough(new DecompressionStream('deflate-raw'));
         const inflated = await readStreamBytesBounded(stream, entry.compressedSize, signal);
         return UTF8_DECODER.decode(inflated);
@@ -458,7 +491,7 @@ async function compressDeflateRawAsync(
     level: 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9,
     signal?: AbortSignal,
 ): Promise<Uint8Array> {
-    if (typeof CompressionStream !== 'function') {
+    if (!supportsDeflateRawCompression()) {
         return deflateRaw(rawBytes, {level});
     }
     signal?.throwIfAborted();

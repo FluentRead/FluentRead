@@ -407,7 +407,8 @@ const fullPassageParts = computed(() => {
 async function openFullPassage(page: number, segmentIndex: number): Promise<void> {
   fullPassage.value = {page, segmentIndex};
   await nextTick();
-  if (!closed && fullPassage.value) fullPassageDialog.value?.showModal();
+  const dialog = fullPassageDialog.value;
+  if (!closed && fullPassage.value && dialog && !dialog.open) dialog.showModal();
 }
 const rasterScale = ref(1);
 let disposeZoomGestures: (() => void) | undefined;
@@ -1583,7 +1584,9 @@ async function openFigureLightbox(target: PdfFigureImageTarget): Promise<void> {
   lightboxNaturalSize.value = {width: Math.max(1, target.rect.width), height: Math.max(1, target.rect.height)};
   await nextTick();
   if (closed || !lightboxTarget.value) return;
-  figureLightboxDialog.value?.showModal(); observeLightboxPanes();
+  const dialog = figureLightboxDialog.value;
+  if (dialog && !dialog.open) dialog.showModal();
+  observeLightboxPanes();
   if (props.document.binary?.kind !== 'pdf') return;
   const controller = new AbortController(); lightboxAbort = controller;
   try {

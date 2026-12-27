@@ -470,14 +470,18 @@ export async function streamRecognizePdfDocument(
                     };
                     const nextEngine = isEngineRegistry(engineOrRegistry) ? engineOrRegistry.resolve(nextContext) : engineOrRegistry;
                     if (nextEngine?.prefetchPage) {
-                        nextEngine.prefetchPage({
-                            bytes: binary.bytes,
-                            pageNumber: nextPage.pageNumber,
-                            width: nextPage.width,
-                            height: nextPage.height,
-                            signal: options.signal,
-                            ...(options.pageIndexes === undefined ? {} : {useCache: false}),
-                        });
+                        try {
+                            nextEngine.prefetchPage({
+                                bytes: binary.bytes,
+                                pageNumber: nextPage.pageNumber,
+                                width: nextPage.width,
+                                height: nextPage.height,
+                                signal: options.signal,
+                                ...(options.pageIndexes === undefined ? {} : {useCache: false}),
+                            });
+                        } catch {
+                            // 前瞻预取仅用于重叠渲染准备，失败不中断主识别流程。
+                        }
                     }
                 }
             }

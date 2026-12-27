@@ -1208,6 +1208,59 @@ describe('漫画推理协作取消与端口清理', () => {
         expect(client.getDiagnostics().cpuFallback).toBe(false);
     });
 
+    it('Worker 回传 DataCloneError 或通道异常时不会卡死后续排队消息', async () => {
+        vi.resetModules();
+        const ort = {env: {wasm: {numThreads: 4}}, Tensor: class {}, InferenceSession: {create: vi.fn()}};
+        vi.doMock('onnxruntime-web/webgpu', () => ort);
+        vi.doMock('@/src/features/image-translation/ocr/mangaOcr', () => ({
+            createBrowserMangaOcr: vi.fn(async () => ({recognize: vi.fn(async () => ({results: []})), destroy: async () => undefined})),
+        }));
+        vi.doMock('@/src/features/image-translation/inpainting/mangaInpainting', () => ({
+            createBrowserMangaInpainter: vi.fn(async () => ({run: vi.fn(async () => new Float32Array([1])), release: async () => undefined})),
+        }));
+        const {startMangaInferenceWorker} = await import('@/src/features/image-translation/runtime/offscreen/mangaInference.worker');
+        const received: MangaInferenceResponse[] = [];
+        let mode: 'throw-first-error' | 'throw-first-string' | 'throw-always' | 'ok' = 'throw-first-error';
+        const scope = {
+            onmessage: undefined as ((event: MessageEvent<MangaInferenceMessage>) => void) | undefined,
+            postMessage: (response: MangaInferenceResponse) => {
+                if (mode === 'throw-always') throw new Error('port closed');
+                if (mode === 'throw-first-error' && response.success) {
+                    mode = 'ok';
+                    throw new Error('DataCloneError');
+                }
+                if (mode === 'throw-first-string' && response.success) {
+                    mode = 'ok';
+                    throw 'detached buffer';
+                }
+                received.push(response);
+            },
+        };
+        const previousScope = globalThis.self;
+        vi.stubGlobal('self', scope);
+        startMangaInferenceWorker();
+        vi.stubGlobal('self', previousScope);
+
+        const dispatch = (message: MangaInferenceMessage) => scope.onmessage!({data: message} as MessageEvent<MangaInferenceMessage>);
+        dispatch({requestId: 1, type: 'prepare-inpaint', cpu: false});
+        await flush();
+        expect(received.find(r => r.requestId === 1)).toMatchObject({success: false, error: 'DataCloneError'});
+
+        mode = 'throw-first-string';
+        dispatch({requestId: 2, type: 'prepare-inpaint', cpu: false});
+        await flush();
+        expect(received.find(r => r.requestId === 2)).toMatchObject({success: false, error: 'detached buffer'});
+
+        mode = 'throw-always';
+        dispatch({requestId: 3, type: 'prepare-inpaint', cpu: false});
+        await flush();
+
+        mode = 'ok';
+        dispatch({requestId: 4, type: 'prepare-inpaint', cpu: false});
+        await flush();
+        expect(received.find(r => r.requestId === 4)).toMatchObject({success: true});
+    });
+
     it('资源下载错误保留健康 GPU Worker 与执行后端，且同步维护下载状态快照', async () => {
         const {client, workers} = harness();
         expect(client.getDownloadState()).toBeUndefined();

@@ -384,4 +384,40 @@ describe('pdfOcrPipeline', () => {
         const sideBlock = (result.binary as {pages: PdfDocumentPage[]}).pages[0].blocks.find(b => b.source === 'SideNoteLabel');
         expect(sideBlock?.fontSize).toBeLessThanOrEqual(16);
     });
+
+    it('isolates prefetchPage throws when continueOnError is true without duplicating already-recognized hybrid pages', async () => {
+        const prefetchCalls: number[] = [];
+        const hybridReOcr = vi.fn(async () => [{text: 'Re-recognized hybrid text', x: 40, y: 210, width: 180, height: 14}]);
+        const engine: PdfOcrEngine = {
+            id: 'prefetch-throw-engine',
+            supports: () => true,
+            prefetchPage: input => {
+                prefetchCalls.push(input.pageNumber);
+                throw new Error('prefetch raster boom');
+            },
+            recognizePage: async input => [{text: `Page ${input.pageNumber}`, x: 40, y: 100, width: 120, height: 14}],
+            recognizePageRegions: hybridReOcr,
+        };
+        const res = await streamRecognizePdfDocument(makePdf([
+            scannedPage(1),
+            scannedPage(2),
+            {
+                pageNumber: 3,
+                width: 600,
+                height: 800,
+                segmentIndexes: [],
+                blocks: [],
+                classification: 'hybrid',
+                ocrRecognized: true,
+                ocrRegions: [{id: 'r1', x: 40, y: 200, width: 200, height: 100, reason: 'embedded-image'}],
+            },
+        ]), createPdfOcrEngineRegistry([engine]), {
+            includeHybridRegions: true,
+            continueOnError: true,
+            pageIndexes: [0, 1, 2],
+        });
+        expect(prefetchCalls).toEqual([2]);
+        expect(hybridReOcr).not.toHaveBeenCalled();
+        expect(res.segments.map(s => s.source)).toEqual(['Page 1', 'Page 2']);
+    });
 });

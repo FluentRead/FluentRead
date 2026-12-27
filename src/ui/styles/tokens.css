@@ -20,23 +20,23 @@
   --fr-color-brand-border: color-mix(in srgb, var(--fr-color-brand) 32%, var(--fr-color-line));
 
   /* 中性阅读表面与文字阶梯（亮色：ink 16.27:1，muted 5.77:1 / 5.44:1） */
-  --fr-color-canvas: #f6f7fa;
+  --fr-color-canvas: #f4f5f7;
   --fr-color-surface: #ffffff;
-  --fr-color-surface-soft: #f7f8fb;
-  --fr-color-surface-hover: #eff1f6;
+  --fr-color-surface-soft: #f8f9fb;
+  --fr-color-surface-hover: #eff1f5;
   --fr-surface-elevated: #ffffff;
-  --fr-border-subtle: #e2e6ef;
+  --fr-border-subtle: #e8ebf1;
   --fr-neutral-badge-bg: #f1f3f8;
   --fr-neutral-badge-ink: #4b5568;
-  --fr-nav-picked: rgba(15, 23, 42, 0.075);
-  --fr-nav-hover: rgba(15, 23, 42, 0.045);
-  --fr-field-bg: rgba(15, 23, 42, 0.055);
-  --fr-field-hover: rgba(15, 23, 42, 0.085);
+  --fr-nav-picked: rgba(15, 23, 42, 0.06);
+  --fr-nav-hover: rgba(15, 23, 42, 0.035);
+  --fr-field-bg: #f2f4f7;
+  --fr-field-hover: #eaedf2;
   --fr-thumb-bg: #ffffff;
   --fr-color-ink: #172033;
   --fr-color-muted: #5d6678;
-  --fr-color-line: #d9dee9;
-  --fr-color-line-strong: #bcc4d4;
+  --fr-color-line: #dee2ea;
+  --fr-color-line-strong: #c8cedb;
 
   /* 空间栅格（4px 基准） */
   --fr-space-1: 4px;
@@ -79,10 +79,10 @@
   --fr-measure-cjk: 40ic;
 
   /* 层级阴影（默认主卡片使用极轻阴影增加透气感，亚像素轮廓环与悬浮纸面层级递进，主操作按钮带克制同色漫射） */
-  --fr-shadow-xs: 0 1px 3px rgba(23, 32, 51, .04);
-  --fr-shadow-ring: 0 0 0 1px rgba(23, 32, 51, 0.11), 0 1px 2px rgba(23, 32, 51, 0.04);
-  --fr-shadow-sheet: 0 1px 4px rgba(23, 32, 51, 0.05), 0 0 0 1px rgba(23, 32, 51, 0.10);
-  --fr-shadow-thumb: 0 1px 2px rgba(23, 32, 51, 0.10), 0 0 0 1px rgba(23, 32, 51, 0.10);
+  --fr-shadow-xs: 0 1px 2px rgba(15, 23, 42, .03), 0 4px 12px rgba(15, 23, 42, .015);
+  --fr-shadow-ring: 0 0 0 1px rgba(15, 23, 42, 0.065), 0 1px 2px rgba(15, 23, 42, 0.03);
+  --fr-shadow-sheet: 0 1px 4px rgba(15, 23, 42, 0.045), 0 0 0 1px rgba(15, 23, 42, 0.07);
+  --fr-shadow-thumb: 0 1px 3px rgba(15, 23, 42, 0.08), 0 0 0 1px rgba(15, 23, 42, 0.04);
   --fr-shadow-brand-action: 0 4px 12px rgba(233, 50, 103, .20);
   --fr-shadow-brand-action-hover: 0 5px 14px rgba(220, 45, 99, .26);
   --fr-shadow-md: 0 8px 24px rgba(22, 27, 38, .10), 0 1px 3px rgba(22, 27, 38, .05);
@@ -111,7 +111,7 @@
   --surface-soft: var(--fr-color-surface-soft);
 
   --fr-card-radius: var(--fr-radius-lg);
-  --fr-card-border: var(--line);
+  --fr-card-border: var(--fr-border-subtle);
   --fr-card-outline: 1px solid var(--fr-card-border);
   --fr-card-background: var(--surface);
   --fr-card-heading-background: var(--surface);

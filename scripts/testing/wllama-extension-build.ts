@@ -1,7 +1,91 @@
 /** Package wllama's generated worker as a static MV3 asset. No runtime code evaluation. */
-import {transformSync} from 'esbuild';
+import {createHash} from 'node:crypto';
+import fs from 'node:fs';
+import {resolve} from 'node:path';
+import {fileURLToPath} from 'node:url';
+import {transformSync, version as esbuildVersion} from 'esbuild';
 import ts from 'typescript';
 import type {Plugin} from 'vite';
+
+const PROJECT_ROOT = resolve(fileURLToPath(new URL('../..', import.meta.url)));
+const DEFAULT_WLLAMA_CACHE_DIR = resolve(PROJECT_ROOT, '.wxt/cache/wllama-worker');
+let cachedPluginCodeHash: string | undefined;
+
+function getPluginCodeHash(): string {
+    if (cachedPluginCodeHash === undefined) {
+        const selfBytes = fs.readFileSync(fileURLToPath(import.meta.url));
+        cachedPluginCodeHash = createHash('sha256').update(selfBytes).digest('hex').slice(0, 16);
+    }
+    return cachedPluginCodeHash;
+}
+
+function sha256Hex(value: string): string {
+    return createHash('sha256').update(value).digest('hex');
+}
+
+function isEnoentError(error: unknown): boolean {
+    return typeof error === 'object' && error !== null && (error as {code?: unknown}).code === 'ENOENT';
+}
+
+function writeAtomicUtf8(targetPath: string, content: string): void {
+    const tempPath = `${targetPath}.${process.pid}.${Date.now()}.${Math.random().toString(16).slice(2)}.tmp`;
+    try {
+        fs.writeFileSync(tempPath, content, 'utf8');
+        fs.renameSync(tempPath, targetPath);
+    } catch (error) {
+        fs.rmSync(tempPath, {force: true});
+        throw error;
+    }
+}
+
+interface WllamaWorkerCacheMeta {
+    readonly codeSha256: string;
+    readonly workerSha256: string;
+}
+
+function readWllamaCache(cacheDir: string, cacheKey: string): {code: string; minifiedWorker: string} | null {
+    const metaPath = resolve(cacheDir, `${cacheKey}.meta.json`);
+    const codePath = resolve(cacheDir, `${cacheKey}.code.js`);
+    const workerPath = resolve(cacheDir, `${cacheKey}.worker.js`);
+    let rawMeta: string;
+    let code: string;
+    let minifiedWorker: string;
+    try {
+        rawMeta = fs.readFileSync(metaPath, 'utf8');
+        code = fs.readFileSync(codePath, 'utf8');
+        minifiedWorker = fs.readFileSync(workerPath, 'utf8');
+    } catch (error) {
+        if (isEnoentError(error)) return null;
+        throw error;
+    }
+    let meta: Partial<WllamaWorkerCacheMeta>;
+    try {
+        meta = JSON.parse(rawMeta) as Partial<WllamaWorkerCacheMeta>;
+    } catch {
+        return null;
+    }
+    if (typeof meta.codeSha256 !== 'string' || typeof meta.workerSha256 !== 'string') return null;
+    if (sha256Hex(code) !== meta.codeSha256 || sha256Hex(minifiedWorker) !== meta.workerSha256) return null;
+    return {code, minifiedWorker};
+}
+
+function writeWllamaCache(cacheDir: string, cacheKey: string, code: string, minifiedWorker: string): void {
+    fs.mkdirSync(cacheDir, {recursive: true});
+    const codePath = resolve(cacheDir, `${cacheKey}.code.js`);
+    const workerPath = resolve(cacheDir, `${cacheKey}.worker.js`);
+    const metaPath = resolve(cacheDir, `${cacheKey}.meta.json`);
+    writeAtomicUtf8(codePath, code);
+    writeAtomicUtf8(workerPath, minifiedWorker);
+    const meta: WllamaWorkerCacheMeta = {
+        codeSha256: sha256Hex(code),
+        workerSha256: sha256Hex(minifiedWorker),
+    };
+    writeAtomicUtf8(metaPath, JSON.stringify(meta));
+}
+
+export interface WllamaExtensionWorkerOptions {
+    readonly cacheDir?: string;
+}
 
 export interface PrepareWllamaExtensionOptions {
     readonly emscriptenGlueOverride?: string;
@@ -71,12 +155,33 @@ self.addEventListener('message', function bootstrap(event) {
     return {source, code: transformed};
 }
 
-export function wllamaExtensionWorker(target: string | string[] = ['chrome137', 'firefox140', 'safari26']): Plugin {
+export function wllamaExtensionWorker(
+    target: string | string[] = ['chrome137', 'firefox140', 'safari26'],
+    options: WllamaExtensionWorkerOptions = {},
+): Plugin {
+    const cacheDir = options.cacheDir ?? DEFAULT_WLLAMA_CACHE_DIR;
+    const targetKey = JSON.stringify(target);
     return {
         name: 'wllama-static-extension-worker',
         enforce: 'pre',
         transform(code, id) {
             if (!id.replaceAll('\\', '/').endsWith('/@wllama/wllama/esm/index.js')) return;
+            const sourceSha256 = sha256Hex(code);
+            const cacheKey = createHash('sha256')
+                .update(sourceSha256)
+                .update('\0')
+                .update(targetKey)
+                .update('\0')
+                .update(esbuildVersion)
+                .update('\0')
+                .update(getPluginCodeHash())
+                .digest('hex')
+                .slice(0, 24);
+            const cached = readWllamaCache(cacheDir, cacheKey);
+            if (cached) {
+                this.emitFile({type: 'asset', fileName: 'fluent-read-ai/wllama.worker.js', source: cached.minifiedWorker});
+                return {code: cached.code, map: null};
+            }
             const result = prepareWllamaExtensionModule(code);
             const minifiedWorker = transformSync(result.source, {
                 loader: 'js',
@@ -84,6 +189,7 @@ export function wllamaExtensionWorker(target: string | string[] = ['chrome137', 
                 target,
                 legalComments: 'none',
             }).code;
+            writeWllamaCache(cacheDir, cacheKey, result.code, minifiedWorker);
             this.emitFile({type: 'asset', fileName: 'fluent-read-ai/wllama.worker.js', source: minifiedWorker});
             return {code: result.code, map: null};
         },

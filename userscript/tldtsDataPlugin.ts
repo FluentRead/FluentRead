@@ -8,7 +8,7 @@ import {createHash} from 'node:crypto';
 import {readFileSync, realpathSync} from 'node:fs';
 import {createRequire} from 'node:module';
 import {dirname, resolve} from 'node:path';
-import {gzipLargeStandaloneUserscriptData, gzipUserscriptBuildData} from './buildGzip';
+import {gzipLargeStandaloneUserscriptData, gzipStandaloneUserscriptDataBest, gzipUserscriptBuildData} from './buildGzip';
 import {encodeUserscriptDataCompact} from './buildDataEncoding';
 import ts from 'typescript';
 import {normalizePath, type Plugin} from 'vite-userscript';
@@ -32,15 +32,10 @@ export function createUserscriptTldtsDataCompressionPlugin(root: string, enabled
         enforce: 'pre',
         transform(code, id) {
             // 不去掉 query 或虚拟模块前缀，避免 raw/proxy 与其它模块误入转换。
-            if (!enabled || normalizePath(id) !== sourcePath) return null;
+            if (!enabled || !id.endsWith('trie.js') || normalizePath(id) !== sourcePath) return null;
             const unsupported = () => new Error('Standalone suffix data must be the seven locked static trie exports');
-            const diagnostics = ts.transpileModule(code, {
-                fileName: id,
-                reportDiagnostics: true,
-                compilerOptions: {target: ts.ScriptTarget.ESNext, module: ts.ModuleKind.ESNext},
-            }).diagnostics!;
-            if (diagnostics.some(diagnostic => diagnostic.category === ts.DiagnosticCategory.Error)) throw unsupported();
             const source = ts.createSourceFile(id, code, ts.ScriptTarget.Latest, true, ts.ScriptKind.JS);
+            if ((source as ts.SourceFile & {parseDiagnostics: readonly ts.Diagnostic[]}).parseDiagnostics.length) throw unsupported();
             const names = ['nodeFlags', 'edgeStart', 'edgeLength', 'edgeChild', 'labelText', 'rulesRoot', 'exceptionsRoot'];
             const arrayTypes = ['Uint8Array', 'Uint16Array', 'Uint8Array', 'Uint16Array'];
             const arrayLengths = [658, 659, 10421, 10421];
@@ -95,7 +90,6 @@ export function createUserscriptTldtsDataCompressionPlugin(root: string, enabled
                 offsets.push(offset);
             }
             payload.set(labels, tableByteLength);
-            const bytes = gzipUserscriptBuildData(payload, undefined, compact);
             const digest = createHash('sha256').update(code).digest('hex');
             const emit = (encoded: Buffer) => {
                 const compressed = compact ? encodeUserscriptDataCompact(encoded) : encoded.toString('base64');
@@ -130,7 +124,14 @@ export function createUserscriptTldtsDataCompressionPlugin(root: string, enabled
                     map: null,
                 };
             };
-            // worker 为构建期隔离进程，输出已验证；若未优于当前紧凑 Pako 则沿用后者。
+            // worker 为构建期隔离进程，输出已验证；standalone+compact 直接走单层最佳压缩缓存，避免热缓存下仍重复执行 8 次 pako L9。
+            if (standalone && compact) {
+                return gzipStandaloneUserscriptDataBest(payload, root, {
+                    minimumSize: 65_536,
+                    variant: 'standalone-pako-vs-zopfli-v1',
+                }).then(emit);
+            }
+            const bytes = gzipUserscriptBuildData(payload, undefined, compact);
             return standalone ? gzipLargeStandaloneUserscriptData(payload, root)
                 .then(candidate => emit(candidate.byteLength < bytes.byteLength ? candidate : bytes)) : emit(bytes);
         },

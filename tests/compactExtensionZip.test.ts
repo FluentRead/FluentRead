@@ -229,7 +229,8 @@ describe('扩展 ZIP 无损 WASM 压缩', () => {
     });
     it('worker 脚本复用单一实例处理多条消息，按分级参数调用 raw DEFLATE（<64KiB 关闭 blocksplitting）', async () => {
         const script = await fs.readFile(resolve(root, 'scripts/wasm/zip-deflate-worker.cjs'), 'utf8');
-        const bytes = Uint8Array.from([1, 2, 3]), postMessage = vi.fn(), deflateAsync = vi.fn(async () => bytes);
+        const bytes = Uint8Array.from([1, 2, 3]), postMessage = vi.fn();
+        const deflateAsync = vi.fn<(data: Uint8Array, options: {numiterations: number; blocksplitting: boolean}) => Promise<Uint8Array<ArrayBufferLike>>>(async () => bytes);
         let onMessage: ((msg: unknown) => void) | undefined;
         const parentPort = {postMessage, on: (_event: string, handler: (msg: unknown) => void) => {onMessage = handler;}};
         runInNewContext(script, {Error, require: (name: string) => name === 'node:worker_threads'
@@ -240,19 +241,44 @@ describe('扩展 ZIP 无损 WASM 压缩', () => {
         onMessage!({id: 1, data: smallBytes});
         await Promise.resolve();
         expect(deflateAsync).toHaveBeenCalledWith(smallBytes, {numiterations: 1, blocksplitting: false});
-        expect(postMessage).toHaveBeenCalledWith({id: 1, bytes});
+        expect(postMessage).toHaveBeenCalledWith({id: 1, bytes}, [bytes.buffer]);
 
         const mediumBytes = new Uint8Array(64 * 1024);
         onMessage!({id: 2, data: mediumBytes});
         await Promise.resolve();
         expect(deflateAsync).toHaveBeenCalledWith(mediumBytes, {numiterations: 5, blocksplitting: true});
-        expect(postMessage).toHaveBeenCalledWith({id: 2, bytes});
+        expect(postMessage).toHaveBeenCalledWith({id: 2, bytes}, [bytes.buffer]);
 
         const hugeWasmBytes = new Uint8Array(2 * 1024 * 1024);
         onMessage!({id: 3, data: hugeWasmBytes});
         await Promise.resolve();
         expect(deflateAsync).toHaveBeenCalledWith(hugeWasmBytes, {numiterations: 1, blocksplitting: true});
-        expect(postMessage).toHaveBeenCalledWith({id: 3, bytes});
+        expect(postMessage).toHaveBeenCalledWith({id: 3, bytes}, [bytes.buffer]);
+
+        // Subarray view must NOT transfer its shared backing ArrayBuffer.
+        const poolView = new Uint8Array(new ArrayBuffer(8), 2, 4);
+        deflateAsync.mockResolvedValueOnce(poolView);
+        onMessage!({id: 10, data: smallBytes});
+        await Promise.resolve();
+        await Promise.resolve();
+        expect(postMessage).toHaveBeenLastCalledWith({id: 10, bytes: poolView});
+
+        // Empty view and SharedArrayBuffer-backed view must NOT use transfer list.
+        const emptyView = new Uint8Array(0);
+        deflateAsync.mockResolvedValueOnce(emptyView);
+        onMessage!({id: 11, data: smallBytes});
+        await Promise.resolve();
+        await Promise.resolve();
+        expect(postMessage).toHaveBeenLastCalledWith({id: 11, bytes: emptyView});
+
+        if (typeof SharedArrayBuffer !== 'undefined') {
+            const sharedView = new Uint8Array(new SharedArrayBuffer(4));
+            deflateAsync.mockResolvedValueOnce(sharedView);
+            onMessage!({id: 12, data: smallBytes});
+            await Promise.resolve();
+            await Promise.resolve();
+            expect(postMessage).toHaveBeenLastCalledWith({id: 12, bytes: sharedView});
+        }
 
         onMessage!({id: 4, data: 'invalid'});
         expect(postMessage).toHaveBeenCalledWith({id: 4, error: expect.stringContaining('无效任务')});
@@ -408,6 +434,115 @@ describe('扩展 ZIP 无损 WASM 压缩', () => {
         control.start = (worker) => worker.emit('message', null);
         await expect(compactExtensionZip(zipPath, root, {cacheDirectory: emptyCache})).rejects.toThrow('无效数据');
         released();
+    });
+    it.each(['mismatch-mid', 'truncated', 'extended'] as const)(
+        '流式 ZIP 校验准确检测多块匹配、字节篡改、截断与追加（%s）', async mode => {
+            // 使用 > 1 MiB 不可压随机结构（stored 大块）确保 fileEqualsBuffer 跨越多个 1 MiB 分块。
+            const bigPayload = Buffer.alloc(1_500_000);
+            for (let i = 0; i < bigPayload.length; i += 1) bigPayload[i] = (i * 73 + (i >>> 8) * 17) & 0xff;
+            const zip = new JSZip();
+            names.forEach((name, index) => zip.file(name, source(index), {date, createFolders: false, compression: 'DEFLATE'}));
+            zip.file('big.bin', bigPayload, {date, createFolders: false, compression: 'STORE'});
+            const original = await zip.generateAsync({type: 'nodebuffer', platform: 'UNIX', compression: 'DEFLATE', compressionOptions: {level: 1}});
+            await fs.writeFile(zipPath, original);
+
+            const nativeWrite = fs.writeFile;
+            control.start = (worker, data, id) => {
+                const mutated = Buffer.from(original);
+                if (mode === 'mismatch-mid') {
+                    const offset = Math.min(1_100_000, mutated.length - 1);
+                    mutated[offset] = mutated[offset]! ^ 1;
+                    void nativeWrite(zipPath, mutated).then(() => worker.emit('message', {id, bytes: deflateRawSync(data, {level: 9})}));
+                } else if (mode === 'truncated') {
+                    void nativeWrite(zipPath, mutated.subarray(0, mutated.length - 3)).then(() => worker.emit('message', {id, bytes: deflateRawSync(data, {level: 9})}));
+                } else {
+                    void nativeWrite(zipPath, Buffer.concat([mutated, Buffer.from([0x01, 0x02])])).then(() => worker.emit('message', {id, bytes: deflateRawSync(data, {level: 9})}));
+                }
+            };
+            await expect(compact()).rejects.toThrow('压缩期间 ZIP 已被其他任务改写');
+            released();
+        });
+    it('并发缓存校验保持 miss 顺序确定性，并安全处理分片短写与零字节写入异常', async () => {
+        const zip = new JSZip();
+        names.forEach((name, index) => zip.file(name, source(index), {date, createFolders: false, compression: 'DEFLATE'}));
+        zip.file('chunk-a.js', Buffer.from(('alpha-content-').repeat(300)), {date, createFolders: false, compression: 'DEFLATE'});
+        zip.file('chunk-b.js', Buffer.from(('beta-content-').repeat(300)), {date, createFolders: false, compression: 'DEFLATE'});
+        const original = await zip.generateAsync({type: 'nodebuffer', platform: 'UNIX', compression: 'DEFLATE', compressionOptions: {level: 1}});
+        await fs.writeFile(zipPath, original);
+
+        // 模拟缓存文件 handle.write 短写分片，验证无需 Buffer.concat 也能完整落盘。
+        const nativeOpen = fs.open;
+        let shortWriteCalls = 0;
+        const openSpy = vi.spyOn(fs, 'open').mockImplementation(async (file, flags, permissions) => {
+            const handle = await nativeOpen(file, flags, permissions);
+            if (String(file).includes('.deflate-cache.')) {
+                const nativeHandleWrite = handle.write.bind(handle) as unknown as (
+                    buffer: Uint8Array,
+                    offset?: number | null,
+                    length?: number | null,
+                    position?: number | null,
+                ) => Promise<{bytesWritten: number; buffer: Uint8Array}>;
+                vi.spyOn(handle, 'write').mockImplementation((async (buffer: Uint8Array, offset = 0, length = 0) => {
+                    shortWriteCalls += 1;
+                    const step = Math.min(length, 16);
+                    return nativeHandleWrite(buffer, offset, step);
+                }) as unknown as typeof handle.write);
+            }
+            return handle;
+        });
+
+        const first = await compact({concurrency: 2});
+        expect(shortWriteCalls).toBeGreaterThan(first.entries.length);
+        openSpy.mockRestore();
+
+        // 删除中间一条缓存，验证并发读校验后仍按确定性顺序重压并命中其余缓存。
+        await fs.writeFile(zipPath, original);
+        await fs.rm(resolve(cache, `${first.entries[1]!.sha256}.deflate-cache`));
+        control.tasks.length = 0;
+        const second = await compact({concurrency: 2});
+        expect(second.entries.filter(entry => !entry.cacheHit).map(entry => entry.name)).toEqual([first.entries[1]!.name]);
+        expect(control.tasks).toHaveLength(1);
+
+        // handle.write 返回 0 字节时必须显式抛错并清理临时文件。
+        await fs.writeFile(zipPath, original);
+        await fs.rm(resolve(cache, `${first.entries[0]!.sha256}.deflate-cache`));
+        vi.spyOn(fs, 'open').mockImplementation(async (file, flags, permissions) => {
+            const handle = await nativeOpen(file, flags, permissions);
+            if (String(file).includes('.deflate-cache.')) {
+                vi.spyOn(handle, 'write').mockImplementation((async () => ({bytesWritten: 0, buffer: Buffer.alloc(0)})) as unknown as typeof handle.write);
+            }
+            return handle;
+        });
+        await expect(compact({concurrency: 1})).rejects.toThrow('未推进字节偏移');
+        expect((await fs.readdir(cache)).filter(name => name.endsWith('.tmp'))).toEqual([]);
+    });
+    it('流式校验支持无变化重压且多缓存条目损坏时拒绝并保留原包', async () => {
+        const original = await fixture({level: 9});
+        control.start = (worker, data, id) => worker.emit('message', {id, bytes: deflateRawSync(data, {level: 0})});
+        await expect(compact()).resolves.toMatchObject({savedBytes: 0});
+        expect(await fs.readFile(zipPath)).toEqual(original);
+
+        const entries = await fs.readdir(cache);
+        const target = entries.find(name => name.endsWith('.deflate-cache'))!;
+        const targetPath = resolve(cache, target);
+        const data = await fs.readFile(targetPath);
+        data[32] = data[32]! ^ 1;
+        await fs.writeFile(targetPath, data);
+        await expect(compact()).rejects.toThrow('缓存校验');
+        expect(await fs.readFile(zipPath)).toEqual(original);
+    });
+    it('流式 ZIP 校验在读取途中发生并发截断（bytesRead=0）时立即拒绝', async () => {
+        await fixture({level: 9});
+        control.start = (worker, data, id) => worker.emit('message', {id, bytes: deflateRawSync(data, {level: 0})});
+        const nativeOpen = fs.open;
+        vi.spyOn(fs, 'open').mockImplementation(async (file, flags, permissions) => {
+            const handle = await nativeOpen(file, flags, permissions);
+            if (file === zipPath && flags === 'r') {
+                vi.spyOn(handle, 'read').mockImplementation((async (buffer: Uint8Array) => ({bytesRead: 0, buffer})) as unknown as typeof handle.read);
+            }
+            return handle;
+        });
+        await expect(compact()).rejects.toThrow('压缩期间 ZIP 已被其他任务改写');
     });
 });
 

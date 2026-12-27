@@ -8,9 +8,8 @@ import fs from 'node:fs';
 import {createHash} from 'node:crypto';
 import {dirname, resolve} from 'node:path';
 import {normalizePath, type Plugin} from 'vite-userscript';
-import {cacheUserscriptBuildGzip} from '../buildCompressionCache';
 import {encodeUserscriptDataCompact} from '../buildDataEncoding';
-import {gzipLargeStandaloneUserscriptData, gzipUserscriptBuildData} from '../buildGzip';
+import {gzipLargeStandaloneUserscriptData, gzipStandaloneUserscriptDataBest, gzipUserscriptBuildData} from '../buildGzip';
 import {packKeyColumn} from '../languageData';
 
 // 界面词典只按 key 查询，稳定排序把相似 key 聚在一起，提高静态 JSON 压缩率；数组顺序保持原样。
@@ -26,11 +25,10 @@ export async function gzipStandaloneUiMessagesForRoot(
     compress = gzipLargeStandaloneUserscriptData,
 ): Promise<Buffer> {
     if (compress === gzipLargeStandaloneUserscriptData) {
-        return cacheUserscriptBuildGzip(input, root, async data => {
-            const baseline = gzipUserscriptBuildData(data, undefined, true);
-            const candidate = await compress(data, root);
-            return candidate.byteLength < baseline.byteLength ? candidate : baseline;
-        }, 'standalone-pako-vs-zopfli-v1');
+        return gzipStandaloneUserscriptDataBest(input, root, {
+            minimumSize: 65_536,
+            variant: 'standalone-pako-vs-zopfli-v1',
+        });
     }
     const baseline = gzipUserscriptBuildData(input, undefined, true);
     const candidate = await compress(input, root);
@@ -141,11 +139,10 @@ export function createUserscriptCatalogCompressionPluginForRoot(
                     ].join('\n');
                 };
                 if (compressStandalone === gzipLargeStandaloneUserscriptData) {
-                    return cacheUserscriptBuildGzip(data, root, async raw => {
-                        const baseline = gzipUserscriptBuildData(raw, undefined, true);
-                        const candidate = await compressStandalone(raw, root, 0);
-                        return candidate.byteLength < baseline.byteLength ? candidate : baseline;
-                    }, 'standalone-workspace-i18n-pako-vs-zopfli-v1').then(emit);
+                    return gzipStandaloneUserscriptDataBest(data, root, {
+                        minimumSize: 0,
+                        variant: 'standalone-workspace-i18n-pako-vs-zopfli-v1',
+                    }).then(emit);
                 }
                 const baseline = gzipUserscriptBuildData(data, undefined, true);
                 return compressStandalone(data, root, 0)
@@ -172,17 +169,17 @@ export function createUserscriptCatalogCompressionPluginForRoot(
             };
             // 站点目录使用构建期 worker；较大结果保留现有紧凑 gzip。
             if (compressStandalone === gzipLargeStandaloneUserscriptData) {
-                return cacheUserscriptBuildGzip(data, root, async raw => {
-                    const baseline = gzipUserscriptBuildData(raw, undefined, true);
-                    const candidate = await compressStandalone(raw, root, 0);
-                    return candidate.byteLength < baseline.byteLength ? candidate : baseline;
-                }, 'standalone-catalog-pako-vs-zopfli-v1').then(emit);
+                return gzipStandaloneUserscriptDataBest(data, root, {
+                    minimumSize: 0,
+                    variant: 'standalone-catalog-pako-vs-zopfli-v1',
+                }).then(emit);
             }
             const baseline = gzipUserscriptBuildData(data, undefined, true);
             return compressStandalone(data, root, 0)
                 .then(candidate => emit(candidate.byteLength < baseline.byteLength ? candidate : baseline));
         },
         transform(code, id) {
+            if (!id.includes('catalog.ts')) return null;
             if (normalizePath(id.split('?')[0] ?? id) !== siteCatalogIndexPath) return null;
             const eagerPack = 'export const builtinSiteRulePack = Object.freeze({\n    version: 1,\n    profiles,\n    rules: [...established, ...websites],\n}) as SiteRulePack;';
             const eagerProtected = 'export const builtinProtectedRuleIds: ReadonlySet<string> = new Set(\n    (established as ReadonlyArray<{id: string}>).map((rule) => rule.id),\n);';

@@ -55,6 +55,7 @@ import * as subframeDomain from '@/src/core/site-rules/subframeDomain';
 import {
     compactChineseCatalogBuildPlugin,
     encodeCompactChineseCatalog,
+    groupStemPrefixesBySegment,
     scopedChineseCatalogBuildPlugin,
     selectReachableChineseMessages,
 } from '@/scripts/i18n/scopedChineseCatalogPlugin';
@@ -368,13 +369,22 @@ describe('subframe site rules and scoped Chinese catalog plugins', () => {
             'const a = t("popup.compact.translate");',
             'const b = t(`sidepanel.${name}`);',
             'const c = "工具栏图标点击行为";',
+            'const d = "popup.provider" + suffix;',
+            'const e = "nonexistent.prefix" + suffix;',
         ].join('\n');
         const selected = selectReachableChineseMessages(code);
         expect(selected['popup.compact.translate']).toBe('翻译');
         expect(selected['sidepanel.title']).toBe('侧边栏翻译');
         expect(selected['toolbar.click.label']).toBe('工具栏图标点击行为');
+        expect(selected['popup.providers.title']).toBe(zhCNMessages['popup.providers.title']);
         expect(selected['settings.headers.title']).toBeUndefined();
-        expect(Object.keys(selected).length).toBeLessThan(100);
+        expect(Object.keys(selected).length).toBeLessThan(120);
+
+        expect(groupStemPrefixesBySegment([])).toBeNull();
+        expect(groupStemPrefixesBySegment(['popup.provider', 'popup.compact', 'sidepanel.title'])).toEqual(new Map([
+            ['popup', ['popup.provider', 'popup.compact']],
+            ['sidepanel', ['sidepanel.title']],
+        ]));
     });
 
     it('attaches lightweight site rules to content scripts (top and subframe) and scoped zh-CN only to content/background', () => {
@@ -442,6 +452,57 @@ describe('subframe site rules and scoped Chinese catalog plugins', () => {
             const fullZhKeys = Object.keys(zhCNMessages);
             expect(parsed.indices).toEqual(Object.keys(parsed.catalog).map(key => fullZhKeys.indexOf(key)));
         }
+
+        // Verify pure third-party vendor chunks are excluded from scanning, while app chunks and sentinel chunks are always scanned.
+        const vendorSkipBundle = {
+            'background.js': {
+                type: 'chunk',
+                fileName: 'background.js',
+                code: 'const catalog = JSON.parse("__FLUENTREAD_SCOPED_ZH_CN_CATALOG__"); const indices = JSON.parse("__FLUENTREAD_SCOPED_ZH_CN_INDICES__"); const k = "popup.compact.translate";',
+            },
+            'content-scripts/chunks/vue-runtime-abc123.js': {
+                type: 'chunk',
+                fileName: 'content-scripts/chunks/vue-runtime-abc123.js',
+                code: 'const ignored = "settings.headers.title";',
+            },
+            'content-scripts/chunks/cs-html-entities-def.js': {
+                type: 'chunk',
+                fileName: 'content-scripts/chunks/cs-html-entities-def.js',
+                code: 'const ignored = "toolbar.click.label";',
+            },
+            'content-scripts/chunks/cs-service-brand-icons-ghi.js': {
+                type: 'chunk',
+                fileName: 'content-scripts/chunks/cs-service-brand-icons-ghi.js',
+                code: 'const ignored = "sidepanel.title";',
+            },
+            'content-scripts/chunks/cs-mathml-jkl.js': {
+                type: 'chunk',
+                fileName: 'content-scripts/chunks/cs-mathml-jkl.js',
+                code: 'const ignored = "settings.headers.title";',
+            },
+            'content-scripts/chunks/cs-markdown-mno.js': {
+                type: 'chunk',
+                fileName: 'content-scripts/chunks/cs-markdown-mno.js',
+                code: 'const ignored = "settings.headers.title";',
+            },
+            'content-scripts/chunks/cs-defuddle-pqr.js': {
+                type: 'chunk',
+                fileName: 'content-scripts/chunks/cs-defuddle-pqr.js',
+                code: 'const ignored = "settings.headers.title";',
+            },
+            'content-scripts/chunks/cs-shared-core-xyz.js': {
+                type: 'chunk',
+                fileName: 'content-scripts/chunks/cs-shared-core-xyz.js',
+                code: 'const kept = "common.close";',
+            },
+        };
+        generateBundle({}, vendorSkipBundle);
+        const vendorParsed = new Function(`${vendorSkipBundle['background.js'].code}; return {catalog, indices};`)() as {catalog: Record<string, string>; indices: number[]};
+        expect(vendorParsed.catalog['popup.compact.translate']).toBe('翻译');
+        expect(vendorParsed.catalog['common.close']).toBe(zhCNMessages['common.close']);
+        expect(vendorParsed.catalog['settings.headers.title']).toBeUndefined();
+        expect(vendorParsed.catalog['toolbar.click.label']).toBeUndefined();
+        expect(vendorParsed.catalog['sidepanel.title']).toBeUndefined();
 
         // Verify compactChineseCatalogBuildPlugin reconstructs full zhCNMessages with 100% identical values and exact key order.
         const compactPlugin = compactChineseCatalogBuildPlugin();

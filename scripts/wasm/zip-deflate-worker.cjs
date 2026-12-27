@@ -5,6 +5,15 @@
 const {parentPort} = require('node:worker_threads');
 const {deflateAsync} = require('@gfx/zopfli');
 
+function isTransferableArrayBuffer(bytes) {
+    return ArrayBuffer.isView(bytes)
+        && bytes.byteLength > 0
+        && bytes.buffer != null
+        && bytes.byteOffset === 0
+        && bytes.byteLength === bytes.buffer.byteLength
+        && Object.prototype.toString.call(bytes.buffer) === '[object ArrayBuffer]';
+}
+
 parentPort.on('message', (message) => {
     const id = message && message.id;
     const data = message && message.data;
@@ -18,7 +27,13 @@ parentPort.on('message', (message) => {
             ? {numiterations: 1, blocksplitting: true}
             : {numiterations: 1, blocksplitting: false};
     deflateAsync(data, options).then(
-        (bytes) => parentPort.postMessage({id, bytes}),
+        (bytes) => {
+            if (isTransferableArrayBuffer(bytes)) {
+                parentPort.postMessage({id, bytes}, [bytes.buffer]);
+            } else {
+                parentPort.postMessage({id, bytes});
+            }
+        },
         (error) => parentPort.postMessage({id, error: error instanceof Error ? error.message : String(error)}),
     );
 });

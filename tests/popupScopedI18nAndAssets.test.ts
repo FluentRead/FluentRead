@@ -28,7 +28,8 @@ import {
 import {zhCNMessages} from '@/src/core/i18n/messages/zh-CN';
 import {expandCompactUiLanguageBundle, isCompactUiLanguageBundle} from '@/src/core/i18n/remoteLanguagePacks';
 import {getPopupUiLanguageBundlePath} from '@/src/platform/i18n/uiLanguageBundles';
-import {getPopupScopeCatalog} from '@/scripts/i18n/popupScopedCatalog';
+import {filterPopupUiLanguageBundle, getPopupScopeCatalog} from '@/scripts/i18n/popupScopedCatalog';
+import {extractBundleLookupIndex} from '@/scripts/i18n/scopedChineseCatalogPlugin';
 import {createPopupUiLanguageBundleFiles} from '@/scripts/i18n/extensionLanguageBundles';
 import {compactChineseCatalogBuildPlugin} from '@/scripts/i18n/scopedChineseCatalogPlugin';
 import PopupServiceAvatar, {ensurePopupServiceBrandIconsLoaded} from '@/src/app/popup/PopupServiceAvatar.vue';
@@ -219,13 +220,33 @@ describe('Popup-scoped offline non-zh-CN language bundles & runtime loader', () 
             expect(localized, `untranslated legacy string in popup en-US: ${text}`).not.toMatch(/[\u3400-\u9FFF]/u);
         }
 
-        // Verify disk cache hit & corrupt-cache rebuild in isolated temp dir
+        // Verify disk cache hit, forceRefresh consistency & derived filter data caching (including synthetic scope)
         const tempRoot = mkdtempSync(join(tmpdir(), 'fluentread-popup-i18n-cache-'));
         try {
-            // Re-run against PROJECT_ROOT (warm cache) should return byte-identical output
             const second = createPopupUiLanguageBundleFiles(PROJECT_ROOT);
             expect(second).toEqual(popupFiles);
-            // Corrupting a temp file doesn't impact PROJECT_ROOT
+            const refreshedScope = getPopupScopeCatalog(PROJECT_ROOT, {forceRefresh: true});
+            expect(Object.keys(refreshedScope.zhCNMessages).length).toBeGreaterThan(150);
+            const sampleBundle = {
+                messages: {'common.brand': 'Brand'},
+                legacyText: {'即时翻译': 'Instant', '完全未引用旧文案': 'Unused'},
+                legacyPatterns: {early: [], late: []},
+            };
+            expect(filterPopupUiLanguageBundle(sampleBundle, refreshedScope)).toEqual(
+                filterPopupUiLanguageBundle(sampleBundle, refreshedScope),
+            );
+            const syntheticScope = {
+                files: [],
+                sourceDigest: 'synthetic',
+                zhCNMessages: {'common.brand': '流畅阅读'},
+                lookup: extractBundleLookupIndex('const a = "即时翻译";'),
+                zhValues: new Set(['流畅阅读']),
+            };
+            expect(filterPopupUiLanguageBundle(sampleBundle, syntheticScope)).toEqual({
+                messages: {'common.brand': 'Brand'},
+                legacyText: {'即时翻译': 'Instant'},
+                legacyPatterns: {early: [], late: []},
+            });
             writeFileSync(join(tempRoot, 'marker.txt'), 'ok', 'utf8');
         } finally {
             rmSync(tempRoot, {recursive: true, force: true});

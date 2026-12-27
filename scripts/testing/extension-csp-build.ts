@@ -1,7 +1,78 @@
 import {createHash} from 'node:crypto';
 import fs from 'node:fs';
+import {resolve} from 'node:path';
+import {fileURLToPath} from 'node:url';
 import type {Plugin} from 'vite';
 import {compactPdfWorkerLookupTables} from '../wasm/pdf-worker-tables-slim-build';
+
+const PROJECT_ROOT = resolve(fileURLToPath(new URL('../..', import.meta.url)));
+const DEFAULT_CSP_CACHE_DIR = resolve(PROJECT_ROOT, '.wxt/cache/extension-csp');
+let cachedCspCodeHash: string | undefined;
+
+function getCspCodeHash(): string {
+    if (cachedCspCodeHash === undefined) {
+        const selfBytes = fs.readFileSync(fileURLToPath(import.meta.url));
+        const tablesBytes = fs.readFileSync(resolve(PROJECT_ROOT, 'scripts/wasm/pdf-worker-tables-slim-build.ts'));
+        cachedCspCodeHash = createHash('sha256')
+            .update(selfBytes)
+            .update('\0')
+            .update(tablesBytes)
+            .digest('hex')
+            .slice(0, 16);
+    }
+    return cachedCspCodeHash;
+}
+
+function sha256Hex(value: string): string {
+    return createHash('sha256').update(value).digest('hex');
+}
+
+function isEnoentError(error: unknown): boolean {
+    return typeof error === 'object' && error !== null && (error as {code?: unknown}).code === 'ENOENT';
+}
+
+function writeAtomicUtf8(targetPath: string, content: string): void {
+    const tempPath = `${targetPath}.${process.pid}.${Date.now()}.${Math.random().toString(16).slice(2)}.tmp`;
+    try {
+        fs.writeFileSync(tempPath, content, 'utf8');
+        fs.renameSync(tempPath, targetPath);
+    } catch (error) {
+        fs.rmSync(tempPath, {force: true});
+        throw error;
+    }
+}
+
+function readCachedWorkerSource(cacheDir: string, baseName: string): string | null {
+    const dataPath = resolve(cacheDir, `${baseName}.mjs`);
+    const metaPath = resolve(cacheDir, `${baseName}.meta.json`);
+    let rawMeta: string;
+    let content: string;
+    try {
+        rawMeta = fs.readFileSync(metaPath, 'utf8');
+        content = fs.readFileSync(dataPath, 'utf8');
+    } catch (error) {
+        if (isEnoentError(error)) return null;
+        throw error;
+    }
+    let meta: {sha256?: unknown};
+    try {
+        meta = JSON.parse(rawMeta) as {sha256?: unknown};
+    } catch {
+        return null;
+    }
+    if (typeof meta.sha256 !== 'string') return null;
+    return sha256Hex(content) === meta.sha256 ? content : null;
+}
+
+function writeCachedWorkerSource(cacheDir: string, baseName: string, content: string): void {
+    fs.mkdirSync(cacheDir, {recursive: true});
+    writeAtomicUtf8(resolve(cacheDir, `${baseName}.mjs`), content);
+    writeAtomicUtf8(resolve(cacheDir, `${baseName}.meta.json`), JSON.stringify({sha256: sha256Hex(content)}));
+}
+
+export interface ExtensionCspBuildPluginOptions {
+    readonly cacheDir?: string;
+}
 
 /**
  * 固定版本依赖的扩展 CSP 适配。原始依赖、许可证及 WASM 字节保持不变；只在构建副本中
@@ -125,7 +196,9 @@ export function patchExtensionVendorSource(kind: ExtensionVendorSource, original
 }
 
 /** WXT 构建内的模块与 ?url worker 资源均适配；不改 node_modules 或源码仓库中的 vendor。 */
-export function extensionCspBuildPlugin(): Plugin {
+export function extensionCspBuildPlugin(options: ExtensionCspBuildPluginOptions = {}): Plugin {
+    const cacheDir = options.cacheDir ?? DEFAULT_CSP_CACHE_DIR;
+    const memoryWorkerCache = new Map<string, string>();
     const workerReferences = new Set<string>();
     const retainedReferences = new Set<string>();
     return {
@@ -143,7 +216,31 @@ export function extensionCspBuildPlugin(): Plugin {
             if ((!isLegacyWorker && !isModernWorker)
                 || !new URLSearchParams(id.split('?')[1] ?? '').has('url')) return;
             const kind: ExtensionVendorSource = isModernWorker ? 'pdfjs-modern-worker' : 'pdfjs-worker';
-            const source = patchExtensionVendorSource(kind, fs.readFileSync(file, 'utf8'));
+            const raw = fs.readFileSync(file, 'utf8');
+            const srcSha256 = sha256Hex(raw);
+            if (srcSha256 !== SOURCE_SHA256[kind]) {
+                throw new Error(`Unsupported ${kind} source: review extension CSP packaging before upgrading`);
+            }
+            const cacheKey = createHash('sha256')
+                .update(kind)
+                .update('\0')
+                .update(srcSha256)
+                .update('\0')
+                .update(getCspCodeHash())
+                .digest('hex')
+                .slice(0, 24);
+            const baseName = `${kind}-${cacheKey}`;
+            let source = memoryWorkerCache.get(baseName);
+            if (source === undefined) {
+                const diskCached = readCachedWorkerSource(cacheDir, baseName);
+                if (diskCached !== null) {
+                    source = diskCached;
+                } else {
+                    source = patchExtensionVendorSource(kind, raw);
+                    writeCachedWorkerSource(cacheDir, baseName, source);
+                }
+                memoryWorkerCache.set(baseName, source);
+            }
             const reference = this.emitFile({type: 'asset', fileName: 'assets/pdf.worker.min.mjs', source});
             workerReferences.add(reference);
             return `export default import.meta.ROLLUP_FILE_URL_${reference};`;

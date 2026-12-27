@@ -1,6 +1,7 @@
 import {transformSync} from 'esbuild';
 import {describe, expect, it, vi} from 'vitest';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import {createRequire} from 'node:module';
 import {pathToFileURL} from 'node:url';
@@ -137,6 +138,53 @@ describe('extension dependency CSP packaging', () => {
         expect(load.call({emitFile}, sources['pdfjs-worker'])).toBeUndefined();
         expect(load.call({emitFile}, `${sources['pdfjs-worker']}?url`)).toBe('export default import.meta.ROLLUP_FILE_URL_fixture;');
         expect(emitFile).toHaveBeenCalledWith({type: 'asset', fileName: 'assets/pdf.worker.min.mjs', source: patched('pdfjs-worker')});
+    });
+
+    it('将适配后的 PDF Worker 缓存于磁盘并在缓存损坏时自动重建', () => {
+        const cacheDir = fs.mkdtempSync(path.join(os.tmpdir(), 'fr-csp-cache-'));
+        try {
+            const emit1 = vi.fn(() => 'ref1');
+            const plugin1 = extensionCspBuildPlugin({cacheDir});
+            const load1 = plugin1.load as (this: unknown, id: string) => string | undefined;
+            expect(load1.call({emitFile: emit1}, `${sources['pdfjs-modern-worker']}?url`)).toBe('export default import.meta.ROLLUP_FILE_URL_ref1;');
+            const expected = patched('pdfjs-modern-worker');
+            expect(emit1).toHaveBeenCalledWith({type: 'asset', fileName: 'assets/pdf.worker.min.mjs', source: expected});
+
+            const cachedMjs = fs.readdirSync(cacheDir).find((name) => name.endsWith('.mjs'))!;
+            const emit2 = vi.fn(() => 'ref2');
+            const plugin2 = extensionCspBuildPlugin({cacheDir});
+            const load2 = plugin2.load as (this: unknown, id: string) => string | undefined;
+            load2.call({emitFile: emit2}, `${sources['pdfjs-modern-worker']}?url`);
+            expect(emit2).toHaveBeenCalledWith({type: 'asset', fileName: 'assets/pdf.worker.min.mjs', source: expected});
+
+            fs.writeFileSync(path.join(cacheDir, cachedMjs), 'corrupted');
+            const emit3 = vi.fn(() => 'ref3');
+            const plugin3 = extensionCspBuildPlugin({cacheDir});
+            const load3 = plugin3.load as (this: unknown, id: string) => string | undefined;
+            load3.call({emitFile: emit3}, `${sources['pdfjs-modern-worker']}?url`);
+            expect(emit3).toHaveBeenCalledWith({type: 'asset', fileName: 'assets/pdf.worker.min.mjs', source: expected});
+            expect(fs.readFileSync(path.join(cacheDir, cachedMjs), 'utf8')).toBe(expected);
+
+            const failDir = fs.mkdtempSync(path.join(os.tmpdir(), 'fr-csp-fail-'));
+            try {
+                const failPlugin = extensionCspBuildPlugin({cacheDir: failDir});
+                const failLoad = failPlugin.load as (this: unknown, id: string) => string | undefined;
+                const renameSpy = vi.spyOn(fs, 'renameSync').mockImplementationOnce(() => {
+                    throw new Error('simulated rename failure');
+                });
+                try {
+                    expect(() => failLoad.call({emitFile: vi.fn(() => 'ref')}, `${sources['pdfjs-modern-worker']}?url`))
+                        .toThrow(/simulated rename failure/u);
+                } finally {
+                    renameSpy.mockRestore();
+                }
+                expect(fs.readdirSync(failDir).filter((name) => name.endsWith('.tmp'))).toEqual([]);
+            } finally {
+                fs.rmSync(failDir, {recursive: true, force: true});
+            }
+        } finally {
+            fs.rmSync(cacheDir, {recursive: true, force: true});
+        }
     });
 
     it('摇树删除未使用的 PDF Worker，实际引用时保留 CSP 安全的资源', async () => {

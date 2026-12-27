@@ -437,7 +437,7 @@ describe('界面语言资源按需加载', () => {
         expect(readCalls).toBe(3);
     });
 
-    it('createExtensionUiLanguageBundleFiles 按输入摘要读写磁盘缓存并在缓存损坏时自动重建', () => {
+    it('createExtensionUiLanguageBundleFiles 按输入摘要读写磁盘缓存并在缓存损坏、旧信封或篡改时自动重建', () => {
         const tempRoot = mkdtempSync(join(tmpdir(), 'fluentread-ui-lang-cache-'));
         try {
             for (const asset of Object.values(REMOTE_LANGUAGE_BASE_ASSETS)) {
@@ -450,16 +450,39 @@ describe('界面语言资源按需加载', () => {
             const cacheFiles = readdirSync(cacheDir).filter(name => name.endsWith('.json'));
             expect(cacheFiles).toHaveLength(1);
 
-            // Warm cache hit returns byte-identical bundles
+            const cachePath = resolve(cacheDir, cacheFiles[0]!);
+            const envelope = JSON.parse(readFileSync(cachePath, 'utf8')) as {cacheKey: string; integrity?: string; files: Array<{relativeDest: string; contents: string}>};
+            expect(typeof envelope.integrity).toBe('string');
+
+            // Warm cache hit returns byte-identical bundles (also exercises baseline digest memoization)
             const second = createExtensionUiLanguageBundleFiles(tempRoot);
             expect(second).toEqual(first);
 
+            // Legacy envelope without SHA-256 integrity is rejected and atomically rewritten with integrity
+            writeFileSync(cachePath, JSON.stringify({cacheKey: envelope.cacheKey, files: envelope.files}), 'utf8');
+            const afterLegacy = createExtensionUiLanguageBundleFiles(tempRoot);
+            expect(afterLegacy).toEqual(first);
+            expect(typeof JSON.parse(readFileSync(cachePath, 'utf8')).integrity).toBe('string');
+
+            // Valid JSON payload tampering (same cacheKey, stale integrity) is detected and rebuilt
+            const tamperedFiles = envelope.files.map((item, idx) => (idx === 0 ? {...item, contents: '{}'} : item));
+            writeFileSync(cachePath, JSON.stringify({cacheKey: envelope.cacheKey, integrity: envelope.integrity, files: tamperedFiles}), 'utf8');
+            const afterTamper = createExtensionUiLanguageBundleFiles(tempRoot);
+            expect(afterTamper).toEqual(first);
+
             // Corrupted cache file is safely ignored and regenerated
-            const cachePath = resolve(cacheDir, cacheFiles[0]!);
             writeFileSync(cachePath, '{corrupted-json', 'utf8');
             const third = createExtensionUiLanguageBundleFiles(tempRoot);
             expect(third).toEqual(first);
             expect(() => JSON.parse(readFileSync(cachePath, 'utf8'))).not.toThrow();
+
+            // Mutating a pinned baseline file (same size, within racy-clean window) busts stat-keyed digest memoization and throws mismatch
+            const jaAsset = REMOTE_LANGUAGE_BASE_ASSETS['ja-JP'];
+            const jaPath = resolve(tempRoot, jaAsset.path);
+            const mutated = readFileSync(jaPath);
+            mutated[0] = mutated[0]! ^ 0x20;
+            writeFileSync(jaPath, mutated);
+            expect(() => createExtensionUiLanguageBundleFiles(tempRoot)).toThrow(/Pinned language base mismatch/);
         } finally {
             rmSync(tempRoot, {recursive: true, force: true});
         }

@@ -5,6 +5,7 @@
  * 模块边界：不执行源模块、不压缩可执行逻辑，不改远程语言资源；标准版只压缩完整消费的样式与界面注册表，避免目录表示阻止原有裁剪；沿用 pako，消费函数保持原实现，Greasy Fork 保留可读数据。
  */
 import {resolve} from 'node:path';
+import {createHash} from 'node:crypto';
 import {readFileSync} from 'node:fs';
 import {gunzipSync} from 'node:zlib';
 import {gzipLargeStandaloneUserscriptData, gzipUserscriptBuildData} from './buildGzip';
@@ -101,30 +102,74 @@ export function createUserscriptSettingsDataPlugin(root: string, enabled: boolea
         'LOCAL_TTS_MODE_OPTIONS', 'LOCAL_TTS_VOICE_OPTIONS',
     ]);
     const groupEnabled = enabled && fullOptions && groupStandalone;
-    const groupValues: Json[] = [];
+    const groupValuesJson: string[] = [];
     const groupIndices = new Map<string, number>();
+    interface GroupedFileMeta {
+        digest: string;
+        insertion: number;
+        allGrouped: boolean;
+        spans: Array<{name: string; index: number; start: number; end: number}>;
+        spansByName: Map<string, {index: number; start: number; end: number}>;
+    }
+    const groupFileMeta = new Map<string, GroupedFileMeta>();
+    const hasMarkerConflict = (sourceText: string) =>
+        sourceText.includes('__fluentreadInflateSettingsData')
+        || sourceText.includes('__fluentreadDecodeSettingsData')
+        || sourceText.includes('__fluentreadGetSettingsData');
     const refreshGroup = () => {
-      groupValues.length = 0;
-      groupIndices.clear();
-      if (groupEnabled) for (const [path, target] of targets) {
-        const selected = target.names.filter(name => groupedNames.has(name));
-        if (!selected.length) continue;
-        const source = ts.createSourceFile(path, readFileSync(path, 'utf8'), ts.ScriptTarget.Latest, true);
-        if ((source as ts.SourceFile & {parseDiagnostics: readonly ts.Diagnostic[]}).parseDiagnostics.length) {
-            throw new Error('Standalone settings data source has syntax errors');
-        }
-        for (const name of selected) {
-            const matches = source.statements.filter(ts.isVariableStatement)
-                .flatMap(statement => [...statement.declarationList.declarations]
-                    .filter(declaration => ts.isIdentifier(declaration.name) && declaration.name.text === name)
-                    .map(declaration => ({declaration, constant: Boolean(statement.declarationList.flags & ts.NodeFlags.Const)})));
-            if (matches.length !== 1 || !matches[0].constant || !matches[0].declaration.initializer) {
-                throw new Error(`Standalone settings data declaration changed: ${name}`);
+        groupValuesJson.length = 0;
+        groupIndices.clear();
+        groupFileMeta.clear();
+        if (!groupEnabled) return;
+        for (const [path, target] of targets) {
+            const selected = target.names.filter(name => groupedNames.has(name));
+            if (!selected.length) continue;
+            const raw = readFileSync(path, 'utf8');
+            const digest = createHash('sha256').update(raw).digest('hex');
+            const source = ts.createSourceFile(path, raw, ts.ScriptTarget.Latest, true);
+            if ((source as ts.SourceFile & {parseDiagnostics: readonly ts.Diagnostic[]}).parseDiagnostics.length) {
+                throw new Error('Standalone settings data source has syntax errors');
             }
-            groupIndices.set(`${path}\0${name}`, groupValues.length);
-            groupValues.push(literal(matches[0].declaration.initializer, !target.appearance));
+            const spans: Array<{name: string; index: number; start: number; end: number}> = [];
+            const spansByName = new Map<string, {index: number; start: number; end: number}>();
+            let validForFastPath = !hasMarkerConflict(raw);
+            for (const name of selected) {
+                const matches = source.statements.filter(ts.isVariableStatement)
+                    .flatMap(statement => [...statement.declarationList.declarations]
+                        .filter(declaration => ts.isIdentifier(declaration.name) && declaration.name.text === name)
+                        .map(declaration => ({
+                            declaration,
+                            constant: Boolean(statement.declarationList.flags & ts.NodeFlags.Const),
+                            exported: Boolean(statement.modifiers?.some(modifier => modifier.kind === ts.SyntaxKind.ExportKeyword)),
+                        })));
+                if (matches.length !== 1 || !matches[0].constant || !matches[0].declaration.initializer) {
+                    throw new Error(`Standalone settings data declaration changed: ${name}`);
+                }
+                const {declaration, exported} = matches[0];
+                const initializer = declaration.initializer!;
+                const data = literal(initializer, !target.appearance);
+                if (target.appearance && (!exported || !Array.isArray(data) || !data.length)) {
+                    validForFastPath = false;
+                }
+                const index = groupValuesJson.length;
+                groupIndices.set(`${path}\0${name}`, index);
+                groupValuesJson.push(JSON.stringify(data));
+                const span = {name, index, start: initializer.getStart(source), end: initializer.end};
+                spans.push(span);
+                spansByName.set(name, {index, start: span.start, end: span.end});
+            }
+            if (validForFastPath) {
+                spans.sort((left, right) => right.start - left.start);
+                const insertion = target.appearance ? source.statements[0].getStart(source) : 0;
+                groupFileMeta.set(path, {
+                    digest,
+                    insertion,
+                    allGrouped: selected.length === target.names.length,
+                    spans,
+                    spansByName,
+                });
+            }
         }
-      }
     };
     refreshGroup();
     const virtualId = '\0fluentread:standalone-settings-data';
@@ -137,7 +182,7 @@ export function createUserscriptSettingsDataPlugin(root: string, enabled: boolea
             if (!groupEnabled || id !== virtualId) return null;
             for (const [path, target] of targets) if (target.names.some(name => groupedNames.has(name))) this.addWatchFile(path);
             // JSON.stringify 会转义值中的换行；每行保存一个值，省去字符串的二次转义。
-            const input = Buffer.from(groupValues.map(value => JSON.stringify(value)).join('\n'));
+            const input = Buffer.from(groupValuesJson.join('\n'));
             const bytes = await gzipLargeStandaloneUserscriptData(input, root);
             const encoded = encodeUserscriptDataCompact(bytes);
             return "import {inflateWithPako} from '@/userscript/pakoRuntime';\n"
@@ -146,10 +191,26 @@ export function createUserscriptSettingsDataPlugin(root: string, enabled: boolea
                 + `export function getSettingsData(index) { values ||= inflateWithPako(decodeUserscriptData(${JSON.stringify(encoded)})).split("\\n"); return JSON.parse(values[index]); }`;
         },
         transform(code, id) {
-            const target = targets.get(normalizePath(id.split('?')[0]));
-            if (!enabled || !target) return null;
+            if (!enabled || (!id.endsWith('.ts') && !id.includes('.ts?'))) return null;
+            const hasQuery = id.includes('?');
+            const cleanId = normalizePath(hasQuery ? id.split('?', 1)[0] : id);
+            const target = targets.get(cleanId);
+            if (!target) return null;
             // 注册表只接受唯一物理模块；保留其它既有设置表的 query-id 契约。
-            if (target.appearance && id.includes('?')) return null;
+            if (target.appearance && hasQuery) return null;
+            const meta = !hasQuery && groupEnabled ? groupFileMeta.get(cleanId) : undefined;
+            const digestMatches = meta !== undefined && createHash('sha256').update(code).digest('hex') === meta.digest;
+            if (digestMatches && meta.allGrouped) {
+                let transformed = code;
+                for (const span of meta.spans) {
+                    transformed = transformed.slice(0, span.start)
+                        + `/* @__PURE__ */ __fluentreadGetSettingsData(${span.index})` + transformed.slice(span.end);
+                }
+                const importCode = "import {inflateWithPako as __fluentreadInflateSettingsData} from '@/userscript/pakoRuntime';\n"
+                    + "import {decodeUserscriptData as __fluentreadDecodeSettingsData} from '@/userscript/dataEncoding';\n"
+                    + `import {getSettingsData as __fluentreadGetSettingsData} from '${publicId}';\n`;
+                return {code: transformed.slice(0, meta.insertion) + importCode + transformed.slice(meta.insertion), map: null};
+            }
             const unsupported = () => new Error('Userscript appearance registries must be unique exported const literal arrays');
             try {
                 const source = ts.createSourceFile(id, code, ts.ScriptTarget.Latest, true);
@@ -162,7 +223,7 @@ export function createUserscriptSettingsDataPlugin(root: string, enabled: boolea
                         .filter(declaration => ts.isIdentifier(declaration.name) && target.names.includes(declaration.name.text))
                         .map(declaration => ({declaration, constant: Boolean(statement.declarationList.flags & ts.NodeFlags.Const),
                             exported: Boolean(statement.modifiers?.some(modifier => modifier.kind === ts.SyntaxKind.ExportKeyword))})));
-                if (code.includes('__fluentreadInflateSettingsData') || code.includes('__fluentreadDecodeSettingsData') || code.includes('__fluentreadGetSettingsData')
+                if (hasMarkerConflict(code)
                     || target.names.some(name => declarations.filter(entry => entry.declaration.name.getText(source) === name).length !== 1)
                     || declarations.some(entry => !entry.constant || !entry.declaration.initializer || target.appearance && !entry.exported)) {
                     throw new Error(`Standalone settings data declaration changed: ${target.names.join(', ')}`);
@@ -170,8 +231,18 @@ export function createUserscriptSettingsDataPlugin(root: string, enabled: boolea
                 let transformed = code;
                 let usesGroup = false;
                 for (const entry of [...declarations].sort((left, right) => right.declaration.pos - left.declaration.pos)) {
+                    const entryName = entry.declaration.name.getText(source);
                     const initializer = entry.declaration.initializer!;
-                    const shared = target.sharedLocale?.table === entry.declaration.name.getText(source) ? target.sharedLocale : undefined;
+                    if (digestMatches) {
+                        const groupedSpan = meta.spansByName.get(entryName);
+                        if (groupedSpan !== undefined) {
+                            usesGroup = true;
+                            transformed = transformed.slice(0, groupedSpan.start)
+                                + `/* @__PURE__ */ __fluentreadGetSettingsData(${groupedSpan.index})` + transformed.slice(groupedSpan.end);
+                            continue;
+                        }
+                    }
+                    const shared = target.sharedLocale?.table === entryName ? target.sharedLocale : undefined;
                     let data: Json;
                     if (shared) {
                         const reference = declarations.find(item => item.declaration.name.getText(source) === shared.reference)!;
@@ -195,10 +266,10 @@ export function createUserscriptSettingsDataPlugin(root: string, enabled: boolea
                     } else data = literal(initializer, !target.appearance);
                     if (target.appearance && (!Array.isArray(data) || !data.length)) throw unsupported();
                     const json = JSON.stringify(data);
-                    const groupIndex = id.includes('?') ? undefined
-                        : groupIndices.get(`${normalizePath(id)}\0${entry.declaration.name.getText(source)}`);
+                    const groupIndex = hasQuery ? undefined
+                        : groupIndices.get(`${cleanId}\0${entryName}`);
                     if (groupIndex !== undefined) {
-                        if (JSON.stringify(groupValues[groupIndex]) !== json) throw new Error('Standalone grouped settings data changed during build');
+                        if (groupValuesJson[groupIndex] !== json) throw new Error('Standalone grouped settings data changed during build');
                         usesGroup = true;
                         transformed = transformed.slice(0, initializer.getStart(source))
                             + `/* @__PURE__ */ __fluentreadGetSettingsData(${groupIndex})` + transformed.slice(initializer.end);

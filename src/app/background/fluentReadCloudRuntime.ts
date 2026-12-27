@@ -43,7 +43,7 @@ export function createFluentReadCloudRuntime(mutations: ConfigMutationCoordinato
         applyConfig: value => mutations.run(async () => {
             await configReady;
             const imported = prepareConfigForImport(
-                {...value, videoServiceDefaultMigrated: true},
+                {...value, videoServiceDefaultMigrated: true, selectionTranslatorMultiClickDefaultMigrated: true},
                 config,
                 {credentialMode: 'replace'},
             );

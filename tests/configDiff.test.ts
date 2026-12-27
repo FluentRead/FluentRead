@@ -993,6 +993,7 @@ describe('配置差异预览', () => {
             count: 1,
             persistCredentials: false,
             videoServiceDefaultMigrated: false,
+            selectionTranslatorMultiClickDefaultMigrated: false,
             __fluentConfigRevision: 2,
         }, {
             token: {openai: 'new-token'},
@@ -1013,6 +1014,7 @@ describe('配置差异预览', () => {
             count: 2,
             persistCredentials: true,
             videoServiceDefaultMigrated: true,
+            selectionTranslatorMultiClickDefaultMigrated: true,
             __fluentConfigRevision: 3,
         });
         expect(result.changeCount).toBe(1);

@@ -231,6 +231,7 @@ export function prepareConfigForImport(
     count: currentConfig.count,
     videoServiceDefaultMigrated: currentConfig.videoServiceDefaultMigrated,
     aiPlatformDefaultRemovalMigrated: currentConfig.aiPlatformDefaultRemovalMigrated,
+    selectionTranslatorMultiClickDefaultMigrated: currentConfig.selectionTranslatorMultiClickDefaultMigrated,
   }, credentials))
   const ownServices = (field: 'token' | 'apiKeys' | 'secret') => {
     if (!Object.hasOwn(value, field) || !isRecord(value[field])) return []

@@ -332,6 +332,7 @@ describe('普通云备份范围与 v1 兼容', () => {
         expect(projected).not.toHaveProperty('selectionDictionaryWorkspace');
         expect(projected).not.toHaveProperty('aiPlatformDefaultRemovalMigrated');
         expect(projected).not.toHaveProperty('freeTranslationBilibiliDefaultApplied');
+        expect(projected).not.toHaveProperty('selectionTranslatorMultiClickDefaultMigrated');
 
         // 含 deeplx/custom 映射键的 v2 快照可无损往返，旧版携带内部迁移标记的 v2 快照也兼容零冲突
         const payload = completePayload(local) as {format: string; version: number; scope: string; config: Record<string, unknown>};
@@ -342,6 +343,7 @@ describe('普通云备份范围与 v1 兼容', () => {
                 ...payload.config,
                 aiPlatformDefaultRemovalMigrated: true,
                 freeTranslationBilibiliDefaultApplied: true,
+                selectionTranslatorMultiClickDefaultMigrated: true,
             },
         };
         expect(parseDriveSyncSnapshot(withLegacyMigrationFlags).config).toEqual(projected);

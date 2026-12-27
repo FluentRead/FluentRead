@@ -24,6 +24,7 @@ export const CONFIG_NON_RESTORABLE_FIELDS = [
     'count',
     'persistCredentials',
     'videoServiceDefaultMigrated',
+    'selectionTranslatorMultiClickDefaultMigrated',
     'uiLanguageSetupCompleted',
 ] as const;
 
@@ -59,7 +60,7 @@ export function toRestorableConfig(value: unknown): RestorableConfig {
     // 进入历史/备份的数据已经过运行时迁移。再次归一化一个不含内部标记的
     // 快照时要补回迁移上下文，否则用户主动选择的 DeepLX 会被误判为旧默认值。
     const snapshotSource = isConfigRecord(value)
-        ? {...value, videoServiceDefaultMigrated: true}
+        ? {...value, videoServiceDefaultMigrated: true, selectionTranslatorMultiClickDefaultMigrated: true}
         : value;
     const restorable = toPublicConfig(snapshotSource) as Record<string, unknown>;
     for (const field of CONFIG_NON_RESTORABLE_FIELDS) delete restorable[field];
@@ -82,6 +83,7 @@ export function restoreRestorableConfig(value: unknown, currentValue: unknown): 
         count: current.count,
         videoServiceDefaultMigrated: current.videoServiceDefaultMigrated,
         aiPlatformDefaultRemovalMigrated: current.aiPlatformDefaultRemovalMigrated,
+        selectionTranslatorMultiClickDefaultMigrated: current.selectionTranslatorMultiClickDefaultMigrated,
         uiLanguageSetupCompleted: current.uiLanguageSetupCompleted,
     });
     const credentials = dropCredentialsForChangedDestinations(

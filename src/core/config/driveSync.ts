@@ -73,6 +73,7 @@ export function toDriveSyncConfig(value: unknown): DriveSyncConfig {
         ? {
             aiPlatformDefaultRemovalMigrated: true,
             freeTranslationBilibiliDefaultApplied: true,
+            selectionTranslatorMultiClickDefaultMigrated: true,
             ...value,
         }
         : value);
@@ -93,6 +94,7 @@ const RETIRED_DRIVE_SYNC_KEYS = new Set<string>([
     'robot_id',
     'aiPlatformDefaultRemovalMigrated',
     'freeTranslationBilibiliDefaultApplied',
+    'selectionTranslatorMultiClickDefaultMigrated',
 ]);
 
 const LEGACY_V1_REQUIRED_CREDENTIAL_FIELDS = [

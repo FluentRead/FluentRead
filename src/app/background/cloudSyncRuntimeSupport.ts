@@ -60,7 +60,7 @@ export function createCloudSyncBasePorts(
             snapshot: prepareHydratedConfigForExport,
             async apply(value: Record<string, unknown>) {
                 await configReady;
-                const imported = prepareConfigForImport({...value, videoServiceDefaultMigrated: true}, config, {credentialMode: 'replace'});
+                const imported = prepareConfigForImport({...value, videoServiceDefaultMigrated: true, selectionTranslatorMultiClickDefaultMigrated: true}, config, {credentialMode: 'replace'});
                 if (!imported) throw new Error('配置导入失败');
                 imported.uiLanguageSetupCompleted = config.uiLanguageSetupCompleted;
                 await saveConfig(imported, {recordHistory: true, immediateHistory: true});

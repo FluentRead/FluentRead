@@ -637,4 +637,57 @@ describe('standalone manga reading panel prototype',()=>{
       vi.useRealTimers();
     }
   });
+
+  it('retrySelected re-queries props.list() with fresh coordinator token and handles unavailable/missing/throwing lists', async () => {
+    const {createMangaReadingCoordinator} = await import('@/src/features/image-translation/content/mangaReadingCoordinator');
+    const source = {surface: {id: 'p1'}, identity: 'id-1', ordinal: 1, kind: 'image' as const};
+    const source2 = {surface: {id: 'p2'}, identity: 'id-2', ordinal: 2, kind: 'image' as const};
+    let shouldFail = true;
+    const coord = createMangaReadingCoordinator({
+      live: () => true,
+      load: async () => shouldFail
+        ? {status: 'error' as const}
+        : {status: 'ready' as const, lines: [{text: '重试成功', sourceText: 'Retry OK', bbox: {x0: 0, y0: 0, x1: 10, y1: 10}}]},
+    });
+    coord.update([source, source2]);
+    const h = await mount();
+    h.props.list.mockImplementation(() => coord.list() as never);
+    h.props.read.mockImplementation((token: object, signal: AbortSignal) => coord.read(token, signal));
+    await h.instance.open(trusted); await h.tick();
+    h.button('图片 1')!.props.onClick(trusted);
+    for (let i = 0; i < 4; i++) await h.tick();
+    expect(h.panel.status).toBe('error');
+
+    // Simulate list refresh issuing brand-new tokens (stale old token would fail coordinator validation)
+    shouldFail = false;
+    coord.invalidate();
+    coord.update([source, source2]);
+    h.button('刷新结果')!.props.onClick(trusted);
+    for (let i = 0; i < 4; i++) await h.tick();
+    expect(h.panel.status).toBe('ready');
+    expect(h.get(n => n.tag === 'pre' && n.text === '重试成功')).toBeDefined();
+
+    // Error state retry when list throws / returns unavailable / returns empty / returns non-matching items
+    h.props.list.mockImplementationOnce(() => { throw new Error('boom'); });
+    h.panel.status = 'error';
+    h.panel.retrySelected(trusted); await h.tick();
+    expect(h.panel.status).toBe('unavailable');
+
+    h.props.list.mockImplementationOnce(() => ({status: 'unavailable'}) as never);
+    h.panel.status = 'error';
+    h.panel.retrySelected(trusted); await h.tick();
+    expect(h.panel.status).toBe('unavailable');
+
+    h.props.list.mockImplementationOnce(() => ({status: 'ready' as const, items: []}));
+    h.panel.status = 'error';
+    h.panel.retrySelected(trusted); await h.tick();
+    expect(h.panel.status).toBe('noCandidates');
+
+    h.props.list.mockImplementationOnce(() => ({status: 'ready' as const, items: [{kind: 'image' as const, ordinal: 2, token: {}}, {kind: 'image' as const, ordinal: 3, token: {}}]}));
+    h.panel.selected = {kind: 'image', ordinal: 1, token: {}};
+    h.panel.status = 'error';
+    h.panel.retrySelected(trusted); await h.tick();
+    expect(h.panel.selected).toBeNull();
+    expect(h.panel.status).toBe('');
+  });
 });

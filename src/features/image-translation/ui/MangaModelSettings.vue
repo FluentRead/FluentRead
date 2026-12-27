@@ -33,7 +33,7 @@
         <div><strong>{{ translateLegacy('精确文字分割（可选）') }}</strong><small>{{ translateLegacy('约 90 MB · 仅离线导入') }}</small><code data-i18n-ignore>{{ MANGA_TEXT_SEGMENTATION_ASSET.file }}</code></div>
         <span class="manga-resource-state" :class="{ready: status?.segmentationReady}">{{ translateLegacy(!status ? '正在检查' : status.segmentationReady ? '已就绪' : '未导入') }}</span>
       </div>
-      <div class="manga-model-controls"><button type="button" :disabled="busy || downloading" @click="input?.click()">{{ translateLegacy('导入已下载文件') }}</button><input ref="input" hidden type="file" multiple accept=".onnx,.txt" @change="importFiles" /></div>
+      <div class="manga-model-controls"><button type="button" :disabled="busy || downloading" @click="input?.click()">{{ translateLegacy('导入已下载文件') }}</button><input ref="input" hidden type="file" multiple accept=".onnx,.ort,.txt" @change="importFiles" /></div>
       <div v-if="status?.bytes" class="manga-model-storage">
         <small>{{ translateLegacy('已占用空间') }} · {{ Math.round(status.bytes / 1048576) }} MB</small>
         <div v-if="confirmingRemove" class="manga-model-remove-confirm">

@@ -86,6 +86,7 @@ export interface MangaReaderState {
     discoveryDirty: boolean;
     discoverySelector: string | null;
     areaFallback: boolean;
+    candidateCount: number;
     selectedCanvases: HTMLCanvasElement[];
     readingHref: string;
     readingPending: boolean;
@@ -153,10 +154,14 @@ export function discoverMangaElements(
         state.discoveredCanvases = [];
         state.discoveredBackgrounds = [];
         try {
-            state.discovered = Array.from(document.querySelectorAll(selector!))
-                .filter((image): image is HTMLImageElement => image.tagName === 'IMG' && !image.closest('[data-fluent-read-ui]'));
+            const matched = Array.from(document.querySelectorAll(selector!))
+                .filter((element) => !element.closest('[data-fluent-read-ui]'));
+            state.discovered = matched.filter((image): image is HTMLImageElement => image.tagName === 'IMG');
+            if (custom && ports.canvas) {
+                state.discoveredCanvases = matched.filter((element): element is HTMLCanvasElement => element.tagName === 'CANVAS');
+            }
         } catch { /* 无效用户选择器保持原图，不中断站点或生命周期。 */ }
-        if (site?.canvasSelector && ports.canvas) {
+        if (!custom && site?.canvasSelector && ports.canvas) {
             state.discoveredCanvases = Array.from(document.querySelectorAll(site.canvasSelector))
                 .filter((element): element is HTMLCanvasElement => element.tagName === 'CANVAS' && !element.closest('[data-fluent-read-ui]'));
         }

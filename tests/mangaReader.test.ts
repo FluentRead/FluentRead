@@ -327,6 +327,14 @@ describe('漫画站点适配与 DOM 生命周期', () => {
         f.reader.toggle();await flush();const list=f.reader.readingCandidates();if(list.status!=='ready')throw Error('unexpected');
         const count=f.ports.translate.mock.calls.length;expect(await f.reader.readReadingCandidate(list.items[0].token,new AbortController().signal)).toEqual({status:'unavailable'});
         expect(f.ports.translate).toHaveBeenCalledTimes(count);f.reader.dispose();
+
+        const pending=deferred();
+        const f2=readerFixture(true,undefined,undefined,undefined,undefined,undefined,{reading:{live:()=>true,load:vi.fn()}});
+        f2.ports.translate.mockReturnValueOnce(pending.promise);
+        f2.reader.toggle();await flush();
+        const list2=f2.reader.readingCandidates();if(list2.status!=='ready')throw Error('unexpected');
+        expect(await f2.reader.readReadingCandidate(list2.items[0].token,new AbortController().signal)).toEqual({status:'pending'});
+        pending.resolve();await flush();f2.reader.dispose();
     });
     it('观察候选需要可用来源与版本；旧观察者抛错和释放不能影响后续观察或重试',async()=>{
         const version={},reading={live:vi.fn(()=>true),version:vi.fn(()=>version),load:async()=>({status:'empty' as const})};
@@ -1745,6 +1753,80 @@ describe('漫画站点适配与 DOM 生命周期', () => {
     it('retry 对未处于可重试状态的图片返回 false 且不失效已打开面板', () => {
         const f = readerFixture(true, 'https://mangaplus.shueisha.co.jp/viewer/1024051');
         expect(f.reader.retry(f.image)).toBe(false);
+        f.reader.dispose();
+    });
+
+    it('自定义选择器匹配 CANVAS 时纳入 discoveredCanvases，并过滤 UI 内节点', async () => {
+        const customRules = [{hostname: 'custom.example', pathPrefix: '/chapter/', selector: '.reader-page'}];
+        const f = readerFixture(true, 'https://custom.example/chapter/1', () => customRules);
+        const canvas = f.document.createElement('canvas');
+        canvas.className = 'reader-page';
+        Object.defineProperties(canvas, {width: {value: 800, configurable: true}, height: {value: 1200, configurable: true}});
+        canvas.getBoundingClientRect = () => ({left: 0, top: 0, right: 800, bottom: 1200, width: 800, height: 1200} as DOMRect);
+        const uiWrap = f.document.createElement('div');
+        uiWrap.setAttribute('data-fluent-read-ui', '');
+        const uiCanvas = f.document.createElement('canvas');
+        uiCanvas.className = 'reader-page';
+        uiWrap.append(uiCanvas);
+        f.document.body.append(canvas, uiWrap);
+
+        const canvasTranslate = vi.fn(async () => undefined);
+        const reader = createMangaReader({
+            enabled: () => true,
+            siteRules: () => customRules,
+            identity: (img) => img.currentSrc || img.src,
+            translate: vi.fn(async () => undefined),
+            restore: vi.fn(),
+            release: vi.fn(),
+            failed: () => false,
+            changed: vi.fn(),
+            canvas: {
+                identity: (el) => el === canvas ? 'custom-canvas-1' : 'ui-canvas',
+                translate: canvasTranslate,
+                reuse: () => false,
+                restore: vi.fn(),
+                release: vi.fn(),
+                failed: () => false,
+                update: vi.fn(),
+            },
+        });
+        reader.toggle();
+        await flush();
+        expect(canvasTranslate).toHaveBeenCalledWith(canvas);
+        expect(canvasTranslate).toHaveBeenCalledTimes(1);
+        reader.dispose();
+        f.reader.dispose();
+    });
+
+    it('长条图分段时 pageCount 反映逻辑候选总数而非底层 observed IMG 数量', () => {
+        const f = readerFixture(true, 'https://mangaplus.shueisha.co.jp/viewer/1024052');
+        const img = f.image;
+        const seg1 = {image: img, source: 's1', width: 800, top: 0, height: 1000, contextTop: 0, contextHeight: 1000};
+        const seg2 = {image: img, source: 's2', width: 800, top: 1000, height: 1000, contextTop: 1000, contextHeight: 1000};
+        const seg3 = {image: img, source: 's3', width: 800, top: 2000, height: 1000, contextTop: 2000, contextHeight: 1000};
+        const reader = createMangaReader({
+            enabled: () => true,
+            identity: (el) => el.currentSrc || el.src,
+            translate: vi.fn(async () => undefined),
+            restore: vi.fn(),
+            release: vi.fn(),
+            failed: () => false,
+            changed: vi.fn(),
+            segments: {
+                prepare: () => new Map([[img, [seg1, seg2, seg3]]]),
+                identity: (s) => `${s.source}:${s.top}`,
+                pixels: () => 800 * 1000,
+                bounds: (s) => ({left: 0, top: s.top, right: 800, bottom: s.top + s.height, width: 800, height: s.height} as DOMRect),
+                translate: vi.fn(async () => undefined),
+                reuse: () => false,
+                restore: vi.fn(),
+                release: vi.fn(),
+                failed: () => false,
+                update: vi.fn(),
+            },
+        });
+        expect(reader.status().pageCount).toBe(3);
+        reader.dispose();
         f.reader.dispose();
     });
 });

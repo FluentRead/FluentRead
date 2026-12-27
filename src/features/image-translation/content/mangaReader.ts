@@ -51,6 +51,7 @@ function createMangaReaderState(): MangaReaderState {
         discoveryDirty: true,
         discoverySelector: null,
         areaFallback: false,
+        candidateCount: 0,
         selectedCanvases: [],
         readingHref: '',
         readingPending: true,
@@ -83,6 +84,7 @@ function clearReaderDiscovery(state: MangaReaderState, cancelSettling: () => voi
     state.mutation = null;
     state.observed.clear();
     state.ioObserved.clear();
+    state.candidateCount = 0;
     state.discovered = [];
     state.discoveredCanvases = [];
     state.discoveredBackgrounds = [];
@@ -151,6 +153,7 @@ function refreshMangaReader(
     state.areaFallback = detectAreaFallback(site, available, images.length > 0 || canvases.length > 0 || backgrounds.length > 0, rectOf, inViewport);
     const segmentIdentities = new Map<MangaImageSegment, string | null>();
     const candidates = buildAllMangaCandidates(ports, images, canvases, backgrounds, rectOf, inViewport, segmentIdentities);
+    state.candidateCount = candidates.length;
     // 原生 IO 会通知普通图片进出视口；分段在同一张长图内移动、画布和自定义选择器仍逐帧更新。
     state.needsScrollLayout = !state.intersection || site?.custom === true || !!site?.generic || candidates.some((page) => !isImage(page.image));
     const ahead = ports.prefetchPages ? normalizeMangaPrefetchPages(ports.prefetchPages()) : 0;
@@ -325,6 +328,7 @@ function disposeMangaReader(
     state.mutation?.disconnect();
     state.observed.clear();
     state.ioObserved.clear();
+    state.candidateCount = 0;
     state.discovered = [];
     state.discoveredCanvases = [];
     state.discoveredBackgrounds = [];
@@ -360,7 +364,7 @@ function getMangaReaderReadingCandidates(
 
 export function createMangaReader(ports: MangaReaderPorts) {
     const state = createMangaReaderState();
-    const decorate = (status: MangaTranslationStatus): MangaTranslationStatus => ({...status, pageCount: state.observed.size, areaFallback: state.areaFallback});
+    const decorate = (status: MangaTranslationStatus): MangaTranslationStatus => ({...status, pageCount: state.candidateCount, areaFallback: state.areaFallback});
     const session = createMangaSessionBridge(ports, decorate);
     const snapshotLive = (source: MangaReadingSource<MangaSurface>) => !state.disposed && !document.hidden && session.status().active
         && (window.location?.href || 'about:blank') === state.readingHref && ports.reading?.live(source, !!session.readingWaiting(source.surface, source.identity)) === true;

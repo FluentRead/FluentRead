@@ -254,9 +254,25 @@ function stepCandidate(delta: number, event: Event, fromKeyboard = false) {
     : null;
   void select(items.value[nextIndex]!, event, destination);
 }
+function matchRefreshedCandidate(candidates: readonly MangaReadingCandidate[], current: MangaReadingCandidate | null): MangaReadingCandidate | undefined {
+  return current
+    ? candidates.find(item => item.ordinal === current.ordinal && item.kind === current.kind)
+      ?? (candidates.length === 1 ? candidates[0] : undefined)
+    : (candidates.length === 1 ? candidates[0] : undefined);
+}
 function retrySelected(event: MouseEvent) {
   if (!event.isTrusted || !opened.value || !selected.value) return;
-  void select(selected.value, event);
+  const current = selected.value;
+  let list: MangaReadingList;
+  try { list = props.list(); } catch { status.value = 'unavailable'; return; }
+  if (list.status !== 'ready') {
+    status.value = list.status === 'unavailable' ? 'unavailable' : 'noCandidates';
+    return;
+  }
+  items.value = list.items;
+  const match = matchRefreshedCandidate(list.items, current);
+  if (match) void select(match, event);
+  else { selected.value = null; lines.value = []; status.value = list.items.length ? '' : 'noCandidates'; }
 }
 function refreshPending(allowDefer = true) {
   if (!opened.value || disposed) return;
@@ -271,10 +287,7 @@ function refreshPending(allowDefer = true) {
     }
     return;
   }
-  const match = current
-    ? list.items.find(item => item.ordinal === current.ordinal && item.kind === current.kind)
-      ?? (list.items.length === 1 ? list.items[0] : undefined)
-    : (list.items.length === 1 ? list.items[0] : undefined);
+  const match = matchRefreshedCandidate(list.items, current);
   items.value = list.items;
   if (match) void select(match, {isTrusted: true} as Event, null);
   else { selected.value = null; lines.value = []; status.value = list.items.length ? '' : 'noCandidates'; }

@@ -126,7 +126,7 @@ test('workflow uses the helper for complete compile and leaves global 4 GiB sett
     assert.match(release,/skip_scheduled:/u);
     assert.match(release,/per_page=100/u);
     assert.match(release,/prerelease:/u);
-    assert.match(release,/group: release-coverage-\$\{\{ github\.ref \}\}\n\s+cancel-in-progress: true/u);
+    assert.match(release,/group: release-coverage-\$\{\{ github\.ref \}\}-\$\{\{ matrix\.shard \}\}\n\s+cancel-in-progress: true/u);
     assert.match(release,/group: release-publish-\$\{\{ github\.ref \}\}\n\s+cancel-in-progress: false/u);
     assert.doesNotMatch(release,/retention-days: 1\b/u);
     assert.match(deployDocs,/cancel-in-progress: \$\{\{ github\.event_name == 'pull_request' \}\}/u);

@@ -6586,8 +6586,10 @@ describe('SelectionTranslator accidental gesture filtering', () => {
         return {fixture, send, setText};
     }
 
-    it.each(['icon', 'direct'] as const)('blocks double-click and triple-click in %s mode while preserving explicit manual triggers', async (trigger) => {
+    it.each(['icon', 'direct'] as const)('blocks double-click and triple-click in %s mode when selectionTranslatorMultiClick is explicitly disabled while preserving explicit manual triggers', async (trigger) => {
         const {fixture, send, setText} = setupGestureFixture(trigger);
+        fixture.config.selectionTranslatorMultiClick = false;
+        fixture.notifyConfig();
         await Vue.nextTick();
 
         // Double-click word + async selectionchange -> no indicator, no tooltip, no translation
@@ -6623,13 +6625,14 @@ describe('SelectionTranslator accidental gesture filtering', () => {
         expect(fixture.lifecycleErrors).not.toHaveBeenCalled();
     });
 
-    it.each(['icon', 'direct'] as const)('allows double-click and triple-click in %s mode when selectionTranslatorMultiClick is enabled while keeping editable and modifier guards', async (trigger) => {
+    it.each(['icon', 'direct'] as const)('allows double-click and triple-click by default in %s mode while keeping editable and modifier guards', async (trigger) => {
         const {fixture, send, setText} = setupGestureFixture(trigger);
-        fixture.config.selectionTranslatorMultiClick = true;
-        fixture.notifyConfig();
         await Vue.nextTick();
 
-        // Double-click word (0px travel) triggers indicator (icon mode) or tooltip (direct mode)
+        // Realistic Click 1 -> Click 2 double-click (0px travel) triggers indicator (icon mode) or tooltip (direct mode)
+        send('pointerdown', {isTrusted: true, button: 0, pointerType: 'mouse', pointerId: 1, clientX: 100, clientY: 150, target: null});
+        send('mousedown', {isTrusted: true, button: 0, detail: 1, clientX: 100, clientY: 150, target: null});
+        send('pointerup', {isTrusted: true, button: 0, pointerType: 'mouse', pointerId: 1, clientX: 100, clientY: 150, target: null});
         send('pointerdown', {isTrusted: true, button: 0, pointerType: 'mouse', pointerId: 1, clientX: 100, clientY: 150, target: null});
         send('mousedown', {isTrusted: true, button: 0, detail: 2, clientX: 100, clientY: 150, target: null});
         setText('paragraph');
@@ -6682,6 +6685,82 @@ describe('SelectionTranslator accidental gesture filtering', () => {
         await Vue.nextTick();
         expect(fixture.state.showIndicator).toBe(false);
         expect(fixture.state.showTooltip).toBe(false);
+        expect(fixture.lifecycleErrors).not.toHaveBeenCalled();
+    });
+
+    it('re-triggers when re-double-clicking the same word after dismiss (including fast Click 1 async selectionchange race) while keeping button/passive suppression and tolerating stale focused input', async () => {
+        const {fixture, send, setText} = setupGestureFixture('icon');
+        await Vue.nextTick();
+
+        const prose = {tagName: 'P', getAttribute: () => null, closest: () => null};
+        const dblClick = (x: number, y: number, word: string, fastClick1 = false) => {
+            send('pointerdown', {isTrusted: true, button: 0, pointerType: 'mouse', pointerId: 1, clientX: x, clientY: y, target: prose, composedPath: () => [prose]});
+            send('mousedown', {isTrusted: true, button: 0, detail: 1, clientX: x, clientY: y, target: prose});
+            setText('');
+            if (!fastClick1) send('selectionchange', {isTrusted: true});
+            send('pointerup', {isTrusted: true, button: 0, pointerType: 'mouse', pointerId: 1, clientX: x, clientY: y, target: prose, composedPath: () => [prose]});
+            if (fastClick1) send('selectionchange', {isTrusted: true});
+            send('pointerdown', {isTrusted: true, button: 0, pointerType: 'mouse', pointerId: 1, clientX: x, clientY: y, target: prose, composedPath: () => [prose]});
+            send('mousedown', {isTrusted: true, button: 0, detail: 2, clientX: x, clientY: y, target: prose});
+            setText(word);
+            send('pointerup', {isTrusted: true, button: 0, pointerType: 'mouse', pointerId: 1, clientX: x, clientY: y, target: prose, composedPath: () => [prose]});
+            send('selectionchange', {isTrusted: true});
+        };
+
+        // 1. Initial double-click shows indicator
+        dblClick(100, 150, 'paragraph');
+        await vi.advanceTimersByTimeAsync(50);
+        await Vue.nextTick();
+        expect(fixture.state.showIndicator).toBe(true);
+
+        // 2. Dismiss via Escape -> passive selectionchange / button click preserving highlight MUST stay suppressed
+        send('keydown', {isTrusted: true, key: 'Escape', target: prose, preventDefault: vi.fn(), stopPropagation: vi.fn()});
+        await Vue.nextTick();
+        expect(fixture.state.showIndicator).toBe(false);
+        const button = {tagName: 'BUTTON', getAttribute: () => null, closest: (sel: string) => sel.includes('button') ? {} : null};
+        send('pointerdown', {isTrusted: true, button: 0, pointerType: 'mouse', pointerId: 1, clientX: 20, clientY: 20, target: button, composedPath: () => [button]});
+        send('pointerup', {isTrusted: true, button: 0, pointerType: 'mouse', pointerId: 1, clientX: 20, clientY: 20, target: button, composedPath: () => [button]});
+        send('selectionchange', {isTrusted: true});
+        await vi.advanceTimersByTimeAsync(50);
+        await Vue.nextTick();
+        expect(fixture.state.showIndicator).toBe(false);
+
+        // 3. Re-double-click the EXACT same word with fast Click 1 (selectionchange arrives AFTER pointerup(1)) -> triggers again!
+        dblClick(100, 150, 'paragraph', true);
+        await vi.advanceTimersByTimeAsync(50);
+        await Vue.nextTick();
+        expect(fixture.state.showIndicator).toBe(true);
+
+        // 4. Dismiss via closeTooltip and immediately re-double-click even when selectionchange for Click 1 is coalesced
+        fixture.state.closeTooltip();
+        await Vue.nextTick();
+        expect(fixture.state.showIndicator).toBe(false);
+        send('pointerdown', {isTrusted: true, button: 0, pointerType: 'mouse', pointerId: 1, clientX: 100, clientY: 150, target: prose, composedPath: () => [prose]});
+        send('mousedown', {isTrusted: true, button: 0, detail: 1, clientX: 100, clientY: 150, target: prose});
+        setText('');
+        send('pointerup', {isTrusted: true, button: 0, pointerType: 'mouse', pointerId: 1, clientX: 100, clientY: 150, target: prose, composedPath: () => [prose]});
+        send('pointerdown', {isTrusted: true, button: 0, pointerType: 'mouse', pointerId: 1, clientX: 100, clientY: 150, target: prose, composedPath: () => [prose]});
+        send('mousedown', {isTrusted: true, button: 0, detail: 2, clientX: 100, clientY: 150, target: prose});
+        setText('paragraph');
+        send('pointerup', {isTrusted: true, button: 0, pointerType: 'mouse', pointerId: 1, clientX: 100, clientY: 150, target: prose, composedPath: () => [prose]});
+        await vi.advanceTimersByTimeAsync(50);
+        await Vue.nextTick();
+        expect(fixture.state.showIndicator).toBe(true);
+
+        // 5. Sticky focused <input> (empty selection) must NOT block double-clicking prose <p>
+        fixture.state.closeTooltip();
+        const stickyInput = Object.assign((fixture.document as unknown as Document).createElement('input'), {
+            type: 'text',
+            value: 'search',
+            selectionStart: 6,
+            selectionEnd: 6,
+        });
+        Object.defineProperty(fixture.document, 'activeElement', {configurable: true, value: stickyInput});
+        dblClick(140, 150, 'sticky');
+        await vi.advanceTimersByTimeAsync(50);
+        await Vue.nextTick();
+        expect(fixture.state.showIndicator).toBe(true);
+        expect(fixture.state.selectedText).toBe('sticky');
         expect(fixture.lifecycleErrors).not.toHaveBeenCalled();
     });
 
@@ -6839,12 +6918,8 @@ describe('SelectionTranslator accidental gesture filtering', () => {
         expect(fixture.state.showTooltip).toBe(false);
         expect(fixture.translateText).not.toHaveBeenCalled();
 
-        // 2. Stale double-click selection followed by unrelated drag (no selectionchange) stays quiet
-        send('pointerdown', {isTrusted: true, button: 0, pointerType: 'mouse', pointerId: 1, clientX: 50, clientY: 150, target: null});
-        send('mousedown', {isTrusted: true, button: 0, detail: 2, clientX: 50, clientY: 150, target: null});
-        setText('Stale double clicked word');
-        send('pointerup', {isTrusted: true, button: 0, pointerType: 'mouse', pointerId: 1, clientX: 50, clientY: 150, target: null});
-        await vi.advanceTimersByTimeAsync(400);
+        // 2. Stale pre-existing selection followed by unrelated drag (no selectionchange) stays quiet
+        setText('Stale pre-existing selection');
         // Drag 80px WITHOUT selectionchange while same stale selection remains
         send('pointerdown', {isTrusted: true, button: 0, pointerType: 'mouse', pointerId: 1, clientX: 200, clientY: 150, target: null});
         send('pointermove', {isTrusted: true, pointerType: 'mouse', pointerId: 1, buttons: 1, clientX: 280, clientY: 150, target: null});

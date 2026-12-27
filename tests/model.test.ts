@@ -44,13 +44,14 @@ describe('中英双向划词配置', () => {
 });
 
 describe('双击/三击选词触发配置', () => {
-    it('默认关闭，只有明确的布尔 true 才启用', () => {
-        expect(new Config().selectionTranslatorMultiClick).toBe(false);
-        expect(normalizeConfig({}).selectionTranslatorMultiClick).toBe(false);
+    it('默认开启，未显式保存或旧版配置保持开启，只有明确的布尔 false 才关闭', () => {
+        expect(new Config().selectionTranslatorMultiClick).toBe(true);
+        expect(normalizeConfig({}).selectionTranslatorMultiClick).toBe(true);
+        expect(normalizeConfig({selectionTranslatorMultiClick: undefined}).selectionTranslatorMultiClick).toBe(true);
         expect(normalizeConfig({selectionTranslatorMultiClick: true}).selectionTranslatorMultiClick).toBe(true);
         expect(normalizeConfig({selectionTranslatorMultiClick: false}).selectionTranslatorMultiClick).toBe(false);
-        for (const value of ['true', 1, null, undefined, {}]) {
-            expect(normalizeConfig({selectionTranslatorMultiClick: value as unknown as boolean}).selectionTranslatorMultiClick).toBe(false);
+        for (const value of ['false', 0, null, undefined, {}]) {
+            expect(normalizeConfig({selectionTranslatorMultiClick: value as unknown as boolean}).selectionTranslatorMultiClick).toBe(true);
         }
     });
 });

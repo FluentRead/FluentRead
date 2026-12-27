@@ -31,7 +31,7 @@ export interface VideoPlayerLocator {
   destroy(): void;
 }
 
-const PLAYER_SELECTOR = '#movie_player, .html5-video-player, [data-testid="videoPlayer"]';
+const PLAYER_SELECTOR = '#movie_player, #shorts-player, .html5-video-player, [data-testid="videoPlayer"]';
 const objectIds = new WeakMap<object, number>();
 let nextObjectId = 1;
 
@@ -131,6 +131,28 @@ function hasCurrentXVideoLink(video: HTMLMediaElement, view: Window): boolean {
   return Boolean(status && findXVideoScope(video, view, status));
 }
 
+function isYoutubeShortsPage(view: Window): boolean {
+  return /(^|\.)youtube\.com$/i.test(view.location.hostname) && view.location.pathname.startsWith('/shorts/');
+}
+
+function intersectsViewport(element: HTMLElement, view: Window): boolean {
+  const rect = element.getBoundingClientRect();
+  if (rect.width <= 0 || rect.height <= 0) return false;
+  const width = view.innerWidth > 0 ? view.innerWidth : 0;
+  const height = view.innerHeight > 0 ? view.innerHeight : 0;
+  if (width <= 0 || height <= 0) return true;
+  return rect.right > 0 && rect.left < width && rect.bottom > 0 && rect.top < height;
+}
+
+function isLegacyActiveShorts(candidate: VideoPlayerTarget): boolean {
+  return Boolean(candidate.video.closest('ytd-reel-video-renderer[is-active]'));
+}
+
+function isShortsPlayerCandidate(candidate: VideoPlayerTarget): boolean {
+  return candidate.player.id === 'shorts-player'
+    || Boolean(candidate.video.closest('ytd-reel-video-renderer, #reel-video-renderer, #player-shorts-container, shorts-page'));
+}
+
 function queryMediaElements(root: ParentNode, selector: string): HTMLMediaElement[] {
   const light = Array.from(root.querySelectorAll<HTMLMediaElement>(selector));
   return light.length ? light : querySelectorAllDeep<HTMLMediaElement>(root, selector);
@@ -138,7 +160,7 @@ function queryMediaElements(root: ParentNode, selector: string): HTMLMediaElemen
 
 export function getVideoPlayerForVideo(video: HTMLMediaElement, view: Window = window): HTMLElement {
   const fullscreen = getFullscreenElement(view.document);
-  const youtubePlayer = video.closest<HTMLElement>('#movie_player, .html5-video-player');
+  const youtubePlayer = video.closest<HTMLElement>('#movie_player, #shorts-player, .html5-video-player');
   // YouTube 可以将 html 设为全屏，再用 fixed 撑满实际播放器；html 此时可能
   // 高度为 0。只有播放器在全屏子树之外时才需要改用更内层的全屏容器。
   if (youtubePlayer && (!fullscreen || containsDeep(fullscreen, youtubePlayer))) return youtubePlayer;
@@ -238,6 +260,22 @@ function chooseCandidate(
   const fullscreen = connected.find((candidate) => isFullscreenVideo(candidate.video, document));
   if (fullscreen) return fullscreen;
 
+  if (isYoutubeShortsPage(view)) {
+    const inViewport = connected.filter((candidate) => intersectsViewport(candidate.video, view));
+    const visiblePool = inViewport.length > 0 ? inViewport : connected;
+    const legacyActive = visiblePool.filter(isLegacyActiveShorts);
+    const shortsPlayers = visiblePool.filter(isShortsPlayerCandidate);
+    const pool = legacyActive.length > 0 ? legacyActive : shortsPlayers.length > 0 ? shortsPlayers : visiblePool;
+    const interacted = pool.find((candidate) => candidate.video === lastInteraction)
+      || pool.find((candidate) => isInteractionVideo(candidate, document, null));
+    if (interacted) return interacted;
+    if (selected) {
+      const stillSelected = pool.find((candidate) => candidate.key === selected.key);
+      if (stillSelected) return stillSelected;
+    }
+    return pool.find(candidate => candidate.video.paused === false && !candidate.video.ended) || pool[0];
+  }
+
   // 新视频上的指针/焦点交互优先于旧菜单残留的 document.activeElement。
   const interacted = connected.find((candidate) => candidate.video === lastInteraction)
     || connected.find((candidate) => isInteractionVideo(candidate, document, null));
@@ -287,7 +325,7 @@ export function createVideoPlayerLocator(options: VideoPlayerLocatorOptions = {}
     if (!isElement(target)) return;
     const video = interactionVideo(target, document, view, selected);
     if (video && (lastInteraction !== video || activeInteraction !== video)) {
-      lastInteraction = video as HTMLMediaElement;
+      if (!isYoutubeShortsPage(view) || event.type === 'pointerdown') lastInteraction = video as HTMLMediaElement;
       activeInteraction = video as HTMLMediaElement;
       sync();
     }
@@ -407,11 +445,12 @@ export function createVideoPlayerLocator(options: VideoPlayerLocatorOptions = {}
   const onPlay = (event: Event) => {
     const media = event.target as HTMLMediaElement | null;
     if (!media || !['AUDIO', 'VIDEO'].includes(media.tagName)) return;
+    const shortsPage = isYoutubeShortsPage(view);
     if (options.includeAudio
       ? !isEligibleHtmlMedia(media)
-      : (!isXPage || media.tagName !== 'VIDEO' || !isVisibleVideo(media, view, false))) return;
+      : ((!isXPage && !shortsPage) || media.tagName !== 'VIDEO' || !isVisibleVideo(media, view, false) || (shortsPage && !intersectsViewport(media, view)))) return;
     // 正在学习的播放不能被网页自动播放的广告或预加载视频抢占；明确点击/聚焦新媒体仍可切换。
-    if (selected && selected.video !== media && isConnected(selected.video) && selected.video.paused === false && !selected.video.ended) return;
+    if (!shortsPage && selected && selected.video !== media && isConnected(selected.video) && selected.video.paused === false && !selected.video.ended) return;
     lastInteraction = media; sync();
   };
   document.addEventListener('play', onPlay, true);

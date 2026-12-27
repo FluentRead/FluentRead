@@ -108,6 +108,11 @@ function alignScrollHost(panel: HTMLElement, layer: HTMLElement, player: HTMLEle
   if (panel.parentElement !== host) moveSubtitlePanel(panel, host);
 }
 
+/** 将字幕卡片提升到同视频外层临时宿主，避免 Shorts 兄弟覆盖层遮挡字幕。 */
+export function ensureSubtitlePanelAboveControls(panel: HTMLElement, layer: HTMLElement, player: HTMLElement): void {
+  alignScrollHost(panel, layer, player);
+}
+
 export function prepareSubtitlePanelLayout(panel: HTMLElement, layer: HTMLElement, player: HTMLElement): void {
   const scrolling = subtitleScrollOwners.get(panel);
   if (scrolling?.enabled) scrolling.savedScrollTop = panel.scrollTop;
@@ -197,6 +202,8 @@ export function getVisibleSubtitleControlEntries(player: HTMLElement): VisibleSu
   const entries: VisibleSubtitleControl[] = [];
   for (const controls of scope.querySelectorAll<HTMLElement>(YOUTUBE_SUBTITLE_CONTROLS_SELECTOR)) {
     if (controls.closest('.fluent-read-video-ui')) continue;
+    // 窄屏 Shorts 下外层 MetadataContainer 会拉高到半屏，内部已有精确 metapanel 矩形时跳过外层包装避免字幕被过度顶高。
+    if (controls.matches('.ytReelPlayerOverlayViewModelMetadataContainer') && controls.querySelector('yt-reel-metapanel-view-model')) continue;
     if (fullscreen?.contains(player) && !fullscreen.contains(controls)) continue;
     const rect = controls.getBoundingClientRect();
     if (rect.width <= 0 || rect.height <= 0) continue;

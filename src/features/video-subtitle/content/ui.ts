@@ -16,10 +16,11 @@ import {sanitizeSubtitleFilename, type VideoSubtitleCue} from './youtubeSubtitle
 import {getCaptionPlatform} from './platforms';
 import {timedTextTrackKey} from './timedTextTrackCache';
 import {fitVideoSubtitleFontSize} from './subtitleLayout';
-import {getYoutubeSubtitleControlsScope} from './youtubeControlsScope';
+import {getYoutubeSubtitleControlsScope, isYoutubeShortsControlsScope} from './youtubeControlsScope';
 import {
   getFullscreenElement,
   getVisibleSubtitleControlEntries,
+  ensureSubtitlePanelAboveControls,
   positionMobileYoutubeSubtitle,
   resetSubtitlePanelLayout,
   finishSubtitlePanelLayout,
@@ -133,7 +134,7 @@ export const VIDEO_TRANSLATION_LAYER_ID = 'fluent-read-video-subtitle-layer';
 export const VIDEO_TRANSLATION_BUTTON_ID = 'fluent-read-video-subtitle-button';
 export const VIDEO_TRANSLATION_MENU_ID = 'fluent-read-video-subtitle-menu';
 
-export const VIDEO_PLAYER_SELECTOR = '#movie_player, .html5-video-player, [data-testid="videoPlayer"]';
+export const VIDEO_PLAYER_SELECTOR = '#shorts-player, #movie_player, .html5-video-player, [data-testid="videoPlayer"]';
 export const VIDEO_RIGHT_CONTROLS_SELECTOR = '.ytp-right-controls';
 export const VIDEO_FALLBACK_CONTROLS_CLASS = 'fluent-read-video-controls';
 export const VIDEO_PLAYER_HOST_CLASS = 'fluent-read-video-player-host';
@@ -418,7 +419,18 @@ export function findVideoPlayer(): HTMLElement | null {
     const currentPost = players.find(player => player.closest('article')?.querySelector(`a[href*="/status/${status}"]`));
     if (currentPost) return currentPost;
   }
-  if (players[0]) return players[0];
+  const hasVisibleRect = (element: HTMLElement) => {
+    const rect = element.getBoundingClientRect();
+    return rect.width > 0 && rect.height > 0;
+  };
+  if (players.length > 0) {
+    // Shorts 页面可能同时保留 0×0 隐藏的 #movie_player；优先选择可见播放器及 #shorts-player。
+    const visiblePlayers = players.filter(hasVisibleRect);
+    const visibleShorts = window.location.pathname.startsWith('/shorts/')
+      ? visiblePlayers.find(player => player.id === 'shorts-player' || Boolean(player.closest('ytd-reel-video-renderer, #reel-video-renderer')))
+      : undefined;
+    return visibleShorts || visiblePlayers[0] || players[0];
+  }
 
   const video = document.querySelector<HTMLVideoElement>('video');
   let current = video?.parentElement || null;
@@ -945,6 +957,7 @@ export function syncTranslationOverlayPosition(container: HTMLElement | null): v
   const htmlMediaPage = isHtmlMediaPage();
   const youtubePage = isYouTubeVideoPage();
   const scope = getYoutubeSubtitleControlsScope(player);
+  const shortsScope = youtubePage && isYoutubeShortsControlsScope(player);
   const fullscreenElement = getFullscreenElement(document);
   const fullscreen = Boolean(fullscreenElement?.contains(player));
   const menu = document.getElementById(VIDEO_TRANSLATION_MENU_ID);
@@ -962,7 +975,7 @@ export function syncTranslationOverlayPosition(container: HTMLElement | null): v
     ? (disconnectGeometryObserver(), null)
     : ensureGeometryCache(player, layer, player.querySelector('video'), fullscreenElement);
   const shouldMeasureControls = (width: number) => (
-    (xPage || htmlMediaPage || width <= 600 || coarsePointer)
+    (xPage || htmlMediaPage || shortsScope || width <= 600 || coarsePointer)
     && appearance.position === 'bottom'
     && appearance.autoBottom
   );
@@ -970,7 +983,7 @@ export function syncTranslationOverlayPosition(container: HTMLElement | null): v
   const {viewport, playerRect, layerClientWidth, layerClientHeight} = measured;
   const playerWidth = viewport ? viewport.width : playerRect.width || 960;
   const playerHeight = viewport ? viewport.height : playerRect.height || 540;
-  const compactPlayer = playerWidth <= 600 || coarsePointer;
+  const compactPlayer = shortsScope || playerWidth <= 600 || coarsePointer;
   const displayMode = normalizeVideoSubtitleDisplayMode(config.videoSubtitleDisplayMode);
   const normalizedCaptionActive = layer.classList.contains(VIDEO_NORMALIZED_CAPTION_ACTIVE_CLASS);
   const needsNativeAvoidance = active && !xPage && !compactPlayer && appearance.position === 'bottom' && displayMode === 'bilingual' && !normalizedCaptionActive;
@@ -999,7 +1012,7 @@ export function syncTranslationOverlayPosition(container: HTMLElement | null): v
     cachedAppearance.key,
     overlayText, normalizedText, readingText,
     active ? 1 : 0, menuOpen ? 1 : 0, learningOpen ? 1 : 0,
-    fullscreen ? 1 : 0, compactPlayer ? 1 : 0,
+    fullscreen ? 1 : 0, compactPlayer ? 1 : 0, shortsScope ? 1 : 0,
     xPage ? 1 : 0, htmlMediaPage ? 1 : 0, youtubePage ? 1 : 0,
     config.on !== false ? 1 : 0, config.videoTranslationEnabled !== false ? 1 : 0, config.videoSubtitleVisible !== false ? 1 : 0,
     displayMode, normalizedCaptionActive ? 1 : 0,
@@ -1037,7 +1050,7 @@ export function syncTranslationOverlayPosition(container: HTMLElement | null): v
       cachedAppearance.key,
       overlayText, normalizedText, readingText,
       active ? 1 : 0, menuOpen ? 1 : 0, learningOpen ? 1 : 0,
-      fullscreen ? 1 : 0, compactPlayer ? 1 : 0,
+      fullscreen ? 1 : 0, compactPlayer ? 1 : 0, shortsScope ? 1 : 0,
       xPage ? 1 : 0, htmlMediaPage ? 1 : 0, youtubePage ? 1 : 0,
       config.on !== false ? 1 : 0, config.videoTranslationEnabled !== false ? 1 : 0, config.videoSubtitleVisible !== false ? 1 : 0,
       displayMode, normalizedCaptionActive ? 1 : 0,
@@ -1130,7 +1143,15 @@ export function syncTranslationOverlayPosition(container: HTMLElement | null): v
       return;
     }
   }
-  finishSubtitlePanelLayout(panel, menuOpen || learningOpen);
+  const keepShortsScrollHost = shortsScope && !menuOpen && !learningOpen && config.on !== false
+    && config.videoTranslationEnabled !== false && config.videoSubtitleVisible !== false;
+  if (keepShortsScrollHost) {
+    // 即使底部避让后已无矩形碰撞，Shorts 兄弟覆盖层仍在 #shorts-player 之上；保持在外层宿主避免重建抖动和被遮暗。
+    setSubtitlePanelScrollable(panel, false);
+    ensureSubtitlePanelAboveControls(panel, layer, player);
+  } else {
+    finishSubtitlePanelLayout(panel, menuOpen || learningOpen);
+  }
   const fitMaxHeight = fullscreen ? Math.min(maximumHeight, panel.clientHeight || maximumHeight) : maximumHeight;
   const hasReading = Boolean(readingText);
   const requestedFontSize = baseFontSize * fontScale;

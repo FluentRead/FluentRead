@@ -272,10 +272,11 @@ function mountFallbackVideoSubtitleRuntime(): () => void {
   const getAdjustedCaptionCue = () => selectVideoSubtitleCueAtOffset(pretranslationCues, getCurrentVideoTimeMs(), subtitleOffsetMs);
   const karaoke = createVideoSubtitleKaraoke(() => canReadVideo() ? observedVideo : null,
     () => pipeline.cue() || getAdjustedCaptionCue(), () => subtitleOffsetMs);
+  const findYoutubeSubtitlesButton = () => resolvePlayer()?.querySelector<HTMLButtonElement>('.ytp-subtitles-button') || null;
   const readCurrentCaptionText = (container: Element | null): string => {
     if (!container) return '';
     if (!hasAdjustedTimeline()) return readVisibleCaptionText(container);
-    if (isYouTubeVideoPage() && document.querySelector('.ytp-subtitles-button')?.getAttribute('aria-pressed') === 'false') return '';
+    if (isYouTubeVideoPage() && findYoutubeSubtitlesButton()?.getAttribute('aria-pressed') === 'false') return '';
     if (isXVideoPage() && !ai.act() && !xCaptionSource.isNativeCaptionActive()) return '';
     return getAdjustedCaptionCue()?.text || '';
   };
@@ -602,12 +603,25 @@ function mountFallbackVideoSubtitleRuntime(): () => void {
 
   const ensureNativeCaptions = () => {
     if (!isYouTubeVideoPage()) return;
-    const nativeButton = document.querySelector<HTMLButtonElement>('.ytp-subtitles-button');
+    const nativeButton = findYoutubeSubtitlesButton();
     if (nativeButton && nativeButton.getAttribute('aria-pressed') !== 'true') nativeButton.click();
+  };
+
+  const syncVideoPageTransition = (): boolean => {
+    const nextVideoPageKey = getVideoPageKey();
+    if (nextVideoPageKey === videoPageKey) return false;
+    videoPageKey = nextVideoPageKey;
+    if (isMediaSubtitlePage()) return false;
+    closeSentenceLearning(); downloads.cancel(); disconnectObs();
+    humanCaptions.clear(); resetXMedia(); hlsAudio.reset(); ai.clear();
+    ai.stop(); clearPretranslationState(true); resetTranslationState();
+    if (isYouTubeVideoPage()) document.dispatchEvent(new CustomEvent(YOUTUBE_BRIDGE_REPLAY_EVENT));
+    return true;
   };
 
   const handleTimedTextMessage = (event: MessageEvent) => {
     if (event.source !== window || event.origin !== loc.origin) return;
+    if (isYouTubeVideoPage()) syncVideoPageTransition();
     const outcome = consumeYoutubeBridgeMessage(event.data, loc.href, youtubeTrackStore, url => humanCaptions.ownsUrl(url));
     if (!outcome) return;
     if (outcome.potChanged) pretranslationTrackBackoff.reset();
@@ -766,17 +780,7 @@ function mountFallbackVideoSubtitleRuntime(): () => void {
 
   const syncPlayerUi = () => {
     if (destroyed) return;
-    const nextVideoPageKey = getVideoPageKey();
-    if (nextVideoPageKey !== videoPageKey && !isMediaSubtitlePage()) {
-      closeSentenceLearning();
-      videoPageKey = nextVideoPageKey;
-      downloads.cancel();
-      disconnectObs();
-      humanCaptions.clear(); resetXMedia();
-      hlsAudio.reset(); ai.clear();
-      ai.stop(); clearPretranslationState(true); resetTranslationState();
-    }
-    videoPageKey = nextVideoPageKey;
+    syncVideoPageTransition();
     syncNativeCaptionVisibility();
     if (!vidOn()) closeSentenceLearning();
     if (!isSupportedVideoPage() || !config.on) {
@@ -819,16 +823,16 @@ function mountFallbackVideoSubtitleRuntime(): () => void {
   });
   const unsubscribePlayer = playerLocator.subscribe(() => syncPlayerUi());
   const unsubscribeFullscreen = onFullscreenChange(document, scheduleSubtitleLayout);
+  const handleYoutubeNavigate = () => { if (!destroyed && isYouTubeVideoPage() && syncVideoPageTransition()) syncPlayerUi(); };
   const toggleListeners = (on: boolean) => {
     const op = on ? 'addEventListener' : 'removeEventListener';
     document[op]('click', handleDocumentClick as EventListener, true);
     window[op]('keydown', handleDocumentKeydown as EventListener, true);
     document[op]('visibilitychange', handleVideoVisibilityChange);
-    for (const type of ['resize', 'orientationchange'] as const) {
-      window[op](type, scheduleSubtitleLayout);
-    }
+    for (const type of ['resize', 'orientationchange'] as const) window[op](type, scheduleSubtitleLayout);
     window[op]('pageshow', handlePageShow);
     window[op]('pagehide', handlePageHide as EventListener);
+    for (const type of ['yt-navigate-finish', 'popstate'] as const) window[op](type, handleYoutubeNavigate);
     for (const type of ['resize', 'scroll'] as const) window.visualViewport?.[op](type, scheduleSubtitleLayout);
     for (const type of videoTimelineEventNames) document[op](type, handleVideoTimelineEvent, true);
     window[op]('message', handleTimedTextMessage as EventListener);

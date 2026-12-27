@@ -276,7 +276,7 @@ describe('document batch page lifecycle', () => {
     options.onRetryStateChange({waiting: 1});
     expect(state.statusLabel).toBe('document.translationProgress.waitingRetry');
     options.onRetryStateChange({waiting: 0});
-    expect(state.statusLabel).toBe('正在翻译');
+    expect(state.statusLabel).toBe('翻译中');
     expect(state.retryNotice).toBe('');
     options.onSegment({id: 2, translation: '第三段'});
     expect(state.completedSegments).toBe(3);
@@ -289,7 +289,7 @@ describe('document batch page lifecycle', () => {
     expect(state.translationComplete).toBe(true);
     expect(state.batchCompletedCount).toBe(1);
     expect(state.progress).toBe(100);
-    expect(state.statusLabel).toBe('翻译完成');
+    expect(state.statusLabel).toBe('已完成');
   });
 
   it('keeps progress and reviewed translations when recovering with another service or model', async () => {

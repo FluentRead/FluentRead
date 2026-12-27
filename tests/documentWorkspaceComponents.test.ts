@@ -48,6 +48,7 @@ const TOPBAR_LABELS: WorkspaceTopbarLabels = {
   pause: 'Pause',
   pausePercent: 'Pause 40%',
   exportBilingual: 'Export bilingual',
+  exportShort: 'Export',
   exporting: 'Exporting...',
   moreTranslateActions: 'More translate',
   moreExportActions: 'More export',
@@ -647,24 +648,31 @@ describe('WorkspaceTopbar.vue', () => {
       readerTab: 'read' as 'read' | 'edit',
       previewMode: 'bilingual' as 'source' | 'bilingual' | 'translated',
       canCompare: true,
+      statusText: 'Ready',
       progress: 40,
+      compactProgressText: '40/100',
+      statusTooltip: 'Translated 40/100',
       ctaState: 'idle' as 'idle' | 'running' | 'complete',
+      hasTranslation: true,
       jitActive: false,
       preparingDownload: false,
       queueCount: 2,
       articleSourceUrl: 'https://example.com',
       translatedMetaLabel: '1m ago',
+      translatedMetaTooltip: 'Exact time',
       readAlongOpen: true,
     });
     const app = fx.renderer.createApp({
       setup: () => () => h(WorkspaceTopbar, {
         title: 'doc.pdf',
-        statusText: 'Ready',
+        statusText: state.statusText,
         progress: state.progress,
         showProgress: true,
         progressLabel: '40%',
+        compactProgressText: state.compactProgressText,
+        statusTooltip: state.statusTooltip,
         translatedMetaLabel: state.translatedMetaLabel,
-        translatedMetaTooltip: 'Exact time',
+        translatedMetaTooltip: state.translatedMetaTooltip,
         articleSourceUrl: state.articleSourceUrl,
         sidebarOpen: true,
         queueCount: state.queueCount,
@@ -678,6 +686,7 @@ describe('WorkspaceTopbar.vue', () => {
         presetLanguages: 'EN → ZH',
         presetTooltip: 'OpenAI',
         ctaState: state.ctaState,
+        hasTranslation: state.hasTranslation,
         jitActive: state.jitActive,
         showPrimaryCta: true,
         translateLabel: 'Translate',
@@ -742,13 +751,37 @@ describe('WorkspaceTopbar.vue', () => {
     await fx.click(fx.find('[data-testid="workspace-search-button"]'));
     for (const seg of fx.findAll('.fr-doc-segmented-item')) await fx.click(seg);
 
-    // Non-comparable idle progress=0 branch + edit tab switch
+    // Non-comparable idle progress=0 branch + empty status/tooltip fallback branches + edit tab switch
     state.canCompare = false;
     state.progress = 0;
+    state.statusText = '';
+    state.statusTooltip = '';
+    state.translatedMetaTooltip = '';
+    state.compactProgressText = '';
+    state.hasTranslation = false;
     await nextTick();
+    expect(fx.find('[data-testid="download-split-button"]')).toBeNull();
+    // Toggle more menu when export split is hidden to exercise moreExportActions
+    await fx.click(fx.find('[data-testid="workspace-more-button"]'));
+    await fx.click(fx.findAll('[data-testid="workspace-more-menu"] .fr-doc-menu-item')[4]);
+
     state.canCompare = true;
     state.progress = 40;
+    state.statusText = 'Ready';
+    state.compactProgressText = '40/100';
+    state.statusTooltip = 'Translated 40/100';
+    state.translatedMetaTooltip = 'Exact time';
+    state.hasTranslation = true;
     state.readerTab = 'edit';
+    await nextTick();
+    // Partial idle state keeps secondary export split button alongside primary translate split button
+    expect(fx.find('[data-testid="translate-split-button"]')?.getAttribute('data-emphasis')).toBe('primary');
+    expect(fx.find('[data-testid="download-split-button"]')?.getAttribute('data-emphasis')).toBe('secondary');
+    expect(fx.find('[data-testid="download-split-primary"]')?.textContent).toContain('Export');
+    state.preparingDownload = true;
+    await nextTick();
+    expect(fx.find('[data-testid="download-split-primary"]')?.textContent).toContain('Exporting...');
+    state.preparingDownload = false;
     await nextTick();
     await fx.click(fx.find('.fr-doc-segmented-item'));
     state.readerTab = 'read';
@@ -779,10 +812,11 @@ describe('WorkspaceTopbar.vue', () => {
     await fx.keydown(fx.find('[data-testid="translate-split-menu"]'), 'Escape');
     expect(caret.focus).toHaveBeenCalled();
 
-    // Running (non-JIT & JIT) CTA states
+    // Running (non-JIT & JIT) CTA states hide export split
     state.ctaState = 'running';
     state.jitActive = false;
     await nextTick();
+    expect(fx.find('[data-testid="download-split-button"]')).toBeNull();
     await fx.click(fx.find('[data-testid="translate-split-primary"]'));
     await fx.click(fx.find('[data-testid="translate-split-caret"]'));
     await fx.click(fx.find('[data-testid="translate-menu-switch-jit"]'));
@@ -793,25 +827,32 @@ describe('WorkspaceTopbar.vue', () => {
     await fx.click(fx.find('[data-testid="translate-split-caret"]'));
     await fx.click(fx.find('.fr-doc-cta-menu .fr-doc-menu-item'));
 
-    // Complete CTA + ExportMenu
+    // Complete state keeps secondary translate/retranslate split button alongside primary export split button
     state.ctaState = 'complete';
     state.preparingDownload = false;
     await nextTick();
+    expect(fx.find('[data-testid="translate-split-button"]')?.getAttribute('data-emphasis')).toBe('secondary');
+    expect(fx.find('[data-testid="download-split-button"]')?.getAttribute('data-emphasis')).toBe('primary');
+    await fx.click(fx.find('[data-testid="translate-split-primary"]'));
     await fx.click(fx.find('[data-testid="download-split-primary"]'));
+    const exportCaret = fx.find('[data-testid="download-split-caret"]');
+    exportCaret.focus = vi.fn();
     for (const sel of [
       '[data-testid="download-menu-bilingual"]',
       '[data-testid="download-menu-original"]',
       '[data-testid="download-menu-archive"]',
       '[data-testid="download-menu-more"]',
     ]) {
-      await fx.click(fx.find('[data-testid="download-split-caret"]'));
+      await fx.click(exportCaret);
       await fx.click(fx.find(sel));
     }
-    await fx.click(fx.find('[data-testid="download-split-caret"]'));
+    await fx.click(exportCaret);
+    await fx.pointerdown(fx.win, fx.find('[data-testid="download-split-menu"]'));
     await fx.click(fx.find('[data-testid="download-menu-presentation-readable"]'));
     await fx.click(fx.find('[data-testid="download-menu-quality-balanced"]'));
     await fx.click(fx.find('[data-testid="download-split-menu"]'));
     await fx.keydown(fx.find('[data-testid="download-split-menu"]'), 'Escape');
+    expect(exportCaret.focus).toHaveBeenCalled();
     state.preparingDownload = true;
     await nextTick();
 
@@ -844,12 +885,8 @@ describe('WorkspaceTopbar.vue', () => {
     };
     await clickMoreIndex(1); // focus
     await clickMoreIndex(3); // save material
-    await clickMoreIndex(4); // retranslate all (complete state)
-    await clickMoreIndex(5); // change document
-    await clickMoreIndex(6); // global settings
-    state.ctaState = 'idle';
-    await nextTick();
-    await clickMoreIndex(4); // open export options (idle state)
+    await clickMoreIndex(4); // change document (retranslate lives in topbar split button now)
+    await clickMoreIndex(5); // global settings
 
     expect(events).toEqual(expect.arrayContaining([
       'back', 'sidebar', 'config', 'search', 'start', 'jit', 'full', 'pause',

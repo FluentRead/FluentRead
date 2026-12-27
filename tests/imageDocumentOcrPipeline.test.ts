@@ -93,6 +93,15 @@ describe('documentOcrPostProcess 高保真文档后处理', () => {
         expect(byText.get('Exact')?.documentReview).toBeUndefined();
         expect(byText.has('---')).toBe(false);
         expect(byText.has('noise')).toBe(false);
+
+        const rotated = collectDocumentOcrLines([
+            {text: 'arXiv:1706.03762', confidence: 0.92, box: {x: 10, y: 200, width: 20, height: 160}, quarterTurn: -1},
+            {text: 'SIDEWAYSLABEL', confidence: 0.9, box: {x: 40, y: 200, width: 20, height: 160}},
+        ], {language: 'en', width: 400, height: 600});
+        expect(rotated).toHaveLength(2);
+        expect(rotated[0].fontSize).toBeCloseTo(20 * 0.88, 2);
+        expect(rotated[0].vertical).toBeUndefined();
+        expect(rotated[1].fontSize).toBeCloseTo(20 * 0.88, 2);
     });
 
     it('sparse 布局放宽标点与低置信保留，并支持日文竖排及 collectMangaRegions 路由', () => {

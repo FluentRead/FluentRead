@@ -370,4 +370,18 @@ describe('pdfOcrPipeline', () => {
         expect(explicitPrefetch).toEqual([2]);
         expect(explicitEngine.recognizePageRegions).toHaveBeenCalledWith(expect.objectContaining({useCache: false}));
     });
+
+    it('skips rotated outer-margin arXiv stamps and clamps fontSize on tall narrow OCR boxes', async () => {
+        const engine = createLegacyPdfOcrEngine(async () => [
+            {text: 'arXiv:1706.03762v7 [cs.CL]', x: 10, y: 200, width: 18, height: 160, fontSize: 136},
+            {text: 'SideNoteLabel', x: 200, y: 200, width: 16, height: 120},
+            {text: 'Normal body sentence.', x: 60, y: 100, width: 220, height: 14},
+        ]);
+        const result = await streamRecognizePdfDocument(makePdf([scannedPage(1)]), engine);
+        const sources = result.segments.map(segment => segment.source);
+        expect(sources).not.toContain('arXiv:1706.03762v7 [cs.CL]');
+        expect(sources).toContain('Normal body sentence.');
+        const sideBlock = (result.binary as {pages: PdfDocumentPage[]}).pages[0].blocks.find(b => b.source === 'SideNoteLabel');
+        expect(sideBlock?.fontSize).toBeLessThanOrEqual(16);
+    });
 });

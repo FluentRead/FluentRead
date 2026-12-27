@@ -241,6 +241,37 @@ describe('vector chart and diagram text extraction, de-folding and classificatio
         expect(extractVerticalFigureLabels([], styles, viewport, [figure], graphics)).toEqual([]);
     });
 
+    it('passes horizontalBlocks as bodyBlocks fallback inside runPdfPagePipelineTask to block overlapping margin vertical labels', async () => {
+        const {runPdfPagePipelineTask} = await import('@/src/features/document-translation/services/pdfLayoutWorkerPool');
+        const viewport = {width: 612, height: 792, transform: [1, 0, 0, -1, 0, 792]};
+        const figure = {x: 100, y: 120, width: 200, height: 140};
+        const result = runPdfPagePipelineTask({
+            atoms: [
+                {text: 'Body', x: 78, y: 140, width: 20, height: 10, baseline: 148, fontSize: 10, fontFamily: 'serif'},
+                {text: 'text', x: 78, y: 152, width: 20, height: 10, baseline: 160, fontSize: 10, fontFamily: 'serif'},
+            ],
+            rawAtoms: [
+                {text: 'Body', x: 78, y: 140, width: 20, height: 10, baseline: 148, fontSize: 10, fontFamily: 'serif'},
+                {text: 'text', x: 78, y: 152, width: 20, height: 10, baseline: 160, fontSize: 10, fontFamily: 'serif'},
+            ],
+            graphics: [{kind: 'form', ...figure}],
+            width: 612,
+            height: 792,
+            verticalText: {
+                items: [
+                    // Outside figure to the left overlapping body block at x=78..98, y=140..162 -> must be blocked by horizontalBlocks fallback!
+                    {str: 'Blocked axis label', width: 40, height: 6, transform: [0, 6, -6, 0, 88, 620], fontName: 'F1'},
+                    // Inside figure -> must still be extracted!
+                    {str: 'Inside axis label', width: 40, height: 6, transform: [0, 6, -6, 0, 120, 620], fontName: 'F1'},
+                ],
+                styles: {F1: {fontFamily: 'sans-serif', ascent: 0.8, descent: -0.2}},
+                transform: viewport.transform,
+            },
+        });
+        expect(result.blocks.some(b => b.source === 'Blocked axis label')).toBe(false);
+        expect(result.blocks.some(b => b.source === 'Inside axis label')).toBe(true);
+    });
+
     it('keeps figure-text inside figure regions during reflow reading plan while enabling layout overlay replacement', () => {
         const figRegion = {id: 'figure-1', kind: 'figure' as const, x: 50, y: 100, width: 240, height: 100};
         const blocks: PdfDocumentBlock[] = [

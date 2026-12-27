@@ -88,10 +88,10 @@
   "workspace.mode.bilingual": "Bilingüe",
   "workspace.mode.translated": "Traducción",
   "workspace.status.ready": "Listo",
-  "workspace.status.translating": "Traduciendo",
+  "workspace.status.translating": "Traduciendo…",
   "workspace.status.paused": "En pausa",
   "workspace.status.failed": "Interrumpido",
-  "workspace.status.complete": "Completo",
+  "workspace.status.complete": "Listo",
   "workspace.status.partial": "Parcial",
   "workspace.status.sameAsSource": "La traducción coincide con el original; prueba otro idioma",
   "workspace.status.saveMaterial": "Guardar material",
@@ -99,5 +99,10 @@
   "workspace.status.savingMaterial": "Guardando…",
   "workspace.status.focusMode": "Modo enfoque",
   "workspace.status.exitFocus": "Salir",
-  "workspace.topbar.viewSourceUrl": "Ver la página original"
+  "workspace.topbar.viewSourceUrl": "Ver la página original",
+  "workspace.status.segments": "{total} segmentos",
+  "workspace.cta.start": "Traducir",
+  "workspace.cta.retranslate": "Retraducir",
+  "workspace.cta.retranslateWithSettings": "Aplicar y traducir",
+  "workspace.cta.exportShort": "Exportar"
 }

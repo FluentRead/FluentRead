@@ -128,7 +128,7 @@ const renderer = createRenderer<HostNode, HostNode>({
 
 const walk = (root: HostNode): HostNode[] => [root, ...root.children.flatMap(walk)];
 const find = (root: HostNode, pred: (n: HostNode) => boolean) => walk(root).find(pred);
-const textOf = (node: HostNode): string => (node.text || '') + node.children.map(textOf).join('');
+const textOf = (node: HostNode): string => node.type === '#comment' ? '' : (node.text || '') + node.children.map(textOf).join('');
 const flush = async () => {
     for (let i = 0; i < 6; i += 1) {
         await nextTick();
@@ -339,12 +339,26 @@ describe('document-translation index lazy loaders and DocumentLanding component'
         };
         invoke(drop.props.onKeydown, {key: 'Enter', preventDefault() {}});
         invoke(drop.props.onKeydown, {key: ' ', preventDefault() {}});
+        const studio = find(root, n => String(n.props.class).includes('doc-landing-studio'))!;
         drop.props.onDragover({preventDefault() {}});
         await flush();
         expect(String(drop.props.class)).toContain('is-dragging');
+        expect(String(studio.props.class)).toContain('is-dragging');
         drop.props.onDragleave({preventDefault() {}});
         await flush();
         expect(String(drop.props.class)).not.toContain('is-dragging');
+        expect(String(studio.props.class)).not.toContain('is-dragging');
+
+        const originalNav = globalThis.navigator;
+        Object.defineProperty(globalThis, 'navigator', {configurable: true, value: {userAgent: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 14_0)'}});
+        const macLanding = mountLanding(baseProps());
+        await flush();
+        expect(textOf(find(macLanding.root, n => n.props.class === 'doc-landing-kbd')!)).toBe('⌘V');
+        Object.defineProperty(globalThis, 'navigator', {configurable: true, value: {userAgent: ''}});
+        const emptyUaLanding = mountLanding(baseProps());
+        await flush();
+        expect(textOf(find(emptyUaLanding.root, n => n.props.class === 'doc-landing-kbd')!)).toBe('Ctrl+V');
+        Object.defineProperty(globalThis, 'navigator', {configurable: true, value: originalNav});
 
         const droppedFile = {name: 'note.txt'} as File;
         drop.props.onDrop({preventDefault() {}, dataTransfer: {files: [droppedFile]}});

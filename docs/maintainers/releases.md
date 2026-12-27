@@ -71,12 +71,12 @@ pnpm lint:firefox:amo --linter /tmp/fluentread-amo-tools/node_modules/.bin/addon
    - 确认目标 `origin/main` 提交已通过 `pnpm verify:ecosystem-matrix` 与 `node scripts/release/manifest.mjs --check --tag vX.Y.Z`；
    - 确认远端不存在同名标签（`git ls-remote origin refs/tags/vX.Y.Z`），**不要依赖本地旧标签或执行 `git push --tags`**；
    - 确认该精确 `HEAD` 提交已有通过的 6 分片 `quality-coverage-gate` 演练（通过 `Release packages` 的 `workflow_dispatch` 或定时演练确认），避免在合并 `main` 后才暴露四维 100% 覆盖率缺口导致被迫移动标签。
-3. 获取最新 `main`，核对提交，然后创建并推送对应标签。例如版本已更新至 `0.0.44` 时：
+3. 获取最新 `main`，核对提交，然后创建并推送对应标签。例如版本已更新至 `0.0.45` 时：
 
 ```sh
 git fetch origin
-git tag -a v0.0.44 origin/main -m 'FluentRead 0.0.44'
-git push origin refs/tags/v0.0.44
+git tag -a v0.0.45 origin/main -m 'FluentRead 0.0.45'
+git push origin refs/tags/v0.0.45
 ```
 
 4. 在 Actions 查看 `Release packages`。测试及所有构建成功后，流程先创建草稿并上传全部附件（遇到瞬时 5xx / 限流 / 网络错误会执行有界指数退避重试，并并发上传附件），再发布完整 Release；途中失败保留草稿，不提前公开残缺版本。
@@ -106,13 +106,13 @@ chmod 600 ~/.config/fluentread/store-submit.env
 
 ```sh
 # 仅校验商店认证与 Release 附件 SHA-256（不上传 ZIP、不提交审核）
-pnpm release:stores -- --tag v0.0.44 --dry-run
+pnpm release:stores -- --tag v0.0.45 --dry-run
 
 # 仅上传草稿包、不提交审核（可按 --targets 指定子集）
-pnpm release:stores -- --tag v0.0.44 --targets chrome,edge,firefox --skip-submit-review
+pnpm release:stores -- --tag v0.0.45 --targets chrome,edge,firefox --skip-submit-review
 
 # 正式提交审核（下载目录默认在结束后自动清理，排错时可加 --keep-downloads）
-pnpm release:stores -- --tag v0.0.44 --targets chrome,edge,firefox
+pnpm release:stores -- --tag v0.0.45 --targets chrome,edge,firefox
 
 # 查询 Chrome Web Store API v2 当前发布与审核状态（不下载 ZIP）
 pnpm release:stores:status
@@ -131,7 +131,7 @@ pnpm release:stores:status
 ```sh
 pnpm verify:ecosystem-matrix
 node --test --test-concurrency=1 tests/release*.test.mjs
-node scripts/release/manifest.mjs --check --tag v0.0.44
+node scripts/release/manifest.mjs --check --tag v0.0.45
 pnpm verify:store-preflight -- --target chrome --target edge --target firefox-amo --target safari --out-dir reports/release/preflight
 ```
 

@@ -37,7 +37,7 @@ body:
     attributes:
       label: Browser & FluentRead Version / 浏览器与扩展版本
       description: Browser name + FluentRead version / 浏览器名称及 FluentRead 版本号
-      placeholder: "Chrome 137 / FluentRead 0.0.44"
+      placeholder: "Chrome 137 / FluentRead 0.0.45"
     validations:
       required: true
 

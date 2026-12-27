@@ -475,6 +475,30 @@ function buildSafariWebExtensionShim({
         disableFloatingBall: false,
         display: 1,
         service: 'google',
+        freeTranslationOrder: [
+            'microsoft',
+            'bilibiliFree',
+            'google',
+            'volcengineFree',
+            'alibabaFree',
+            'youdaoFree',
+            'icibaFree',
+            'laraFree',
+            'yandexFree',
+            'myMemory',
+            'so360Free',
+            'itranslateFree',
+            'translateComFree',
+            'ponsFree',
+            'wikimediaMintFree',
+            'iflyrecFree',
+            'glosbeFree',
+            'lindatFree',
+            'tartuNlpFree',
+            'vivaldiFree',
+            'duckDuckGoFree',
+            'miraiFree',
+        ],
         disabledTranslationServices: [],
         hoverTranslationService: '',
         selectionTranslationService: '',
@@ -609,6 +633,66 @@ function buildSafariWebExtensionShim({
   // 非 plain prototype，使 webextension-polyfill 直接识别为原生 Safari browser 对象而非包裹回调。
   const safariBrowser = Object.create({ __isNativeSafariShim: true });
 
+  const buildPopupViewModel = () => ({
+    v: 1,
+    extVersion: String(MANIFEST.version || ''),
+    configRev: configRevision,
+    on: currentConfig.on !== false,
+    uiLanguage: String(currentConfig.uiLanguage || 'zh-CN'),
+    uiLanguageSetupCompleted: Boolean(currentConfig.uiLanguageSetupCompleted),
+    theme: currentConfig.theme === 'dark' || currentConfig.theme === 'light' ? currentConfig.theme : 'auto',
+    interfaceSkin: String(currentConfig.interfaceSkin || 'default'),
+    interfaceSkinMode: String(currentConfig.interfaceSkinMode || 'fixed'),
+    interfaceFont: String(currentConfig.interfaceFont || 'system'),
+    animations: currentConfig.animations !== false,
+    popupModuleOrder: ['translation', 'siteRule', 'quickFeatures', 'footer'],
+    popupQuickFeatureOrder: ['hover', 'selection', 'appearance', 'image', 'document'],
+    popupQuickFeatureVisibility: { hover: true, selection: true, appearance: true, image: true, document: true },
+    interfaceVisibility: { popupQuickFeatures: true, popupSiteRule: true, popupFooter: true },
+    from: String(currentConfig.from || 'auto'),
+    to: String(currentConfig.to || 'zh-Hans'),
+    service: String(currentConfig.service || 'microsoft'),
+    display: Number.isFinite(Number(currentConfig.display)) ? Number(currentConfig.display) : 1,
+    style: Number.isFinite(Number(currentConfig.style)) ? Number(currentConfig.style) : 0,
+    styleLabel: '默认样式',
+    count: Number.isFinite(Number(currentConfig.count)) ? Number(currentConfig.count) : 0,
+    autoTranslate: Boolean(currentConfig.autoTranslate),
+    browserDefaultTranslationFont: Boolean(currentConfig.browserDefaultTranslationFont),
+    translationSidepanelScope: currentConfig.translationSidepanelScope === 'window' ? 'window' : 'tab',
+    alwaysTranslateDomains: Array.isArray(currentConfig.alwaysTranslateDomains) ? [...currentConfig.alwaysTranslateDomains] : [],
+    disabledExtensionDomains: Array.isArray(currentConfig.disabledExtensionDomains) ? [...currentConfig.disabledExtensionDomains] : [],
+    translationOnlyDomains: Array.isArray(currentConfig.translationOnlyDomains) ? [...currentConfig.translationOnlyDomains] : [],
+    hotkey: String(currentConfig.hotkey || 'Control'),
+    customHotkey: String(currentConfig.customHotkey || ''),
+    hoverShortcutBeforeDisable: String(currentConfig.hoverShortcutBeforeDisable || 'Control'),
+    floatingBallHotkey: String(currentConfig.floatingBallHotkey || 'Alt+A'),
+    customFloatingBallHotkey: String(currentConfig.customFloatingBallHotkey || ''),
+    sectionTranslationHotkeyEnabled: Boolean(currentConfig.sectionTranslationHotkeyEnabled),
+    sectionTranslationHotkey: String(currentConfig.sectionTranslationHotkey || 'Alt+S'),
+    customSectionTranslationHotkey: String(currentConfig.customSectionTranslationHotkey || ''),
+    selectionTranslatorMode: currentConfig.selectionTranslatorMode === 'disabled' || currentConfig.selectionTranslatorMode === 'translation-only'
+      ? currentConfig.selectionTranslatorMode
+      : 'bilingual',
+    selectionTranslatorModeBeforeDisable: currentConfig.selectionTranslatorModeBeforeDisable === 'translation-only'
+      ? 'translation-only'
+      : 'bilingual',
+    disableSelectionTranslator: Boolean(currentConfig.disableSelectionTranslator),
+    selectionTranslatorTrigger: String(currentConfig.selectionTranslatorTrigger || 'icon'),
+    selectionTriggerLabel: '显示图标',
+    disableImageTranslator: Boolean(currentConfig.disableImageTranslator),
+    selectionAreaEnabled: Boolean(currentConfig.selectionAreaEnabled),
+    selectionAreaHotkey: String(currentConfig.selectionAreaHotkey || 'Alt+A'),
+    customSelectionAreaHotkey: String(currentConfig.customSelectionAreaHotkey || ''),
+    freeTranslationOrder: Array.isArray(currentConfig.freeTranslationOrder) ? [...currentConfig.freeTranslationOrder] : [],
+    assignedProviders: [String(currentConfig.service || 'microsoft')],
+    serviceLabels: { [String(currentConfig.service || 'microsoft')]: String(currentConfig.service || 'microsoft'), microsoft: '微软翻译', freeTranslation: '免费翻译', google: '谷歌翻译' },
+    customProviderNames: {},
+    providerSummaryModel: '',
+    credentialWarning: '',
+    apiKeyCheckRevision: '',
+    quickTranslationProfiles: [],
+  });
+
   safariBrowser.runtime = {
     id: 'org.fluentread.local.FluentRead.Extension',
     getManifest() { return JSON.parse(JSON.stringify(MANIFEST)); },
@@ -624,6 +708,12 @@ function buildSafariWebExtensionShim({
       window.__webkitHarnessRuntimeMessages.push(message);
       if (!message || typeof message !== 'object') return { success: true };
 
+      if (message.type === 'popupStartup') {
+        return { success: true, uiLanguageSetupCompleted: Boolean(currentConfig.uiLanguageSetupCompleted) };
+      }
+      if (message.type === 'popupBootstrap') {
+        return { success: true, vm: buildPopupViewModel() };
+      }
       if (message.type === 'configStorageRead') {
         if (message.key === 'local:config') {
           return { success: true, value: JSON.stringify(currentConfig) };
@@ -1591,14 +1681,11 @@ async function runSelectionScenario({
         result.failures.push(`[${caseName}] Content script failed to boot`);
         return;
     }
-    const mounted = await waitForCondition(
-        client,
-        `const host = document.getElementById('fluent-read-selection-translator-container');
-         return Boolean(host && window.__webkitHarnessGetShadowRoot(host));`,
-        {timeoutMs: 6000},
-    );
-    if (!mounted) {
-        result.failures.push(`[${caseName}] Selection translator shadow host did not mount`);
+    const preMounted = await client.send('eval', {
+        script: `return Boolean(document.getElementById('fluent-read-selection-translator-container'));`,
+    });
+    if (preMounted) {
+        result.failures.push(`[${caseName}] Selection translator shadow host should not be pre-mounted before a selection gesture`);
         return;
     }
 
@@ -1611,6 +1698,17 @@ async function runSelectionScenario({
 
     const dragInfo = await client.send('eval', {script: computeDragPointsScript});
     await dragSelectRange(client, dragInfo.start, dragInfo.end);
+
+    const mounted = await waitForCondition(
+        client,
+        `const host = document.getElementById('fluent-read-selection-translator-container');
+         return Boolean(host && window.__webkitHarnessGetShadowRoot(host));`,
+        {timeoutMs: 6000},
+    );
+    if (!mounted) {
+        result.failures.push(`[${caseName}] Selection translator shadow host did not mount after selection gesture`);
+        return;
+    }
 
     const indicatorShown = await waitForCondition(
         client,

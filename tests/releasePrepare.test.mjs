@@ -225,6 +225,12 @@ test('runPrepareRelease stays read-only in --dry-run, writes 5 output files, and
         await cp(src, dest);
     }
 
+    // Pin fixture package.json to a prior version so this test stays independent of live package.json bumps.
+    const fixturePkgPath = path.join(fixtureRoot, 'package.json');
+    const fixturePkg = JSON.parse(await readFile(fixturePkgPath, 'utf8'));
+    fixturePkg.version = '0.0.44';
+    await writeFile(fixturePkgPath, `${JSON.stringify(fixturePkg, null, 2)}\n`, 'utf8');
+
     const applyResult = await runPrepareRelease({
         version: '0.0.45',
         apply: true,

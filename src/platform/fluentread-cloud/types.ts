@@ -13,7 +13,7 @@ export const FLUENTREAD_CLOUD_FALLBACK_PROD_API_URL = 'https://cloud.thinkstu.co
 export const FLUENTREAD_CLOUD_RETIRED_API_URLS: readonly string[] = ['https://cloud.fluentread.app'];
 
 /**
- * v0.0.44 临时隐藏「FluentRead 云」同步入口（仅屏蔽展示与后台路由，保留完整实现以便后续恢复）。
+ * 当前标准发行构建默认隐藏「FluentRead 云」同步入口（仅屏蔽展示与后台路由，保留完整实现以便后续恢复）。
  * 恢复方式：将此默认值改回 true，或在构建时传入 VITE_FLUENTREAD_CLOUD_ENABLED=true。
  */
 export const FLUENTREAD_CLOUD_DEFAULT_ENABLED = false;

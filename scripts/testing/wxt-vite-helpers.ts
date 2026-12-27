@@ -225,7 +225,7 @@ const ROLLDOWN_HOOK_FILTERS: Readonly<Record<string, RolldownHookFilters>> = {
 };
 
 /**
- * v0.0.44 默认关闭 FluentRead 云同步（除非显式配置 VITE_FLUENTREAD_CLOUD_ENABLED=true/1），
+ * 标准发行构建默认关闭 FluentRead 云同步（除非显式配置 VITE_FLUENTREAD_CLOUD_ENABLED=true/1），
  * 在关闭构建中将后台 fluentReadCloudRuntime、设置页 FluentReadCloudSync.vue 与八语言 fluentreadCloud 文案目录
  * 替换为零依赖空桩，避免把未启用的云同步逻辑、UI 样式与 80 KiB 八语言文案打入默认商店产物。
  */

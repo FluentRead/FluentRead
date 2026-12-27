@@ -222,12 +222,13 @@ test('checkEcosystemMatrix catches toolchain, Obsidian, Zotero, Firefox Android,
         {
             name: 'Zotero updates.json strict_min_version drift',
             mutate: async root => {
+                const zoteroManifest = JSON.parse(await readFile(path.join(root, 'integrations/zotero/manifest.json'), 'utf8'));
                 const file = path.join(root, 'integrations/zotero/updates.json');
                 await writeFile(file, JSON.stringify({
                     addons: {
                         'fluentread@fluentread.app': {
                             updates: [{
-                                version: '0.0.40',
+                                version: zoteroManifest.version,
                                 update_link: 'https://github.com/FluentRead/FluentRead/releases/download/v0.0.44/fluent-read-0.0.44-zotero.xpi',
                                 update_hash: `sha256:${'a'.repeat(64)}`,
                                 applications: {zotero: {strict_min_version: '6.0', strict_max_version: '10.*'}},

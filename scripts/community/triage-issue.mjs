@@ -638,7 +638,7 @@ export function draftSiteRuleHint(targets, ruleLookup, subtype = 'general') {
 
 const MISSING_FIELD_LABELS = {
     browser: {zh: '浏览器名称与版本（如 Chrome 137 / Firefox 140）', en: 'Browser name & version (e.g. Chrome 137 / Firefox 140)'},
-    version: {zh: 'FluentRead 扩展版本号（如 `0.0.44`）', en: 'FluentRead version (e.g. `0.0.44`)'},
+    version: {zh: 'FluentRead 扩展版本号（如 `0.0.45`）', en: 'FluentRead version (e.g. `0.0.45`)'},
     url: {zh: '出现问题的公开网页 URL（或注明“所有网页”/“本地 PDF”）', en: 'Affected public URL (or specify "all pages" / "local PDF")'},
     steps: {zh: '可复现的操作步骤与预期/实际表现', en: 'Steps to reproduce and expected vs actual behavior'},
 };

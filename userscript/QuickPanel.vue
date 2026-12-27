@@ -651,7 +651,7 @@ const props = withDefaults(defineProps<{
 
 const {language, t, translateLegacy} = useUiI18n();
 const iconUrl = globalThis.__FLUENTREAD_ICON_DATA__ || '';
-const appVersion = (typeof process !== 'undefined' ? process.env.VUE_APP_VERSION : undefined) || '0.0.44';
+const appVersion = (typeof process !== 'undefined' ? process.env.VUE_APP_VERSION : undefined) || '0.0.45';
 const isSheet = computed(() => (props.layoutState?.layoutMode ?? props.layoutMode) === 'sheet');
 
 const panelRoot = shallowRef<HTMLElement | null>(null);

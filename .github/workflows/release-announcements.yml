@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: Release tag (e.g. v0.0.44); defaults to package.json version
+        description: Release tag (e.g. v0.0.45); defaults to package.json version
         required: false
         default: ''
       notes_file:

@@ -160,7 +160,7 @@ export function useDocumentExportFlow(options: UseDocumentExportFlowOptions) {
         translations: options.translatedSegments.value,
         sourceLanguage: options.config.from || 'auto',
         targetLanguage: options.config.to || 'zh-CN',
-        generatorVersion: browser?.runtime?.getManifest?.()?.version || '0.0.44',
+        generatorVersion: browser?.runtime?.getManifest?.()?.version || '0.0.45',
         sourceUrl: task.sourceUrl,
         defaultView: options.effectivePreviewMode.value === 'source'
           ? 'source'

@@ -340,6 +340,15 @@ describe('全文翻译节点状态指示', () => {
     expect(mocks.showPageNotice).toHaveBeenCalledWith('你的请求频率过高，被【团队翻译组合】拒绝了，请稍后再试吧~', 'error');
   });
 
+  it('错误原因优先归因给实际失败的 serviceId 而非全局 config.service', () => {
+    mocks.config.service = 'deepseek';
+    mocks.config.compositeTranslationProviders = [{id: 'composite:fallback', name: '备用翻译通道', strategy: 'smart', services: ['google'], timeoutMs: 12_000}];
+    insertFailedTip(document.getElementById('target')!, 'quota exceeded', vi.fn(), undefined, 'composite:fallback')
+      .querySelector<HTMLElement>('.fluent-read-reason')!
+      .click();
+    expect(mocks.showPageNotice).toHaveBeenCalledWith('你的请求频率过高，被【备用翻译通道】拒绝了，请稍后再试吧~', 'error');
+  });
+
   it('加载指示在 Shadow Root 内渲染所选样式，并区分缓存命中', () => {
     const target = document.getElementById('target')!;
     const cached = insertLoadingSpinner(target, true);

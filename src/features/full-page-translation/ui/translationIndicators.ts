@@ -67,6 +67,7 @@ export function insertFailedTip(
   errMsg: string,
   onRetry: () => boolean | void,
   cooldown?: {remainingMs: () => number; code: 'rate-limit' | 'provider'},
+  serviceId?: string,
 ): HTMLElement {
   const contextInvalidated = isExtensionContextInvalidated(errMsg);
   const keyboardAccessible = node.closest(INTERACTIVE_HOST_SELECTOR) === null;
@@ -88,7 +89,7 @@ export function insertFailedTip(
     'fluent-read-retry',
     iconPaths.retry,
     contextInvalidated
-      ? handleInvalidatedRetryClick(errMsg)
+      ? handleInvalidatedRetryClick(errMsg, serviceId)
       : handleRetryClick(node, feedback, onRetry, cooldown),
     keyboardAccessible,
   );
@@ -101,7 +102,7 @@ export function insertFailedTip(
     translate('content.errorReason', language),
     'fluent-read-reason',
     iconPaths.warn,
-    handleErrorClick(errMsg),
+    handleErrorClick(errMsg, serviceId),
     keyboardAccessible,
   );
 
@@ -178,32 +179,33 @@ function handleRetryClick(node: HTMLElement, wrapper: HTMLElement, onRetry: () =
   };
 }
 
-function handleInvalidatedRetryClick(errMsg: string) {
+function handleInvalidatedRetryClick(errMsg: string, serviceId?: string) {
   return (event: MouseEvent) => {
     event.preventDefault();
     event.stopPropagation();
-    showPageNotice(resolveErrorMessage(errMsg), 'error');
+    showPageNotice(resolveErrorMessage(errMsg, serviceId), 'error');
   };
 }
 
 // 处理错误提示按钮点击事件
-function handleErrorClick(errMsg: string) {
+function handleErrorClick(errMsg: string, serviceId?: string) {
   return (event: MouseEvent) => {
     event.preventDefault();
     event.stopPropagation();
 
-    const message = resolveErrorMessage(errMsg);
+    const message = resolveErrorMessage(errMsg, serviceId);
     // 用户显式点击必须每次都有反馈；自动批量错误才使用节流通知。
     showPageNotice(message, 'error');
   };
 }
 
 // 根据错误信息返回错误提示
-function resolveErrorMessage(errMsg: string): string {
-  const service = options.services.find(({value}) => value === config.service);
+function resolveErrorMessage(errMsg: string, serviceId?: string): string {
+  const targetService = serviceId || config.service;
+  const service = options.services.find(({value}) => value === targetService);
   const label = service?.label
-    || getCompositeTranslationProvider(config.compositeTranslationProviders, config.service)?.name
-    || getCustomOpenAIProviderLabel(config.customOpenAIProviders, config.service);
+    || getCompositeTranslationProvider(config.compositeTranslationProviders, targetService)?.name
+    || getCustomOpenAIProviderLabel(config.customOpenAIProviders, targetService);
   return getTranslationErrorMessage(errMsg, label);
 }
 

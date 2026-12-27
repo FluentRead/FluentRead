@@ -135,9 +135,11 @@ export function createViewportJitScheduler(options: {
     currentWindowKey = windowKeyOf(range);
     const nextController = new AbortController();
     controller = nextController;
-    void options.runWindow(range, nextController.signal).finally(() => {
-      if (controller === nextController) controller = null;
-    });
+    void options.runWindow(range, nextController.signal)
+      .catch(() => undefined)
+      .finally(() => {
+        if (controller === nextController) controller = null;
+      });
   };
 
   const stop = () => {

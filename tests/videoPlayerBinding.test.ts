@@ -2198,4 +2198,41 @@ describe('fallback bottom-right corner dwell and anti-flicker visibility', () =>
       vi.useRealTimers();
     }
   });
+
+  it('guards fallback dwell and hide timer callbacks if target is cleared before callback runs', () => {
+    vi.useFakeTimers();
+    try {
+      const f = createFallbackFixture();
+      const button = f.document.createElement('button');
+      const binding = createVideoPlayerBinding({
+        document: f.document,
+        locator: f.locator,
+        getState: () => ({enabled: true}),
+        createButton: () => button,
+      });
+
+      const realClearTimeout = globalThis.clearTimeout;
+      const noopClear = vi.spyOn(globalThis, 'clearTimeout').mockImplementation(() => {});
+      try {
+        // 排入角落 dwell 定时器后清空 target，确保回调在 !target 时安全返回。
+        f.document.dispatchEvent(pointerEvent(f.window, 'pointermove', {clientX: 490, clientY: 740, pointerType: 'mouse'}));
+        f.setTarget(null);
+        vi.advanceTimersByTime(FALLBACK_CORNER_DWELL_MS);
+        expect(button.isConnected).toBe(false);
+
+        // 恢复 target 并显式显示 fallback，随后排入 hide 定时器并清空 target。
+        f.setTarget(f.target);
+        f.document.dispatchEvent(pointerEvent(f.window, 'pointerdown', {clientX: 490, clientY: 740, pointerType: 'touch'}));
+        f.document.dispatchEvent(pointerEvent(f.window, 'pointermove', {clientX: 200, clientY: 200, pointerType: 'mouse'}));
+        f.setTarget(null);
+        expect(() => vi.advanceTimersByTime(FALLBACK_HIDE_GRACE_MS)).not.toThrow();
+      } finally {
+        noopClear.mockRestore();
+        globalThis.clearTimeout = realClearTimeout;
+      }
+      binding.destroy();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

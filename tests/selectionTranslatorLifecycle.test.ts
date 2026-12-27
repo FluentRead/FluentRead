@@ -6075,7 +6075,7 @@ describe('rendered speech controls consume native completion events', () => {
         await Vue.nextTick();const port=fixture.renderPort!,selector=route==='dictionary'?'.fr-word-pronunciations .fr-text-audio-btn':'.fr-original-text .fr-text-audio-btn';
         await port.click(port.root.querySelector(selector)!);expect(fixture.state.isPlaying).toBe(true);
         objects[0].onerror({error:'network'});await Vue.nextTick();
-        expect(fixture.state.isPlaying).toBe(false);expect(fixture.state.audioPosition).toBeNull();expect(fixture.state.sourceAudioProgress).toBeNull();expect(port.root.querySelector(selector)!.getAttribute('title')).toMatch(/^播放/);
+        expect(fixture.state.isPlaying).toBe(false);expect(fixture.state.noticeMessage).toBe('语音播放失败，请重试');expect(fixture.state.audioPosition).toBeNull();expect(fixture.state.sourceAudioProgress).toBeNull();expect(port.root.querySelector(selector)!.getAttribute('title')).toMatch(/^播放/);
         if(route!=='browser'){expect(objects[0].pause).toHaveBeenCalledOnce();expect(objects[0].removeAttribute).toHaveBeenCalledWith('src');}
         if(route==='edge-page')expect(revoke).toHaveBeenCalledOnce();
         await port.click(port.root.querySelector(selector)!);await Vue.nextTick();expect(objects).toHaveLength(2);expect(fixture.state.isPlaying).toBe(true);

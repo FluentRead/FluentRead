@@ -9,6 +9,7 @@ export {hasDistinctTranslation} from '@/src/core/translation/result';
 export {asArrayBufferBytes} from '@/src/shared/function/arrayBufferBytes';
 export {buildGlossaryRevision, findGlossaryMatches, getGlossaryScopeReason, resolveGlossaryEntries} from '@/src/core/glossary';
 export {createDocumentMaterialId} from '@/src/core/personal-corrections/public';
+export {diagnoseFailure} from '@/src/services/diagnostics';
 export {personalCorrections} from '@/src/services/personal-corrections/public';
 export {isReadingMemoryEnabled, promoteTermToGlossary, resolvePersonalCorrectionBatch} from '@/src/services/reading-memory/public';
 export {materialCapture, materialGet, materialGeneration, MATERIAL_RESUME_PARAMETER, type MaterialRecord, type MaterialSelection} from '@/src/features/vocabulary/material/public';

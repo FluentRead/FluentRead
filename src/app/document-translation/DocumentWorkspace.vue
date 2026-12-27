@@ -895,11 +895,13 @@ import {
   correctPdfSourceLines,
   countCompletedTranslations,
   createDocumentDownload,
+  createDocumentMaterialId,
   createDocumentExportWorkflow,
   createDocumentRecognitionWorkflow,
   createPdfPageRecognizer,
   deriveDownloadSplitMenuState,
   deriveTranslateSplitMenuState,
+  diagnoseFailure,
   documentGlossaryDestinations,
   documentSegmentsInColumns,
   documentRetryBackoff,
@@ -1888,6 +1890,12 @@ const {queueStatus, startBatch, removeDocument, downloadBatch} = useDocumentBatc
   setPendingRemoval: (item) => {pendingRemoval = item;},
   selectDocument: (item) => selectDocument(item),
   startTranslation,
+  isFatalFailure: () => {
+    if (runState.value !== 'failed' || !errorMessage.value) return false;
+    const code = diagnoseFailure(errorMessage.value).code;
+    return code === 'authentication' || code === 'model-configuration' || code === 'configuration'
+      || code === 'context-invalid' || code === 'rate-limit';
+  },
   releaseDocumentPreview,
   rememberOpenDocument: (id) => emit('remember-open-document', id),
   clearSelection: () => props.documentTasks.clearSelection(),
@@ -2281,9 +2289,14 @@ const viewportJitScheduler = createViewportJitScheduler({
     });
     if (!windowIds.length) return;
     const requestId = ++translationRequestId;
-    abortController = new AbortController();
-    const onAbort = () => abortController?.abort();
+    const localController = new AbortController();
+    abortController = localController;
+    const onAbort = () => localController.abort();
     signal.addEventListener('abort', onAbort, {once: true});
+    const glossaryIds = props.config.documentGlossaryIds === null ? null : [...props.config.documentGlossaryIds];
+    const glossaryRevision = buildGlossaryRevision(props.config.glossaryLibraries, props.config.glossaryEnabled);
+    const materialId = activeTask.value?.historyId || `document:${activeDocumentId.value}`;
+    const personalCorrectionMaterialId = activeTask.value?.historyId ? createDocumentMaterialId(activeTask.value.historyId) : undefined;
     liveCompletedSegments.value = completedSegments.value;
     if (!taskFingerprint.value) taskFingerprint.value = currentFingerprint.value;
     translating.value = true;
@@ -2297,10 +2310,14 @@ const viewportJitScheduler = createViewportJitScheduler({
         modelOverride: documentUsesModel.value ? documentModelValue.value : undefined,
         batchTranslation: documentBatchTranslation.value,
         enableAIContext: documentAIContextEnabled.value,
+        glossaryIds,
+        glossaryRevision,
+        materialId,
+        personalCorrectionMaterialId,
         segmentIds: new Set(windowIds),
         initialTranslations: toRaw(translatedSegments.value),
         confirmedTranslationIds: [...confirmedTranslationIds.value],
-        signal: abortController.signal,
+        signal: localController.signal,
         retryBackoff: documentRetryBackoff,
         onSegment: ({id, translation}) => {
           if (requestId !== translationRequestId || signal.aborted || parsedDocument.value !== doc) return;
@@ -2323,7 +2340,7 @@ const viewportJitScheduler = createViewportJitScheduler({
       signal.removeEventListener('abort', onAbort);
       if (requestId === translationRequestId) {
         translating.value = false;
-        abortController = null;
+        if (abortController === localController) abortController = null;
         emit('persist-history');
       }
     }

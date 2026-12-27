@@ -343,23 +343,16 @@ interface OverlayMetrics {
     requiresTransformHost: boolean;
 }
 
-function computeOverlayMetrics(
-    state: ImageTranslationState,
-    surface: HTMLElement,
+export function clipVisibleRectToAncestors(
+    element: HTMLElement,
     rect: DOMRect,
-    style: CSSStyleDeclaration,
-): OverlayMetrics {
+    onAncestorStyle?: (style: CSSStyleDeclaration) => void,
+): {left: number; top: number; right: number; bottom: number} {
     let left = Math.max(0, rect.left), top = Math.max(0, rect.top);
     let right = Math.min(window.innerWidth, rect.right), bottom = Math.min(window.innerHeight, rect.bottom);
-    const sourceOpacity = Number.parseFloat(state.sourceStyleLease?.computedOpacity || style.opacity || '1');
-    let opacity = sourceOpacity;
-    let transformed = !state.manga && hasImageLayoutTransform(style);
-    let requiresTransformHost = !state.manga && needsImageTransformHost(style);
-    for (let ancestor = surface.parentElement; ancestor && right > left && bottom > top; ancestor = ancestor.parentElement) {
+    for (let ancestor = element.parentElement; ancestor && right > left && bottom > top; ancestor = ancestor.parentElement) {
         const ancestorStyle = getComputedStyle(ancestor);
-        transformed ||= !state.manga && hasImageLayoutTransform(ancestorStyle);
-        requiresTransformHost ||= !state.manga && needsImageTransformHost(ancestorStyle);
-        opacity *= Number.parseFloat(ancestorStyle.opacity || '1');
+        onAncestorStyle?.(ancestorStyle);
         // 根节点的 overflow 作用于视口，其 rect 会随整页滚动移走，不能再次作为普通容器裁切。
         // body 在 quirks 模式或根 overflow 为 visible 时也可能把滚动交给视口。
         if (ancestor === document.documentElement || ancestor === document.scrollingElement) continue;
@@ -384,6 +377,24 @@ function computeOverlayMetrics(
             bottom = Math.min(bottom, clipTop + ancestor.clientHeight * scaleY);
         }
     }
+    return {left, top, right, bottom};
+}
+
+function computeOverlayMetrics(
+    state: ImageTranslationState,
+    surface: HTMLElement,
+    rect: DOMRect,
+    style: CSSStyleDeclaration,
+): OverlayMetrics {
+    const sourceOpacity = Number.parseFloat(state.sourceStyleLease?.computedOpacity || style.opacity || '1');
+    let opacity = sourceOpacity;
+    let transformed = !state.manga && hasImageLayoutTransform(style);
+    let requiresTransformHost = !state.manga && needsImageTransformHost(style);
+    const {left, top, right, bottom} = clipVisibleRectToAncestors(surface, rect, (ancestorStyle) => {
+        transformed ||= !state.manga && hasImageLayoutTransform(ancestorStyle);
+        requiresTransformHost ||= !state.manga && needsImageTransformHost(ancestorStyle);
+        opacity *= Number.parseFloat(ancestorStyle.opacity || '1');
+    });
     return {left, top, right, bottom, sourceOpacity, opacity, transformed, requiresTransformHost};
 }
 

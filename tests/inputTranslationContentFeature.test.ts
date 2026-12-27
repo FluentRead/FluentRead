@@ -4001,4 +4001,44 @@ describe('input translation content feature', () => {
         controller.remove(1, true);
         deps.createUi = origCreateUi;
     });
+
+    it('preserves caret position when cleaning triple-trigger symbols in the middle of an input', async () => {
+        const h = mountHarness({
+            config: {
+                inputBoxTranslationTrigger: 'triple_space',
+                inputBoxTranslationTarget: 'en',
+                inputBoxTranslationInterval: 500,
+            },
+        });
+        const input = fakeElement('input');
+        input.value = 'hello world';
+        input.selectionStart = 5;
+        input.selectionEnd = 5;
+        input.setSelectionRange = (start: number, end: number) => {
+            input.selectionStart = start;
+            input.selectionEnd = end;
+        };
+        h.fakeDocument.activeElement = input;
+
+        // Simulate 3 spaces typed at offset 5 (in the middle of "hello world")
+        await h.fakeDocument.emit('keydown', trustedKey({key: ' ', code: 'Space'}));
+        input.value = 'hello  world';
+        input.selectionStart = input.selectionEnd = 6;
+        await h.fakeDocument.emit('input', {target: input});
+
+        await h.fakeDocument.emit('keydown', trustedKey({key: ' ', code: 'Space'}));
+        input.value = 'hello   world';
+        input.selectionStart = input.selectionEnd = 7;
+        await h.fakeDocument.emit('input', {target: input});
+
+        h.sendMessage.mockResolvedValueOnce({success: false, error: 'boom'});
+        await h.fakeDocument.emit('keydown', trustedKey({key: ' ', code: 'Space'}));
+        await Promise.resolve();
+        await Promise.resolve();
+
+        expect(input.value).toBe('hello world');
+        expect(input.selectionStart).toBe(5);
+        expect(input.selectionEnd).toBe(5);
+        h.controller.abort();
+    });
 });

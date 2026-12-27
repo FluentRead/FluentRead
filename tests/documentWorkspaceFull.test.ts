@@ -325,6 +325,7 @@ vi.mock('@/src/app/document-translation/workspaceApi', () => ({
   getTranslationServiceUnavailableMessage: vi.fn(() => ''),
   isTranslationServiceDisabled: vi.fn(() => false),
   createDocumentMaterialId: vi.fn((h: string) => `doc:${h}`),
+  diagnoseFailure: vi.fn(() => ({code: 'unknown'})),
   serializeTranslationError: vi.fn((e: unknown) => (e instanceof Error ? e.message : String(e))),
   TranslationRequestError: Error,
   formatSubtitleDuration: vi.fn(() => ({durationLabel: '2s', durationMs: 2000})),

@@ -30,6 +30,8 @@ import {createDocumentExportWorkflow} from '@/src/features/document-translation/
 import {generateDocumentArchive} from '@/src/features/document-translation/services/archive';
 import {createDocumentHistoryCommitter} from '@/src/features/document-translation/services/historyCommitter';
 import {TranslationRequestError, serializeTranslationError} from '@/src/services/translation/errors';
+import {diagnoseFailure} from '@/src/services/diagnostics';
+import {createDocumentMaterialId} from '@/src/core/personal-corrections/public';
 import * as materialPorts from '@/src/features/vocabulary/material/public';
 import * as glossary from '@/src/core/glossary';
 
@@ -77,7 +79,7 @@ beforeEach(async () => {
     fileName: documentCore.createDocumentDownloadName(document.fileName, mode), mimeType: 'text/plain'}));
   persist = vi.fn().mockResolvedValue(undefined);
   const api = {...materialPorts, ...catalog, ...featureModels, ...featureServices, ...compositeTranslation, ...serviceAvailability, ...documentCore, ...presentation, ...preview, ...richPreviewSync, ...pdfOcr, ...documentTasks, ...pdfWorkspaceModel, ...glossary, getPdfWorkspaceMessage, useConfigEditor, createPdfPageRecognizer: () => async () => [], recognizeHybridPdfRegions: async (doc: unknown) => doc, createPdfFigureImagePorts: () => ({cropFigure: async () => ({image: '', width: 1, height: 1}), recognizeAndRender: async () => ({bytes: new Uint8Array(), format: 'png' as const, width: 1, height: 1, lines: [], unchanged: true})}), createPdfFigureImageWorkflow: () => ({translateAll: async () => [], translateSingle: async () => null, cancel: () => {}, dispose: () => {}}), collectPdfFigureImageTargets: () => [], hasDistinctTranslation, Config, TranslationRequestError, serializeTranslationError, createDocumentImportWorkflow, createDocumentRecognitionWorkflow, createDocumentExportWorkflow,
-    documentRetryBackoff: {maxWaitMs: 0}, createDocumentHistoryCommitter,
+    documentRetryBackoff: {maxWaitMs: 0}, createDocumentHistoryCommitter, diagnoseFailure, createDocumentMaterialId,
     createDocumentHistory: () => ({list: async () => [], listChecked: async () => ({status: 'ok', entries: []}), load: async () => null, loadChecked: async () => ({status: 'ok', record: null}), save: async () => false, saveChecked: async () => ({status: 'unavailable'}), remove: async () => false, removeChecked: async () => ({status: 'unavailable'}), clear: async () => false}), documentHistoryId: async () => '',
     parseDocumentFile: parseFile, translateDocumentSegments: translate, translatePdfFigureLabels: async () => [], createDocumentDownload: download, generateDocumentArchive, asArrayBufferBytes,
     buildGlossaryRevision: () => '', runtimeConfig: new Config(), configReady: Promise.resolve(),
@@ -581,6 +583,16 @@ describe('document batch page lifecycle', () => {
     await state.startBatch();
     expect(state.batchCompletedCount).toBe(3);
     expect(translate).toHaveBeenCalledTimes(4);
+  });
+
+  it('stops batch immediately on fatal authentication or rate-limit failures', async () => {
+    await state.loadFiles([file('a.txt'), file('b.txt'), file('c.txt')]);
+    translate.mockRejectedValueOnce(new Error('HTTP 401 Unauthorized: invalid API key'));
+    await state.startBatch();
+    expect(state.batchCompletedCount).toBe(0);
+    expect(state.documentQueue[0].state).toBe('failed');
+    expect(translate).toHaveBeenCalledTimes(1);
+    expect(state.batchRunning).toBe(false);
   });
 
   it('pauses the queue, rejects late segments, and resumes from committed translations', async () => {

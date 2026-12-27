@@ -7,6 +7,8 @@ import {
     collectPdfFigureImageTargets,
     extractFigureContextCaption,
     groupDiagramOcrLines,
+    isBlockCoveredByFigureRect,
+    isRegionCoveredByFigureRect,
     isTranslatableDiagramImageText,
     pdfFigureImageKey,
     prioritizePdfFigureTargets,
@@ -227,6 +229,27 @@ describe('pdfFigureImages core', () => {
         ];
         expect(prioritizePdfFigureTargets(targets, 4).map(item => item.key)).toEqual(['4:f1', '6:f1', '1:f1', '3:f1']);
         expect(prioritizePdfFigureTargets(targets, Number.NaN).map(item => item.key)).toEqual(['1:f1', '3:f1', '4:f1', '6:f1']);
+    });
+
+    it('detects blocks and OCR regions covered by embedded figure rects', () => {
+        const fig = {x: 196.559, y: 72.002, width: 218.88, height: 322.416};
+        // Inside diagram label & tolerance edge
+        expect(isBlockCoveredByFigureRect({x: 240, y: 120, width: 80, height: 14}, fig)).toBe(true);
+        expect(isBlockCoveredByFigureRect({x: 195.8, y: 120, width: 1, height: 1}, fig)).toBe(true);
+        // Caption below figure & external paragraph outside figure
+        expect(isBlockCoveredByFigureRect({x: 196.559, y: 404, width: 218.88, height: 12}, fig)).toBe(false);
+        expect(isBlockCoveredByFigureRect({x: 50, y: 120, width: 100, height: 14}, fig)).toBe(false);
+        // Zero-dimension guards
+        expect(isBlockCoveredByFigureRect({x: 240, y: 120, width: 0, height: 14}, fig)).toBe(false);
+        expect(isBlockCoveredByFigureRect({x: 240, y: 120, width: 80, height: 14}, {x: 0, y: 0, width: 100, height: 0})).toBe(false);
+
+        // OCR region matching figure-1 exactly or >= 70% overlap
+        expect(isRegionCoveredByFigureRect(fig, fig)).toBe(true);
+        expect(isRegionCoveredByFigureRect({x: 210, y: 80, width: 180, height: 280}, fig)).toBe(true);
+        // Partial overlap below threshold & zero-dimension guards
+        expect(isRegionCoveredByFigureRect({x: 50, y: 72, width: 220, height: 322}, fig)).toBe(false);
+        expect(isRegionCoveredByFigureRect({x: 0, y: 0, width: 0, height: 100}, fig)).toBe(false);
+        expect(isRegionCoveredByFigureRect(fig, {x: 0, y: 0, width: 0, height: 100})).toBe(false);
     });
 
     it('distinguishes diagram node labels from math variables, multipliers, numbers, and tokens', () => {

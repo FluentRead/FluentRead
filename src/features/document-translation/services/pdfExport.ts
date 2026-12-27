@@ -10,7 +10,7 @@ import type {PdfStripRect} from '../core/pdfContentStrip';
 import {pdfFallbackBidiLine} from '../core/pdfFallbackBidi';
 import type {PDFDict, PDFDocument} from 'pdf-lib';
 import type {PdfReadingPlan} from '../core/pdfReadingPlan';
-import type {PdfTranslatedFigureImage} from '../core/pdfFigureImages';
+import {isBlockCoveredByFigureRect, type PdfTranslatedFigureImage} from '../core/pdfFigureImages';
 import type {PdfReadingOutputPage} from '../core/pdfTextLayout';
 import type {
     DocumentRenderMode,
@@ -50,6 +50,7 @@ function clampStripRect(
 function buildPrefetchedStripRequest(
     pageData: PdfDocumentPage,
     visibleTranslations: readonly string[],
+    pageFigures: readonly PdfTranslatedFigureImage[] = [],
 ): {eraseRects: PdfStripRect[]; preservedRects: PdfStripRect[]} | undefined {
     const rotation = pageData.rotation ?? 0;
     const quarterTurn = rotation === 90 || rotation === 270;
@@ -60,6 +61,7 @@ function buildPrefetchedStripRequest(
             const {block} = entry;
             const translation = visibleTranslations[block.segmentIndex] || '';
             if (!translation.trim() || ![block.x, block.y, block.width, block.height, block.fontSize].every(Number.isFinite)) return [];
+            if (pageFigures.some(fig => isBlockCoveredByFigureRect(block, fig.rect))) return [];
             const x = Math.max(0, Math.min(contentWidth - 1, block.x));
             const y = Math.max(0, Math.min(contentHeight - 1, block.y));
             return [{block, x, y}];
@@ -494,7 +496,7 @@ async function renderPdfInternal(
         for (let target = startIndex; target < limit; target += 1) {
             const targetPage = selectedPages[target];
             if (!changedPages[target] || prefetchedStrips.has(targetPage.pageNumber) || options.signal?.aborted) continue;
-            const request = buildPrefetchedStripRequest(targetPage, visibleTranslations);
+            const request = buildPrefetchedStripRequest(targetPage, visibleTranslations, figuresByPage.get(targetPage.pageNumber) ?? []);
             if (!request) continue;
             const promise = rawSourceEmbedder.prepareStrippedPageAsync(
                 targetPage.pageNumber,

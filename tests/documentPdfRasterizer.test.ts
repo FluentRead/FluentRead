@@ -754,4 +754,50 @@ describe('PDF searchable raster metadata', () => {
         expect(nudgedPatch.format).toBe('png');
         expect(nudgedPatch.textItems[0].y).toBeGreaterThan(0);
     });
+
+    it('skips painting erase boxes and overlay text covered by rendered pdfFigureImages in rasterizePdfTranslationPage', async () => {
+        const origCreateObjectURL = URL.createObjectURL;
+        const origRevokeObjectURL = URL.revokeObjectURL;
+        URL.createObjectURL = vi.fn(() => 'blob:raster-fig-1');
+        URL.revokeObjectURL = vi.fn();
+        vi.stubGlobal('Image', class MockImage {
+            onload?: () => void;
+            set src(_value: string) {
+                queueMicrotask(() => this.onload?.());
+            }
+        });
+        try {
+            const figRect = {x: 100, y: 100, width: 220, height: 220};
+            const result = await rasterizePdfTranslationPage({
+                ...input(),
+                blocks: [
+                    {segmentIndex: 0, x: 120, y: 160, width: 100, height: 14, kind: 'text', fontSize: 12, lineHeight: 14, lineCount: 1, fontFamily: 'sans', fontWeight: 400, textAlign: 'left'},
+                    {segmentIndex: 1, x: 100, y: 340, width: 160, height: 14, kind: 'caption', fontSize: 10, lineHeight: 12, lineCount: 1, fontFamily: 'sans', fontWeight: 400, textAlign: 'left'},
+                ],
+                preservedRegions: [{id: 'fig-1', kind: 'figure', ...figRect, hasRasterImage: true}],
+                translations: ['图内误识别文字', '图一题注'],
+                pdfFigureImages: {
+                    '1:fig-1': {
+                        key: '1:fig-1',
+                        pageNumber: 1,
+                        regionId: 'fig-1',
+                        rect: figRect,
+                        bytes: new Uint8Array([137, 80, 78, 71]),
+                        format: 'png',
+                        width: 220,
+                        height: 220,
+                        lines: [],
+                    },
+                },
+            });
+            if (result instanceof Uint8Array) throw new Error('Expected raster metadata');
+            expect(result.textItems?.map(item => item.text)).toEqual(['图一题注']);
+            const context = canvases[0].getContext();
+            expect(context.drawImage).toHaveBeenCalledOnce();
+            expect(context.fillText.mock.calls.map((call: any[]) => call[0])).toEqual(['图一题注']);
+        } finally {
+            URL.createObjectURL = origCreateObjectURL;
+            URL.revokeObjectURL = origRevokeObjectURL;
+        }
+    });
 });

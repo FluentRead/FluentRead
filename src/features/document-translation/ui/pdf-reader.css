@@ -179,6 +179,7 @@
 .pdf-viewer-toolbar .pdf-figure-toolbar-toggle[aria-pressed="true"]{border-color:var(--fr-color-brand-border);color:var(--brand-strong);background:var(--fr-color-brand-soft);}
 .pdf-viewer-toolbar .pdf-figure-toolbar-translate{border-color:var(--fr-color-brand-border);color:var(--brand-strong);}
 .pdf-figure-overlay{position:absolute;z-index:0;pointer-events:auto;border-radius:var(--fr-radius-xs);}
+.pdf-figure-overlay.is-translated{z-index:1;}
 .pdf-figure-overlay::after{content:"";position:absolute;inset:0;border-radius:inherit;pointer-events:none;box-shadow:0 0 0 1.5px color-mix(in srgb,var(--brand),transparent 45%);opacity:0;transition:opacity var(--fr-duration-fast) var(--fr-ease-out);}
 .pdf-figure-overlay:hover,.pdf-figure-overlay:focus-within{z-index:4;}
 .pdf-figure-overlay:hover::after,.pdf-figure-overlay:focus-within::after,.pdf-figure-overlay.is-pending::after{opacity:1;}

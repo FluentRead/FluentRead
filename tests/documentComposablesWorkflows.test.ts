@@ -5,7 +5,7 @@
  * 模块边界：模拟持久化、识别、翻译与个人校订边界端口，验证请求代次守卫、中止取消、错误回退与状态清理。
  */
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
-import {nextTick, reactive, ref} from 'vue';
+import {nextTick, reactive, ref, toRaw} from 'vue';
 import {Config} from '@/src/core/config/model';
 import {parseDocument, createDocumentMaterialId, type DocumentQueueItem, type ParsedDocument, type PdfTranslatedFigureImage} from '@/src/app/document-translation/workspaceApi';
 import {TRANSLATION_ERROR_MARKER, TranslationRequestError} from '@/src/services/translation/errors';
@@ -2600,5 +2600,117 @@ describe('executeDocumentTranslation (useDocumentTranslationRunner)', () => {
     expect(figCtx.translating.value).toBe(false);
     expect(figCtx.showError).toHaveBeenCalledWith('text boom');
     releaseText?.();
+  });
+
+  it('skips hybrid OCR for regions already covered by raster figure targets when documentTranslateImages is enabled', async () => {
+    const figRect = {x: 196.559, y: 72.002, width: 218.88, height: 322.416};
+    const otherRect = {x: 60, y: 460, width: 200, height: 120};
+    const allCoveredDoc = {
+      fileName: 'transformer.pdf',
+      format: 'pdf',
+      label: 'PDF',
+      parts: [],
+      segments: [{id: 0, source: 'Intro'}],
+      binary: {
+        kind: 'pdf',
+        bytes: new Uint8Array([1]),
+        pages: [{
+          pageNumber: 3,
+          width: 612,
+          height: 792,
+          classification: 'hybrid',
+          ocrRegions: [{id: 'hybrid-image-1', ...figRect, reason: 'embedded-image'}],
+          preservedRegions: [{id: 'figure-1', kind: 'figure', ...figRect, hasRasterImage: true, imageRect: figRect}],
+          blocks: [],
+          segmentIndexes: [0],
+        }],
+      },
+    } as unknown as ParsedDocument;
+
+    mocks.pdfPagesWithOcrRegions.mockReturnValueOnce([0]);
+    mocks.collectPdfFigureImageTargets.mockReturnValueOnce([
+      {key: '3:figure-1', pageNumber: 3, regionId: 'figure-1', rect: figRect},
+    ] as unknown as Array<{key: string; pageNumber: number; regionId: string}>);
+    mocks.translateDocumentSegments.mockResolvedValueOnce(undefined);
+    const allCoveredCtx = makeCtx({
+      isPdfDocument: () => true,
+      parsedDocument: ref<ParsedDocument | null>(allCoveredDoc),
+      activeSegments: () => allCoveredDoc.segments,
+    });
+    allCoveredCtx.config.documentTranslateImages = true;
+    await executeDocumentTranslation(allCoveredCtx);
+    expect(mocks.recognizeHybridPdfRegions).not.toHaveBeenCalled();
+
+    // Mixed page: keeps only uncovered OCR region and skips commitRecognition when unchanged
+    const mixedDoc = {
+      ...allCoveredDoc,
+      binary: {
+        kind: 'pdf',
+        bytes: new Uint8Array([1]),
+        pages: [{
+          ...(allCoveredDoc.binary as Extract<ParsedDocument['binary'], {kind: 'pdf'}>).pages[0],
+          ocrRegions: [
+            {id: 'hybrid-image-1', ...figRect, reason: 'embedded-image'},
+            {id: 'hybrid-image-2', ...otherRect, reason: 'embedded-image'},
+            {id: 'hybrid-zero', x: 0, y: 0, width: 0, height: 10, reason: 'embedded-image'},
+          ],
+        }],
+      },
+    } as unknown as ParsedDocument;
+    mocks.pdfPagesWithOcrRegions.mockReturnValueOnce([0]);
+    mocks.collectPdfFigureImageTargets.mockReturnValue([
+      {key: '3:figure-1', pageNumber: 3, regionId: 'figure-1', rect: figRect},
+      {key: '3:figure-2', pageNumber: 3, regionId: 'figure-2', rect: {x: 420, y: 72, width: 120, height: 120}},
+    ] as unknown as Array<{key: string; pageNumber: number; regionId: string}>);
+    try {
+      let passedDoc: ParsedDocument | undefined;
+      mocks.recognizeHybridPdfRegions.mockImplementationOnce(async (docArg: ParsedDocument) => {
+        passedDoc = docArg;
+        return docArg;
+      });
+      mocks.translateDocumentSegments.mockResolvedValueOnce(undefined);
+      const mixedCtx = makeCtx({
+        isPdfDocument: () => true,
+        parsedDocument: ref<ParsedDocument | null>(mixedDoc),
+        activeSegments: () => mixedDoc.segments,
+      });
+      mixedCtx.config.documentTranslateImages = true;
+      await executeDocumentTranslation(mixedCtx);
+      expect(mocks.recognizeHybridPdfRegions).toHaveBeenCalledOnce();
+      const passedRegions = (passedDoc?.binary as Extract<ParsedDocument['binary'], {kind: 'pdf'}>).pages[0].ocrRegions;
+      expect(passedRegions).toHaveLength(2);
+      expect(passedRegions?.map(r => r.id)).toEqual(['hybrid-image-2', 'hybrid-zero']);
+      expect(toRaw(mixedCtx.parsedDocument.value)).toBe(mixedDoc);
+
+      // Non-overlapping figure targets leave ocrRegions untouched (no shallow clone)
+      const nonOverlapDoc = {
+        ...allCoveredDoc,
+        binary: {
+          kind: 'pdf',
+          bytes: new Uint8Array([1]),
+          pages: [{
+            ...(allCoveredDoc.binary as Extract<ParsedDocument['binary'], {kind: 'pdf'}>).pages[0],
+            ocrRegions: [{id: 'hybrid-image-2', ...otherRect, reason: 'embedded-image'}],
+          }],
+        },
+      } as unknown as ParsedDocument;
+      mocks.pdfPagesWithOcrRegions.mockReturnValueOnce([0]);
+      let passedUnchangedDoc: ParsedDocument | undefined;
+      mocks.recognizeHybridPdfRegions.mockImplementationOnce(async (docArg: ParsedDocument) => {
+        passedUnchangedDoc = docArg;
+        return docArg;
+      });
+      mocks.translateDocumentSegments.mockResolvedValueOnce(undefined);
+      const nonOverlapCtx = makeCtx({
+        isPdfDocument: () => true,
+        parsedDocument: ref<ParsedDocument | null>(nonOverlapDoc),
+        activeSegments: () => nonOverlapDoc.segments,
+      });
+      nonOverlapCtx.config.documentTranslateImages = true;
+      await executeDocumentTranslation(nonOverlapCtx);
+      expect(toRaw(passedUnchangedDoc)).toBe(nonOverlapDoc);
+    } finally {
+      mocks.collectPdfFigureImageTargets.mockReturnValue([]);
+    }
   });
 });

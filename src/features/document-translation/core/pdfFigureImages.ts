@@ -102,6 +102,25 @@ function clampRegionRect(region: PdfPreservedRegion, pageWidth: number, pageHeig
     return {x, y, width, height};
 }
 
+/** 判断文本块中心是否落在插图矩形内（避免将透明遮罩或译文叠加到光栅插图或已译插图之上）。 */
+export function isBlockCoveredByFigureRect(block: Rectangle, rect: Rectangle, tolerance = 1): boolean {
+    if (!(block.width > 0) || !(block.height > 0) || !(rect.width > 0) || !(rect.height > 0)) return false;
+    const cx = block.x + block.width / 2;
+    const cy = block.y + block.height / 2;
+    return cx >= rect.x - tolerance
+        && cx <= rect.x + rect.width + tolerance
+        && cy >= rect.y - tolerance
+        && cy <= rect.y + rect.height + tolerance;
+}
+
+/** 判断候选 OCR 区域是否大部分已被光栅插图目标覆盖（避免混合页重复 OCR 同一张插图）。 */
+export function isRegionCoveredByFigureRect(region: Rectangle, rect: Rectangle, minOverlapRatio = 0.7): boolean {
+    if (!(region.width > 0) || !(region.height > 0) || !(rect.width > 0) || !(rect.height > 0)) return false;
+    const ox = Math.min(region.x + region.width, rect.x + rect.width) - Math.max(region.x, rect.x);
+    const oy = Math.min(region.y + region.height, rect.y + rect.height) - Math.max(region.y, rect.y);
+    return ox >= region.width * minOverlapRatio && oy >= region.height * minOverlapRatio;
+}
+
 /** 收集数字 PDF 中包含嵌入光栅位图的插图目标（跳过整页扫描页、微小装饰图标及全页背景水印）。 */
 export function collectPdfFigureImageTargets(document: ParsedDocument | null | undefined): PdfFigureImageTarget[] {
     if (document?.binary?.kind !== 'pdf') return [];

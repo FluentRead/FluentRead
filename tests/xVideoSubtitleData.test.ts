@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import {
   cleanSubtitleText,
   createHtmlHlsSubtitleDiscoverer,
+  mergeSubtitleCuesIncremental,
   decodeHtmlEntities,
   createXSubtitleResourcePayload,
   isSubtitleManifestOrSidecarUrl,
@@ -417,5 +418,122 @@ describe('X 视频字幕资源', () => {
     slowDiscoverer.sync(makeVideo('https://page.example/s5.m3u8'), 'en');
     expect(resolvers).toHaveLength(2);
     slowDiscoverer.reset();
+  });
+
+  it('merges subtitle cues incrementally without re-sorting existing arrays and deduplicates exact matches', () => {
+    const base = [
+      {startMs: 1_000, durationMs: 1_000, text: 'One'},
+      {startMs: 3_000, durationMs: 1_000, text: 'Three'},
+      {startMs: 5_000, durationMs: 1_000, text: 'Five'},
+    ];
+    expect(mergeSubtitleCuesIncremental(base, [], 0)).toEqual([]);
+    expect(mergeSubtitleCuesIncremental(base, [{startMs: -1, durationMs: 100, text: 'bad'}, {startMs: 0, durationMs: 0, text: 'zero'}, {startMs: 0, durationMs: 100, text: '  '}], 2)).toEqual(base.slice(0, 2));
+    expect(mergeSubtitleCuesIncremental(base, [])).toEqual(base);
+
+    // Empty existing with unsorted incoming and exact duplicate
+    const fromEmpty = mergeSubtitleCuesIncremental([], [
+      {startMs: 2_000, durationMs: 1_000, text: 'Two'},
+      {startMs: 1_000, durationMs: 1_000, text: 'One'},
+      {startMs: 1_000, durationMs: 1_000, text: 'One'},
+    ], 10);
+    expect(fromEmpty).toEqual([
+      {startMs: 1_000, durationMs: 1_000, text: 'One'},
+      {startMs: 2_000, durationMs: 1_000, text: 'Two'},
+    ]);
+
+    // Binary-search split + exact dedup + same-start distinct cue + maxCount cap
+    const merged = mergeSubtitleCuesIncremental(base, [
+      {startMs: 4_000, durationMs: 1_000, text: 'Four'},
+      {startMs: 3_000, durationMs: 1_000, text: 'Three'},
+      {startMs: 3_000, durationMs: 1_200, text: 'Three alt'},
+      {startMs: 2_000, durationMs: 1_000, text: 'Two'},
+    ], 6);
+    expect(merged).toEqual([
+      {startMs: 1_000, durationMs: 1_000, text: 'One'},
+      {startMs: 2_000, durationMs: 1_000, text: 'Two'},
+      {startMs: 3_000, durationMs: 1_000, text: 'Three'},
+      {startMs: 3_000, durationMs: 1_200, text: 'Three alt'},
+      {startMs: 4_000, durationMs: 1_000, text: 'Four'},
+      {startMs: 5_000, durationMs: 1_000, text: 'Five'},
+    ]);
+
+    // Sorted incoming fast path hitting maxCount cap mid-merge and append-after-end
+    expect(mergeSubtitleCuesIncremental(base, [
+      {startMs: 2_000, durationMs: 1_000, text: 'Two'},
+      {startMs: 4_000, durationMs: 1_000, text: 'Four'},
+    ], 3)).toEqual([
+      {startMs: 1_000, durationMs: 1_000, text: 'One'},
+      {startMs: 2_000, durationMs: 1_000, text: 'Two'},
+      {startMs: 3_000, durationMs: 1_000, text: 'Three'},
+    ]);
+    expect(mergeSubtitleCuesIncremental(base, [
+      {startMs: 6_000, durationMs: 1_000, text: 'Six'},
+    ], 10)).toEqual([...base, {startMs: 6_000, durationMs: 1_000, text: 'Six'}]);
+  });
+
+  it('fetches HTML HLS VTT segments concurrently near playback time, supports >64 seek selection, and aborts siblings on error', async () => {
+    const started: string[] = [];
+    const deferred = new Map<string, {resolve(v: string): void; reject(e: unknown): void; signal: AbortSignal}>();
+    let playbackMs = 700_000;
+    const makeVideo = (src: string, currentTime = 0) => ({
+      currentSrc: src,
+      src: '',
+      currentTime,
+      querySelector: () => null,
+    }) as unknown as HTMLMediaElement;
+
+    const playlistLines = ['#EXTM3U'];
+    for (let i = 0; i < 80; i += 1) {
+      playlistLines.push('#EXTINF:10.0,', `segment_${i}.vtt`);
+    }
+    const master = '#EXTM3U\n#EXT-X-MEDIA:TYPE=SUBTITLES,LANGUAGE="en",URI="list.m3u8"\n';
+
+    const discoverer = createHtmlHlsSubtitleDiscoverer({
+      pageOrigin: () => 'https://page.example',
+      getCurrentTimeMs: () => playbackMs,
+      fetchText: (url, opts) => {
+        if (url.endsWith('master.m3u8')) return Promise.resolve(master);
+        if (url.endsWith('list.m3u8')) return Promise.resolve(playlistLines.join('\n'));
+        started.push(url);
+        return new Promise<string>((resolve, reject) => {
+          deferred.set(url, {resolve, reject, signal: opts.signal});
+        });
+      },
+      isActive: () => true,
+      onCues: () => undefined,
+    });
+
+    discoverer.sync(makeVideo('https://page.example/master.m3u8'), 'en');
+    await vi.waitFor(() => expect(started).toHaveLength(4));
+    // Playback at 700s prioritizes segment_70 first despite >64 segments.
+    expect(started[0]).toBe('https://page.example/segment_70.vtt');
+
+    // Sibling abort on error cancels remaining in-flight fetches.
+    const first = deferred.get(started[0]!)!;
+    const second = deferred.get(started[1]!)!;
+    first.reject(new Error('network failure'));
+    await new Promise(resolve => setTimeout(resolve, 0));
+    expect(first.signal.aborted).toBe(true);
+    expect(second.signal.aborted).toBe(true);
+    discoverer.reset();
+
+    // Fallback to video.currentTime when getCurrentTimeMs is omitted.
+    const fallbackStarted: string[] = [];
+    const fallbackDiscoverer = createHtmlHlsSubtitleDiscoverer({
+      pageOrigin: () => 'https://page.example',
+      concurrency: 2,
+      fetchText: async (url) => {
+        if (url.endsWith('master2.m3u8')) return master;
+        if (url.endsWith('list.m3u8')) return '#EXTM3U\n#EXTINF:10.0,\na.vtt\n#EXTINF:10.0,\nb.vtt\n#EXTINF:10.0,\nc.vtt\n';
+        fallbackStarted.push(url);
+        return 'WEBVTT\n\n00:00:00.000 --> 00:00:01.000\nLine.\n';
+      },
+      isActive: () => true,
+      onCues: () => undefined,
+    });
+    fallbackDiscoverer.sync(makeVideo('https://page.example/master2.m3u8', 20), 'en');
+    await vi.waitFor(() => expect(fallbackStarted).toHaveLength(3));
+    expect(fallbackStarted[0]).toBe('https://page.example/c.vtt');
+    fallbackDiscoverer.reset();
   });
 });

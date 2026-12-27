@@ -103,7 +103,9 @@ export function paintVideoKaraokeLine(element: Element, progress: number): boole
 }
 
 interface VideoKaraokePorts {
-  window: Pick<Window, 'requestAnimationFrame' | 'cancelAnimationFrame'>;
+  window: Pick<Window, 'requestAnimationFrame' | 'cancelAnimationFrame'> & {
+    matchMedia?: Window['matchMedia'];
+  };
   document: Pick<Document, 'addEventListener' | 'removeEventListener'>;
   isEnabled(): boolean;
   getVideo(): HTMLMediaElement | null;
@@ -122,6 +124,10 @@ export interface VideoKaraokeController {
 export function createVideoKaraokeController(ports: VideoKaraokePorts): VideoKaraokeController {
   let frame: number | undefined;
   let destroyed = false;
+  let mediaListenersAttached = false;
+  let lineChangeAttached = false;
+  let reducedMotionQuery: MediaQueryList | null | undefined;
+  let reducedMotionListenerAttached = false;
   let timing: VideoKaraokeTiming | null = null;
   let timingKey = '';
   let timingStale = true;
@@ -130,6 +136,44 @@ export function createVideoKaraokeController(ports: VideoKaraokePorts): VideoKar
   const stop = () => {
     if (frame !== undefined) ports.window.cancelAnimationFrame(frame);
     frame = undefined;
+  };
+
+  const getReducedMotionQuery = (): MediaQueryList | null => {
+    if (reducedMotionQuery !== undefined) return reducedMotionQuery;
+    if (typeof ports.window.matchMedia !== 'function') {
+      reducedMotionQuery = null;
+      return null;
+    }
+    reducedMotionQuery = ports.window.matchMedia('(prefers-reduced-motion: reduce)') ?? null;
+    return reducedMotionQuery;
+  };
+
+  const isReducedMotion = (): boolean => getReducedMotionQuery()?.matches === true;
+
+  const onReducedMotionChange = () => {
+    sync();
+  };
+
+  const setMediaListeners = (attached: boolean) => {
+    if (attached === mediaListenersAttached) return;
+    mediaListenersAttached = attached;
+    if (attached) {
+      VIDEO_KARAOKE_EVENTS.forEach(name => ports.document.addEventListener(name, onMediaEvent, true));
+    } else {
+      VIDEO_KARAOKE_EVENTS.forEach(name => ports.document.removeEventListener(name, onMediaEvent, true));
+    }
+  };
+
+  const setLineChangeListener = (attached: boolean) => {
+    if (attached === lineChangeAttached) return;
+    lineChangeAttached = attached;
+    if (attached) lineChangeListeners.add(onLineChange);
+    else lineChangeListeners.delete(onLineChange);
+  };
+
+  const syncListeners = (enabled: boolean, reducedMotion: boolean) => {
+    setLineChangeListener(!destroyed && enabled);
+    setMediaListeners(!destroyed && enabled && !reducedMotion);
   };
 
   /** 只在字幕行重建或显式同步后重新确认句子；原文与译文共用同一段时间，先后到达也保持同步。 */
@@ -161,9 +205,24 @@ export function createVideoKaraokeController(ports: VideoKaraokePorts): VideoKar
   };
 
   const paint = (): boolean => {
-    const video = ports.getVideo();
+    const enabled = ports.isEnabled();
+    const reducedMotion = isReducedMotion();
+    syncListeners(enabled, reducedMotion);
     const elements = ports.getLines();
-    if (!ports.isEnabled() || !video || !elements.some(element => getVideoKaraokeLine(element))) {
+    if (!enabled || !elements.some(element => getVideoKaraokeLine(element))) {
+      timing = null;
+      timingEstimated = false;
+      return false;
+    }
+    // 减弱动态效果时直接静态点亮整行以维持对比度，不启动逐帧扫光循环或媒体监听。
+    if (reducedMotion) {
+      timing = null;
+      timingEstimated = false;
+      for (const element of elements) paintVideoKaraokeLine(element, 1);
+      return false;
+    }
+    const video = ports.getVideo();
+    if (!video) {
       timing = null;
       timingEstimated = false;
       return false;
@@ -197,20 +256,32 @@ export function createVideoKaraokeController(ports: VideoKaraokePorts): VideoKar
 
   const onLineChange = () => {
     timingStale = true;
+    if (isReducedMotion()) {
+      stop();
+      paint();
+      return;
+    }
     // 同一轮里原文与译文先后写入时合并到下一帧一起上色。
     if (frame === undefined) frame = ports.window.requestAnimationFrame(tick);
   };
-  lineChangeListeners.add(onLineChange);
 
-  VIDEO_KARAOKE_EVENTS.forEach(name => ports.document.addEventListener(name, onMediaEvent, true));
+  const query = getReducedMotionQuery();
+  if (query && typeof query.addEventListener === 'function') {
+    query.addEventListener('change', onReducedMotionChange);
+    reducedMotionListenerAttached = true;
+  }
+  syncListeners(ports.isEnabled(), isReducedMotion());
 
   return {
     sync,
     destroy: () => {
       destroyed = true;
       stop();
-      lineChangeListeners.delete(onLineChange);
-      VIDEO_KARAOKE_EVENTS.forEach(name => ports.document.removeEventListener(name, onMediaEvent, true));
+      syncListeners(false, false);
+      if (reducedMotionListenerAttached && reducedMotionQuery && typeof reducedMotionQuery.removeEventListener === 'function') {
+        reducedMotionQuery.removeEventListener('change', onReducedMotionChange);
+        reducedMotionListenerAttached = false;
+      }
     },
   };
 }

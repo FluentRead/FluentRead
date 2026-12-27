@@ -578,6 +578,10 @@ describe('X 原生字幕来源', () => {
     Object.defineProperty(f.document, 'fullscreenElement', {configurable: true, value: f.state.video});
     f.source.sync();
     expect(f.state.video.classList.contains(VIDEO_NATIVE_CUE_HIDDEN_CLASS)).toBe(false);
+    ownedTrack.mode = 'disabled';
+    f.source.sync();
+    expect(f.state.video.classList.contains(VIDEO_NATIVE_CUE_HIDDEN_CLASS)).toBe(true);
+    ownedTrack.mode = 'showing';
     Object.defineProperty(f.document, 'fullscreenElement', {configurable: true, value: null});
     f.source.sync();
     expect(f.state.video.classList.contains(VIDEO_NATIVE_CUE_HIDDEN_CLASS)).toBe(true);
@@ -615,5 +619,99 @@ describe('X 原生字幕来源', () => {
     f.state.video = liveVideo;
     f.state.player = detachedPlayer;
     expect(f.source.sync()).toBeNull();
+  });
+
+  it('无 CC 按钮时启用有界负缓存避免逐帧 querySelectorAll，支持 TTL、子元素变化、LRU 淘汰与 restoreTracks 失效', () => {
+    vi.useFakeTimers();
+    try {
+      const f = fixture();
+      Object.assign(f.state.video, {textTracks: []});
+      f.state.sidecarCues = [{startMs: 0, durationMs: 5000, text: 'No CC button'}];
+      const querySpy = vi.spyOn(f.state.player, 'querySelectorAll');
+
+      expect(f.source.sync()!.textContent).toBe('No CC button');
+      expect(querySpy).toHaveBeenCalledTimes(1);
+      // TTL 内且子元素数量未变：跳过 querySelectorAll。
+      for (let i = 0; i < 30; i += 1) expect(f.source.sync()!.textContent).toBe('No CC button');
+      expect(querySpy).toHaveBeenCalledTimes(1);
+
+      // TTL 到期后重新探测。
+      vi.advanceTimersByTime(1_500);
+      f.source.sync();
+      expect(querySpy).toHaveBeenCalledTimes(2);
+
+      // restoreTracks 清空负缓存后立即重新探测。
+      f.source.restoreTracks();
+      f.source.sync();
+      expect(querySpy).toHaveBeenCalledTimes(3);
+
+      // 超过 16 个播放器时按插入顺序淘汰最旧负缓存。
+      for (let i = 0; i < 18; i += 1) {
+        const extraPlayer = f.document.createElement('div');
+        f.document.body.appendChild(extraPlayer);
+        f.state.player = extraPlayer;
+        f.source.sync();
+      }
+      f.state.player = f.document.querySelector('[data-testid="videoPlayer"]') as HTMLElement;
+      f.source.sync();
+      expect(querySpy).toHaveBeenCalledTimes(4);
+
+      // children 缺失的最小元素桩回退 0。
+      const minimalPlayer = {
+        isConnected: true,
+        contains: () => false,
+        appendChild: (node: Node) => node,
+        querySelectorAll: () => [],
+      } as unknown as HTMLElement;
+      f.state.player = minimalPlayer;
+      expect(f.source.isNativeCaptionActive()).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('有序 track.cues 回退使用 WeakMap 二分索引并保持升序多行、失效重建和无序回退语义', () => {
+    const f = fixture();
+    const sortedCues = [
+      {startTime: 0, endTime: 2, text: 'Base'},
+      {startTime: 1, endTime: 1.2, text: 'Short ended'},
+      {startTime: 1, endTime: 3, text: 'Overlap'},
+      {startTime: 1, endTime: 3, text: '  '},
+      {startTime: 5, endTime: 7, text: 'Later'},
+    ];
+    const track = {kind: 'subtitles', mode: 'showing', language: 'en', activeCues: [], cues: sortedCues};
+    Object.assign(f.state.video, {currentTime: 1.5, textTracks: [track]});
+    expect(f.source.sync()!.textContent).toBe('Base\nOverlap');
+    // 命中缓存索引。
+    f.state.video.currentTime = 5.5;
+    expect(f.source.sync()!.textContent).toBe('Later');
+    f.state.video.currentTime = 3.5;
+    expect(f.source.sync()!.textContent).toBe('');
+    // 原位替换首句 startTime 使索引失效重建；若变为无序则安全回退线性扫描（含 undefined text 与非法 endTime）。
+    sortedCues[0] = {startTime: 10, endTime: 12, text: 'Moved'};
+    sortedCues.push({startTime: 1, endTime: Number.NaN, text: 'Bad end'});
+    sortedCues.push({startTime: 1, endTime: 3, text: undefined as unknown as string});
+    f.state.video.currentTime = 1.5;
+    expect(f.source.sync()!.textContent).toBe('Overlap');
+
+    // 未 sync 前 restoreTracks、ownerDocument 为空回退 document、cachedContainer 断连重查与 video.parentElement 回退。
+    const fresh = fixture();
+    fresh.source.restoreTracks();
+    const container = fresh.source.sync()!;
+    container.remove();
+    Object.defineProperty(fresh.state.video, 'isConnected', {configurable: true, value: true});
+    Object.defineProperty(fresh.state.video, 'ownerDocument', {configurable: true, value: null});
+    Object.defineProperty(fresh.state.video, 'querySelectorAll', {configurable: true, value: () => []});
+    Object.defineProperty(fresh.state.video, 'classList', {configurable: true, value: {add: () => undefined, remove: () => undefined}});
+    Object.defineProperty(fresh.document, 'fullscreenElement', {configurable: true, value: fresh.state.video});
+    expect(fresh.source.sync()).toBeTruthy();
+
+    const parentHost = fresh.document.createElement('div');
+    const plainVideo = fresh.document.createElement('video') as unknown as HTMLVideoElement;
+    parentHost.appendChild(plainVideo);
+    fresh.document.body.appendChild(parentHost);
+    fresh.state.player = undefined as unknown as HTMLElement;
+    fresh.state.video = plainVideo;
+    expect(fresh.source.sync()?.parentElement).toBe(parentHost);
   });
 });

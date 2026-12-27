@@ -22,6 +22,7 @@ import {
 import {
   VIDEO_AI_MAX_CUE_COUNT,
   createIncrementalCueMerger,
+  getVisibleVideoAiCue,
   mergeVideoAiSubtitleCues,
   normalizeVideoAiSubtitleTimeline,
 } from '@/src/features/video-subtitle/content/video-ai/cueTimeline';
@@ -602,5 +603,102 @@ describe('createIncrementalCueMerger', () => {
       { startMs: 1_200, durationMs: 1_000, text: 'Two.' },
       { startMs: 10_000, durationMs: 1_000, text: 'Three.' },
     ], 1_200)).toHaveLength(3);
+
+    // 12,000 cue cap is active.
+    expect(VIDEO_AI_MAX_CUE_COUNT).toBe(12_000);
+
+    // Continuous 0ms-gap speech creates safe checkpoints and matches full pipeline identically,
+    // including duplicate-start twin cues, trailing invalid cues, and late out-of-order tail arrivals.
+    const contMerger = createIncrementalCueMerger<VideoAiStabilizedCue>({
+      consolidate: consolidateVideoAiFullCues,
+    });
+    const contCues: VideoAiStabilizedCue[] = [];
+    for (let i = 0; i < 40; i += 1) {
+      contCues.push({
+        cueId: `c-${i}`,
+        startMs: i * 2_000,
+        durationMs: 2_000,
+        spokenEndMs: (i + 1) * 2_000,
+        availableAtMs: 0,
+        text: `Continuous sentence index ${i} unique phrase.`,
+      });
+      expect(contMerger.merge(contCues, i * 2_000)).toEqual(fullPipeline(contCues));
+    }
+    // Append invalid cue then valid cue on fast path.
+    const withTrailingInvalid: VideoAiStabilizedCue[] = [
+      ...contCues,
+      { cueId: 'inv', startMs: Number.NaN, durationMs: 1_000, spokenEndMs: 0, availableAtMs: 0, text: 'bad' },
+      { cueId: 'after-inv', startMs: 80_000, durationMs: 2_000, spokenEndMs: 82_000, availableAtMs: 0, text: 'After invalid.' },
+    ];
+    expect(contMerger.merge(withTrailingInvalid, 80_000)).toEqual(fullPipeline(withTrailingInvalid));
+    // Re-seed clean fast path then inject a late out-of-order cue into tail to force rollback.
+    contMerger.reset();
+    expect(contMerger.merge(contCues)).toEqual(fullPipeline(contCues));
+    const withLateTail: VideoAiStabilizedCue[] = [
+      ...contCues,
+      { cueId: 'late', startMs: 500, durationMs: 1_000, spokenEndMs: 1_500, availableAtMs: 0, text: 'Late arrival.' },
+    ];
+    expect(contMerger.merge(withLateTail, 80_000)).toEqual(fullPipeline(withLateTail));
+
+    // Duplicate startMs at continuous boundary skips unsafe continuous checkpoint cleanly.
+    const twinMerger = createIncrementalCueMerger<VideoAiStabilizedCue>();
+    const twins: VideoAiStabilizedCue[] = [
+      { cueId: 't0', startMs: 0, durationMs: 2_000, spokenEndMs: 2_000, availableAtMs: 0, text: 'Twin zero.' },
+      { cueId: 't1', startMs: 2_000, durationMs: 2_000, spokenEndMs: 4_000, availableAtMs: 0, text: 'Twin two a.' },
+      { cueId: 't2', startMs: 2_000, durationMs: 10_000, spokenEndMs: 12_000, availableAtMs: 0, text: 'Twin two long.' },
+      { cueId: 't3', startMs: 14_000, durationMs: 1_000, spokenEndMs: 15_000, availableAtMs: 0, text: 'Twin fourteen.' },
+    ];
+    expect(twinMerger.merge(twins)).toEqual(normalizeVideoAiSubtitleTimeline(mergeVideoAiSubtitleCues(twins)));
+    // Fresh merger with > VIDEO_AI_MAX_CUE_COUNT raw cues suppresses checkpoints cleanly when truncated.
+    const freshOverflowMerger = createIncrementalCueMerger();
+    expect(freshOverflowMerger.merge(overflow)).toHaveLength(VIDEO_AI_MAX_CUE_COUNT);
+    const freshOverflowCollapsing = [
+      ...large,
+      { cueId: 'dup-tail', startMs: (VIDEO_AI_MAX_CUE_COUNT - 1) * 4_000, durationMs: 1_000, availableAtMs: 0, text: `Cue ${VIDEO_AI_MAX_CUE_COUNT - 1}.` },
+    ];
+    expect(freshOverflowMerger.merge(freshOverflowCollapsing)).toHaveLength(VIDEO_AI_MAX_CUE_COUNT);
+    // Overflow with invalid cue present on a checkpointed merger hits full-rebuild invalid-skip branch cleanly.
+    const capMergerWithInvalid = createIncrementalCueMerger();
+    expect(capMergerWithInvalid.merge(large)).toHaveLength(VIDEO_AI_MAX_CUE_COUNT);
+    const overflowWithInvalid: VideoAiStabilizedCue[] = [
+      ...large,
+      { cueId: 'bad-cap', startMs: Number.NaN, durationMs: 1_000, spokenEndMs: 0, availableAtMs: 0, text: 'bad' },
+      {
+        cueId: 'overflow-inv',
+        startMs: VIDEO_AI_MAX_CUE_COUNT * 4_000,
+        durationMs: 1_000,
+        spokenEndMs: VIDEO_AI_MAX_CUE_COUNT * 4_000 + 1_000,
+        availableAtMs: 0,
+        text: 'Overflow inv.',
+      },
+    ];
+    expect(capMergerWithInvalid.merge(overflowWithInvalid, VIDEO_AI_MAX_CUE_COUNT * 4_000)).toEqual(
+      normalizeVideoAiSubtitleTimeline(mergeVideoAiSubtitleCues(overflowWithInvalid)),
+    );
+
+    // afterMerge emitting an earlier synthetic cue before tailRaw[0] skips checkpoint when rawPtr === 0.
+    const syntheticMerger = createIncrementalCueMerger({
+      afterMerge: (merged) => [{ startMs: 0, durationMs: 500, text: 'Pre.' }, ...merged],
+    });
+    expect(syntheticMerger.merge([{ startMs: 5_000, durationMs: 1_000, text: 'Body.' }])).toHaveLength(2);
+  });
+
+  it('indexes unsorted and NaN cue arrays in getVisibleVideoAiCue with exact tie-breaking', () => {
+    const empty: VideoAiStabilizedCue[] = [];
+    expect(getVisibleVideoAiCue(empty, 500)).toBeNull();
+    const allNan = [{ startMs: Number.NaN, durationMs: 1_000, text: 'bad' }];
+    expect(getVisibleVideoAiCue(allNan, 500)).toBeNull();
+
+    const unsorted = [
+      { startMs: 2_000, durationMs: 1_000, text: 'late' },
+      { startMs: Number.NaN, durationMs: 1_000, text: 'invalid' },
+      { startMs: 1_000, durationMs: 1_000, text: 'tie-first', availableAtMs: 500 },
+      { startMs: 1_000, durationMs: 1_000, text: 'tie-second', availableAtMs: 500 },
+      { startMs: 0, durationMs: 3_000, text: 'base', availableAtMs: 100 },
+    ];
+    expect(getVisibleVideoAiCue(unsorted, 1_500)?.text).toBe('tie-first');
+    expect(getVisibleVideoAiCue(unsorted, 1_500)?.text).toBe('tie-first');
+    expect(getVisibleVideoAiCue(unsorted, 2_500)?.text).toBe('late');
+    expect(getVisibleVideoAiCue(unsorted, 4_000)).toBeNull();
   });
 });

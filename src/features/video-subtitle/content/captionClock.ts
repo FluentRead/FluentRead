@@ -12,6 +12,8 @@ export interface VideoCaptionClockPorts {
     getVideo(): HTMLMediaElement | null;
     isActive(): boolean;
     onTick(video: HTMLMediaElement): void;
+    requestFrame?: (callback: FrameRequestCallback) => number;
+    cancelFrame?: (handle: number) => void;
 }
 
 export interface VideoCaptionClock {
@@ -29,6 +31,8 @@ export function createVideoCaptionClock(ports: VideoCaptionClockPorts): VideoCap
         if (frameId !== undefined) {
             if (frameKind === 'vfc') {
                 (frameVideo as HTMLVideoElement | null)?.cancelVideoFrameCallback?.(frameId);
+            } else if (ports.cancelFrame) {
+                ports.cancelFrame(frameId);
             } else if (typeof cancelAnimationFrame === 'function') {
                 cancelAnimationFrame(frameId);
             }
@@ -53,6 +57,10 @@ export function createVideoCaptionClock(ports: VideoCaptionClockPorts): VideoCap
             frameVideo = video;
             frameKind = 'vfc';
             frameId = videoWithVfc.requestVideoFrameCallback(handleTick);
+        } else if (ports.requestFrame) {
+            frameVideo = video;
+            frameKind = 'raf';
+            frameId = ports.requestFrame(handleTick);
         } else if (typeof requestAnimationFrame === 'function') {
             frameVideo = video;
             frameKind = 'raf';

@@ -301,4 +301,44 @@ describe('XSubtitleLoader', () => {
     await vi.advanceTimersByTimeAsync(0);
     expect(fetch).toHaveBeenCalledTimes(5);
   });
+
+  it('支持按 currentTimeMs 优先调度最近分片并可配置并发上限', async () => {
+    const started: string[] = [];
+    const pending: Array<() => void> = [];
+    let playbackMs = 20_000;
+    const loader = new XSubtitleLoader({
+      maxConcurrency: 2,
+      currentTimeMs: () => playbackMs,
+      fetch: async (url) => {
+        started.push(url);
+        return new Promise<Response>(resolve => pending.push(() => resolve(new Response(cueText))));
+      },
+      language: () => 'en',
+      onCues: () => undefined,
+    });
+    const list = [
+      '#EXTM3U',
+      '#EXTINF:10.0,', 'segment_0.vtt',
+      '#EXTINF:10.0,', 'segment_10.vtt',
+      '#EXTINF:10.0,', 'segment_20.vtt',
+      '#EXTINF:10.0,', 'segment_30.vtt',
+    ].join('\n');
+    loader.load({url: 'https://video.twimg.com/captions/seek.m3u8', offsetMs: 0}, list);
+    await tick();
+    expect(started).toEqual([
+      'https://video.twimg.com/captions/segment_20.vtt',
+      'https://video.twimg.com/captions/segment_10.vtt',
+    ]);
+    // 播放头跳转到 30s 后，下一个出队任务优先选 segment_30 而非 segment_0。
+    playbackMs = 30_000;
+    pending.shift()!();
+    await tick();
+    expect(started[2]).toBe('https://video.twimg.com/captions/segment_30.vtt');
+    while (pending.length > 0) {
+      pending.shift()!();
+      await tick();
+    }
+    expect(started[3]).toBe('https://video.twimg.com/captions/segment_0.vtt');
+    loader.reset();
+  });
 });

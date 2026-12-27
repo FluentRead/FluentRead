@@ -420,4 +420,84 @@ describe('ActiveStudyController runtime behaviors', () => {
         controller.updateOptions({condensedMode: false});
         expect(controller.setSubtitleOffsetMs(500)).toBe(200);
     });
+
+    it('gates listeners and timers when idle, paused, or tab is hidden and wakes immediately', () => {
+        vi.useFakeTimers();
+        const fakeDoc = new EventTarget() as EventTarget & {visibilityState: string};
+        fakeDoc.visibilityState = 'visible';
+        vi.stubGlobal('document', fakeDoc);
+
+        const media = new FakeMedia();
+        const addSpy = vi.spyOn(media, 'addEventListener');
+        const removeSpy = vi.spyOn(media, 'removeEventListener');
+        const docAddSpy = vi.spyOn(fakeDoc, 'addEventListener');
+        const docRemoveSpy = vi.spyOn(fakeDoc, 'removeEventListener');
+        const setIntervalSpy = vi.fn((cb: () => void, ms: number) => setInterval(cb, ms));
+        const clearIntervalSpy = vi.fn((id: ReturnType<typeof setInterval>) => clearInterval(id));
+
+        const controller = new ActiveStudyController(
+            {},
+            {storage: createMemoryStorage(), timers: {setInterval: setIntervalSpy, clearInterval: clearIntervalSpy}},
+        );
+
+        // Fully idle (study mode disabled + empty mediaKey) -> zero listeners and zero interval
+        controller.attachMedia(media, '');
+        expect(addSpy).not.toHaveBeenCalled();
+        expect(docAddSpy).not.toHaveBeenCalled();
+        expect(setIntervalSpy).not.toHaveBeenCalled();
+
+        // Paused with mediaKey -> playback/visibility listeners only, no save interval until play
+        media.paused = true;
+        controller.attachMedia(media, 'yt:paused-video');
+        expect(setIntervalSpy).not.toHaveBeenCalled();
+        expect(addSpy.mock.calls.map(call => call[0])).toEqual(['play', 'pause', 'ended', 'emptied']);
+        expect(docAddSpy).toHaveBeenCalledWith('visibilitychange', expect.any(Function));
+
+        // Play starts interval; pause stops it immediately
+        media.paused = false;
+        media.dispatchEvent(new Event('play'));
+        expect(setIntervalSpy).toHaveBeenCalledTimes(1);
+        media.paused = true;
+        media.dispatchEvent(new Event('pause'));
+        expect(clearIntervalSpy).toHaveBeenCalledTimes(1);
+
+        // Enabling blind/study mode attaches study listeners; hiding tab detaches study listeners & stops interval
+        media.paused = false;
+        media.dispatchEvent(new Event('play'));
+        expect(setIntervalSpy).toHaveBeenCalledTimes(2);
+        addSpy.mockClear();
+        removeSpy.mockClear();
+        controller.updateOptions({repeatsBeforeShowingSubtitles: 1});
+        expect(addSpy.mock.calls.map(call => call[0])).toEqual(['timeupdate', 'seeking', 'seeked']);
+
+        fakeDoc.visibilityState = 'hidden';
+        fakeDoc.dispatchEvent(new Event('visibilitychange'));
+        expect(removeSpy.mock.calls.map(call => call[0])).toEqual(['timeupdate', 'seeking', 'seeked']);
+        expect(clearIntervalSpy).toHaveBeenCalledTimes(2);
+
+        // Returning visible wakes study listeners and save interval immediately
+        addSpy.mockClear();
+        fakeDoc.visibilityState = 'visible';
+        fakeDoc.dispatchEvent(new Event('visibilitychange'));
+        expect(addSpy.mock.calls.map(call => call[0])).toEqual(['timeupdate', 'seeking', 'seeked']);
+        expect(setIntervalSpy).toHaveBeenCalledTimes(3);
+
+        // Disabling study mode + destroying detaches everything cleanly
+        controller.updateOptions({repeatsBeforeShowingSubtitles: 0});
+        controller.destroy();
+        expect(clearIntervalSpy).toHaveBeenCalledTimes(3);
+        expect(docRemoveSpy).toHaveBeenCalledWith('visibilitychange', expect.any(Function));
+
+        // Toggling study mode on then off with empty mediaKey removes visibilitychange immediately inside syncListeners
+        const noKeyController = new ActiveStudyController({}, {storage: createMemoryStorage()});
+        docAddSpy.mockClear();
+        docRemoveSpy.mockClear();
+        noKeyController.attachMedia(media, '');
+        expect(docAddSpy).not.toHaveBeenCalled();
+        noKeyController.updateOptions({autoPauseEnabled: true});
+        expect(docAddSpy).toHaveBeenCalledWith('visibilitychange', expect.any(Function));
+        noKeyController.updateOptions({autoPauseEnabled: false});
+        expect(docRemoveSpy).toHaveBeenCalledWith('visibilitychange', expect.any(Function));
+        noKeyController.destroy();
+    });
 });

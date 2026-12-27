@@ -86,6 +86,28 @@ describe('video captionClock helpers', () => {
         }
     });
 
+    it('uses injected requestFrame/cancelFrame ports when rVFC is absent', () => {
+        const frames: Array<FrameRequestCallback> = [];
+        const cancelFrame = vi.fn();
+        const requestFrame = vi.fn((cb: FrameRequestCallback) => { frames.push(cb); return 77; });
+        const onTick = vi.fn();
+        const audio = {paused: false, ended: false, isConnected: true} as unknown as HTMLAudioElement;
+        const clock = createVideoCaptionClock({
+            getVideo: () => audio,
+            isActive: () => true,
+            onTick,
+            requestFrame,
+            cancelFrame,
+        });
+        clock.start();
+        expect(requestFrame).toHaveBeenCalledTimes(1);
+        frames.shift()?.(0);
+        expect(onTick).toHaveBeenCalledWith(audio);
+        expect(requestFrame).toHaveBeenCalledTimes(2);
+        clock.stop();
+        expect(cancelFrame).toHaveBeenCalledWith(77);
+    });
+
     it('no-ops cleanly when neither rVFC nor rAF is defined', () => {
         const origRaf = globalThis.requestAnimationFrame;
         vi.stubGlobal('requestAnimationFrame', undefined);

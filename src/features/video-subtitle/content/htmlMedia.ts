@@ -9,7 +9,13 @@ import {containsDeep, hasSelectorDeep, querySelectorAllDeep} from '@/src/shared/
 
 const owners = new WeakMap<HTMLElement, HTMLMediaElement>();
 const MEDIA_SELECTOR = 'audio, video';
+const OWNED_UI_SELECTOR = '.fluent-read-video-ui, [data-fluent-read-owned="true"], [data-fluent-read-ui], [data-fr-page-notice-host]';
 const CLIPPING_OVERFLOW = new Set(['hidden', 'clip', 'scroll', 'auto']);
+
+function isOwnedMediaNode(node: Node): boolean {
+    const element = node.nodeType === 1 ? node as Element : node.parentElement;
+    return Boolean(element?.closest?.(OWNED_UI_SELECTOR));
+}
 
 function hasSubtitleTracks(media: HTMLMediaElement): boolean {
     const tracks = Array.from(media.textTracks || []);
@@ -19,7 +25,7 @@ function hasSubtitleTracks(media: HTMLMediaElement): boolean {
 
 /** 排除 FluentRead 自有节点及无控件无字幕轨的静音循环/自动播放装饰或卡片预览视频。 */
 export function isEligibleHtmlMedia(node: Element): boolean {
-    if (node.closest?.('.fluent-read-video-ui')) return false;
+    if (node.closest?.(OWNED_UI_SELECTOR)) return false;
     const tag = node.tagName?.toUpperCase();
     if (tag === 'AUDIO') return true;
     if (tag !== 'VIDEO') return false;
@@ -52,10 +58,11 @@ export function mountWhenHtmlMediaPresent(mount: () => () => void, doc: Document
         else if (!present && dispose) {const previous = dispose; dispose = undefined; previous();}
     };
     const containsMedia = (node: Node): boolean => (node.nodeType === 1 || node.nodeType === 11)
-        && !(node as Element).closest?.('.fluent-read-video-ui')
+        && !isOwnedMediaNode(node)
         && ((node as Element).matches?.(MEDIA_SELECTOR) || hasSelectorDeep(node as ParentNode, MEDIA_SELECTOR));
     const observer = new MutationObserver(records => {
-        if (frame !== undefined || !records.some(record => [...record.addedNodes, ...record.removedNodes].some(containsMedia))) return;
+        if (frame !== undefined || !records.some(record => (!record.target || !isOwnedMediaNode(record.target))
+            && [...record.addedNodes, ...record.removedNodes].some(containsMedia))) return;
         frame = view.requestAnimationFrame(sync);
     });
     observer.observe(doc.documentElement, {subtree: true, childList: true});
@@ -160,7 +167,7 @@ export function createHtmlMediaHost(onLayout: () => void, doc: Document = docume
     };
     const resize = typeof view.ResizeObserver === 'function' ? new view.ResizeObserver(schedule) : null;
     const stopFullscreen = onFullscreenChange(doc, schedule);
-    doc.addEventListener('scroll', schedule, true);
+    doc.addEventListener('scroll', schedule, {capture: true, passive: true});
     view.addEventListener('resize', schedule);
     view.visualViewport?.addEventListener('scroll', schedule);
     view.visualViewport?.addEventListener('resize', schedule);

@@ -27,9 +27,15 @@ export interface NativeFullscreenSubtitleState {
   translation: (source: string, cue: VideoSubtitleCue) => string | undefined;
 }
 
+type PrefixedFullscreenDocument = Document & {
+  exitFullscreen?: () => Promise<void> | void;
+  webkitExitFullscreen?: () => Promise<void> | void;
+};
+
 type NativeVideo = HTMLVideoElement & {
   webkitDisplayingFullscreen?: boolean;
   webkitEnterFullscreen?: () => void;
+  webkitExitFullscreen?: () => Promise<void> | void;
   requestPictureInPicture?: () => Promise<PictureInPictureWindow>;
   requestFullscreen?: () => Promise<void>;
 };
@@ -68,6 +74,34 @@ export function supportsNativeVideoFullscreen(video: HTMLVideoElement | null | u
   return typeof candidate.webkitEnterFullscreen === 'function'
     || typeof candidate.requestPictureInPicture === 'function'
     || typeof candidate.requestFullscreen === 'function';
+}
+
+/** 安全退出全屏：优先标准 document.exitFullscreen，回退至 Safari webkitExitFullscreen（含视频级全屏），并拦截缺失 API、同步异常或异步拒绝。 */
+export async function exitNativeFullscreen(doc: Document | null | undefined, video?: HTMLVideoElement | null): Promise<boolean> {
+  if (!doc && !video) return false;
+  const candidateVideo = video as NativeVideo | null | undefined;
+  const candidateDoc = doc as PrefixedFullscreenDocument | null | undefined;
+  if (candidateVideo?.webkitDisplayingFullscreen && typeof candidateVideo.webkitExitFullscreen === 'function') {
+    try {
+      await candidateVideo.webkitExitFullscreen();
+      return true;
+    } catch {
+      return false;
+    }
+  }
+  if (!candidateDoc || !getFullscreenElement(candidateDoc)) return false;
+  const exit = typeof candidateDoc.exitFullscreen === 'function'
+    ? () => candidateDoc.exitFullscreen!()
+    : typeof candidateDoc.webkitExitFullscreen === 'function'
+      ? () => candidateDoc.webkitExitFullscreen!()
+      : null;
+  if (!exit) return false;
+  try {
+    await exit();
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 export function createNativeFullscreenSubtitles(read: () => NativeFullscreenSubtitleState) {
@@ -291,7 +325,7 @@ export function createNativeFullscreenSubtitles(read: () => NativeFullscreenSubt
       if (node.srclang !== state.language) node.srclang = state.language;
       // 资源任务可能清空动态 cue；只有模式允许时恢复，不切换轨道、不重置选中状态。
       const cuesIntact = track.cues !== null && track.cues.length === ownedCues.length;
-      if (!cuesIntact || ownedCues.length !== prepared.length) {
+      if (!cuesIntact) {
         for (const cue of Array.from(track.cues || [])) track.removeCue(cue);
         ownedCues = [];
         for (const cue of prepared) {
@@ -300,18 +334,34 @@ export function createNativeFullscreenSubtitles(read: () => NativeFullscreenSubt
           ownedCues.push(created);
         }
       } else if (trackDirty) {
-        // 仅差量替换变化的 cue，使 WebKit AVPlayer 立即重绘且避免长视频全量重建。
+        // 脏 cue 差量同步：即使总句数增删或重排也复用未变 VTTCue，先移除过期再插入新增，避免 WebKit AVPlayer 全量重建。
+        const pool = new Map<string, VTTCue[]>();
+        for (const existing of ownedCues) {
+          const key = `${existing.startTime}\0${existing.endTime}\0${existing.text}`;
+          const bucket = pool.get(key);
+          if (bucket) bucket.push(existing);
+          else pool.set(key, [existing]);
+        }
+        const nextOwned: Array<VTTCue | undefined> = new Array(prepared.length);
+        const pendingAdds: Array<{index: number; startTime: number; endTime: number; text: string}> = [];
         for (let index = 0; index < prepared.length; index += 1) {
           const nextCue = prepared[index];
-          const existing = ownedCues[index];
           const startTime = nextCue.startMs / 1000;
           const endTime = (nextCue.startMs + nextCue.durationMs) / 1000;
-          if (existing.startTime === startTime && existing.endTime === endTime && existing.text === nextCue.text) continue;
-          track.removeCue(existing);
-          const created = new Cue(startTime, endTime, nextCue.text);
-          track.addCue(created);
-          ownedCues[index] = created;
+          const key = `${startTime}\0${endTime}\0${nextCue.text}`;
+          const bucket = pool.get(key);
+          if (bucket && bucket.length > 0) nextOwned[index] = bucket.shift()!;
+          else pendingAdds.push({index, startTime, endTime, text: nextCue.text});
         }
+        for (const remaining of pool.values()) {
+          for (const stale of remaining) track.removeCue(stale);
+        }
+        for (const item of pendingAdds) {
+          const created = new Cue(item.startTime, item.endTime, item.text);
+          track.addCue(created);
+          nextOwned[item.index] = created;
+        }
+        ownedCues = nextOwned as VTTCue[];
       } else if (dirtyReadings.size > 0) {
         for (const source of dirtyReadings) for (const index of sourceIndices.get(source) || []) {
           const cue = ownedCues[index];

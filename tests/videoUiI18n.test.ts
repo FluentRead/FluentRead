@@ -2022,4 +2022,71 @@ describe('video player menu composition', () => {
     expect(menu.scrollTop).toBe(0);
     expect(menu.dataset.layout).toBe('stack');
   });
+
+  it('guards reading-help Popover API edge cases without swallowing unrelated errors', () => {
+    vi.useFakeTimers();
+    const {document, window} = parseHTML('<!doctype html><body></body>');
+    vi.stubGlobal('document', document);
+    const menu = createVideoPlayerMenu('zh-CN', false);
+    menu.hidden = false;
+    const toggle = menu.querySelector<HTMLButtonElement>('[data-action="toggle-reading-annotation"]')!;
+    const help = menu.querySelector<HTMLElement>('[data-reading-help]')!;
+    help.setAttribute('popover', 'manual');
+
+    // 1. matches(':popover-open') 抛 SyntaxError（旧 Safari/Firefox），showPopover 抛 InvalidStateError（脱离节点）。
+    Object.defineProperty(help, 'matches', {
+      configurable: true,
+      value: vi.fn((selector: string) => {
+        if (selector === ':popover-open') throw new DOMException('unsupported', 'SyntaxError');
+        return false;
+      }),
+    });
+    Object.defineProperty(help, 'showPopover', {
+      configurable: true,
+      value: vi.fn(() => { throw new DOMException('detached', 'InvalidStateError'); }),
+    });
+    expect(() => toggle.dispatchEvent(new window.Event('focus'))).not.toThrow();
+    expect(help.hidden).toBe(true);
+
+    // 2. hidePopover 抛 InvalidStateError 时仍正常收起说明卡。
+    let open = true;
+    Object.defineProperty(help, 'matches', {configurable: true, value: vi.fn((s: string) => s === ':popover-open' && open)});
+    Object.defineProperty(help, 'hidePopover', {
+      configurable: true,
+      value: vi.fn(() => { open = false; throw new DOMException('not open', 'InvalidStateError'); }),
+    });
+    expect(() => closeVideoMenuReadingHelp(menu)).not.toThrow();
+    expect(help.hidden).toBe(true);
+
+    // 3. 缺失 showPopover / hidePopover / matches 方法时安全降级。
+    Object.defineProperty(help, 'matches', {configurable: true, value: () => true});
+    Object.defineProperty(help, 'hidePopover', {configurable: true, value: undefined});
+    expect(() => closeVideoMenuReadingHelp(menu)).not.toThrow();
+    Object.defineProperty(help, 'matches', {configurable: true, value: undefined});
+    Object.defineProperty(help, 'showPopover', {configurable: true, value: undefined});
+    expect(() => toggle.dispatchEvent(new window.Event('focus'))).not.toThrow();
+    expect(help.hidden).toBe(true);
+    expect(() => closeVideoMenuReadingHelp(menu)).not.toThrow();
+
+    // 4. 无关错误（如普通 Error / 非对象异常）绝不被吞掉。
+    Object.defineProperty(help, 'matches', {
+      configurable: true,
+      value: vi.fn(() => { throw new Error('unrelated matches bug'); }),
+    });
+    expect(() => toggle.dispatchEvent(new window.Event('focus'))).toThrow('unrelated matches bug');
+
+    Object.defineProperty(help, 'matches', {configurable: true, value: vi.fn(() => false)});
+    Object.defineProperty(help, 'showPopover', {
+      configurable: true,
+      value: vi.fn(() => { throw 'non-object failure'; }),
+    });
+    expect(() => toggle.dispatchEvent(new window.Event('focus'))).toThrow('non-object failure');
+
+    Object.defineProperty(help, 'matches', {configurable: true, value: vi.fn(() => true)});
+    Object.defineProperty(help, 'hidePopover', {
+      configurable: true,
+      value: vi.fn(() => { throw new Error('unrelated hide bug'); }),
+    });
+    expect(() => closeVideoMenuReadingHelp(menu)).toThrow('unrelated hide bug');
+  });
 });

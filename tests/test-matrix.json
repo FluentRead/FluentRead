@@ -802,7 +802,8 @@
       "tests/documentWorkspaceFull.test.ts",
       "tests/document100xPerformanceBenchmarks.test.ts",
       "tests/videoBatchTranslateAndDebounce.test.ts",
-      "tests/trackCacheHydration.test.ts"
+      "tests/trackCacheHydration.test.ts",
+      "tests/platformCaptionLifecycle.test.ts"
     ],
     "functional": [
       "tests/affectedTests.test.ts",

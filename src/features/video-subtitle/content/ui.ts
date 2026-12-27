@@ -577,6 +577,7 @@ export function readVideoPlaybackTimeMs(player: HTMLElement | null, fallback: HT
 }
 
 export function removeTranslationOverlay(): void {
+  disconnectGeometryObserver();
   document.querySelectorAll<HTMLElement>(`#${VIDEO_SUBTITLE_PANEL_ID}`).forEach(panel => {
     subtitleLayoutSnapshots.delete(panel);
     appliedAppearanceKeys.delete(panel);
@@ -612,45 +613,206 @@ export function getXSubtitleBottomInset(player: HTMLElement, viewport?: Pick<DOM
   return 12;
 }
 
-/** 将实际视频画面（扣除 contain 留白）换算到字幕层坐标；YouTube 移动页面和 X 共用，不改写宿主视频布局。 */
-export function getVideoSubtitleViewport(player: HTMLElement, layer: HTMLElement, measuredPlayerRect?: DOMRect) {
+interface GeometryCacheEntry {
+  observer: ResizeObserver;
+  player: HTMLElement;
+  layer: HTMLElement;
+  video: HTMLVideoElement | null;
+  dirty: boolean;
+  playerRect: DOMRect | null;
+  layerRect: DOMRect | null;
+  videoRect: DOMRect | null;
+  videoOffsetWidth: number;
+  videoOffsetHeight: number;
+  videoWidth: number;
+  videoHeight: number;
+  videoObjectFit: string;
+  videoObjectPosition: string;
+  layerClientWidth: number;
+  layerClientHeight: number;
+  playerRectFn: HTMLElement['getBoundingClientRect'];
+  layerRectFn: HTMLElement['getBoundingClientRect'];
+  videoRectFn: HTMLElement['getBoundingClientRect'] | null;
+  fullscreenElement: Element | null;
+  href: string;
+}
+
+let geometryCache: GeometryCacheEntry | null = null;
+
+function disconnectGeometryObserver(): void {
+  if (!geometryCache) return;
+  geometryCache.observer.disconnect();
+  geometryCache = null;
+}
+
+function ensureGeometryCache(
+  player: HTMLElement,
+  layer: HTMLElement,
+  video: HTMLVideoElement | null,
+  fullscreenElement: Element | null,
+): GeometryCacheEntry | null {
+  if (typeof ResizeObserver !== 'function') {
+    disconnectGeometryObserver();
+    return null;
+  }
+  const href = window.location.href;
+  const playerRectFn = player.getBoundingClientRect;
+  const layerRectFn = layer.getBoundingClientRect;
+  const videoRectFn = video ? video.getBoundingClientRect : null;
+  const videoWidth = video ? video.videoWidth : 0;
+  const videoHeight = video ? video.videoHeight : 0;
+  if (
+    geometryCache
+    && geometryCache.player === player
+    && geometryCache.layer === layer
+    && geometryCache.video === video
+  ) {
+    if (
+      geometryCache.fullscreenElement !== fullscreenElement
+      || geometryCache.href !== href
+      || geometryCache.videoWidth !== videoWidth
+      || geometryCache.videoHeight !== videoHeight
+      || geometryCache.playerRectFn !== playerRectFn
+      || geometryCache.layerRectFn !== layerRectFn
+      || geometryCache.videoRectFn !== videoRectFn
+    ) {
+      geometryCache.dirty = true;
+      geometryCache.fullscreenElement = fullscreenElement;
+      geometryCache.href = href;
+      geometryCache.videoWidth = videoWidth;
+      geometryCache.videoHeight = videoHeight;
+      geometryCache.playerRectFn = playerRectFn;
+      geometryCache.layerRectFn = layerRectFn;
+      geometryCache.videoRectFn = videoRectFn;
+    }
+    return geometryCache;
+  }
+  disconnectGeometryObserver();
+  const entry: GeometryCacheEntry = {
+    observer: null as unknown as ResizeObserver,
+    player,
+    layer,
+    video,
+    dirty: true,
+    playerRect: null,
+    layerRect: null,
+    videoRect: null,
+    videoOffsetWidth: 0,
+    videoOffsetHeight: 0,
+    videoWidth,
+    videoHeight,
+    videoObjectFit: '',
+    videoObjectPosition: '50% 50%',
+    layerClientWidth: 0,
+    layerClientHeight: 0,
+    playerRectFn,
+    layerRectFn,
+    videoRectFn,
+    fullscreenElement,
+    href,
+  };
+  entry.observer = new ResizeObserver(() => {
+    entry.dirty = true;
+  });
+  entry.observer.observe(player);
+  entry.observer.observe(layer);
+  if (video) entry.observer.observe(video);
+  geometryCache = entry;
+  return entry;
+}
+
+interface ViewportComputeOptions {
+  measuredPlayerRect?: DOMRect;
+  cache?: GeometryCacheEntry | null;
+  shouldMeasureControls?: (viewportWidth: number) => boolean;
+}
+
+function computeVideoSubtitleViewport(player: HTMLElement, layer: HTMLElement, options: ViewportComputeOptions = {}) {
   const media = htmlMediaForPlayer(player);
   if (media) {
-    const fallbackRect = (!player.clientWidth || !player.clientHeight)
-      ? (measuredPlayerRect || player.getBoundingClientRect())
+    const clientWidth = player.clientWidth;
+    const clientHeight = player.clientHeight;
+    const fallbackRect = (!clientWidth || !clientHeight)
+      ? (options.measuredPlayerRect || player.getBoundingClientRect())
       : undefined;
     return {
-      left: 0,
-      top: 0,
-      width: player.clientWidth || fallbackRect!.width,
-      height: player.clientHeight || fallbackRect!.height,
-      right: 0,
-      bottom: 0,
-      controlsInset: media.tagName === 'AUDIO' ? 8 : 56,
-      visibleControls: undefined as readonly VisibleSubtitleControl[] | undefined,
-      layerRect: undefined as DOMRect | undefined,
+      viewport: {
+        left: 0,
+        top: 0,
+        width: clientWidth || fallbackRect!.width,
+        height: clientHeight || fallbackRect!.height,
+        right: 0,
+        bottom: 0,
+        controlsInset: media.tagName === 'AUDIO' ? 8 : 56,
+        visibleControls: undefined as readonly VisibleSubtitleControl[] | undefined,
+        layerRect: undefined as DOMRect | undefined,
+      },
+      playerRect: options.measuredPlayerRect || fallbackRect || player.getBoundingClientRect(),
+      layerClientWidth: clientWidth,
+      layerClientHeight: clientHeight,
     };
   }
-  const video = player.querySelector('video');
-  const layerRect = layer.getBoundingClientRect();
-  const playerRect = measuredPlayerRect || player.getBoundingClientRect();
-  const videoRect = video?.getBoundingClientRect();
-  if (!video || !videoRect || videoRect.width <= 0 || videoRect.height <= 0 || layerRect.width <= 0 || layerRect.height <= 0) return null;
-  const style = getComputedStyle(video);
+  const cache = options.cache || null;
+  const video = cache ? cache.video : player.querySelector('video');
+  const useCached = Boolean(cache && !cache.dirty && cache.layerRect && cache.playerRect && (!video || cache.videoRect));
+  const layerRect = useCached ? cache!.layerRect! : layer.getBoundingClientRect();
+  const playerRect = useCached ? cache!.playerRect! : (options.measuredPlayerRect || player.getBoundingClientRect());
+  const videoRect = useCached ? cache!.videoRect : video?.getBoundingClientRect();
+  const layerClientWidth = useCached ? cache!.layerClientWidth : layer.clientWidth;
+  const layerClientHeight = useCached ? cache!.layerClientHeight : layer.clientHeight;
+  if (!video || !videoRect || videoRect.width <= 0 || videoRect.height <= 0 || layerRect.width <= 0 || layerRect.height <= 0) {
+    if (cache && !useCached) {
+      cache.playerRect = playerRect;
+      cache.layerRect = layerRect;
+      cache.videoRect = videoRect || null;
+      cache.layerClientWidth = layerClientWidth;
+      cache.layerClientHeight = layerClientHeight;
+      cache.dirty = false;
+    }
+    return {viewport: null, playerRect, layerClientWidth, layerClientHeight};
+  }
+  let objectFit: string;
+  let objectPosition: string;
+  let videoOffsetWidth: number;
+  let videoOffsetHeight: number;
+  if (useCached) {
+    objectFit = cache!.videoObjectFit;
+    objectPosition = cache!.videoObjectPosition;
+    videoOffsetWidth = cache!.videoOffsetWidth;
+    videoOffsetHeight = cache!.videoOffsetHeight;
+  } else {
+    const style = getComputedStyle(video);
+    objectFit = style.objectFit;
+    objectPosition = style.objectPosition || '50% 50%';
+    videoOffsetWidth = video.offsetWidth;
+    videoOffsetHeight = video.offsetHeight;
+    if (cache) {
+      cache.playerRect = playerRect;
+      cache.layerRect = layerRect;
+      cache.videoRect = videoRect;
+      cache.videoOffsetWidth = videoOffsetWidth;
+      cache.videoOffsetHeight = videoOffsetHeight;
+      cache.videoObjectFit = objectFit;
+      cache.videoObjectPosition = objectPosition;
+      cache.layerClientWidth = layerClientWidth;
+      cache.layerClientHeight = layerClientHeight;
+      cache.dirty = false;
+    }
+  }
   let width = videoRect.width;
   let height = videoRect.height;
   // X 的竖屏 video 经常占满宽播放器，但可见画面只占中间一列。
-  if (video.videoWidth > 0 && video.videoHeight > 0 && ['contain', 'cover', 'none', 'scale-down'].includes(style.objectFit)) {
-    const scaleX = video.offsetWidth > 0 ? videoRect.width / video.offsetWidth : 1;
-    const scaleY = video.offsetHeight > 0 ? videoRect.height / video.offsetHeight : 1;
+  if (video.videoWidth > 0 && video.videoHeight > 0 && ['contain', 'cover', 'none', 'scale-down'].includes(objectFit)) {
+    const scaleX = videoOffsetWidth > 0 ? videoRect.width / videoOffsetWidth : 1;
+    const scaleY = videoOffsetHeight > 0 ? videoRect.height / videoOffsetHeight : 1;
     const ratios = [width / scaleX / video.videoWidth, height / scaleY / video.videoHeight];
-    const fit = style.objectFit === 'none' ? 1 : style.objectFit === 'cover' ? Math.max(...ratios)
-      : Math.min(...ratios, style.objectFit === 'scale-down' ? 1 : Infinity);
+    const fit = objectFit === 'none' ? 1 : objectFit === 'cover' ? Math.max(...ratios)
+      : Math.min(...ratios, objectFit === 'scale-down' ? 1 : Infinity);
     width = video.videoWidth * fit * scaleX;
     height = video.videoHeight * fit * scaleY;
   }
   // 浏览器把 right 10px bottom 5px 序列化为两个 calc，表达式内部空格不能拆成坐标。
-  const positions = (style.objectPosition || '50% 50%').match(/calc\([^)]*\)|\S+/g) || [];
+  const positions = objectPosition.match(/calc\([^)]*\)|\S+/g) || [];
   const positionOffset = (value: string, space: number, scale: number) => {
     if (value === 'left' || value === 'top') return 0;
     if (value === 'right' || value === 'bottom') return space;
@@ -660,29 +822,56 @@ export function getVideoSubtitleViewport(player: HTMLElement, layer: HTMLElement
     if (calculated) return space * Number(calculated[1]) / 100 + (calculated[2] === '-' ? -1 : 1) * Number(calculated[3]) * scale;
     return space / 2;
   };
-  const x = videoRect.left + positionOffset(positions[0] || '50%', videoRect.width - width, video.offsetWidth > 0 ? videoRect.width / video.offsetWidth : 1);
-  const y = videoRect.top + positionOffset(positions[1] || '50%', videoRect.height - height, video.offsetHeight > 0 ? videoRect.height / video.offsetHeight : 1);
+  const x = videoRect.left + positionOffset(positions[0] || '50%', videoRect.width - width, videoOffsetWidth > 0 ? videoRect.width / videoOffsetWidth : 1);
+  const y = videoRect.top + positionOffset(positions[1] || '50%', videoRect.height - height, videoOffsetHeight > 0 ? videoRect.height / videoOffsetHeight : 1);
   const left = Math.max(x, videoRect.left, playerRect.left, layerRect.left);
   const top = Math.max(y, videoRect.top, playerRect.top, layerRect.top);
   const right = Math.min(x + width, videoRect.right, playerRect.right, layerRect.right);
   const bottom = Math.min(y + height, videoRect.bottom, playerRect.bottom, layerRect.bottom);
-  const scaleX = layer.clientWidth > 0 ? layerRect.width / layer.clientWidth : 1;
-  const scaleY = layer.clientHeight > 0 ? layerRect.height / layer.clientHeight : 1;
-  const paintedViewport = {left, right, top, bottom, height: Math.max(0, bottom - top)};
-  const xPage = isXVideoPage();
-  const visibleControls = xPage ? undefined : getVisibleSubtitleControlEntries(player);
+  const scaleX = layerClientWidth > 0 ? layerRect.width / layerClientWidth : 1;
+  const scaleY = layerClientHeight > 0 ? layerRect.height / layerClientHeight : 1;
+  const viewportWidth = Math.max(0, right - left) / scaleX;
+  const needsControls = options.shouldMeasureControls ? options.shouldMeasureControls(viewportWidth) : true;
+  let visibleControls: readonly VisibleSubtitleControl[] | undefined;
+  let controlsInset = 0;
+  if (needsControls) {
+    // 滚动只改变视口偏移不触发 ResizeObserver；读取 live playerRect 对齐外部 controls 的坐标系。
+    const livePlayerRect = useCached ? player.getBoundingClientRect() : playerRect;
+    const shiftX = livePlayerRect.left - playerRect.left;
+    const shiftY = livePlayerRect.top - playerRect.top;
+    const paintedViewport = {
+      left: left + shiftX,
+      right: right + shiftX,
+      top: top + shiftY,
+      bottom: bottom + shiftY,
+      height: Math.max(0, bottom - top),
+    };
+    const xPage = isXVideoPage();
+    visibleControls = xPage ? undefined : getVisibleSubtitleControlEntries(player);
+    controlsInset = (xPage ? getXSubtitleBottomInset(player, paintedViewport)
+      : getYoutubeSubtitleBottomInset(visibleControls!, paintedViewport)) / scaleY;
+  }
   return {
-    left: (left - layerRect.left) / scaleX,
-    top: (top - layerRect.top) / scaleY,
-    width: Math.max(0, right - left) / scaleX,
-    height: Math.max(0, bottom - top) / scaleY,
-    right: (layerRect.right - right) / scaleX,
-    bottom: (layerRect.bottom - bottom) / scaleY,
-    controlsInset: (xPage ? getXSubtitleBottomInset(player, paintedViewport)
-      : getYoutubeSubtitleBottomInset(visibleControls!, paintedViewport)) / scaleY,
-    visibleControls,
-    layerRect,
+    viewport: {
+      left: (left - layerRect.left) / scaleX,
+      top: (top - layerRect.top) / scaleY,
+      width: viewportWidth,
+      height: Math.max(0, bottom - top) / scaleY,
+      right: (layerRect.right - right) / scaleX,
+      bottom: (layerRect.bottom - bottom) / scaleY,
+      controlsInset,
+      visibleControls,
+      layerRect,
+    },
+    playerRect,
+    layerClientWidth,
+    layerClientHeight,
   };
+}
+
+/** 将实际视频画面（扣除 contain 留白）换算到字幕层坐标；YouTube 移动页面和 X 共用，不改写宿主视频布局。 */
+export function getVideoSubtitleViewport(player: HTMLElement, layer: HTMLElement, measuredPlayerRect?: DOMRect) {
+  return computeVideoSubtitleViewport(player, layer, {measuredPlayerRect}).viewport;
 }
 
 /** 只避开真实可见的底部控件；移动视频高度不足时不能保留桌面的 52px 起步底距。 */
@@ -752,8 +941,6 @@ export function syncTranslationOverlayPosition(container: HTMLElement | null): v
   const player = layer?.parentElement;
   if (!overlay || !panel || !player || !layer) return;
 
-  const playerRect = player.getBoundingClientRect();
-  const viewport = getVideoSubtitleViewport(player, layer, playerRect);
   const xPage = isXVideoPage();
   const htmlMediaPage = isHtmlMediaPage();
   const youtubePage = isYouTubeVideoPage();
@@ -765,13 +952,25 @@ export function syncTranslationOverlayPosition(container: HTMLElement | null): v
   const learningOpen = Boolean(scope.querySelector('#fluent-read-video-learning-panel.fluent-read-video-ui[data-fluent-read-ui="video-subtitle"]'));
   const cachedAppearance = getCachedSubtitleAppearance(config.videoSubtitleAppearance);
   const {appearance} = cachedAppearance;
+  const coarsePointer = isCoarsePointerViewport();
   const overlayText = overlay.textContent || '';
   const normalizedText = normalizedOverlay?.textContent || '';
   const readingText = panel.querySelector(`#${VIDEO_READING_OVERLAY_ID}`)?.textContent || '';
   const active = Boolean(overlayText.trim() || normalizedText.trim());
+  const isHtmlMedia = Boolean(htmlMediaForPlayer(player));
+  const cache = isHtmlMedia
+    ? (disconnectGeometryObserver(), null)
+    : ensureGeometryCache(player, layer, player.querySelector('video'), fullscreenElement);
+  const shouldMeasureControls = (width: number) => (
+    (xPage || htmlMediaPage || width <= 600 || coarsePointer)
+    && appearance.position === 'bottom'
+    && appearance.autoBottom
+  );
+  const measured = computeVideoSubtitleViewport(player, layer, {cache, shouldMeasureControls});
+  const {viewport, playerRect, layerClientWidth, layerClientHeight} = measured;
   const playerWidth = viewport ? viewport.width : playerRect.width || 960;
   const playerHeight = viewport ? viewport.height : playerRect.height || 540;
-  const compactPlayer = playerWidth <= 600 || isCoarsePointerViewport();
+  const compactPlayer = playerWidth <= 600 || coarsePointer;
   const displayMode = normalizeVideoSubtitleDisplayMode(config.videoSubtitleDisplayMode);
   const normalizedCaptionActive = layer.classList.contains(VIDEO_NORMALIZED_CAPTION_ACTIVE_CLASS);
   const needsNativeAvoidance = active && !xPage && !compactPlayer && appearance.position === 'bottom' && displayMode === 'bilingual' && !normalizedCaptionActive;
@@ -793,7 +992,7 @@ export function syncTranslationOverlayPosition(container: HTMLElement | null): v
     : null;
   const snapshotKey = [
     playerRect.left, playerRect.top, playerRect.width, playerRect.height,
-    layer.clientWidth, layer.clientHeight,
+    layerClientWidth, layerClientHeight,
     viewport ? `${viewport.left},${viewport.top},${viewport.width},${viewport.height},${viewport.right},${viewport.bottom},${viewport.controlsInset}` : 'none',
     visibleControlsKey,
     scrollHostRect ? `${scrollHostRect.left},${scrollHostRect.top},${scrollHostRect.width},${scrollHostRect.height}` : '',
@@ -831,7 +1030,7 @@ export function syncTranslationOverlayPosition(container: HTMLElement | null): v
       : null;
     const finalKey = [
       playerRect.left, playerRect.top, playerRect.width, playerRect.height,
-      layer.clientWidth, layer.clientHeight,
+      layerClientWidth, layerClientHeight,
       viewport ? `${viewport.left},${viewport.top},${viewport.width},${viewport.height},${viewport.right},${viewport.bottom},${viewport.controlsInset}` : 'none',
       visibleControlsKey,
       finalHostRect ? `${finalHostRect.left},${finalHostRect.top},${finalHostRect.width},${finalHostRect.height}` : '',
@@ -904,16 +1103,21 @@ export function syncTranslationOverlayPosition(container: HTMLElement | null): v
   // 背景只包住双语文本，并始终以视频画面中心为锚点；菜单浮层不挤占字幕空间。
   // 长字幕仍受播放器宽度限制，超出时在面板内部换行，而不是把半透明背景铺满整行。
   const centerPanel = () => {
-    setStyleIfChanged(panel, 'left', `${(viewport?.left || 0) + 12}px`);
+    const minLeft = (viewport?.left || 0) + 12;
+    const currentLeft = panel.style.getPropertyValue('left');
+    const parsedLeft = Number.parseFloat(currentLeft);
+    if (!currentLeft || !Number.isFinite(parsedLeft) || parsedLeft < minLeft || parsedLeft + availableWidth > (viewport?.left || 0) + playerWidth) {
+      setStyleIfChanged(panel, 'left', `${minLeft}px`);
+    }
     const layerRect = viewport?.layerRect || layer.getBoundingClientRect();
     const panelRect = panel.getBoundingClientRect();
-    const measuredWidth = panelRect.width / (layer.clientWidth > 0 && layerRect.width > 0 ? layerRect.width / layer.clientWidth : 1);
+    const measuredWidth = panelRect.width / (layerClientWidth > 0 && layerRect.width > 0 ? layerRect.width / layerClientWidth : 1);
     const width = Math.min(Math.max(measuredWidth, 0), availableWidth);
     const usableRight = playerWidth - 12;
     const left = Math.max(12, Math.min((usableRight - width + 12) / 2, usableRight - width));
     const panelLeft = `${(viewport?.left || 0) + left}px`;
     setStyleIfChanged(panel, 'left', fullscreen
-      ? `max(${(viewport?.left || 0) + 12}px, env(safe-area-inset-left, 0px), min(${panelLeft}, calc(100% - max(12px, env(safe-area-inset-right, 0px)) - ${width}px)))`
+      ? `max(${minLeft}px, env(safe-area-inset-left, 0px), min(${panelLeft}, calc(100% - max(12px, env(safe-area-inset-right, 0px)) - ${width}px)))`
       : panelLeft);
     return panelRect;
   };

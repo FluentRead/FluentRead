@@ -25,6 +25,7 @@ interface SortedCueIndex {
 }
 
 const EMPTY_CUES: readonly VideoSubtitleCue[] = [];
+const STALE_CAPTION_WINDOW_MS = 30_000;
 const sortedCueIndexCache = new WeakMap<readonly VideoSubtitleCue[], {length: number; index: SortedCueIndex | null}>();
 
 function getSortedCueIndex(cues: readonly VideoSubtitleCue[]): SortedCueIndex | null {
@@ -61,6 +62,17 @@ function getSortedCueIndex(cues: readonly VideoSubtitleCue[]): SortedCueIndex | 
   const index: SortedCueIndex = {length, starts, maxMinDisplayEnds, maxExactEnds};
   sortedCueIndexCache.set(cues, {length, index});
   return index;
+}
+
+function lowerBound(values: readonly number[], target: number): number {
+  let low = 0;
+  let high = values.length;
+  while (low < high) {
+    const mid = (low + high) >>> 1;
+    if (values[mid]! < target) low = mid + 1;
+    else high = mid;
+  }
+  return low;
 }
 
 function upperBound(starts: readonly number[], target: number): number {
@@ -169,14 +181,18 @@ export function findProgressiveVideoCaptionCue(cues: readonly VideoSubtitleCue[]
 
   if (index && finiteTime) {
     const upperActive = upperBound(index.starts, currentMs);
-    let lowActive = upperActive;
-    while (lowActive > 0 && index.maxMinDisplayEnds[lowActive - 1]! >= currentMs) lowActive -= 1;
+    const lowActive = lowerBound(index.maxMinDisplayEnds, currentMs);
     const activeMatched = pickBest(lowActive, upperActive, 0, prefixPredicate);
     if (activeMatched) return activeMatched;
-  }
 
-  const matched = pickBest(0, cues.length, Infinity, prefixPredicate);
-  if (matched) return matched;
+    const lowWindow = lowerBound(index.starts, currentMs - STALE_CAPTION_WINDOW_MS);
+    const highWindow = upperBound(index.starts, currentMs + STALE_CAPTION_WINDOW_MS);
+    const matched = pickBest(lowWindow, highWindow, STALE_CAPTION_WINDOW_MS, prefixPredicate);
+    if (matched) return matched;
+  } else {
+    const matched = pickBest(0, cues.length, Infinity, prefixPredicate);
+    if (matched) return matched;
+  }
 
   // 部分 YouTube 版本只把“当前词”写入 DOM，而不是写入完整前缀。
   // 此时用播放器时间轴和当前词反查完整 cue，避免一直等不到稳定句子。
@@ -185,8 +201,7 @@ export function findProgressiveVideoCaptionCue(cues: readonly VideoSubtitleCue[]
     fullSource.includes(foldedSource) || foldedSource.includes(fullSource);
   if (index) {
     const upperNear = upperBound(index.starts, currentMs + 1200);
-    let lowNear = upperNear;
-    while (lowNear > 0 && index.maxMinDisplayEnds[lowNear - 1]! >= currentMs - 1200) lowNear -= 1;
+    const lowNear = lowerBound(index.maxMinDisplayEnds, currentMs - 1200);
     return pickBest(lowNear, upperNear, 1200, wordPredicate);
   }
   return pickBest(0, cues.length, 1200, wordPredicate);
@@ -407,15 +422,20 @@ export function selectYoutubeCaptionCue(
       }
     }
     if (selected) return {cue: selected, stale: false};
+    const windowStartMs = currentMs - STALE_CAPTION_WINDOW_MS;
+    const windowEndMs = currentMs + STALE_CAPTION_WINDOW_MS;
     let stale = false;
-    for (let offset = 0; upper - 1 - offset >= 0 || upper + offset < cues.length; offset += 1) {
+    for (let offset = 0; ; offset += 1) {
       const left = upper - 1 - offset;
-      if (left >= 0 && normalizeVideoCaptionText(cues[left]!.text).toLocaleLowerCase().startsWith(visible)) {
+      const canLeft = left >= 0 && index.starts[left]! >= windowStartMs;
+      const right = upper + offset;
+      const canRight = right < cues.length && index.starts[right]! <= windowEndMs;
+      if (!canLeft && !canRight) break;
+      if (canLeft && normalizeVideoCaptionText(cues[left]!.text).toLocaleLowerCase().startsWith(visible)) {
         stale = true;
         break;
       }
-      const right = upper + offset;
-      if (right < cues.length && normalizeVideoCaptionText(cues[right]!.text).toLocaleLowerCase().startsWith(visible)) {
+      if (canRight && normalizeVideoCaptionText(cues[right]!.text).toLocaleLowerCase().startsWith(visible)) {
         stale = true;
         break;
       }
@@ -662,8 +682,10 @@ export function getVideoTranslationConfigFingerprint(value: Config): string {
   });
 }
 
+const NEEDS_WHITESPACE_NORMALIZE = /[^\S ]|  /;
+
 export function normalizeVideoCaptionText(value: string): string {
-  return value.replace(/[\s\u3000]+/g, ' ').trim();
+  return (NEEDS_WHITESPACE_NORMALIZE.test(value) ? value.replace(/[\s\u3000]+/g, ' ') : value).trim();
 }
 
 function getVideoCaptionPrefixProgress(visibleSource: string, fullSource: string): number | null {

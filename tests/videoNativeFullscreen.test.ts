@@ -586,4 +586,104 @@ describe('PiP、元素级全屏与增量脏 cue 同步', () => {
     expect(track.cues![41].text).toBe('Cue 41');
     f.bridge.destroy();
   });
+
+  it('增删改及重复时间轴条目时仅差量增删变化 cue，保留未变 VTTCue 实例', () => {
+    const f = setup();
+    f.state.revision = 1;
+    f.state.mode = 'original-only';
+    f.state.cues = [
+      {startMs: 0, durationMs: 1000, text: 'A'},
+      {startMs: 1000, durationMs: 1000, text: 'Dup'},
+      {startMs: 1000, durationMs: 1000, text: 'Dup'},
+      {startMs: 2000, durationMs: 1000, text: 'B'},
+    ];
+    f.bridge.sync();
+    const track = f.tracks[0];
+    const cueA = track.cues![0];
+    const cueB = track.cues![3];
+    const add = vi.spyOn(track, 'addCue');
+    const remove = vi.spyOn(track, 'removeCue');
+
+    // 追加 1 条新 cue 并增加 1 条重复 cue：0 removeCue，仅 2 addCue，原有 A/B 实例不变。
+    f.state.cues = [
+      {startMs: 0, durationMs: 1000, text: 'A'},
+      {startMs: 1000, durationMs: 1000, text: 'Dup'},
+      {startMs: 1000, durationMs: 1000, text: 'Dup'},
+      {startMs: 1000, durationMs: 1000, text: 'Dup'},
+      {startMs: 2000, durationMs: 1000, text: 'B'},
+      {startMs: 3000, durationMs: 1000, text: 'C'},
+    ];
+    f.state.revision = 2;
+    f.bridge.sync();
+    expect(remove).not.toHaveBeenCalled();
+    expect(add).toHaveBeenCalledTimes(2);
+    expect(track.cues!.includes(cueA)).toBe(true);
+    expect(track.cues!.includes(cueB)).toBe(true);
+
+    // 删除中间重复项与末尾项：0 addCue，仅移除被删的 2 条。
+    add.mockClear();
+    remove.mockClear();
+    f.state.cues = [
+      {startMs: 0, durationMs: 1000, text: 'A'},
+      {startMs: 1000, durationMs: 1000, text: 'Dup'},
+      {startMs: 1000, durationMs: 1000, text: 'Dup'},
+      {startMs: 2000, durationMs: 1000, text: 'B'},
+    ];
+    f.state.revision = 3;
+    f.bridge.sync();
+    expect(add).not.toHaveBeenCalled();
+    expect(remove).toHaveBeenCalledTimes(2);
+    expect(track.cues!.includes(cueA)).toBe(true);
+    expect(track.cues!.includes(cueB)).toBe(true);
+
+    // 浏览器异常塞入额外 cue 导致长度失配时，触发完整清理并按 prepared 重建。
+    track.stored.push(new (f.window as unknown as {VTTCue: new (s: number, e: number, t: string) => VTTCue}).VTTCue(9, 10, 'stray'));
+    f.bridge.sync();
+    expect(track.cues).toHaveLength(4);
+    expect(track.cues!.some(cue => cue.text === 'stray')).toBe(false);
+    f.bridge.destroy();
+  });
+
+  it('exitNativeFullscreen 优先标准 API，回退 Safari webkitExitFullscreen 并守卫缺失或拒绝', async () => {
+    const {exitNativeFullscreen} = await import('@/src/features/video-subtitle/content/nativeFullscreen');
+    expect(await exitNativeFullscreen(null, null)).toBe(false);
+
+    const {document, videos} = setup();
+    const video = videos[0] as HTMLVideoElement & {webkitDisplayingFullscreen?: boolean; webkitExitFullscreen?: () => Promise<void> | void};
+    // 非全屏态直接返回 false
+    expect(await exitNativeFullscreen(document, video)).toBe(false);
+
+    // Safari 视频级全屏：webkitDisplayingFullscreen + webkitExitFullscreen（成功与拒绝）
+    Object.defineProperty(video, 'webkitDisplayingFullscreen', {configurable: true, value: true});
+    const videoExit = vi.fn(async () => undefined);
+    video.webkitExitFullscreen = videoExit;
+    expect(await exitNativeFullscreen(document, video)).toBe(true);
+    expect(videoExit).toHaveBeenCalledOnce();
+    video.webkitExitFullscreen = vi.fn(async () => { throw new Error('denied'); });
+    expect(await exitNativeFullscreen(document, video)).toBe(false);
+    Object.defineProperty(video, 'webkitDisplayingFullscreen', {configurable: true, value: false});
+
+    // 文档级全屏但缺少 exit API -> false
+    const doc = document as Document & {exitFullscreen?: () => Promise<void> | void; webkitExitFullscreen?: () => Promise<void> | void};
+    Object.defineProperty(doc, 'fullscreenElement', {configurable: true, value: video});
+    Reflect.deleteProperty(doc, 'exitFullscreen');
+    Reflect.deleteProperty(doc, 'webkitExitFullscreen');
+    expect(await exitNativeFullscreen(doc)).toBe(false);
+
+    // 回退 Safari document.webkitExitFullscreen（成功与同步异常）
+    const webkitExit = vi.fn(() => undefined);
+    doc.webkitExitFullscreen = webkitExit;
+    expect(await exitNativeFullscreen(doc)).toBe(true);
+    expect(webkitExit).toHaveBeenCalledOnce();
+    doc.webkitExitFullscreen = vi.fn(() => { throw new Error('webkit fail'); });
+    expect(await exitNativeFullscreen(doc)).toBe(false);
+
+    // 标准 document.exitFullscreen 优先且捕获异步拒绝
+    const stdExit = vi.fn(async () => undefined);
+    doc.exitFullscreen = stdExit;
+    expect(await exitNativeFullscreen(doc)).toBe(true);
+    expect(stdExit).toHaveBeenCalledOnce();
+    doc.exitFullscreen = vi.fn(async () => { throw new Error('rejected'); });
+    expect(await exitNativeFullscreen(doc)).toBe(false);
+  });
 });

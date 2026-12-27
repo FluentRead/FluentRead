@@ -1677,6 +1677,7 @@ export default defineConfig({
                 'src/features/video-subtitle/content/videoBatchTranslate.ts',
                 'src/features/video-subtitle/content/cacheInvalidation.ts',
                 'src/features/video-subtitle/content/trackCacheHydration.ts',
+                'src/features/video-subtitle/content/platformCaptionLifecycle.ts',
             ],
             exclude: ['**/*.d.ts'],
             thresholds: {

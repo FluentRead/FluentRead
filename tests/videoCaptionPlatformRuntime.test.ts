@@ -1290,7 +1290,16 @@ describe('平台运行时可靠性、低延迟与跨浏览器增强', () => {
             end: [14000, 20000],
             text: ['First long cue.', 'Second cue at 15s.'],
         })));
-        Object.assign(f.video, {currentTime: 0.5, paused: false, playbackRate: 1});
+        const cancelVfc = vi.fn();
+        let vfcCallback: VideoFrameRequestCallback | undefined;
+        const requestVfc = vi.fn((cb: VideoFrameRequestCallback) => { vfcCallback = cb; return 1; });
+        Object.assign(f.video, {
+            currentTime: 0.5,
+            paused: false,
+            playbackRate: 1,
+            requestVideoFrameCallback: requestVfc,
+            cancelVideoFrameCallback: cancelVfc,
+        });
         const dispose = f.start();
         await vi.advanceTimersByTimeAsync(100);
         // 片头静默期（currentTime=0.5s, 第一句在 2s）AI 30s 预取窗口已预热后续句子，并附带相邻字幕上下文
@@ -1309,6 +1318,25 @@ describe('平台运行时可靠性、低延迟与跨浏览器增强', () => {
         expect(f.shadow()?.querySelector('.source')?.textContent).toBe('First long cue.');
         expect(f.shadow()?.querySelector('.translation')?.textContent).toBe('测试译文');
 
+        // rVFC 时钟仅在 cue 边界变更时触发 sync，同一句重复帧零额外布局读取
+        const originalRect = f.video.getBoundingClientRect;
+        const measureTick = vi.fn(originalRect);
+        f.video.getBoundingClientRect = measureTick;
+        vfcCallback?.(16, {} as VideoFrameCallbackMetadata);
+        expect(measureTick).toHaveBeenCalledTimes(1); // 首次建立 lastClockCueKey
+        measureTick.mockClear();
+        vfcCallback?.(32, {} as VideoFrameCallbackMetadata);
+        expect(measureTick).not.toHaveBeenCalled();
+        f.video.currentTime = 16;
+        vfcCallback?.(48, {} as VideoFrameCallbackMetadata);
+        expect(measureTick).toHaveBeenCalledTimes(1);
+        expect(f.shadow()?.querySelector('.source')?.textContent).toBe('Second cue at 15s.');
+        f.video.currentTime = 0.5;
+        vfcCallback?.(64, {} as VideoFrameCallbackMetadata);
+        expect(measureTick).toHaveBeenCalledTimes(2);
+        f.video.currentTime = 3;
+        f.video.dispatchEvent(new f.window.Event('seeked'));
+
         // 自有容器内的 Text 节点 characterData 变更及探针 childList 变更均不触发重排调度
         const host = f.document.getElementById('fluent-read-platform-captions')!;
         const textNode = f.document.createTextNode('owned');
@@ -1316,7 +1344,7 @@ describe('平台运行时可靠性、低延迟与跨浏览器增强', () => {
         const probe = f.document.createElement('span');
         probe.setAttribute('aria-hidden', 'true');
         probe.setAttribute('style', 'padding-top:env(safe-area-inset-top,0px)');
-        const measure = vi.fn(f.video.getBoundingClientRect);
+        const measure = vi.fn(originalRect);
         f.video.getBoundingClientRect = measure;
         mutationCallback([
             {type: 'characterData', target: textNode, addedNodes: [], removedNodes: []},
@@ -1334,15 +1362,23 @@ describe('平台运行时可靠性、低延迟与跨浏览器增强', () => {
         expect(measure).toHaveBeenCalledTimes(1);
         measure.mockClear();
 
-        // 后台页暂停 250ms 轮询，切回可见立即 sync
+        // 后台页暂停轮询与时钟，切回可见立即 sync；bfcache pagehide/pageshow 对称启停
         Object.defineProperty(f.document, 'visibilityState', {configurable: true, value: 'hidden'});
+        f.document.dispatchEvent(new f.window.Event('visibilitychange'));
+        f.window.dispatchEvent(new f.window.Event('pageshow'));
         await vi.advanceTimersByTimeAsync(1000);
         expect(measure).not.toHaveBeenCalled();
         Object.defineProperty(f.document, 'visibilityState', {configurable: true, value: 'visible'});
         f.document.dispatchEvent(new f.window.Event('visibilitychange'));
         expect(measure).toHaveBeenCalled();
+        measure.mockClear();
+        const persistedHide = Object.assign(new f.window.Event('pagehide'), {persisted: true});
+        f.window.dispatchEvent(persistedHide);
+        expect(cancelVfc).toHaveBeenCalled();
+        f.window.dispatchEvent(new f.window.Event('pageshow'));
+        expect(measure).toHaveBeenCalled();
 
-        // 暂停事件节流 250ms 轮询，play 立即恢复并 sync
+        // 暂停事件节流轮询与时钟，play 立即恢复并 sync
         Object.assign(f.video, {paused: true});
         f.video.dispatchEvent(new f.window.Event('pause', {bubbles: true}));
         measure.mockClear();
@@ -1352,10 +1388,13 @@ describe('平台运行时可靠性、低延迟与跨浏览器增强', () => {
         f.video.dispatchEvent(new f.window.Event('play', {bubbles: true}));
         expect(measure).toHaveBeenCalled();
 
-        // 触发 rAF 队列内销毁释放 cancelAnimationFrame
+        // 触发 rAF 队列内非 persisted pagehide 完整销毁，重复 dispose 幂等
         f.window.dispatchEvent(new f.window.Event('scroll'));
+        const unloadHide = Object.assign(new f.window.Event('pagehide'), {persisted: false});
+        f.window.dispatchEvent(unloadHide);
         dispose();
         expect(f.window.cancelAnimationFrame).toHaveBeenCalled();
+        expect(f.document.getElementById('fluent-read-platform-captions')).toBeNull();
     });
 
     it('穿透开放 Shadow DOM 发现 Disney+ 视频与字幕并即时响应 TextTrack cuechange', async () => {
@@ -1389,9 +1428,25 @@ describe('平台运行时可靠性、低延迟与跨浏览器增强', () => {
         expect(f.shadow()?.querySelector('.source')?.textContent).toBe('Cuechange immediate.');
 
         // 清空轨道后穿透 ShadowRoot host 找到宿主侧原生字幕层
+        let domVfcCb: VideoFrameRequestCallback | undefined;
+        Object.assign(video, {
+            requestVideoFrameCallback: vi.fn((cb: VideoFrameRequestCallback) => { domVfcCb = cb; return 5; }),
+            cancelVideoFrameCallback: vi.fn(),
+        });
         (track as unknown as {cues: {startTime: number; endTime: number; text: string}[]}).cues = [];
+        video.dispatchEvent(new f.window.Event('pause'));
+        video.dispatchEvent(new f.window.Event('play'));
         video.dispatchEvent(new f.window.Event('timeupdate'));
         expect(f.shadow()?.querySelector('.source')?.textContent).toBe('Shadow overlay cue');
+        const domMeasure = vi.fn(video.getBoundingClientRect);
+        video.getBoundingClientRect = domMeasure;
+        await vi.advanceTimersByTimeAsync(300);
+        domMeasure.mockClear();
+        domVfcCb?.(16, {} as VideoFrameCallbackMetadata);
+        expect(domMeasure).toHaveBeenCalledTimes(1);
+        domMeasure.mockClear();
+        domVfcCb?.(32, {} as VideoFrameCallbackMetadata);
+        expect(domMeasure).not.toHaveBeenCalled();
         await vi.advanceTimersByTimeAsync(100);
 
         // Shadow DOM 视频直接派发非冒泡/非穿透的 pause/play/seeking 事件也能生效

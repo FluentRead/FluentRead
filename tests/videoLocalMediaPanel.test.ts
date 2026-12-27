@@ -1117,4 +1117,68 @@ describe('LocalMediaTranscriptionPanel 真实组件生命周期', () => {
         second.unmount();
         unmountActive = undefined;
     });
+
+    it('大字幕数组通过 shallowRef 与 timelineVersion 保持非深度代理且翻译更新实时响应', async () => {
+        const config = vue.reactive(new Config());
+        config.uiLanguage = 'zh-CN';
+        config.to = 'zh-Hans';
+        config.videoTranslationEnabled = true;
+        config.videoLocalModel = 'small';
+        const speech = makeSpeechPcm(5);
+        const sendMessage = vi.fn<(msg: unknown) => Promise<unknown>>(async (msg: unknown) => {
+            const payload = msg as {type: string};
+            if (payload.type === 'fluentReadGetLocalVideoModelState') {
+                return {success: true, models: ['small'], available: {tiny: false, base: false, small: true}};
+            }
+            if (payload.type === 'fluentReadTranscribeLocalVideoAudio') {
+                return {
+                    success: true,
+                    text: 'First shallow cue. Second shallow cue.',
+                    segments: [
+                        {startMs: 0, endMs: 1200, text: 'First shallow cue.'},
+                        {startMs: 2400, endMs: 3600, text: 'Second shallow cue.'},
+                    ],
+                };
+            }
+            return {success: true};
+        });
+        const resolvers: Array<(value: string) => void> = [];
+        const {document, window, unmount} = mountPanel({
+            config,
+            active: true,
+            sendMessage,
+            translateText: () => new Promise<string>(resolve => { resolvers.push(resolve); }),
+            decodePorts: {
+                decodeAudioData: async () => ({
+                    duration: 5,
+                    length: speech.length,
+                    numberOfChannels: 1,
+                    sampleRate: VIDEO_AI_SAMPLE_RATE,
+                    getChannelData: () => speech,
+                } as unknown as AudioBuffer),
+            },
+        });
+        await flush();
+
+        const input = document.querySelector<HTMLInputElement>('[data-local-media-input]')!;
+        Object.defineProperty(input, 'files', {value: [makeFakeFile('shallow.mp4', 'video/mp4', 2048)], configurable: true});
+        input.dispatchEvent(new window.Event('change', {bubbles: true}));
+        await flush();
+
+        // 验证 shallowRef 不会对 cue 数组与条目创建 Vue 深度响应式 Proxy。
+        const probe = vue.shallowRef({cues: [{startMs: 0, durationMs: 1000, text: 'a'}]});
+        expect(vue.isProxy(probe.value.cues)).toBe(false);
+        expect(vue.isProxy(probe.value.cues[0])).toBe(false);
+
+        document.querySelector<HTMLButtonElement>('[data-local-media-action="transcribe"]')!.click();
+        await vi.waitFor(() => expect(resolvers.length).toBe(2));
+        resolvers[0]!('第一句浅响应译文');
+        resolvers[1]!('第二句浅响应译文');
+        await vi.waitFor(() => expect(document.querySelector('[data-local-media-status]')?.textContent).toContain('已生成'));
+        await flush();
+        const translations = [...document.querySelectorAll('.fr-local-media-sentence-translation')].map(el => el.textContent);
+        expect(translations).toEqual(['第一句浅响应译文', '第二句浅响应译文']);
+        unmount();
+        unmountActive = undefined;
+    });
 });

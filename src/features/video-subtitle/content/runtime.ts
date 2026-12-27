@@ -11,6 +11,7 @@ import {NATIVE_QWEN_ASR_MODEL} from '@/src/core/messaging/video';
 import {isElementInPictureInPicture, onFullscreenChange} from '@/src/platform/dom/fullscreen';
 import {createNativeFullscreenSubtitles} from './nativeFullscreen';
 import {computeSeekKeepSources, createVideoCaptionClock} from './captionClock';
+import {isOwnedPlatformMutationNode} from './platformCaptionLifecycle';
 import {createCaptionFetchBackoff} from './retryBackoff';
 import {createSavedVideoPositionRestorer, createVideoStudyEnhancements, getVideoLearningSource, type MutableVideoSentenceLearningProps} from './sentenceLearningHost';
 import {createVideoSentenceLearningSession} from './sentenceLearningSession';
@@ -51,7 +52,7 @@ import {consumeYoutubeBridgeMessage, createYoutubeTrackStore, resolveYoutubeTime
 import {hasCourseraCourseTrack, mountCourseraWithTrackUpgrade} from './courseraTrackUpgrade';
 import {YOUTUBE_BRIDGE_REPLAY_EVENT} from './youtubeTimedTextBridgeCore';
 import {getVideoPretranslationWindowMs} from './serviceProfile';
-import {createHtmlHlsSubtitleDiscoverer, isSameXVideoPage, parseXVideoBridgeMessage, X_VIDEO_MEDIA_RESOURCES_MESSAGE} from './xVideoSubtitleData';
+import {createHtmlHlsSubtitleDiscoverer, isSameXVideoPage, mergeSubtitleCuesIncremental, parseXVideoBridgeMessage, X_VIDEO_MEDIA_RESOURCES_MESSAGE} from './xVideoSubtitleData';
 import {normalizeVideoLocalTranscriptionModel, normalizeVideoAiRecognitionMetadata} from '@/src/features/video-subtitle/transcription';
 import {finalizeVideoAiCuesForPlayback} from './video-ai/cueTimeline';
 import {
@@ -227,7 +228,7 @@ function mountFallbackVideoSubtitleRuntime(): () => void {
   let pretranslationTrackRequest: Promise<void> | undefined;
   let pretranslationTrackAbort: AbortController | undefined;
   let pretranslationTrackRequestKey = '';
-  const htmlHlsSubtitles = createHtmlHlsSubtitleDiscoverer({pageOrigin: () => window.location.origin, fetchText: (url, opts) => readVideoCaptionText(url, fetch, opts), isActive: () => !destroyed && isHtmlMediaPage() && !isXVideoPage(), onCues: (url, cues) => appendXSubtitleCues(url, cues)});
+  const htmlHlsSubtitles = createHtmlHlsSubtitleDiscoverer({pageOrigin: () => window.location.origin, fetchText: (url, opts) => readVideoCaptionText(url, fetch, opts), isActive: () => !destroyed && isHtmlMediaPage() && !isXVideoPage(), getCurrentTimeMs: () => getCurrentVideoTimeMs(), onCues: (url, cues) => appendXSubtitleCues(url, cues)});
   const pretranslationTrackBackoff = createCaptionFetchBackoff();
   const coarsePointerQuery = typeof window.matchMedia === 'function' ? window.matchMedia('(pointer: coarse)') : null;
   let pretranslationTrackKey = '';
@@ -589,7 +590,7 @@ function mountFallbackVideoSubtitleRuntime(): () => void {
 
   const appendXSubtitleCues = (url: string, cues: VideoSubtitleCue[]) => {
     if (cues.length === 0) return;
-    xSubtitleCues = finalizeVideoSubtitleCues([...xSubtitleCues, ...cues]).slice(0, 4000);
+    xSubtitleCues = mergeSubtitleCuesIncremental(xSubtitleCues, cues, 4000);
     const entry = { url, cues: xSubtitleCues };
     capturedSubtitleTracks.set(xSubtitleTrackKey, entry);
     if (canReadVideo() && !isAiFullActive()) {
@@ -1337,6 +1338,7 @@ function mountFallbackVideoSubtitleRuntime(): () => void {
     startUiSyncTimer(); syncPlayerUi(); scheduleSubtitleLayout();
   };
   const handlePageShow = () => { startUiSyncTimer(); syncPlayerUi(); scheduleSubtitleLayout(); };
+  const handlePageHide = (event: PageTransitionEvent) => { if (event.persisted) { stopCaptionClock(); stopUiSyncTimer(); } else dispose(); };
 
   const observeCaptionContainer = () => {
     if (!canReadVideo()) {
@@ -1365,7 +1367,7 @@ function mountFallbackVideoSubtitleRuntime(): () => void {
     // 合成 AI 容器由 cue 和播放器时间事件直接驱动；观察并改写自己的
     // textContent 会形成约 120ms 一次的自触发循环。
     if (container.id !== VIDEO_AI_CAPTION_CONTAINER_ID) {
-      captionObserver = new MutationObserver(scheduleUpdate);
+      captionObserver = new MutationObserver(records => { if (records.some(r => !isOwnedPlatformMutationNode(r.target))) scheduleUpdate(); });
       captionObserver.observe(container, { childList: true, subtree: true, characterData: true });
     }
     scheduleUpdate();
@@ -1445,6 +1447,7 @@ function mountFallbackVideoSubtitleRuntime(): () => void {
   window.addEventListener('resize', scheduleSubtitleLayout);
   window.addEventListener('orientationchange', scheduleSubtitleLayout);
   window.addEventListener('pageshow', handlePageShow);
+  window.addEventListener('pagehide', handlePageHide);
   window.visualViewport?.addEventListener('resize', scheduleSubtitleLayout);
   window.visualViewport?.addEventListener('scroll', scheduleSubtitleLayout);
   videoTimelineEventNames.forEach((eventName) => document.addEventListener(eventName, handleVideoTimelineEvent, true));
@@ -1524,61 +1527,38 @@ function mountFallbackVideoSubtitleRuntime(): () => void {
     if (newlyEnabled && isMediaSubtitlePage()) void restoreCachedAiSubtitles();
   });
 
-  return () => {
+  const dispose = () => {
+    if (destroyed) return;
     destroyed = true; unregisterActiveModeController(); clearVideoSubtitleModeNotice(); disposeStudyEnhancements();
-    reading.destroy();
-    learning.destroy();
-    learningPlacement.dispose();
-    aiModelSetup.reset(); karaoke.destroy();
-    nativeCaptionVisibility.destroy();
-    humanCaptions.clear(); youtubeTrackStore.clear();
-    downloads.destroy();
-    nativeFullscreen.destroy();
-    aiSubtitleSession.dispose();
-    transcriptCache.dispose();
-    aiRequests.dispose();
-    unsubscribePlayer();
+    reading.destroy(); learning.destroy(); learningPlacement.dispose();
+    aiModelSetup.reset(); karaoke.destroy(); nativeCaptionVisibility.destroy();
+    humanCaptions.clear(); youtubeTrackStore.clear(); downloads.destroy(); nativeFullscreen.destroy();
+    aiSubtitleSession.dispose(); transcriptCache.dispose(); aiRequests.dispose(); unsubscribePlayer();
     const activeMenu = menuControls.getMenuElement();
     if (activeMenu) setVideoMenuDownloadStatus(activeMenu, '');
-    playerBinding?.destroy();
-    playerLocator.destroy();
-    htmlMediaHost?.destroy();
-    xSubtitleLoader.reset();
-    hlsAudio.reset();
-    mediaGuard.reset();
-    pretranslationController.destroy();
-    videoTranslator.clear();
-    generation += 1;
-    pendingTranslationSource = '';
-    pendingTranslationOverlay = null;
+    playerBinding?.destroy(); playerLocator.destroy(); htmlMediaHost?.destroy();
+    xSubtitleLoader.reset(); hlsAudio.reset(); mediaGuard.reset();
+    pretranslationController.destroy(); videoTranslator.clear();
+    generation += 1; pendingTranslationSource = ''; pendingTranslationOverlay = null;
     if (mediaMissingTimer) clearTimeout(mediaMissingTimer);
     if (xNativeCaptionSyncTimer !== undefined) clearTimeout(xNativeCaptionSyncTimer);
-    cancelStableCaption();
-    clearPretranslationState(true);
-    stopCaptionClock();
-    xCaptionSource.restoreTracks();
-    observedVideo = null;
-    stopUiSyncTimer();
-    captionObserver?.disconnect();
-    subtitleLayout.destroy();
-    unsubscribeConfig();
-    unsubscribePersonalCorrections();
-    unsubscribeCacheCleared();
-    unsubscribeFullscreen();
+    cancelStableCaption(); clearPretranslationState(true); stopCaptionClock();
+    xCaptionSource.restoreTracks(); observedVideo = null; stopUiSyncTimer();
+    captionObserver?.disconnect(); captionObserver = undefined; observedContainer = null;
+    subtitleLayout.destroy(); unsubscribeConfig(); unsubscribePersonalCorrections(); unsubscribeCacheCleared(); unsubscribeFullscreen();
     document.removeEventListener('click', handleDocumentClick, true);
     window.removeEventListener('keydown', handleDocumentKeydown, true);
     document.removeEventListener('visibilitychange', handleVideoVisibilityChange);
     window.removeEventListener('resize', scheduleSubtitleLayout);
     window.removeEventListener('orientationchange', scheduleSubtitleLayout);
     window.removeEventListener('pageshow', handlePageShow);
+    window.removeEventListener('pagehide', handlePageHide);
     window.visualViewport?.removeEventListener('resize', scheduleSubtitleLayout);
     window.visualViewport?.removeEventListener('scroll', scheduleSubtitleLayout);
     videoTimelineEventNames.forEach((eventName) => document.removeEventListener(eventName, handleVideoTimelineEvent, true));
     window.removeEventListener('message', handleTimedTextMessage);
     window.removeEventListener('message', handleXSubtitleResourceMessage);
-    aiFullCapture?.destroy();
-    document.getElementById(VIDEO_AI_CAPTION_CONTAINER_ID)?.remove();
-    closeMenu();
+    aiFullCapture?.destroy(); document.getElementById(VIDEO_AI_CAPTION_CONTAINER_ID)?.remove(); closeMenu();
     document.querySelectorAll(`#${VIDEO_TRANSLATION_BUTTON_ID}, #${VIDEO_TRANSLATION_MENU_ID}`).forEach((node) => node.remove());
     removeTranslationOverlay();
     document.querySelectorAll(VIDEO_CAPTION_CONTAINER_SELECTOR).forEach((node) => {
@@ -1587,4 +1567,5 @@ function mountFallbackVideoSubtitleRuntime(): () => void {
     });
     style.remove();
   };
+  return dispose;
 }

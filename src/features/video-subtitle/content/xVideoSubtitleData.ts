@@ -421,17 +421,104 @@ export function selectXSubtitleLanguageResources<T extends {languageCode?: strin
   return resources.filter((resource) => resource.languageCode === selectedCode);
 }
 
+const HTML_HLS_SEGMENT_CONCURRENCY = 4;
+const HTML_HLS_MAX_SEGMENTS = 64;
+const DEFAULT_MAX_MERGED_CUES = 4_000;
+
+function readMediaTimeMs(video: HTMLMediaElement): number {
+  return Number.isFinite(video.currentTime) && video.currentTime >= 0 ? video.currentTime * 1000 : 0;
+}
+
+/**
+ * 增量合并已排序字幕与新到达分片，仅对新分片在必要时排序并通过二分查找切分进行双指针合并，
+ * 避免每个 HLS/X VTT 分片到达时对整条字幕数组反复全量重排。
+ */
+export function mergeSubtitleCuesIncremental(
+  existing: readonly VideoSubtitleCue[],
+  incoming: readonly VideoSubtitleCue[],
+  maxCount = DEFAULT_MAX_MERGED_CUES,
+): VideoSubtitleCue[] {
+  if (maxCount <= 0) return [];
+  const validIncoming: VideoSubtitleCue[] = [];
+  let prevStart = -Infinity;
+  let incomingSorted = true;
+  for (let i = 0; i < incoming.length; i += 1) {
+    const cue = incoming[i]!;
+    if (
+      !Number.isFinite(cue.startMs)
+      || cue.startMs < 0
+      || !Number.isFinite(cue.durationMs)
+      || cue.durationMs <= 0
+      || !cue.text.trim()
+    ) {
+      continue;
+    }
+    if (cue.startMs < prevStart) incomingSorted = false;
+    prevStart = cue.startMs;
+    validIncoming.push(cue);
+  }
+  if (validIncoming.length === 0) return existing.length <= maxCount ? existing.slice() : existing.slice(0, maxCount);
+  if (!incomingSorted) validIncoming.sort((left, right) => left.startMs - right.startMs);
+
+  const isSameCue = (left: VideoSubtitleCue, right: VideoSubtitleCue): boolean =>
+    left.startMs === right.startMs && left.durationMs === right.durationMs && left.text === right.text;
+
+  const pushUnique = (target: VideoSubtitleCue[], cue: VideoSubtitleCue): void => {
+    for (let i = target.length - 1; i >= 0 && target[i]!.startMs === cue.startMs; i -= 1) {
+      if (isSameCue(target[i]!, cue)) return;
+    }
+    target.push(cue);
+  };
+
+  if (existing.length === 0) {
+    const merged: VideoSubtitleCue[] = [];
+    for (let i = 0; i < validIncoming.length && merged.length < maxCount; i += 1) {
+      pushUnique(merged, validIncoming[i]!);
+    }
+    return merged;
+  }
+
+  const firstIncomingStart = validIncoming[0]!.startMs;
+  let low = 0;
+  let high = existing.length;
+  while (low < high) {
+    const mid = (low + high) >>> 1;
+    if (existing[mid]!.startMs < firstIncomingStart) low = mid + 1;
+    else high = mid;
+  }
+
+  const split = Math.min(low, maxCount);
+  const merged: VideoSubtitleCue[] = existing.slice(0, split);
+  let i = split;
+  let j = 0;
+  while (merged.length < maxCount && (i < existing.length || j < validIncoming.length)) {
+    const left = existing[i];
+    const right = validIncoming[j];
+    if (!right || (left && left.startMs <= right.startMs)) {
+      pushUnique(merged, left!);
+      i += 1;
+    } else {
+      pushUnique(merged, right);
+      j += 1;
+    }
+  }
+  return merged;
+}
+
 export interface HtmlHlsSubtitleDiscovererOptions {
   pageOrigin: () => string;
   fetchText: (url: string, options: {signal: AbortSignal; credentials: RequestCredentials; maxBytes: number}) => Promise<string>;
   isActive: () => boolean;
   onCues: (url: string, cues: VideoSubtitleCue[]) => void;
+  getCurrentTimeMs?: () => number;
+  concurrency?: number;
 }
 
-/** 在非 X 的 HTML 媒体页预先发现 HLS master/media/WebVTT 原生字幕轨，避免无谓触发本地 ASR。 */
+/** 在非 X 的 HTML 媒体页预先发现 HLS master/media/WebVTT 原生字幕轨，并发按播放位置优先拉取分片。 */
 export function createHtmlHlsSubtitleDiscoverer(options: HtmlHlsSubtitleDiscovererOptions) {
   let lastKey = '';
   let abort: AbortController | undefined;
+  const maxConcurrency = Math.max(1, Math.floor(options.concurrency ?? HTML_HLS_SEGMENT_CONCURRENCY));
   return {
     reset(): void {
       abort?.abort();
@@ -451,6 +538,12 @@ export function createHtmlHlsSubtitleDiscoverer(options: HtmlHlsSubtitleDiscover
       abort = controller;
       const creds = (url: string): RequestCredentials => new URL(url).origin === origin ? 'include' : 'omit';
       const stillCurrent = () => options.isActive() && !controller.signal.aborted && abort === controller;
+      const readPlaybackMs = (): number => {
+        const provided = options.getCurrentTimeMs?.();
+        return typeof provided === 'number' && Number.isFinite(provided) && provided >= 0
+          ? provided
+          : readMediaTimeMs(video);
+      };
       void (async () => {
         try {
           const masterText = await options.fetchText(mediaUrl, {signal: controller.signal, credentials: creds(mediaUrl), maxBytes: 1_000_000});
@@ -470,11 +563,42 @@ export function createHtmlHlsSubtitleDiscoverer(options: HtmlHlsSubtitleDiscover
               options.onCues(rendition.url, parsed.cues);
               continue;
             }
-            for (const segment of parsed.resources.slice(0, 64)) {
-              const segmentText = await options.fetchText(segment.url, {signal: controller.signal, credentials: creds(segment.url), maxBytes: 1_000_000});
-              if (!stillCurrent()) return;
-              const segmentParsed = parseHlsSubtitleManifest(segmentText, segment.url, {segmentStartMs: segment.offsetMs, pageOrigin: origin});
-              if (segmentParsed.cues.length > 0) options.onCues(segment.url, segmentParsed.cues);
+            const initialMs = readPlaybackMs();
+            const pending = parsed.resources.length > HTML_HLS_MAX_SEGMENTS
+              ? [...parsed.resources]
+                .sort((left, right) => Math.abs(left.offsetMs - initialMs) - Math.abs(right.offsetMs - initialMs))
+                .slice(0, HTML_HLS_MAX_SEGMENTS)
+              : parsed.resources.slice();
+            const takeNearestSegment = (): XSubtitleResource | undefined => {
+              if (pending.length === 0) return undefined;
+              const targetMs = readPlaybackMs();
+              let bestIndex = 0;
+              let bestDistance = Math.abs(pending[0]!.offsetMs - targetMs);
+              for (let i = 1; i < pending.length; i += 1) {
+                const distance = Math.abs(pending[i]!.offsetMs - targetMs);
+                if (distance < bestDistance) {
+                  bestDistance = distance;
+                  bestIndex = i;
+                }
+              }
+              return pending.splice(bestIndex, 1)[0];
+            };
+            const workerCount = Math.min(maxConcurrency, pending.length);
+            const workers = Array.from({length: workerCount}, async () => {
+              while (stillCurrent()) {
+                const segment = takeNearestSegment();
+                if (!segment) return;
+                const segmentText = await options.fetchText(segment.url, {signal: controller.signal, credentials: creds(segment.url), maxBytes: 1_000_000});
+                if (!stillCurrent()) return;
+                const segmentParsed = parseHlsSubtitleManifest(segmentText, segment.url, {segmentStartMs: segment.offsetMs, pageOrigin: origin});
+                if (segmentParsed.cues.length > 0) options.onCues(segment.url, segmentParsed.cues);
+              }
+            });
+            try {
+              await Promise.all(workers);
+            } catch (error) {
+              controller.abort(error);
+              throw error;
             }
           }
         } catch {

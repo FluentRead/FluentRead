@@ -222,6 +222,10 @@ const brandIcon = computed(() => {
 .service-brand-icon[data-service='groq'],
 .service-brand-icon[data-service='grok'] { color: rgb(34 37 44); background: rgb(240 242 245); }
 .service-brand-icon[data-service='siliconCloud'] { color: rgb(22 130 92); background: rgb(232 248 240); }
+.service-brand-icon[data-service='opencodeZen'],
+.service-brand-icon[data-service='opencodeGo'] { color: rgb(255 255 255); background: rgb(19 16 16); }
+.service-brand-icon[data-service='commandcode'] { color: rgb(255 255 255); background: rgb(0 0 0); }
+.service-brand-icon[data-service='opendesign'] { color: rgb(255 255 255); background: rgb(38 37 30); }
 
 .service-brand-icon svg {
   width: 62%;

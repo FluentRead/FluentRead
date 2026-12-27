@@ -78,7 +78,7 @@ const serviceWebsites = {
   opencodeZen: 'https://opencode.ai/console',
   opencodeGo: 'https://opencode.ai/docs/console/go/',
   commandcode: 'https://commandcode.ai/docs/provider',
-  opendesign: 'https://router.open-design.ai/',
+  opendesign: 'https://open-design.ai/',
 } satisfies Record<keyof typeof services, string>
 
 /**

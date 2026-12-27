@@ -288,6 +288,22 @@ const brandIcon = computed(() => {
   background: #e8f8f0;
 }
 
+.service-brand-icon[data-service='opencodeZen'],
+.service-brand-icon[data-service='opencodeGo'] {
+  color: #ffffff;
+  background: #131010;
+}
+
+.service-brand-icon[data-service='commandcode'] {
+  color: #ffffff;
+  background: #000000;
+}
+
+.service-brand-icon[data-service='opendesign'] {
+  color: #ffffff;
+  background: #26251e;
+}
+
 .service-brand-icon svg {
   width: 57%;
   height: 57%;

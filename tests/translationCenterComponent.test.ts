@@ -672,4 +672,206 @@ describe('translation center product workflow', () => {
     await vi.waitFor(() => expect(state.cards[0].result).toBe('Fresh A'));
     await vi.waitFor(() => expect(state.cards[1].result).toBe('Fresh B'));
   });
+
+  it('raises the editor limit to 50,000 for AI services, applies stepped timeouts, and shows long-text hints', async () => {
+    config.translationCenterServices = ['ollama'];
+    config.aiRequestTimeoutMs = 120_000;
+    subscription(config);
+    await vue.nextTick();
+
+    const editor = host.querySelector<HTMLTextAreaElement>('textarea')!;
+    const charCount = host.querySelector<HTMLElement>('.char-count')!;
+    expect(editor.getAttribute('maxlength')).toBe('50000');
+    expect(charCount.textContent?.trim()).toBe('0 / 50,000');
+    expect(charCount.getAttribute('title')).toContain('5,000');
+    expect(charCount.getAttribute('title')).toContain('50,000');
+
+    // 5,001..15,000 -> 180s floor + 1s grace, no long-text hint yet.
+    state.sourceText = 'x'.repeat(5_001);
+    await vue.nextTick();
+    expect(state.canTranslate).toBe(true);
+    expect(state.showLongTextHint).toBe(false);
+    state.runTranslation();
+    await vi.waitFor(() => expect(state.successfulCards).toHaveLength(1));
+    expect(translateText.mock.calls[0][2].timeout).toBe(181_000);
+
+    // 15,001..30,000 -> 300s floor + 1s grace, shows long-text hint.
+    state.sourceText = 'x'.repeat(15_001);
+    await vue.nextTick();
+    expect(state.showLongTextHint).toBe(true);
+    expect(host.textContent).toContain(state.ct('longTextHint'));
+    state.runTranslation();
+    await vi.waitFor(() => expect(translateText).toHaveBeenCalledTimes(2));
+    await vi.waitFor(() => expect(state.isRunning).toBe(false));
+    expect(translateText.mock.calls[1][2].timeout).toBe(301_000);
+
+    // >30,000 -> 480s floor + 1s grace.
+    state.sourceText = 'x'.repeat(30_001);
+    await vue.nextTick();
+    state.runTranslation();
+    await vi.waitFor(() => expect(translateText).toHaveBeenCalledTimes(3));
+    await vi.waitFor(() => expect(state.isRunning).toBe(false));
+    expect(translateText.mock.calls[2][2].timeout).toBe(481_000);
+
+    // Higher configured AI timeout is inherited without overriding timeout.
+    config.aiRequestTimeoutMs = 500_000;
+    subscription(config);
+    state.runTranslation();
+    await vi.waitFor(() => expect(translateText).toHaveBeenCalledTimes(4));
+    await vi.waitFor(() => expect(state.isRunning).toBe(false));
+    expect(translateText.mock.calls[3][2]).not.toHaveProperty('timeout');
+
+    // Retry single card and retry incomplete also honor AI limit (>5,000 chars).
+    translateText.mockRejectedValueOnce(new Error('temporary'));
+    state.retryService('ollama');
+    await vi.waitFor(() => expect(state.cards[0].status).toBe('error'));
+    translateText.mockResolvedValueOnce('recovered');
+    state.retryIncomplete();
+    await vi.waitFor(() => expect(state.cards[0].result).toBe('recovered'));
+
+    // Near-limit styling toggles at 48,000 for AI editor limit.
+    state.sourceText = 'x'.repeat(47_999);
+    await vue.nextTick();
+    expect(host.querySelector('.char-count')?.getAttribute('class') || '').not.toContain('is-near-limit');
+    state.sourceText = 'x'.repeat(48_000);
+    await vue.nextTick();
+    expect(host.querySelector('.char-count')?.getAttribute('class') || '').toContain('is-near-limit');
+
+    // >50,000 disables translation even for AI.
+    state.sourceText = 'x'.repeat(50_001);
+    await vue.nextTick();
+    expect(state.canTranslate).toBe(false);
+    expect(host.querySelector('.translate-primary-button')?.hasAttribute('disabled')).toBe(true);
+    expect(host.querySelector('.over-limit-inline')?.textContent).toContain('50,000');
+
+    const css = compileStyle({source: descriptor.styles[0].content, filename, id: 'data-v-limit-craft', scoped: true}).code;
+    expect(css).toContain('font-variant-numeric: tabular-nums');
+    expect(css).toContain('var(--fr-warning)');
+    expect(css).toContain('var(--fr-warning-soft)');
+  });
+
+  it('skips over-limit traditional services in mixed mode and surfaces inline warnings on settings and sidebar', async () => {
+    config.translationCenterServices = ['ollama', 'google'];
+    subscription(config);
+    await vue.nextTick();
+
+    // First run on short text so google holds a prior success snapshot.
+    state.sourceText = 'Short text';
+    translateText.mockResolvedValueOnce('AI ok').mockResolvedValueOnce('Google ok');
+    state.runTranslation();
+    await vi.waitFor(() => expect(state.successfulCards).toHaveLength(2));
+
+    // Lengthen past 5,000: google becomes stale + overLimit, ollama remains eligible.
+    state.sourceText = 'x'.repeat(10_000);
+    await vue.nextTick();
+    expect(host.querySelector('.input-notice.is-warning')?.textContent).toContain(
+      state.ct('overLimitMixed', {count: 1, limit: '5,000'}),
+    );
+    const googleCard = host.querySelector('[data-service="google"]')!;
+    expect(googleCard.querySelector('.over-limit-inline')?.textContent).toContain('5,000');
+    expect(googleCard.querySelector('.card-refresh-button')?.hasAttribute('disabled')).toBe(true);
+
+    // Direct retryService guard skips over-limit traditional card.
+    const callsBefore = translateText.mock.calls.length;
+    state.retryService('google');
+    expect(translateText).toHaveBeenCalledTimes(callsBefore);
+
+    // Run translates only ollama and leaves google untouched.
+    translateText.mockResolvedValueOnce('AI long ok');
+    state.runTranslation();
+    await vi.waitFor(() => expect(translateText).toHaveBeenCalledTimes(callsBefore + 1));
+    expect(translateText.mock.calls.at(-1)?.[2].serviceOverride).toBe('ollama');
+    expect(state.cards[1].result).toBe('Google ok');
+
+    // Fresh mixed run with idle traditional card displays overLimit badge & placeholder without translate button.
+    close();
+    config.translationCenterServices = ['ollama', 'google'];
+    await mountCenter('settings');
+    state.sourceText = 'x'.repeat(6_000);
+    await vue.nextTick();
+    const freshGoogle = host.querySelector('[data-service="google"]')!;
+    expect(freshGoogle.querySelector('.result-state.overLimit')?.textContent?.trim()).toBe(state.ct('overLimit'));
+    expect(freshGoogle.querySelector('.over-limit-placeholder')?.textContent).toContain('5,000');
+    expect(freshGoogle.querySelector('.over-limit-placeholder button')).toBeNull();
+
+    // Errored traditional card that becomes over-limit is excluded from incompleteCards.
+    state.sourceText = 'short';
+    translateText.mockRejectedValueOnce(new Error('boom'));
+    state.retryService('google');
+    await vi.waitFor(() => expect(state.cards[1].status).toBe('error'));
+    expect(state.incompleteCards.map((card: any) => card.service)).toEqual(['google']);
+    state.sourceText = 'x'.repeat(6_000);
+    await vue.nextTick();
+    expect(state.incompleteCards).toEqual([]);
+
+    // Sidebar surface also reveals over-limit idle cards without exposing settings-only input meta.
+    close();
+    config.translationCenterServices = ['ollama', 'google'];
+    await mountCenter('sidebar');
+    state.sourceText = 'x'.repeat(6_000);
+    await vue.nextTick();
+    expect(host.querySelector('.translation-input-meta')).toBeNull();
+    expect(host.querySelector('[data-service="google"] .over-limit-placeholder')).not.toBeNull();
+  });
+
+  it('tracks paste truncation notices with AI hint, CRLF normalization, selection replacement, clear, and limit raises', async () => {
+    const paste = (text: string | null) => {
+      const event = new document.defaultView!.Event('paste', {bubbles: true, cancelable: true});
+      if (text !== null) Object.assign(event, {clipboardData: {getData: () => text}});
+      host.querySelector('textarea')!.dispatchEvent(event);
+    };
+
+    // Missing clipboardData and empty paste are no-ops.
+    paste(null);
+    paste('');
+    expect(state.pasteNotice).toBe('');
+
+    // Traditional-only editor (5,000) shows AI hint when paste exceeds limit.
+    paste('a'.repeat(6_000));
+    await vue.nextTick();
+    expect(state.pasteNotice).toBe(state.ct('pasteTruncatedAiHint', {limit: '5,000', aiLimit: '50,000'}));
+    expect(host.querySelector('.input-notice.is-warning')?.textContent).toBe(state.pasteNotice);
+
+    // Non-truncated CRLF paste normalizing to exact limit clears the notice.
+    paste('a\r\n'.repeat(2_500));
+    await vue.nextTick();
+    expect(state.pasteNotice).toBe('');
+
+    // Selection replacement subtracts selected range before checking overflow.
+    const editor = host.querySelector<HTMLTextAreaElement>('textarea')!;
+    state.sourceText = 'a'.repeat(4_500);
+    await vue.nextTick();
+    Object.defineProperty(editor, 'selectionStart', {configurable: true, value: 0});
+    Object.defineProperty(editor, 'selectionEnd', {configurable: true, value: 1_000});
+    paste('b\r'.repeat(750));
+    await vue.nextTick();
+    expect(state.pasteNotice).toBe('');
+
+    // Clear resets an active paste notice.
+    paste('b'.repeat(2_000));
+    await vue.nextTick();
+    expect(state.pasteNotice).toBeTruthy();
+    state.clearSource();
+    await vue.nextTick();
+    expect(state.pasteNotice).toBe('');
+    Object.defineProperty(editor, 'selectionEnd', {configurable: true, value: 0});
+
+    // Raising the editor limit by adding an AI service clears an obsolete notice.
+    paste('a'.repeat(6_000));
+    await vue.nextTick();
+    expect(state.pasteNotice).toContain('50,000');
+    state.addService('ollama');
+    await vue.nextTick();
+    expect(state.pasteNotice).toBe('');
+
+    // AI editor (50,000) shows plain pasteTruncated notice (without AI upgrade hint).
+    paste('z'.repeat(50_001));
+    await vue.nextTick();
+    expect(state.pasteNotice).toBe(state.ct('pasteTruncated', {limit: '50,000'}));
+
+    // Works cleanly when editor ref is absent (null fallback branch).
+    state.sourceEditor = null;
+    state.handleEditorPaste({clipboardData: {getData: () => 'ok'}});
+    expect(state.pasteNotice).toBe('');
+  });
 });

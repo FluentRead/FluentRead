@@ -1,10 +1,12 @@
 /**
  * @file src/features/translation-center/model/comparison.ts
  * 文件职责：维护翻译中心每个服务独立的对比任务，隔离输入快照、取消和迟到响应。
- * 主要内容：同步服务顺序时保留结果，以任务身份保护并发重试，保留已完成项并仅停止未完成项；空译文作为失败处理，过期结果按原文、语言、模型和组合连接摘要快照判定。
+ * 主要内容：同步服务顺序时保留结果，以任务身份保护并发重试，保留已完成项并仅停止未完成项；支持按服务注入字符上限，空译文作为失败处理，过期结果按原文、语言、模型和组合连接摘要快照判定。
  * 模块边界：本模块不读配置、不持久化原文、不操作 DOM，也不实现 provider 协议；响应式状态和翻译函数由界面注入。
  */
 export const MAX_COMPARISON_TEXT_LENGTH = 5000;
+export const MAX_AI_COMPARISON_TEXT_LENGTH = 50_000;
+export const LONG_COMPARISON_HINT_LENGTH = 15_000;
 export type ComparisonStatus = 'idle' | 'loading' | 'success' | 'error' | 'cancelled';
 export type ComparisonInput = {text: string; sourceLanguage: string; targetLanguage: string; model: string; connectionFingerprint?: string};
 export type ComparisonCard = {
@@ -48,14 +50,18 @@ export function createComparisonSession(state: ComparisonState, translate: Compa
     });
   }
 
-  async function run(services: string[], getInput: (service: string) => ComparisonInput): Promise<void> {
+  async function run(
+    services: string[],
+    getInput: (service: string) => ComparisonInput,
+    getMaxTextLength: (service: string) => number = () => MAX_COMPARISON_TEXT_LENGTH,
+  ): Promise<void> {
     if (disposed) return;
     const tasks = [...new Set(services)].flatMap(service => {
       const card = state.cards.find(item => item.service === service);
       if (!card || pending.has(service)) return [];
       const input = {...getInput(service)};
       input.text = input.text.trim();
-      if (!input.text || input.text.length > MAX_COMPARISON_TEXT_LENGTH
+      if (!input.text || input.text.length > getMaxTextLength(service)
         || input.sourceLanguage === input.targetLanguage) return [];
       return [{card, input}];
     });

@@ -86,12 +86,13 @@
           <textarea
             ref="sourceEditor"
             v-model="sourceText" data-i18n-ignore
-            :maxlength="MAX_TEXT_LENGTH"
+            :maxlength="editorMaxLength"
             :placeholder="ct('placeholder')"
             :aria-label="ct('input')"
             :aria-describedby="surface === 'sidebar' ? 'sidebar-input-help' : 'translation-input-help'"
             :title="surface === 'sidebar' ? t('sidepanel.keyboardHint') : undefined"
             @keydown="handleEditorKeydown"
+            @paste="handleEditorPaste"
           />
           <button
             v-if="surface === 'sidebar' && sourceText"
@@ -122,11 +123,20 @@
         </p>
         <p v-if="sameLanguage" class="input-notice" role="status">{{ ct('sameLanguage') }}</p>
         <p v-if="!readyCards.length && surface !== 'sidebar'" class="input-notice" role="status">{{ ct('noReady') }}</p>
+        <p v-if="pasteNotice && surface !== 'sidebar'" class="input-notice is-warning" role="status">{{ pasteNotice }}</p>
+        <p v-if="overLimitReadyCount && surface !== 'sidebar'" class="input-notice is-warning" role="status">
+          {{ ct('overLimitMixed', {count: overLimitReadyCount, limit: MAX_COMPARISON_TEXT_LENGTH.toLocaleString()}) }}
+        </p>
+        <p v-if="showLongTextHint && surface !== 'sidebar'" class="input-notice" role="status">{{ ct('longTextHint') }}</p>
 
         <div class="translation-input-footer">
           <div v-if="surface !== 'sidebar'" class="translation-input-meta">
-            <span class="char-count" :class="{'is-near-limit': sourceText.length >= MAX_TEXT_LENGTH - 200}">
-              {{ sourceText.length.toLocaleString() }} / 5,000
+            <span
+              class="char-count"
+              :class="{'is-near-limit': sourceText.length >= nearLimitThreshold}"
+              :title="limitTooltip"
+            >
+              {{ sourceText.length.toLocaleString() }} / {{ editorMaxLength.toLocaleString() }}
             </span>
             <span v-if="isRunning" class="run-progress" role="status">
               {{ ct('progress', {done: settledCount, total: requestedCount}) }}
@@ -144,7 +154,7 @@
               v-else
               class="translate-primary-button"
               type="button"
-              :disabled="!canTranslate || !readyCards.length"
+              :disabled="!canTranslate"
               @click="runTranslation"
             >
               <UiIcon name="translate" :size="16" />{{ ct(state.run ? 'again' : 'start') }}
@@ -324,7 +334,7 @@
             <span>{{ ct(surface === 'sidebar' ? 'stale' : 'staleHint') }}</span>
           </span>
           <button
-            v-if="surface !== 'sidebar' && canTranslate && !isRunning && readyCards.length"
+            v-if="surface !== 'sidebar' && canTranslate && !isRunning"
             class="text-button stale-refresh-all"
             type="button"
             @click="runTranslation"
@@ -335,7 +345,7 @@
 
         <div class="translation-result-list" :class="{'is-grid': surface !== 'sidebar' && resultLayout === 'grid'}">
           <article
-            v-for="{card, warning, stale, status, label, model} in visibleCardViews"
+            v-for="{card, warning, stale, overLimit, limit, status, label, model} in visibleCardViews"
             :key="card.service"
             class="translation-result-card"
             :data-service="card.service"
@@ -407,7 +417,7 @@
                   type="button"
                   :aria-label="ct('refresh')"
                   :title="ct('refresh')"
-                  :disabled="!canTranslate"
+                  :disabled="!canTranslate || overLimit"
                   @click="retryService(card.service)"
                 >
                   <UiIcon name="refresh" :size="14" />
@@ -454,6 +464,7 @@
               <p data-i18n-ignore>{{ card.result }}</p>
               <div v-if="surface !== 'sidebar' && stale && card.input" class="stale-snapshot-meta">
                 <span>{{ cardMetaTitle(card) }}</span>
+                <span v-if="overLimit" class="over-limit-inline">{{ ct('overLimitCard', {limit: limit.toLocaleString()}) }}</span>
               </div>
             </div>
 
@@ -462,6 +473,10 @@
               <button class="text-button" type="button" @click="configureService(card.service)">
                 {{ ct('configure') }}<UiIcon name="external" :size="12" />
               </button>
+            </div>
+
+            <div v-else-if="overLimit" class="translation-result-placeholder over-limit-placeholder">
+              <p>{{ ct('overLimitCard', {limit: limit.toLocaleString()}) }}</p>
             </div>
 
             <div v-else-if="card.status === 'error'" class="translation-result-error">
@@ -501,7 +516,7 @@
 </template>
 
 <script setup lang="ts">
-import {computed, nextTick, onMounted, onUnmounted, reactive, ref} from 'vue';
+import {computed, nextTick, onMounted, onUnmounted, reactive, ref, watch} from 'vue';
 import browser from 'webextension-polyfill';
 import UiIcon from '@/src/ui/components/UiIcon.vue';
 import UiSelectLite from '@/src/ui/components/UiSelectLite.vue';
@@ -510,6 +525,7 @@ import {useUiI18n} from '@/src/ui/i18n';
 import {filterAvailableTranslationServices, isTranslationServiceAvailable} from '@/src/services/translation/capabilities';
 import {filterEnabledTranslationServices} from '@/src/core/config/serviceAvailability';
 import {getMultilingualTargetLanguageLabel, models, options, resolveConfiguredModel, servicesType} from '@/src/core/config/catalog';
+import {MAX_AI_REQUEST_TIMEOUT_MS, normalizeAiRequestTimeoutMs} from '@/src/core/config/aiRequestTimeout';
 import {getMissingCredentialMessage} from '@/src/core/config/validation';
 import {getCustomOpenAIProvider, getCustomOpenAIProviderModels, isConfiguredCustomOpenAIProvider, type CustomOpenAIProvider, withCustomOpenAIServiceOptions} from '@/src/core/config/customOpenAI';
 import {getCompositeTranslationConfigFingerprint, isCompositeTranslationProviderId, withCompositeTranslationServiceOptions} from '@/src/core/config/compositeTranslation';
@@ -518,7 +534,15 @@ import {config, configReady, requestConfigPatch, subscribeConfig} from '@/src/se
 import {unwrapWrappedParagraphs} from '@/src/core/translation/wrappedParagraphs';
 import {translateText} from '@/src/services/translation/client';
 import {TranslationRequestError} from '@/src/services/translation/errors';
-import {createComparisonSession, isComparisonStale, MAX_COMPARISON_TEXT_LENGTH, type ComparisonCard, type ComparisonState} from '../model/comparison';
+import {
+  createComparisonSession,
+  isComparisonStale,
+  LONG_COMPARISON_HINT_LENGTH,
+  MAX_AI_COMPARISON_TEXT_LENGTH,
+  MAX_COMPARISON_TEXT_LENGTH,
+  type ComparisonCard,
+  type ComparisonState,
+} from '../model/comparison';
 import {
   filterAndGroupServices,
   formatCopyAllPayload,
@@ -526,7 +550,11 @@ import {
   moveServiceByOffset,
   reorderServiceList,
   resolveCardStatus,
+  resolveComparisonRequestTimeoutMs,
+  resolveComparisonServiceLimit,
+  resolveEditorTextLimit,
   resolveInitialServices,
+  resolveNearLimitThreshold,
   sameServiceOrder,
 } from '../model/workspace';
 
@@ -534,9 +562,9 @@ const props = withDefaults(defineProps<{surface?: 'settings' | 'sidebar'}>(), {s
 const emit = defineEmits<{(event: 'configure-service', service: string): void; (event: 'configure-general'): void}>();
 const {language, translateLegacy, t} = useUiI18n();
 const ct = (key: string, params?: Record<string, string | number>) => t('translationCenter.' + key, params);
-const MAX_TEXT_LENGTH = MAX_COMPARISON_TEXT_LENGTH;
 
 const sourceText = ref('');
+const pasteNotice = ref('');
 const sourceLanguage = ref('auto');
 const targetLanguage = ref('zh-Hans');
 const sourceMenuOpen = ref(false);
@@ -545,9 +573,12 @@ const resultLayout = ref<'list' | 'grid'>('list');
 const sourceEditor = ref<HTMLTextAreaElement | null>(null);
 const state = reactive<ComparisonState>({cards: [], run: 0});
 const cards = computed(() => state.cards);
+const serviceTextLimit = (service: string) => resolveComparisonServiceLimit(service, servicesType.isAI);
+const trimmedSourceLength = computed(() => sourceText.value.trim().length);
+const isOverLimit = (service: string) => trimmedSourceLength.value > serviceTextLimit(service);
 const visibleCards = computed(() =>
   props.surface === 'sidebar'
-    ? cards.value.filter(card => card.status !== 'idle' || credentialWarning(card.service))
+    ? cards.value.filter(card => card.status !== 'idle' || credentialWarning(card.service) || isOverLimit(card.service))
     : cards.value,
 );
 const servicePickerOpen = ref(false);
@@ -613,19 +644,36 @@ const targetSelectOptions = computed(() =>
     : [],
 );
 const selectedServiceValues = computed(() => new Set(cards.value.map(card => card.service)));
+const editorMaxLength = computed(() => resolveEditorTextLimit(cards.value.map(card => serviceTextLimit(card.service))));
+const nearLimitThreshold = computed(() => resolveNearLimitThreshold(editorMaxLength.value));
+const limitTooltip = computed(() => ct('limitHint', {
+  machine: MAX_COMPARISON_TEXT_LENGTH.toLocaleString(),
+  ai: MAX_AI_COMPARISON_TEXT_LENGTH.toLocaleString(),
+}));
+watch(editorMaxLength, (next, prev) => {
+  if (next > prev) pasteNotice.value = '';
+});
 const sameLanguage = computed(() => sourceLanguage.value === targetLanguage.value);
+const isRunning = computed(() => cards.value.some(card => card.status === 'loading'));
+const readyCards = computed(() => cards.value.filter(card => !credentialWarning(card.service)));
+const eligibleCards = computed(() => readyCards.value.filter(card => !isOverLimit(card.service)));
+const overLimitReadyCount = computed(() => readyCards.value.filter(card => isOverLimit(card.service)).length);
+const showLongTextHint = computed(() =>
+  trimmedSourceLength.value > LONG_COMPARISON_HINT_LENGTH
+  && eligibleCards.value.some(card => servicesType.isAI(card.service)),
+);
 const canTranslate = computed(() =>
   configHydrated.value
   && translationEnabled.value
   && !!sourceText.value.trim()
-  && sourceText.value.length <= MAX_TEXT_LENGTH
+  && eligibleCards.value.length > 0
   && !sameLanguage.value,
 );
-const isRunning = computed(() => cards.value.some(card => card.status === 'loading'));
-const readyCards = computed(() => cards.value.filter(card => !credentialWarning(card.service)));
 const successfulCards = computed(() => cards.value.filter(card => card.status === 'success' && !isStale(card)));
 const staleCount = computed(() => cards.value.filter(card => card.input && isStale(card)).length);
-const incompleteCards = computed(() => readyCards.value.filter(card => card.status === 'error' || card.status === 'cancelled'));
+const incompleteCards = computed(() => readyCards.value.filter(card =>
+  !isOverLimit(card.service) && (card.status === 'error' || card.status === 'cancelled'),
+));
 const currentTaskCards = computed(() => cards.value.filter(card => card.status === 'loading' || (card.input && !isStale(card))));
 const requestedCount = computed(() => currentTaskCards.value.length);
 const settledCount = computed(() => currentTaskCards.value.filter(card => card.status !== 'loading').length);
@@ -633,6 +681,12 @@ const shortcutLabel = /Mac|iPhone|iPad/.test(navigator.platform) ? '⌘ ↵' : '
 
 const session = createComparisonSession(state, async (service, input, signal) => {
   try {
+    const timeout = resolveComparisonRequestTimeoutMs(
+      input.text.length,
+      servicesType.isAI(service),
+      normalizeAiRequestTimeoutMs(config.aiRequestTimeoutMs),
+      MAX_AI_REQUEST_TIMEOUT_MS,
+    );
     return await translateText(unwrapWrappedParagraphs(input.text), 'FluentRead 翻译中心', {
       maxRetries: 0,
       useCache: false,
@@ -640,6 +694,7 @@ const session = createComparisonSession(state, async (service, input, signal) =>
       sourceLanguage: input.sourceLanguage,
       targetLanguage: input.targetLanguage,
       modelOverride: input.model || undefined,
+      ...(timeout !== undefined ? {timeout} : {}),
       signal,
     });
   } catch (error) {
@@ -713,18 +768,27 @@ function isStale(card: ComparisonCard): boolean {
   return isComparisonStale(card, currentInput(card.service));
 }
 
-function cardStatus(card: ComparisonCard, stale = isStale(card), warning = credentialWarning(card.service)): string {
-  return resolveCardStatus(card, stale, !!warning);
+function cardStatus(
+  card: ComparisonCard,
+  stale = isStale(card),
+  warning = credentialWarning(card.service),
+  overLimit = isOverLimit(card.service),
+): string {
+  return resolveCardStatus(card, stale, !!warning, overLimit);
 }
 
 const visibleCardViews = computed(() => visibleCards.value.map(card => {
   const warning = credentialWarning(card.service);
   const stale = isStale(card);
+  const limit = serviceTextLimit(card.service);
+  const overLimit = trimmedSourceLength.value > limit;
   return {
     card,
     warning,
     stale,
-    status: cardStatus(card, stale, warning),
+    overLimit,
+    limit,
+    status: cardStatus(card, stale, warning, overLimit),
     label: serviceLabel(card.service),
     model: cardModel(card),
   };
@@ -889,33 +953,54 @@ function useExample(): void {
   sourceEditor.value?.focus();
 }
 
+function handleEditorPaste(event: ClipboardEvent): void {
+  const pasted = event.clipboardData?.getData('text');
+  if (!pasted) return;
+  const target = sourceEditor.value;
+  const start = target?.selectionStart ?? sourceText.value.length;
+  const end = target?.selectionEnd ?? start;
+  const normalized = pasted.replace(/\r\n?/g, '\n');
+  const nextLength = sourceText.value.length - (end - start) + normalized.length;
+  if (nextLength > editorMaxLength.value) {
+    pasteNotice.value = editorMaxLength.value < MAX_AI_COMPARISON_TEXT_LENGTH
+      ? ct('pasteTruncatedAiHint', {
+        limit: editorMaxLength.value.toLocaleString(),
+        aiLimit: MAX_AI_COMPARISON_TEXT_LENGTH.toLocaleString(),
+      })
+      : ct('pasteTruncated', {limit: editorMaxLength.value.toLocaleString()});
+  } else {
+    pasteNotice.value = '';
+  }
+}
+
 function clearSource(): void {
   session.stop();
   sourceText.value = '';
+  pasteNotice.value = '';
   feedback.value = '';
   sourceEditor.value?.focus();
 }
 
 function runTranslation(): void {
-  if (!canTranslate.value || !readyCards.value.length) return;
+  if (!canTranslate.value) return;
   if (isRunning.value) {
     const loadingCards = cards.value.filter(card => card.status === 'loading');
     // 输入或语言已变更时，快捷键可直接中止过期在途任务并发起新翻译；输入未变则防重复触发。
     if (!loadingCards.every(card => isStale(card))) return;
     session.stop();
   }
-  void session.run(readyCards.value.map(card => card.service), currentInput);
+  void session.run(eligibleCards.value.map(card => card.service), currentInput, serviceTextLimit);
 }
 
 function retryService(service: string): void {
-  if (canTranslate.value && !credentialWarning(service)) {
-    void session.run([service], currentInput);
+  if (canTranslate.value && !credentialWarning(service) && !isOverLimit(service)) {
+    void session.run([service], currentInput, serviceTextLimit);
   }
 }
 
 function retryIncomplete(): void {
   if (canTranslate.value) {
-    void session.run(incompleteCards.value.map(card => card.service), currentInput);
+    void session.run(incompleteCards.value.map(card => card.service), currentInput, serviceTextLimit);
   }
 }
 
@@ -1122,6 +1207,11 @@ onUnmounted(() => {
   font-size: 12px;
   line-height: 1.5;
 }
+.input-notice.is-warning {
+  color: var(--fr-warning);
+  background: var(--fr-warning-soft);
+  border-color: color-mix(in srgb, var(--fr-warning) 28%, var(--line));
+}
 .translation-center-layout {
   display: grid;
   grid-template-columns: minmax(280px, .78fr) minmax(0, 1.42fr);
@@ -1286,6 +1376,10 @@ onUnmounted(() => {
   font-size: 11px;
   color: var(--muted);
 }
+.char-count {
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
 .char-count.is-near-limit {
   color: var(--fr-danger);
   font-weight: 600;
@@ -1310,7 +1404,7 @@ onUnmounted(() => {
   padding: 7px 14px;
   border: 1px solid transparent;
   border-radius: 8px;
-  color: var(--skin-action-text, #fff);
+  color: var(--skin-action-text, var(--fr-on-brand));
   background: var(--brand-strong);
   cursor: pointer;
   font-size: var(--fr-text-base, 13px);
@@ -1575,6 +1669,7 @@ onUnmounted(() => {
   white-space: nowrap;
 }
 .result-state.loading { color: var(--brand-strong); }
+.result-state.overLimit { color: var(--fr-warning); }
 .result-state.error { color: var(--fr-danger); }
 .drag-handle {
   width: 28px;
@@ -1612,6 +1707,14 @@ onUnmounted(() => {
   border-radius: 8px;
   background: var(--surface-soft);
 }
+.over-limit-placeholder {
+  margin: 0 10px 10px;
+  padding: 8px 12px;
+  min-height: 44px;
+  border-radius: 8px;
+  color: var(--fr-warning);
+  background: var(--fr-warning-soft);
+}
 .loading-bars {
   display: inline-flex;
   align-items: center;
@@ -1643,6 +1746,11 @@ onUnmounted(() => {
   color: var(--muted);
   font-size: var(--fr-text-xs, 11px);
   line-height: 1.4;
+}
+.over-limit-inline {
+  display: block;
+  margin-top: 2px;
+  color: var(--fr-warning);
 }
 .translation-result-error {
   display: flex;
@@ -1795,7 +1903,7 @@ onUnmounted(() => {
   outline-offset: 2px;
 }
 :global(:root.dark .translation-center .translate-primary-button) {
-  color: var(--skin-action-text, #fff);
+  color: var(--skin-action-text, var(--fr-on-brand));
   background: var(--fr-color-brand-action, var(--brand-strong));
 }
 .fr-popover-fade-enter-active,

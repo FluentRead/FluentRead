@@ -1,5 +1,5 @@
 import {describe, expect, it} from 'vitest';
-import type {ComparisonCard} from '@/src/features/translation-center/model/comparison';
+import {MAX_AI_COMPARISON_TEXT_LENGTH, MAX_COMPARISON_TEXT_LENGTH, type ComparisonCard} from '@/src/features/translation-center/model/comparison';
 import {
   filterAndGroupServices,
   formatCopyAllPayload,
@@ -7,7 +7,11 @@ import {
   moveServiceByOffset,
   reorderServiceList,
   resolveCardStatus,
+  resolveComparisonRequestTimeoutMs,
+  resolveComparisonServiceLimit,
+  resolveEditorTextLimit,
   resolveInitialServices,
+  resolveNearLimitThreshold,
   sameServiceOrder,
 } from '@/src/features/translation-center/model/workspace';
 
@@ -49,15 +53,44 @@ describe('translation center workspace pure helpers', () => {
     expect(resolveInitialServices('microsoft', available, () => false, [])).toEqual(['microsoft', 'freeTranslation', 'google']);
   });
 
-  it('derives card status across loading, stale, settled, needsConfig and ready states', () => {
+  it('derives card status across loading, stale, settled, needsConfig, overLimit and ready states', () => {
     const input = {text: 'hi', sourceLanguage: 'en', targetLanguage: 'zh-Hans', model: ''};
-    expect(resolveCardStatus(makeCard({status: 'loading', input}), true, false)).toBe('loading');
-    expect(resolveCardStatus(makeCard({status: 'success', input}), true, false)).toBe('stale');
-    expect(resolveCardStatus(makeCard({status: 'success', input}), false, false)).toBe('success');
-    expect(resolveCardStatus(makeCard({status: 'error', input}), false, false)).toBe('error');
-    expect(resolveCardStatus(makeCard({status: 'cancelled'}), false, false)).toBe('cancelled');
-    expect(resolveCardStatus(makeCard({status: 'idle'}), false, true)).toBe('needsConfig');
+    expect(resolveCardStatus(makeCard({status: 'loading', input}), true, false, true)).toBe('loading');
+    expect(resolveCardStatus(makeCard({status: 'success', input}), true, false, true)).toBe('stale');
+    expect(resolveCardStatus(makeCard({status: 'success', input}), false, false, true)).toBe('success');
+    expect(resolveCardStatus(makeCard({status: 'error', input}), false, false, true)).toBe('error');
+    expect(resolveCardStatus(makeCard({status: 'cancelled'}), false, false, true)).toBe('cancelled');
+    expect(resolveCardStatus(makeCard({status: 'idle'}), false, true, true)).toBe('needsConfig');
+    expect(resolveCardStatus(makeCard({status: 'idle'}), false, false, true)).toBe('overLimit');
     expect(resolveCardStatus(makeCard({status: 'idle'}), false, false)).toBe('ready');
+  });
+
+  it('resolves per-service text limits, editor limit, near-limit threshold and stepped AI timeouts', () => {
+    const isAi = (service: string) => service === 'ollama' || service.startsWith('custom:');
+    expect(resolveComparisonServiceLimit('ollama', isAi)).toBe(MAX_AI_COMPARISON_TEXT_LENGTH);
+    expect(resolveComparisonServiceLimit('custom:team', isAi)).toBe(MAX_AI_COMPARISON_TEXT_LENGTH);
+    expect(resolveComparisonServiceLimit('google', isAi)).toBe(MAX_COMPARISON_TEXT_LENGTH);
+
+    expect(resolveEditorTextLimit([])).toBe(MAX_COMPARISON_TEXT_LENGTH);
+    expect(resolveEditorTextLimit([1000])).toBe(MAX_COMPARISON_TEXT_LENGTH);
+    expect(resolveEditorTextLimit([MAX_COMPARISON_TEXT_LENGTH, MAX_COMPARISON_TEXT_LENGTH])).toBe(MAX_COMPARISON_TEXT_LENGTH);
+    expect(resolveEditorTextLimit([MAX_COMPARISON_TEXT_LENGTH, MAX_AI_COMPARISON_TEXT_LENGTH])).toBe(MAX_AI_COMPARISON_TEXT_LENGTH);
+    expect(resolveEditorTextLimit([MAX_AI_COMPARISON_TEXT_LENGTH])).toBe(MAX_AI_COMPARISON_TEXT_LENGTH);
+
+    expect(resolveNearLimitThreshold(MAX_COMPARISON_TEXT_LENGTH)).toBe(MAX_COMPARISON_TEXT_LENGTH - 200);
+    expect(resolveNearLimitThreshold(MAX_AI_COMPARISON_TEXT_LENGTH)).toBe(MAX_AI_COMPARISON_TEXT_LENGTH - 2_000);
+
+    expect(resolveComparisonRequestTimeoutMs(10_000, false, 120_000, 600_000)).toBeUndefined();
+    expect(resolveComparisonRequestTimeoutMs(MAX_COMPARISON_TEXT_LENGTH, true, 120_000, 600_000)).toBeUndefined();
+    expect(resolveComparisonRequestTimeoutMs(5_001, true, 120_000, 600_000)).toBe(181_000);
+    expect(resolveComparisonRequestTimeoutMs(15_000, true, 120_000, 600_000)).toBe(181_000);
+    expect(resolveComparisonRequestTimeoutMs(15_001, true, 120_000, 600_000)).toBe(301_000);
+    expect(resolveComparisonRequestTimeoutMs(30_000, true, 120_000, 600_000)).toBe(301_000);
+    expect(resolveComparisonRequestTimeoutMs(30_001, true, 120_000, 600_000)).toBe(481_000);
+    expect(resolveComparisonRequestTimeoutMs(10_000, true, 180_000, 600_000)).toBeUndefined();
+    expect(resolveComparisonRequestTimeoutMs(20_000, true, 360_000, 600_000)).toBeUndefined();
+    expect(resolveComparisonRequestTimeoutMs(35_000, true, 120_000, 400_000)).toBe(401_000);
+    expect(resolveComparisonRequestTimeoutMs(35_000, true, 120_000, 600_000, 2_500)).toBe(482_500);
   });
 
   it('filters services by label, id, description or model and splits into ready vs configure groups', () => {

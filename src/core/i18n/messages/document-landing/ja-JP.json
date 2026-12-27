@@ -61,5 +61,11 @@
   "document.landing.brandSub": "ドキュメント翻訳",
   "document.landing.workspaceLoading": "ワークスペースを読み込み中…",
   "document.landing.pasteAria": "リンク・ファイル・テキストを貼り付けて取り込み",
-  "document.landing.closeSample": "閉じる"
+  "document.landing.closeSample": "閉じる",
+  "document.landing.filterAll": "すべて",
+  "document.landing.filterPdf": "PDF",
+  "document.landing.filterEbook": "電子書籍",
+  "document.landing.filterOther": "その他",
+  "document.landing.chipSubtitles": "字幕",
+  "document.landing.chipSnapshot": "スナップショット"
 }

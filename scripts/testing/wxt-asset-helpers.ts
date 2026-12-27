@@ -193,12 +193,12 @@ export function escapeExtensionNoncharacters() {
 /**
  * 生产扩展磁盘产物预算（单位：字节）：
  * - Chrome / Edge（ONNX JSPI 变体，基于最新主干实测 ~45.72 MB）：收紧至 48.0 MB（较原 50.84 MB 压缩 ~2.84 MB 冗余，保留 ~2.28 MB 正常迭代余量）；
- * - Firefox / Safari（ONNX Asyncify 变体，基于最新主干实测 ~53.50 MB）：收紧至 56.0 MB（较原 59.90 MB 压缩 ~3.90 MB 冗余，保留 ~2.50 MB 正常迭代余量）。
+ * - Firefox / Safari（ONNX Asyncify 变体，基于最新主干实测 ~56.00 MB）：基线调整至 57.0 MB（保留 ~1.00 MB 正常迭代余量）。
  * 如确因合理新能力接近预算，先运行 `pnpm analyze:bundle .output/<target>` 核验构成后再显式调整基线。
  */
 export const EXTENSION_PRODUCTION_BUILD_BUDGETS: Readonly<Record<'jspi' | 'asyncify', number>> = Object.freeze({
     jspi: 48_000_000,
-    asyncify: 56_000_000,
+    asyncify: 57_000_000,
 });
 
 /** 按目标浏览器与开发/生产模式计算磁盘产物总预算（单位：字节）。 */

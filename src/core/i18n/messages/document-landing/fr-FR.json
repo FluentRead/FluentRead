@@ -61,5 +61,11 @@
   "document.landing.brandSub": "Traduction de documents",
   "document.landing.workspaceLoading": "Chargement de l’espace…",
   "document.landing.pasteAria": "Collez un lien, un fichier ou du texte pour importer",
-  "document.landing.closeSample": "Masquer"
+  "document.landing.closeSample": "Masquer",
+  "document.landing.filterAll": "Tout",
+  "document.landing.filterPdf": "PDF",
+  "document.landing.filterEbook": "Livres",
+  "document.landing.filterOther": "Autres",
+  "document.landing.chipSubtitles": "Sous-titres",
+  "document.landing.chipSnapshot": "Instantané"
 }

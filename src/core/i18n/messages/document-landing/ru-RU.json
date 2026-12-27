@@ -61,5 +61,11 @@
   "document.landing.brandSub": "Перевод документов",
   "document.landing.workspaceLoading": "Загрузка рабочей области…",
   "document.landing.pasteAria": "Вставьте ссылку, файл или текст для импорта",
-  "document.landing.closeSample": "Скрыть"
+  "document.landing.closeSample": "Скрыть",
+  "document.landing.filterAll": "Все",
+  "document.landing.filterPdf": "PDF",
+  "document.landing.filterEbook": "Книги",
+  "document.landing.filterOther": "Другое",
+  "document.landing.chipSubtitles": "Субтитры",
+  "document.landing.chipSnapshot": "Снимок"
 }

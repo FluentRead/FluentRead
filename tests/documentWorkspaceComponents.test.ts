@@ -653,6 +653,7 @@ describe('WorkspaceTopbar.vue', () => {
       compactProgressText: '40/100',
       statusTooltip: 'Translated 40/100',
       ctaState: 'idle' as 'idle' | 'running' | 'complete',
+      runState: 'ready' as 'ready' | 'paused' | 'failed',
       hasTranslation: true,
       jitActive: false,
       preparingDownload: false,
@@ -686,6 +687,7 @@ describe('WorkspaceTopbar.vue', () => {
         presetLanguages: 'EN → ZH',
         presetTooltip: 'OpenAI',
         ctaState: state.ctaState,
+        runState: state.runState,
         hasTranslation: state.hasTranslation,
         jitActive: state.jitActive,
         showPrimaryCta: true,
@@ -750,6 +752,7 @@ describe('WorkspaceTopbar.vue', () => {
     await fx.click(fx.find('[data-testid="workspace-config-pill"]'));
     await fx.click(fx.find('[data-testid="workspace-search-button"]'));
     for (const seg of fx.findAll('.fr-doc-segmented-item')) await fx.click(seg);
+    expect(fx.find('.fr-doc-status-dot')?.getAttribute('class')).toContain('is-idle');
 
     // Non-comparable idle progress=0 branch + empty status/tooltip fallback branches + edit tab switch
     state.canCompare = false;
@@ -765,13 +768,27 @@ describe('WorkspaceTopbar.vue', () => {
     await fx.click(fx.find('[data-testid="workspace-more-button"]'));
     await fx.click(fx.findAll('[data-testid="workspace-more-menu"] .fr-doc-menu-item')[4]);
 
+    state.translatedMetaLabel = '';
+    state.articleSourceUrl = '';
+    await nextTick();
+    expect(fx.find('.fr-doc-status-dot')).toBeNull();
+
     state.canCompare = true;
     state.progress = 40;
     state.statusText = 'Ready';
     state.compactProgressText = '40/100';
     state.statusTooltip = 'Translated 40/100';
+    state.translatedMetaLabel = '1m ago';
     state.translatedMetaTooltip = 'Exact time';
+    state.articleSourceUrl = 'https://example.com';
     state.hasTranslation = true;
+    state.runState = 'paused';
+    await nextTick();
+    expect(fx.find('.fr-doc-status-dot')?.getAttribute('class')).toContain('is-paused');
+    state.runState = 'failed';
+    await nextTick();
+    expect(fx.find('.fr-doc-status-dot')?.getAttribute('class')).toContain('is-failed');
+    state.runState = 'ready';
     state.readerTab = 'edit';
     await nextTick();
     // Partial idle state keeps secondary export split button alongside primary translate split button
@@ -816,6 +833,7 @@ describe('WorkspaceTopbar.vue', () => {
     state.ctaState = 'running';
     state.jitActive = false;
     await nextTick();
+    expect(fx.find('.fr-doc-status-dot')?.getAttribute('class')).toContain('is-running');
     expect(fx.find('[data-testid="download-split-button"]')).toBeNull();
     await fx.click(fx.find('[data-testid="translate-split-primary"]'));
     await fx.click(fx.find('[data-testid="translate-split-caret"]'));
@@ -831,6 +849,7 @@ describe('WorkspaceTopbar.vue', () => {
     state.ctaState = 'complete';
     state.preparingDownload = false;
     await nextTick();
+    expect(fx.find('.fr-doc-status-dot')?.getAttribute('class')).toContain('is-complete');
     expect(fx.find('[data-testid="translate-split-button"]')?.getAttribute('data-emphasis')).toBe('secondary');
     expect(fx.find('[data-testid="download-split-button"]')?.getAttribute('data-emphasis')).toBe('primary');
     await fx.click(fx.find('[data-testid="translate-split-primary"]'));

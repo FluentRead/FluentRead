@@ -529,6 +529,11 @@ onBeforeUnmount(unbindListeners);
   display: flex;
   flex-direction: column;
   overflow: hidden;
+  border: 1px solid var(--fr-border-subtle);
+  border-radius: var(--fr-radius-lg);
+  background: var(--fr-surface-elevated);
+  color: var(--fr-color-ink);
+  box-shadow: var(--fr-shadow-md);
   font-family: var(--interface-font-family, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif);
 }
 
@@ -555,11 +560,10 @@ onBeforeUnmount(unbindListeners);
   width: 28px;
   height: 28px;
   border: 0;
-  border-radius: var(--fr-radius-xs);
+  border-radius: var(--fr-radius-sm);
   background: transparent;
   color: var(--fr-color-muted);
   cursor: pointer;
-  transition: background-color var(--fr-duration-micro) var(--fr-ease-out), color var(--fr-duration-micro) var(--fr-ease-out);
 }
 
 .fr-doc-popover-close:hover {
@@ -711,8 +715,9 @@ onBeforeUnmount(unbindListeners);
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 2px;
-  padding: 2px;
-  border-radius: var(--fr-radius-sm);
+  padding: 3px;
+  border: 1px solid var(--fr-border-subtle);
+  border-radius: var(--fr-radius-md);
   background: var(--fr-field-bg);
 }
 
@@ -726,7 +731,6 @@ onBeforeUnmount(unbindListeners);
   font-size: var(--fr-text-xs);
   font-weight: 500;
   cursor: pointer;
-  transition: background-color var(--fr-duration-micro) var(--fr-ease-out), color var(--fr-duration-micro) var(--fr-ease-out);
 }
 
 .fr-doc-mini-segmented button.selected {
@@ -739,7 +743,7 @@ onBeforeUnmount(unbindListeners);
   width: 100%;
   min-height: 34px;
   padding: 0 var(--fr-space-3);
-  border: 1px solid var(--fr-color-line);
+  border: 1px solid var(--fr-border-subtle);
   border-radius: var(--fr-radius-sm);
   background: var(--fr-color-surface);
   color: var(--fr-color-ink);
@@ -763,14 +767,13 @@ onBeforeUnmount(unbindListeners);
 .fr-doc-popover-secondary-btn {
   min-height: 32px;
   padding: 0 var(--fr-space-3);
-  border: 1px solid var(--fr-color-line);
+  border: 1px solid var(--fr-border-subtle);
   border-radius: var(--fr-radius-sm);
   background: var(--fr-color-surface);
   color: var(--fr-color-ink);
   font-size: var(--fr-text-xs);
   font-weight: 500;
   cursor: pointer;
-  transition: background-color var(--fr-duration-micro) var(--fr-ease-out), border-color var(--fr-duration-micro) var(--fr-ease-out);
 }
 
 .fr-doc-popover-secondary-btn:hover:not(:disabled) {
@@ -801,7 +804,6 @@ onBeforeUnmount(unbindListeners);
   font-size: var(--fr-text-xs);
   font-weight: 500;
   cursor: pointer;
-  transition: color var(--fr-duration-micro) var(--fr-ease-out);
 }
 
 .fr-doc-popover-global-link:hover {
@@ -818,7 +820,6 @@ onBeforeUnmount(unbindListeners);
   font-size: var(--fr-text-xs);
   font-weight: 500;
   cursor: pointer;
-  transition: background-color var(--fr-duration-micro) var(--fr-ease-out), transform var(--fr-duration-instant) var(--fr-ease-out);
 }
 
 .fr-doc-popover-done-btn:hover {
@@ -833,5 +834,6 @@ onBeforeUnmount(unbindListeners);
   animation: fr-doc-pop-in var(--fr-duration-fast) var(--fr-ease-out);
   transform-origin: top right;
 }
-@media (prefers-reduced-motion:reduce){.fr-doc-popover{animation:none!important}}
+:is(.fr-doc-popover-close,.fr-doc-mini-segmented button,.fr-doc-popover-secondary-btn,.fr-doc-popover-global-link,.fr-doc-popover-done-btn){transition:background-color var(--fr-duration-micro) var(--fr-ease-out),border-color var(--fr-duration-micro) var(--fr-ease-out),color var(--fr-duration-micro) var(--fr-ease-out),transform var(--fr-duration-instant) var(--fr-ease-out)}
+@media (prefers-reduced-motion:reduce){.fr-doc-popover,.fr-doc-popover-close,.fr-doc-mini-segmented button,.fr-doc-popover-secondary-btn,.fr-doc-popover-global-link,.fr-doc-popover-done-btn{animation:none!important;transition:none!important}}
 </style>

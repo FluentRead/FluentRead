@@ -1,7 +1,7 @@
 <!--
  @file src/app/document-translation/DocumentLanding.vue
- 文件职责：呈现 FluentRead 文档翻译页的 Meso 单纸面首页（14:10 桌面双栏），统一承载文件拖放、在线链接输入、剪贴板粘贴自动导入、轻量翻译配置胶囊与无边框发丝线最近翻译库。
- 主要内容：遵循 Apple HIG 安静底壳、Material 3 响应式断点、Fluent 2 4px 栅格、IBM Carbon 间距阶梯、Atlassian 语义令牌与 Ant Design 24 列 14:10 比例；顶部仅保留品牌标识与单个配置预设胶囊（点击按需懒加载 DocumentConfigPopover）；主栏统一接受多格式文档与双语快照，取消旧版 12 色格式贴纸、重复快照按钮、导入确认拦截墙、独立示例卡与营销页脚；侧栏以发丝线呈现最近记录，仅在 0% < 进度 < 100% 时显示 GPU scaleX 细进度条。
+ 文件职责：呈现 FluentRead 文档翻译页的 V10 双栏 Studio 黄金比例首页（58:42 桌面分栏），统一承载编辑式标题与格式能力标签、引擎与语言分段条、全宽触感拖放区、在线链接输入栏、剪贴板粘贴自动导入与现代卡片式最近翻译库。
+ 主要内容：遵循 Meso + Craft + Raycast Notes 克制美学与 FluentRead DESIGN.md 语义令牌；左栏为全高 --fr-color-surface 编辑工作区，右栏为 --fr-color-canvas 最近文档库（支持搜索、格式筛选胶囊与带 GPU scaleX 进度条的卡片列表）；配置胶囊保留既有 ref/testid/懒加载 DocumentConfigPopover 契约；修复拖放区嵌套按钮回车/空格劫持、子元素 dragleave 闪烁及 forced-colors 焦点轮廓。
  模块边界：纯展示与交互分发组件，不直接解析文件、不读写配置或 IndexedDB；所有文件/链接/历史动作通过事件交由 DocumentApp 执行，零 Element Plus 依赖。
 -->
 <template>
@@ -17,8 +17,46 @@
               <small>{{ t('document.landing.brandSub') }}</small>
             </span>
           </div>
+        </header>
 
-          <div v-if="hydrated" class="doc-landing-header-right">
+        <div class="doc-landing-primary">
+          <div
+            v-if="hydrated && !config.on"
+            class="doc-landing-alert is-muted"
+            role="status"
+            data-testid="document-translation-paused"
+          >
+            <span>{{ t('popup.heroDisabled') }}</span>
+            <button type="button" class="doc-landing-alert-link" @click="emit('open-general-settings')">
+              {{ t('document.landing.generalSettings') }}
+            </button>
+          </div>
+
+          <div
+            v-else-if="hydrated && config.on && credentialWarning"
+            class="doc-landing-alert is-warning"
+            role="alert"
+            data-testid="landing-credential-warning"
+          >
+            <span>{{ credentialWarning }}</span>
+            <div class="doc-landing-alert-actions">
+              <button type="button" class="doc-landing-alert-btn" @click="openConfigPopover">
+                {{ t('document.landing.presetSwitchService') }}
+              </button>
+              <button type="button" class="doc-landing-alert-link" @click="emit('open-global-settings')">
+                {{ t('document.landing.configure') }}
+              </button>
+            </div>
+          </div>
+
+          <div class="doc-landing-hero">
+            <h1 class="doc-landing-headline">{{ t('document.landing.title') }}</h1>
+            <ul class="doc-landing-chips" :aria-label="t('document.landing.formatsLabel')">
+              <li v-for="chip in formatChips" :key="chip" class="doc-landing-chip">{{ chip }}</li>
+            </ul>
+          </div>
+
+          <div v-if="hydrated" class="doc-landing-engine-wrap">
             <button
               ref="presetPillRef"
               type="button"
@@ -30,11 +68,16 @@
               data-testid="landing-preset-button"
               @click="toggleConfigPopover"
             >
-              <i class="doc-landing-preset-dot" :class="`is-${presetStatus}`" aria-hidden="true" />
-              <span class="doc-landing-preset-service" data-i18n-ignore>{{ serviceDisplay }}</span>
-              <span class="doc-landing-preset-sep" aria-hidden="true">·</span>
-              <span class="doc-landing-preset-langs" data-i18n-ignore>{{ languageDisplay }}</span>
-              <UiIcon class="doc-landing-preset-chevron" name="chevron-down" :size="12" />
+              <span class="doc-landing-preset-segment is-service">
+                <span class="doc-landing-preset-service-group">
+                  <i class="doc-landing-preset-dot" :class="`is-${presetStatus}`" aria-hidden="true" />
+                  <span class="doc-landing-preset-service" data-i18n-ignore>{{ serviceDisplay }}</span>
+                </span>
+                <UiIcon class="doc-landing-preset-chevron" name="chevron-down" :size="13" />
+              </span>
+              <span class="doc-landing-preset-segment is-langs">
+                <span class="doc-landing-preset-langs" data-i18n-ignore>{{ languageDisplay }}</span>
+              </span>
             </button>
 
             <DocumentConfigPopover
@@ -81,38 +124,7 @@
               </template>
             </DocumentConfigPopover>
           </div>
-        </header>
 
-        <div
-          v-if="hydrated && !config.on"
-          class="doc-landing-alert is-muted"
-          role="status"
-          data-testid="document-translation-paused"
-        >
-          <span>{{ t('popup.heroDisabled') }}</span>
-          <button type="button" class="doc-landing-alert-link" @click="emit('open-general-settings')">
-            {{ t('document.landing.generalSettings') }}
-          </button>
-        </div>
-
-        <div
-          v-else-if="hydrated && config.on && credentialWarning"
-          class="doc-landing-alert is-warning"
-          role="alert"
-          data-testid="landing-credential-warning"
-        >
-          <span>{{ credentialWarning }}</span>
-          <div class="doc-landing-alert-actions">
-            <button type="button" class="doc-landing-alert-btn" @click="openConfigPopover">
-              {{ t('document.landing.presetSwitchService') }}
-            </button>
-            <button type="button" class="doc-landing-alert-link" @click="emit('open-global-settings')">
-              {{ t('document.landing.configure') }}
-            </button>
-          </div>
-        </div>
-
-        <div class="doc-landing-primary">
           <div class="doc-landing-studio" :class="{ 'is-dragging': isDragging }">
             <div
               class="doc-landing-drop"
@@ -122,10 +134,10 @@
               :aria-busy="openingFile"
               :aria-label="t('document.landing.dropAria')"
               @click="handleDropClick"
-              @keydown.enter.prevent="emit('open-file-picker')"
-              @keydown.space.prevent="emit('open-file-picker')"
+              @keydown.enter="handleDropKeydown"
+              @keydown.space="handleDropKeydown"
               @dragover.prevent="isDragging = true"
-              @dragleave.prevent="isDragging = false"
+              @dragleave.prevent="handleDragLeave"
               @drop.prevent="handleDrop"
             >
               <div class="doc-landing-drop-icon" aria-hidden="true">
@@ -134,11 +146,11 @@
                   <path d="M14 3.5v5h5M12 16v-5.5m-2.5 2.5L12 10.5l2.5 2.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" />
                 </svg>
               </div>
-              <h1 class="doc-landing-drop-title">
-                {{ isBusyImporting ? t('document.landing.parsingTitle') : t('document.landing.title') }}
-              </h1>
+              <h2 class="doc-landing-drop-title">
+                {{ isBusyImporting ? t('document.landing.parsingTitle') : t('document.landing.dropHint') }}
+              </h2>
               <p class="doc-landing-drop-caption">
-                <span>{{ isBusyImporting ? (importProgress || t('document.landing.parsingHint')) : t('document.landing.dropHint') }}</span>
+                <span>{{ isBusyImporting ? (importProgress || t('document.landing.parsingHint')) : t('document.landing.pasteAria') }}</span>
                 <kbd v-if="!isBusyImporting" class="doc-landing-kbd" :aria-label="t('document.landing.pasteAria')">{{ pasteShortcut }}</kbd>
               </p>
 
@@ -202,43 +214,34 @@
                 </button>
               </template>
             </div>
-
-            <form class="doc-landing-url-bar" @submit.prevent="emit('open-online-url')">
-              <span class="doc-landing-url-icon" aria-hidden="true">
-                <svg viewBox="0 0 16 16" fill="none">
-                  <path d="M6.7 9.3a3 3 0 0 0 4.24 0l2.12-2.12a3 3 0 1 0-4.24-4.24L7.76 4M9.3 6.7a3 3 0 0 0-4.24 0L2.94 8.82a3 3 0 1 0 4.24 4.24L8.24 12" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round" />
-                </svg>
-              </span>
-              <label class="visually-hidden" for="online-pdf-url">{{ t('document.pdfReading.onlineLabel') }}</label>
-              <input
-                id="online-pdf-url"
-                :value="onlinePdfUrl"
-                type="url"
-                inputmode="url"
-                required
-                :placeholder="t('document.landing.urlPlaceholder')"
-                :disabled="queueBusy"
-                @input="emit('update:onlinePdfUrl', ($event.target as HTMLInputElement).value)"
-              />
-              <button
-                type="submit"
-                class="doc-landing-url-submit"
-                :class="{ 'is-ready': Boolean(onlinePdfUrl.trim()) && !queueBusy }"
-                :disabled="queueBusy || !onlinePdfUrl.trim()"
-              >
-                {{ t('document.pdfReading.openOnline') }}
-              </button>
-            </form>
           </div>
 
-          <div class="doc-landing-caption" :title="sizeLimitText">
-            <span class="doc-landing-caption-formats">{{ t('document.landing.dropCaption') }}</span>
-            <span class="doc-landing-caption-dot" aria-hidden="true">·</span>
-            <span class="doc-landing-caption-privacy">
-              <UiIcon name="shield" :size="12" />
-              <span>{{ t('document.localProcessingNote') }}</span>
+          <form class="doc-landing-url-bar" @submit.prevent="emit('open-online-url')">
+            <span class="doc-landing-url-icon" aria-hidden="true">
+              <svg viewBox="0 0 16 16" fill="none">
+                <path d="M6.7 9.3a3 3 0 0 0 4.24 0l2.12-2.12a3 3 0 1 0-4.24-4.24L7.76 4M9.3 6.7a3 3 0 0 0-4.24 0L2.94 8.82a3 3 0 1 0 4.24 4.24L8.24 12" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round" />
+              </svg>
             </span>
-          </div>
+            <label class="visually-hidden" for="online-pdf-url">{{ t('document.pdfReading.onlineLabel') }}</label>
+            <input
+              id="online-pdf-url"
+              :value="onlinePdfUrl"
+              type="url"
+              inputmode="url"
+              required
+              :placeholder="t('document.landing.urlPlaceholder')"
+              :disabled="queueBusy"
+              @input="emit('update:onlinePdfUrl', ($event.target as HTMLInputElement).value)"
+            />
+            <button
+              type="submit"
+              class="doc-landing-url-submit"
+              :class="{ 'is-ready': Boolean(onlinePdfUrl.trim()) && !queueBusy }"
+              :disabled="queueBusy || !onlinePdfUrl.trim()"
+            >
+              {{ t('document.pdfReading.openOnline') }}
+            </button>
+          </form>
 
           <p v-if="pasteNotice" class="doc-landing-paste-status" role="status" aria-live="polite">
             {{ pasteNotice }}
@@ -248,6 +251,11 @@
             {{ importError || errorMessage }}
           </p>
         </div>
+
+        <footer class="doc-landing-caption" :title="sizeLimitText">
+          <UiIcon name="shield" :size="12" />
+          <span>{{ t('document.localProcessingNote') }}</span>
+        </footer>
       </div>
     </div>
 
@@ -289,6 +297,26 @@
         </button>
       </div>
 
+      <div
+        v-if="historyEntries.length > 1"
+        class="doc-landing-filter-row"
+        role="group"
+        :aria-label="t('document.landing.formatsLabel')"
+        data-testid="landing-history-filters"
+      >
+        <button
+          v-for="option in filterOptions"
+          :key="option.id"
+          type="button"
+          class="doc-landing-filter-pill"
+          :aria-pressed="activeFilter === option.id"
+          :data-testid="`landing-history-filter-${option.id}`"
+          @click="activeFilter = option.id"
+        >
+          {{ option.label }}
+        </button>
+      </div>
+
       <p v-if="historyLoading" class="doc-landing-library-state">{{ t('document.historyLoading') }}</p>
       <p v-if="historyError" class="doc-landing-library-error" role="alert" data-testid="document-history-list-error">
         <span>{{ t(historyError) }}</span>
@@ -298,21 +326,21 @@
       </p>
 
       <div v-if="!historyLoading && !historyError && !historyEntries.length" class="doc-landing-library-empty">
-        <UiIcon name="history" :size="18" />
+        <UiIcon name="history" :size="20" />
         <strong>{{ t('document.landing.historyEmptyTitle') }}</strong>
         <p>{{ t('document.landing.historyEmptyHint') }}</p>
       </div>
 
-      <div v-else-if="historyEntries.length && !visibleHistoryItems.length" class="doc-landing-library-empty">
+      <div v-else-if="historyEntries.length && !filteredHistoryItems.length" class="doc-landing-library-empty">
         <p>{{ t('document.landing.historyNoMatch') }}</p>
-        <button type="button" class="doc-landing-library-clear" @click="emit('update:historyQuery', '')">
+        <button type="button" class="doc-landing-library-clear" @click="resetHistoryFilters">
           {{ t('document.landing.historySearchClear') }}
         </button>
       </div>
 
-      <ul v-else-if="visibleHistoryItems.length" class="doc-landing-history-list">
+      <ul v-else-if="filteredHistoryItems.length" class="doc-landing-history-list">
         <li
-          v-for="item in visibleHistoryItems"
+          v-for="item in filteredHistoryItems"
           :key="item.entry.id"
           class="doc-landing-history-item"
         >
@@ -322,19 +350,31 @@
             :disabled="queueBusy"
             @click="emit('open-history', item.entry)"
           >
-            <span class="doc-landing-history-badge" :data-tone="item.formatTone">{{ item.formatLabel }}</span>
-            <span class="doc-landing-history-meta">
-              <span class="doc-landing-history-top">
-                <strong class="doc-landing-history-title" data-i18n-ignore :title="item.entry.name">{{ item.entry.name }}</strong>
-                <time class="doc-landing-history-time" :datetime="new Date(item.entry.updatedAt).toISOString()">{{ formatRelativeTime(item.entry.updatedAt) }}</time>
-              </span>
+            <span class="doc-landing-history-top">
+              <span class="doc-landing-history-badge" :data-tone="item.formatTone">{{ item.formatLabel }}</span>
+              <strong class="doc-landing-history-title" data-i18n-ignore :title="item.entry.name">{{ item.entry.name }}</strong>
+              <time class="doc-landing-history-time" :datetime="new Date(item.entry.updatedAt).toISOString()">{{ formatRelativeTime(item.entry.updatedAt) }}</time>
+            </span>
+            <span v-if="item.detailLine" class="doc-landing-history-detail" :title="item.detailLine">{{ item.detailLine }}</span>
+            <span
+              v-if="hasHistoryProgressBar(item.progress) || item.progressBadge"
+              class="doc-landing-history-footer"
+            >
               <span
-                v-if="item.progress.tone === 'progress' && item.progress.percent > 0 && item.progress.percent < 100"
+                v-if="hasHistoryProgressBar(item.progress)"
                 class="doc-landing-history-progress"
                 aria-hidden="true"
               >
-                <i :style="{ transform: `scaleX(${item.progress.percent / 100})` }" />
+                <i
+                  :class="item.progress.tone === 'complete' ? 'is-complete' : 'is-progress'"
+                  :style="{ transform: `scaleX(${(item.progress.tone === 'complete' ? 100 : item.progress.percent) / 100})` }"
+                />
               </span>
+              <span
+                v-if="item.progressBadge"
+                class="doc-landing-history-status"
+                :class="`is-${item.progress.tone}`"
+              >{{ item.progressBadge }}</span>
             </span>
           </button>
           <button
@@ -376,6 +416,10 @@ export interface DocumentLandingHistoryItem {
   progressBadge: string;
   detailLine: string;
 }
+
+type HistoryFormatFilter = 'all' | 'pdf' | 'ebook' | 'other';
+
+const EBOOK_FORMAT_RE = /^(epub|docx|doc|rtf|markdown|md|html|txt|tex|pptx|ppt|xlsx|xls)$/i;
 
 const props = defineProps<{
   config: Config;
@@ -459,10 +503,50 @@ const isDragging = ref(false);
 const samplesOpen = ref(false);
 const configOpen = ref(false);
 const configPopoverMounted = ref(false);
+const activeFilter = ref<HistoryFormatFilter>('all');
 const presetPillRef = shallowRef<HTMLElement | null>(null);
 const pasteShortcut = /Mac|iPhone|iPad|iPod/iu.test(globalThis.navigator?.userAgent || '') ? '⌘V' : 'Ctrl+V';
 
 const isBusyImporting = computed(() => props.openingFile || props.downloadingPdf);
+
+const formatChips = computed(() => [
+  'PDF',
+  'EPUB',
+  'Office',
+  'Markdown',
+  t('document.landing.chipSubtitles'),
+  t('document.landing.chipSnapshot'),
+]);
+
+const filterOptions = computed(() => [
+  {id: 'all' as const, label: t('document.landing.filterAll')},
+  {id: 'pdf' as const, label: t('document.landing.filterPdf')},
+  {id: 'ebook' as const, label: t('document.landing.filterEbook')},
+  {id: 'other' as const, label: t('document.landing.filterOther')},
+]);
+
+function matchesHistoryFilter(format: string, filter: HistoryFormatFilter): boolean {
+  const normalized = format.toLowerCase();
+  if (filter === 'pdf') return normalized === 'pdf';
+  if (filter === 'ebook') return EBOOK_FORMAT_RE.test(normalized);
+  return normalized !== 'pdf' && !EBOOK_FORMAT_RE.test(normalized);
+}
+
+const filteredHistoryItems = computed(() => {
+  if (props.historyEntries.length <= 1 || activeFilter.value === 'all') {
+    return props.visibleHistoryItems;
+  }
+  return props.visibleHistoryItems.filter(item => matchesHistoryFilter(item.entry.format, activeFilter.value));
+});
+
+function hasHistoryProgressBar(progress: DocumentLandingHistoryItem['progress']): boolean {
+  return progress.tone === 'complete' || (progress.tone === 'progress' && progress.percent > 0 && progress.percent < 100);
+}
+
+function resetHistoryFilters(): void {
+  activeFilter.value = 'all';
+  emit('update:historyQuery', '');
+}
 
 function toggleConfigPopover(): void {
   if (!configPopoverMounted.value) configPopoverMounted.value = true;
@@ -486,6 +570,22 @@ function handleDropClick(event: MouseEvent): void {
   emit('open-file-picker');
 }
 
+function handleDropKeydown(event: KeyboardEvent): void {
+  if (props.queueBusy) return;
+  if (event.target && event.currentTarget && event.target !== event.currentTarget) return;
+  event.preventDefault?.();
+  emit('open-file-picker');
+}
+
+function handleDragLeave(event: DragEvent): void {
+  const currentTarget = event.currentTarget as HTMLElement | null;
+  const relatedTarget = event.relatedTarget as Node | null;
+  if (currentTarget && relatedTarget && typeof currentTarget.contains === 'function' && currentTarget.contains(relatedTarget)) {
+    return;
+  }
+  isDragging.value = false;
+}
+
 function handleDrop(event: DragEvent): void {
   isDragging.value = false;
   emit('drop-files', Array.from(event.dataTransfer?.files || []));
@@ -505,108 +605,127 @@ function formatRelativeTime(timestamp: number): string {
 </script>
 
 <style>
-.doc-landing { display: grid; grid-template-columns: minmax(0, 1fr) clamp(300px, 28vw, 372px); width: 100%; height: 100dvh; min-height: 0; overflow: hidden; background: var(--fr-color-canvas); color: var(--fr-color-ink); }
-.doc-landing-stage { display: flex; min-width: 0; min-height: 0; padding: 12px 0 12px 12px; }
-.doc-landing-sheet { flex: 1; display: flex; flex-direction: column; min-width: 0; min-height: 0; overflow-y: auto; border-radius: var(--fr-radius-sheet); background: var(--fr-color-surface); box-shadow: var(--fr-shadow-sheet); }
-.doc-landing-header, .doc-landing-alert, .doc-landing-library-header, .doc-landing-library-error { display: flex; align-items: center; justify-content: space-between; gap: var(--fr-space-3); }
-.doc-landing-header { flex: none; height: 56px; padding: 0 var(--fr-space-6); border-bottom: 1px solid var(--fr-border-subtle); gap: var(--fr-space-4); }
-.doc-landing-brand { display: inline-flex; align-items: center; gap: 10px; min-width: 0; }
-.doc-landing-brand img { width: 24px; height: 24px; border-radius: var(--fr-radius-xs); flex: none; }
-.doc-landing-brand span { display: inline-flex; align-items: baseline; gap: 7px; min-width: 0; }
-.doc-landing-brand strong { font-size: var(--fr-text-md); font-weight: 600; color: var(--fr-color-ink); letter-spacing: var(--fr-tracking-heading); white-space: nowrap; }
-.doc-landing-brand-sep { font-style: normal; font-size: var(--fr-text-sm); color: var(--fr-color-line-strong); }
-.doc-landing-brand small { font-size: var(--fr-text-sm); color: var(--fr-color-muted); white-space: nowrap; }
-.doc-landing-header-right { position: relative; min-width: 0; }
-.doc-landing-preset-pill { display: inline-flex; align-items: center; gap: 7px; max-width: 100%; min-height: 30px; padding: 0 11px; border-radius: var(--fr-radius-full); border: 1px solid var(--fr-border-subtle); background: var(--fr-color-surface-soft); color: var(--fr-color-ink); font-size: var(--fr-text-sm); font-weight: 500; cursor: pointer; transition: background-color var(--fr-duration-micro) var(--fr-ease-out), border-color var(--fr-duration-micro) var(--fr-ease-out), transform var(--fr-duration-instant) var(--fr-ease-out); }
-.doc-landing-preset-pill:hover, .doc-landing-sample-btn:hover:not(:disabled) { background: var(--fr-color-surface-hover); border-color: var(--fr-color-line-strong); }
-.doc-landing-preset-pill:active, .doc-landing-cta:active:not(:disabled) { transform: scale(0.98); }
-.doc-landing-preset-dot { width: 6px; height: 6px; border-radius: var(--fr-radius-full); background: var(--fr-success-indicator); flex: none; }
-.doc-landing-preset-dot.is-warning { background: var(--fr-warning); }
-.doc-landing-preset-dot.is-paused { background: var(--fr-color-muted); }
-.doc-landing-preset-service, .doc-landing-preset-langs { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 170px; }
-.doc-landing-preset-sep, .doc-landing-preset-chevron { color: var(--fr-color-muted); flex: none; }
-.doc-landing-alert { margin: var(--fr-space-3) var(--fr-space-6) 0; padding: 9px 14px; border-radius: var(--fr-radius-md); font-size: var(--fr-text-sm); line-height: 1.45; }
-.doc-landing-alert.is-muted { background: var(--fr-color-surface-soft); color: var(--fr-color-muted); border: 1px solid var(--fr-border-subtle); }
-.doc-landing-alert.is-warning { background: var(--fr-warning-soft); color: var(--fr-warning); border: 1px solid color-mix(in srgb, var(--fr-warning) 24%, transparent); }
-.doc-landing-alert-actions, .doc-landing-library-heading { display: inline-flex; align-items: center; gap: var(--fr-space-2); flex: none; }
-.doc-landing-alert-btn, .doc-landing-sample-btn { min-height: 28px; padding: 0 10px; border-radius: var(--fr-radius-xs); border: 1px solid var(--fr-color-line); background: var(--fr-color-surface); color: var(--fr-color-ink); font-size: var(--fr-text-sm); font-weight: 500; cursor: pointer; transition: background-color var(--fr-duration-micro) var(--fr-ease-out), border-color var(--fr-duration-micro) var(--fr-ease-out); }
-.doc-landing-alert-link { padding: 0; border: 0; background: transparent; color: var(--fr-color-brand-strong); font-size: var(--fr-text-sm); font-weight: 500; cursor: pointer; }
-.doc-landing-primary { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: var(--fr-space-4); width: min(600px, 100%); margin: 0 auto; padding: var(--fr-space-8) var(--fr-space-6); min-width: 0; }
-.doc-landing-studio { width: 100%; border-radius: var(--fr-radius-sheet); border: 1px solid var(--fr-border-subtle); background: var(--fr-color-surface); box-shadow: var(--fr-shadow-xs); overflow: hidden; transition: border-color var(--fr-duration-fast) var(--fr-ease-out); }
-.doc-landing-studio.is-dragging { border-color: var(--fr-color-brand); box-shadow: 0 0 0 3px color-mix(in srgb, var(--fr-color-brand) 16%, transparent); }
-.doc-landing-drop { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; padding: 48px 32px 36px; background: var(--fr-color-surface); text-align: center; cursor: pointer; transition: background-color var(--fr-duration-fast) var(--fr-ease-out); }
-.doc-landing-drop:hover { background: var(--fr-color-surface-soft); }
-.doc-landing-drop.is-dragging { background: var(--fr-color-brand-soft); }
-.doc-landing-drop.is-busy { cursor: default; }
-.doc-landing-drop-icon { display: inline-flex; align-items: center; justify-content: center; width: 44px; height: 44px; border-radius: var(--fr-radius-lg); background: var(--fr-color-surface-soft); color: var(--fr-color-brand); box-shadow: var(--fr-shadow-ring); margin-bottom: var(--fr-space-1); }
-.doc-landing-drop-icon svg { width: 22px; height: 22px; }
-.doc-landing-drop-title { margin: 0; font-size: 20px; font-weight: 600; line-height: var(--fr-leading-heading); color: var(--fr-color-ink); letter-spacing: var(--fr-tracking-display); }
-.doc-landing-drop-caption { margin: 0; display: inline-flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 6px; font-size: var(--fr-text-base); line-height: 1.5; color: var(--fr-color-muted); max-width: 440px; }
-.doc-landing-kbd { display: inline-flex; align-items: center; padding: 1px 6px; border-radius: 5px; border: 1px solid var(--fr-color-line); background: var(--fr-color-surface-soft); color: var(--fr-color-muted); font-family: var(--fr-font-mono); font-size: var(--fr-text-xs); font-weight: 500; line-height: 1.35; box-shadow: 0 1px 0 var(--fr-border-subtle); }
-.doc-landing-actions { display: inline-flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 10px; margin-top: var(--fr-space-3); }
-.doc-landing-cta { min-height: 36px; padding: 0 20px; border: 0; border-radius: var(--fr-radius-sm); background: var(--fr-color-brand-action-gradient); color: var(--fr-on-brand); font-size: var(--fr-text-base); font-weight: 500; cursor: pointer; box-shadow: var(--fr-shadow-brand-action); transition: opacity var(--fr-duration-instant) var(--fr-ease-out), transform var(--fr-duration-instant) var(--fr-ease-out); }
-.doc-landing-cta:hover:not(:disabled) { background: var(--fr-color-brand-action-hover); }
-.doc-landing-cta:disabled, .doc-landing-url-submit:disabled { opacity: 0.45; cursor: not-allowed; }
-.doc-landing-sample-link { min-height: 34px; padding: 0 12px; border: 1px solid transparent; border-radius: var(--fr-radius-sm); background: transparent; color: var(--fr-color-muted); font-size: var(--fr-text-sm); font-weight: 500; cursor: pointer; transition: color var(--fr-duration-micro) var(--fr-ease-out), background-color var(--fr-duration-micro) var(--fr-ease-out); }
-.doc-landing-sample-link:hover { color: var(--fr-color-ink); background: var(--fr-nav-hover); }
-.doc-landing-samples { display: flex; flex-direction: column; align-items: center; }
-.doc-landing-sample-row { display: flex; flex-wrap: wrap; justify-content: center; gap: 6px; padding-top: var(--fr-space-1); }
-.doc-landing-progress { width: min(260px, 80%); height: 4px; margin-top: var(--fr-space-2); border-radius: var(--fr-radius-full); background: var(--fr-color-line); overflow: hidden; }
-.doc-landing-progress-bar { display: block; width: 100%; height: 100%; border-radius: var(--fr-radius-full); background: var(--fr-color-brand); transform-origin: left center; transform: scaleX(0.25); transition: transform var(--fr-duration-fast) var(--fr-ease-out); }
-.doc-landing-progress.is-indeterminate .doc-landing-progress-bar { animation: doc-landing-indeterminate 1.4s var(--fr-ease-in-out) infinite; }
-@keyframes doc-landing-indeterminate { 0% { transform: translate3d(-40%, 0, 0) scaleX(0.35); } 50% { transform: translate3d(40%, 0, 0) scaleX(0.45); } 100% { transform: translate3d(110%, 0, 0) scaleX(0.35); } }
-.doc-landing-cancel, .doc-landing-library-clear { padding: 2px 7px; border: 0; border-radius: var(--fr-radius-xs); background: transparent; color: var(--fr-color-muted); font-size: var(--fr-text-sm); font-weight: 500; cursor: pointer; transition: color var(--fr-duration-micro) var(--fr-ease-out), background-color var(--fr-duration-micro) var(--fr-ease-out); }
-.doc-landing-cancel:hover, .doc-landing-library-clear:hover:not(:disabled) { color: var(--fr-color-ink); background: var(--fr-nav-hover); }
-.doc-landing-url-bar { display: flex; align-items: center; gap: var(--fr-space-2); padding: 8px 10px 8px 14px; border-top: 1px solid var(--fr-border-subtle); background: var(--fr-color-surface-soft); transition: background-color var(--fr-duration-micro) var(--fr-ease-out); }
-.doc-landing-url-bar:focus-within { background: var(--fr-color-surface); box-shadow: inset 0 0 0 1px var(--fr-color-brand-border); }
-.doc-landing-url-icon { flex: none; display: inline-flex; color: var(--fr-color-muted); }
-.doc-landing-url-icon svg { width: 15px; height: 15px; }
-.doc-landing-url-bar input, .doc-landing-library-search input { flex: 1; min-width: 0; border: 0; outline: none; background: transparent; color: var(--fr-color-ink); font-size: var(--fr-text-sm); line-height: 1.5; padding: 5px 0; }
-.doc-landing-url-bar input:focus-visible, .doc-landing-library-search input:focus-visible { outline: none; outline-offset: 0; }
-.doc-landing-library-search input { padding: 0; }
-.doc-landing-url-bar input::placeholder, .doc-landing-library-search input::placeholder { color: var(--fr-color-muted); }
-.doc-landing-url-submit { min-height: 28px; padding: 0 11px; border-radius: var(--fr-radius-xs); border: 1px solid var(--fr-color-line); background: var(--fr-color-surface); color: var(--fr-color-ink); font-size: var(--fr-text-xs); font-weight: 500; white-space: nowrap; cursor: pointer; transition: background-color var(--fr-duration-micro) var(--fr-ease-out), border-color var(--fr-duration-micro) var(--fr-ease-out), color var(--fr-duration-micro) var(--fr-ease-out); }
-.doc-landing-url-submit:hover:not(:disabled) { background: var(--fr-color-surface-hover); border-color: var(--fr-color-line-strong); }
-.doc-landing-url-submit.is-ready { border-color: var(--fr-color-brand-action); background: var(--fr-color-brand-action); color: var(--fr-on-brand); }
-.doc-landing-url-submit.is-ready:hover:not(:disabled) { background: var(--fr-color-brand-action-hover); border-color: var(--fr-color-brand-action-hover); }
-.doc-landing-caption { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 6px; padding: 0 var(--fr-space-2); font-size: var(--fr-text-xs); line-height: 1.5; color: var(--fr-color-muted); text-align: center; }
-.doc-landing-caption-dot { opacity: 0.6; }
-.doc-landing-caption-privacy { display: inline-flex; align-items: center; gap: 4px; }
-.doc-landing-paste-status, .doc-landing-error { width: 100%; margin: 0; padding: 8px 12px; border-radius: var(--fr-radius-sm); font-size: var(--fr-text-sm); line-height: 1.45; }
-.doc-landing-paste-status { background: var(--fr-color-surface-soft); color: var(--fr-color-ink); border: 1px solid var(--fr-border-subtle); }
-.doc-landing-error { background: var(--fr-danger-soft); color: var(--fr-danger); border: 1px solid color-mix(in srgb, var(--fr-danger) 24%, transparent); }
-.doc-landing-library { display: flex; flex-direction: column; gap: 10px; min-width: 0; min-height: 0; height: 100%; padding: 16px 14px 12px 16px; }
-.doc-landing-library-header { flex: none; min-height: 28px; padding: 0 4px; }
-.doc-landing-library-heading h2 { margin: 0; font-size: var(--fr-text-sm); font-weight: 600; color: var(--fr-color-ink); letter-spacing: 0.01em; }
-.doc-landing-library-count { display: inline-flex; align-items: center; justify-content: center; min-width: 20px; height: 18px; padding: 0 6px; border-radius: var(--fr-radius-full); background: var(--fr-neutral-badge-bg); color: var(--fr-neutral-badge-ink); font-size: var(--fr-text-xs); font-weight: 500; font-variant-numeric: tabular-nums; }
-.doc-landing-library-search { flex: none; display: flex; align-items: center; gap: 6px; padding: 0 10px; min-height: 30px; border-radius: var(--fr-radius-sm); background: var(--fr-field-bg); color: var(--fr-color-muted); transition: background-color var(--fr-duration-micro) var(--fr-ease-out); }
-.doc-landing-library-search:focus-within { background: var(--fr-color-surface); box-shadow: inset 0 0 0 1px var(--fr-color-line-strong), var(--fr-focus-ring); }
-.doc-landing-library-search-clear, .doc-landing-history-remove { flex: none; display: inline-flex; align-items: center; justify-content: center; padding: 0; border: 0; background: transparent; color: var(--fr-color-muted); cursor: pointer; }
-.doc-landing-library-search-clear { width: 20px; height: 20px; border-radius: var(--fr-radius-full); }
-.doc-landing-library-state, .doc-landing-library-error { margin: 0; padding: 0 4px; font-size: var(--fr-text-sm); color: var(--fr-color-muted); }
-.doc-landing-library-error { gap: 8px; color: var(--fr-danger); }
-.doc-landing-library-empty { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; padding: 24px 12px; color: var(--fr-color-muted); text-align: center; }
-.doc-landing-library-empty strong { font-size: var(--fr-text-base); font-weight: 500; color: var(--fr-color-ink); }
-.doc-landing-library-empty p { margin: 0; font-size: var(--fr-text-sm); line-height: 1.5; }
-.doc-landing-history-list { flex: 1 1 0; min-height: 0; list-style: none; margin: 0; padding: 2px 2px 24px; display: flex; flex-direction: column; gap: 2px; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; -webkit-mask-image: linear-gradient(to bottom, var(--fr-color-ink) calc(100% - 20px), transparent 100%); mask-image: linear-gradient(to bottom, var(--fr-color-ink) calc(100% - 20px), transparent 100%); }
-.doc-landing-history-item { position: relative; display: flex; align-items: center; gap: 2px; border-radius: var(--fr-radius-sm); transition: background-color var(--fr-duration-micro) var(--fr-ease-out); }
-.doc-landing-history-item:hover, .doc-landing-history-item:focus-within { background: var(--fr-nav-hover); }
-.doc-landing-history-open { flex: 1; min-width: 0; display: flex; align-items: center; gap: 9px; padding: 8px 6px 8px 8px; border: 0; border-radius: var(--fr-radius-sm); background: transparent; color: var(--fr-color-ink); text-align: left; cursor: pointer; }
-.doc-landing-history-badge { flex: none; display: inline-flex; align-items: center; justify-content: center; min-width: 36px; height: 20px; padding: 0 5px; border-radius: var(--fr-radius-xs); background: var(--fr-neutral-badge-bg); color: var(--fr-neutral-badge-ink); font-family: var(--fr-font-mono); font-size: var(--fr-text-xs); font-weight: 500; letter-spacing: 0.02em; }
-.doc-landing-history-badge[data-tone="coral"] { background: color-mix(in srgb, var(--fr-color-brand) 10%, transparent); color: var(--fr-color-brand-strong); }
-.doc-landing-history-badge[data-tone="teal"] { background: color-mix(in srgb, var(--fr-info) 12%, transparent); color: var(--fr-info); }
-.doc-landing-history-badge[data-tone="sand"] { background: var(--fr-warning-soft); color: var(--fr-warning); }
-.doc-landing-history-badge[data-tone="violet"] { background: color-mix(in srgb, var(--fr-success) 11%, transparent); color: var(--fr-success); }
-.doc-landing-history-meta { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
-.doc-landing-history-top { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; min-width: 0; }
-.doc-landing-history-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--fr-text-base); font-weight: 500; color: var(--fr-color-ink); }
-.doc-landing-history-time { flex: none; font-size: var(--fr-text-xs); color: var(--fr-color-muted); font-variant-numeric: tabular-nums; }
-.doc-landing-history-progress { display: block; width: 100%; height: 2px; border-radius: var(--fr-radius-full); background: var(--fr-color-line); overflow: hidden; }
-.doc-landing-history-progress i { display: block; width: 100%; height: 100%; background: var(--fr-color-brand); transform-origin: left center; }
-.doc-landing-history-remove { width: 24px; height: 24px; margin-inline-end: 4px; border-radius: var(--fr-radius-xs); opacity: 0; transition: opacity var(--fr-duration-micro) var(--fr-ease-out), color var(--fr-duration-micro) var(--fr-ease-out), background-color var(--fr-duration-micro) var(--fr-ease-out); }
-.doc-landing-history-item:hover .doc-landing-history-remove, .doc-landing-history-item:focus-within .doc-landing-history-remove { opacity: 1; }
-.doc-landing-history-remove:hover:not(:disabled) { color: var(--fr-danger); background: var(--fr-danger-soft); }
-@media (max-width: 900px) { .doc-landing { display: flex; flex-direction: column; height: auto; min-height: 100dvh; overflow: visible; } .doc-landing-stage { padding: var(--fr-space-3); } .doc-landing-sheet { overflow: visible; } .doc-landing-header { padding: 0 var(--fr-space-4); } .doc-landing-primary { padding: var(--fr-space-6) var(--fr-space-4); } .doc-landing-drop { padding: 36px 20px 28px; } .doc-landing-library { height: auto; padding: 4px 16px 24px; } .doc-landing-history-list { overflow: visible; -webkit-mask-image: none; mask-image: none; } .doc-landing-preset-service, .doc-landing-preset-langs { max-width: 120px; } }
-@media (prefers-reduced-motion: reduce) { .doc-landing-progress.is-indeterminate .doc-landing-progress-bar { animation: none; transform: scaleX(0.5); } .doc-landing :is(button, .doc-landing-studio, .doc-landing-drop, .doc-landing-url-bar, .doc-landing-library-search, .doc-landing-history-item) { transition: none; } }
-@media (any-pointer: coarse) { .doc-landing-history-remove { opacity: 1; } }
+.doc-landing{display:grid;grid-template-columns:minmax(0,58fr) minmax(340px,42fr);width:100%;height:100dvh;min-height:0;overflow:hidden;background:var(--fr-color-canvas);color:var(--fr-color-ink)}
+.doc-landing-stage{display:flex;min-width:0;min-height:0;height:100%;border-right:1px solid var(--fr-border-subtle);background:var(--fr-color-surface)}
+.doc-landing-sheet{flex:1;display:flex;flex-direction:column;min-width:0;min-height:0;overflow-y:auto;background:var(--fr-color-surface)}
+.doc-landing-header,.doc-landing-alert,.doc-landing-library-header,.doc-landing-library-error{display:flex;align-items:center;justify-content:space-between;gap:var(--fr-space-3)}
+.doc-landing-header{flex:none;height:58px;padding:0 var(--fr-space-6);gap:var(--fr-space-4)}
+.doc-landing-brand{display:inline-flex;align-items:center;gap:10px;min-width:0}
+.doc-landing-brand img{width:24px;height:24px;border-radius:var(--fr-radius-xs);flex:none}
+.doc-landing-brand span{display:inline-flex;align-items:baseline;gap:7px;min-width:0}
+.doc-landing-brand strong{font-size:var(--fr-text-md);font-weight:600;color:var(--fr-color-ink);letter-spacing:var(--fr-tracking-heading);white-space:nowrap}
+.doc-landing-brand-sep{font-style:normal;font-size:var(--fr-text-sm);color:var(--fr-color-line-strong)}
+.doc-landing-brand small{font-size:var(--fr-text-sm);color:var(--fr-color-muted);white-space:nowrap}
+.doc-landing-primary{flex:1;display:flex;flex-direction:column;align-items:stretch;justify-content:center;gap:18px;width:100%;max-width:580px;margin:0 auto;padding:var(--fr-space-6) var(--fr-space-8) var(--fr-space-5);min-width:0}
+.doc-landing-alert{padding:9px 14px;border-radius:var(--fr-radius-md);font-size:var(--fr-text-sm);line-height:1.45}
+.doc-landing-alert.is-muted{background:var(--fr-color-surface-soft);color:var(--fr-color-muted);border:1px solid var(--fr-border-subtle)}
+.doc-landing-alert.is-warning{background:var(--fr-warning-soft);color:var(--fr-warning);border:1px solid color-mix(in srgb,var(--fr-warning) 24%,transparent)}
+.doc-landing-alert-actions,.doc-landing-library-heading{display:inline-flex;align-items:center;gap:var(--fr-space-2);flex:none}
+.doc-landing-alert-btn,.doc-landing-sample-btn{min-height:28px;padding:0 11px;border-radius:var(--fr-radius-xs);border:1px solid var(--fr-color-line);background:var(--fr-color-surface);color:var(--fr-color-ink);font-size:var(--fr-text-sm);font-weight:500;cursor:pointer}
+.doc-landing-alert-link{padding:0;border:0;background:transparent;color:var(--fr-color-brand-strong);font-size:var(--fr-text-sm);font-weight:500;cursor:pointer}
+.doc-landing-hero{display:flex;flex-direction:column;align-items:flex-start;gap:12px;width:100%}
+.doc-landing-headline{margin:0;font-size:27px;font-weight:600;line-height:var(--fr-leading-tight);color:var(--fr-color-ink);letter-spacing:var(--fr-tracking-display);text-wrap:balance}
+.doc-landing-chips{list-style:none;margin:0;padding:0;display:flex;flex-wrap:wrap;align-items:center;gap:6px}
+.doc-landing-chip,.doc-landing-library-count,.doc-landing-history-badge,.doc-landing-history-status{display:inline-flex;align-items:center;justify-content:center;font-size:var(--fr-text-xs);font-weight:500}
+.doc-landing-chip{min-height:22px;padding:0 9px;border-radius:var(--fr-radius-full);border:1px solid var(--fr-border-subtle);background:var(--fr-color-surface-soft);color:var(--fr-color-muted);letter-spacing:.01em}
+.doc-landing-engine-wrap{position:relative;width:100%}
+.doc-landing-preset-pill{width:100%;display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:4px;padding:4px;border-radius:var(--fr-radius-lg);border:1px solid var(--fr-border-subtle);background:var(--fr-color-surface-soft);box-shadow:var(--fr-shadow-ring);color:var(--fr-color-ink);font-size:var(--fr-text-sm);font-weight:500;text-align:left;cursor:pointer}
+.doc-landing-preset-pill.is-warning{border-color:color-mix(in srgb,var(--fr-warning) 36%,var(--fr-border-subtle))}
+.doc-landing-preset-pill:hover,.doc-landing-sample-btn:hover:not(:disabled),.doc-landing-sample-link:hover,.doc-landing-url-submit:hover:not(:disabled){background:var(--fr-color-surface-hover);border-color:var(--fr-color-line-strong)}
+.doc-landing-preset-pill:active,.doc-landing-cta:active:not(:disabled){transform:scale(.985)}
+.doc-landing-preset-segment{display:flex;align-items:center;justify-content:space-between;gap:8px;min-width:0;min-height:36px;padding:0 12px;border-radius:var(--fr-radius-sm);background:var(--fr-color-surface);box-shadow:var(--fr-shadow-thumb)}
+.doc-landing-preset-segment.is-langs{justify-content:center}
+.doc-landing-preset-service-group{display:inline-flex;align-items:center;gap:8px;min-width:0}
+.doc-landing-preset-dot{width:7px;height:7px;border-radius:var(--fr-radius-full);background:var(--fr-success-indicator);flex:none}
+.doc-landing-preset-dot.is-warning{background:var(--fr-warning)}
+.doc-landing-preset-dot.is-paused{background:var(--fr-color-muted)}
+.doc-landing-preset-service,.doc-landing-preset-langs,.doc-landing-history-title,.doc-landing-history-detail{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.doc-landing-preset-langs{color:var(--fr-color-muted)}
+.doc-landing-preset-chevron{color:var(--fr-color-muted);flex:none}
+.doc-landing-studio{width:100%}
+.doc-landing-drop{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;min-height:248px;padding:40px 28px 34px;border-radius:var(--fr-radius-xl);border:1.5px dashed var(--fr-color-line);background:var(--fr-color-surface-soft);text-align:center;cursor:pointer}
+.doc-landing-drop:hover,.doc-landing-drop.is-dragging{border-color:var(--fr-color-brand);background:var(--fr-color-brand-soft)}
+.doc-landing-drop.is-busy{cursor:default;border-style:solid;border-color:var(--fr-border-subtle);background:var(--fr-color-surface-soft)}
+.doc-landing-drop-icon{display:inline-flex;align-items:center;justify-content:center;width:48px;height:48px;border-radius:var(--fr-radius-lg);background:var(--fr-color-brand-soft);color:var(--fr-color-brand);margin-bottom:var(--fr-space-1);transition:background-color var(--fr-duration-fast) var(--fr-ease-out)}
+.doc-landing-drop:hover .doc-landing-drop-icon,.doc-landing-drop.is-dragging .doc-landing-drop-icon{background:var(--fr-color-surface);box-shadow:var(--fr-shadow-ring)}
+.doc-landing-drop-icon svg{width:22px;height:22px}
+.doc-landing-drop-title{margin:0;font-size:var(--fr-text-lg);font-weight:600;line-height:var(--fr-leading-heading);color:var(--fr-color-ink);letter-spacing:var(--fr-tracking-heading)}
+.doc-landing-drop-caption{margin:0;display:inline-flex;flex-wrap:wrap;align-items:center;justify-content:center;gap:6px;font-size:var(--fr-text-sm);line-height:1.5;color:var(--fr-color-muted);max-width:440px}
+.doc-landing-kbd{display:inline-flex;align-items:center;padding:1px 6px;border-radius:var(--fr-radius-xs);border:1px solid var(--fr-color-line);background:var(--fr-color-surface);color:var(--fr-color-muted);font-family:var(--fr-font-mono);font-size:var(--fr-text-xs);font-weight:500;line-height:1.35}
+.doc-landing-actions{display:inline-flex;flex-wrap:wrap;align-items:center;justify-content:center;gap:10px;margin-top:var(--fr-space-2)}
+.doc-landing-cta{min-height:36px;padding:0 20px;border:0;border-radius:var(--fr-radius-sm);background:var(--fr-color-brand-action-gradient);color:var(--fr-on-brand);font-size:var(--fr-text-base);font-weight:500;cursor:pointer;box-shadow:var(--fr-shadow-brand-action)}
+.doc-landing-cta:hover:not(:disabled){background:var(--fr-color-brand-action-gradient-hover)}
+.doc-landing-cta:disabled,.doc-landing-url-submit:disabled{opacity:.45;cursor:not-allowed}
+.doc-landing-sample-link{min-height:36px;padding:0 14px;border:1px solid var(--fr-border-subtle);border-radius:var(--fr-radius-sm);background:var(--fr-color-surface);color:var(--fr-color-ink);font-size:var(--fr-text-sm);font-weight:500;cursor:pointer}
+.doc-landing-samples{display:flex;flex-direction:column;align-items:center}
+.doc-landing-sample-row{display:flex;flex-wrap:wrap;justify-content:center;gap:6px;padding-top:var(--fr-space-1)}
+.doc-landing-progress{width:min(260px,80%);height:4px;margin-top:var(--fr-space-2);border-radius:var(--fr-radius-full);background:var(--fr-color-line);overflow:hidden}
+.doc-landing-progress-bar{display:block;width:100%;height:100%;border-radius:var(--fr-radius-full);background:var(--fr-color-brand);transform-origin:left center;transform:scaleX(.25);transition:transform var(--fr-duration-fast) var(--fr-ease-out)}
+.doc-landing-progress.is-indeterminate .doc-landing-progress-bar{animation:doc-landing-indeterminate 1.4s var(--fr-ease-in-out) infinite}
+@keyframes doc-landing-indeterminate{0%{transform:translate3d(-40%,0,0) scaleX(.35)}50%{transform:translate3d(40%,0,0) scaleX(.45)}100%{transform:translate3d(110%,0,0) scaleX(.35)}}
+.doc-landing-cancel,.doc-landing-library-clear{padding:3px 8px;border:0;border-radius:var(--fr-radius-xs);background:transparent;color:var(--fr-color-muted);font-size:var(--fr-text-sm);font-weight:500;cursor:pointer}
+.doc-landing-cancel:hover,.doc-landing-library-clear:hover:not(:disabled),.doc-landing-filter-pill:hover{color:var(--fr-color-ink);background:var(--fr-nav-hover)}
+.doc-landing-url-bar{display:flex;align-items:center;gap:var(--fr-space-2);padding:6px 6px 6px 14px;border-radius:var(--fr-radius-lg);border:1px solid var(--fr-border-subtle);background:var(--fr-color-surface);box-shadow:var(--fr-shadow-ring)}
+.doc-landing-url-bar:focus-within,.doc-landing-library-search:focus-within{border-color:var(--fr-color-brand-border);box-shadow:var(--fr-focus-ring)}
+.doc-landing-url-icon{flex:none;display:inline-flex;color:var(--fr-color-muted)}
+.doc-landing-url-icon svg{width:15px;height:15px}
+.doc-landing-url-bar input,.doc-landing-library-search input{flex:1;min-width:0;border:0;outline:none;background:transparent;color:var(--fr-color-ink);font-size:var(--fr-text-sm);line-height:1.5;padding:5px 0}
+.doc-landing-url-bar input:focus-visible,.doc-landing-library-search input:focus-visible{outline:none;outline-offset:0}
+.doc-landing-library-search input{padding:0}
+.doc-landing-url-bar input::placeholder,.doc-landing-library-search input::placeholder{color:var(--fr-color-muted)}
+.doc-landing-url-submit{min-height:30px;padding:0 12px;border-radius:var(--fr-radius-xs);border:1px solid var(--fr-color-line);background:var(--fr-color-surface-soft);color:var(--fr-color-ink);font-size:var(--fr-text-xs);font-weight:500;white-space:nowrap;cursor:pointer}
+.doc-landing-url-submit.is-ready{border-color:var(--fr-color-brand-action);background:var(--fr-color-brand-action);color:var(--fr-on-brand)}
+.doc-landing-url-submit.is-ready:hover:not(:disabled){background:var(--fr-color-brand-action-hover);border-color:var(--fr-color-brand-action-hover)}
+.doc-landing-caption{flex:none;display:flex;align-items:center;justify-content:center;gap:6px;padding:0 var(--fr-space-6) var(--fr-space-5);font-size:var(--fr-text-xs);line-height:1.5;color:var(--fr-color-muted);text-align:center}
+.doc-landing-paste-status,.doc-landing-error{width:100%;margin:0;padding:9px 12px;border-radius:var(--fr-radius-sm);font-size:var(--fr-text-sm);line-height:1.45}
+.doc-landing-paste-status{background:var(--fr-color-surface-soft);color:var(--fr-color-ink);border:1px solid var(--fr-border-subtle)}
+.doc-landing-error{background:var(--fr-danger-soft);color:var(--fr-danger);border:1px solid color-mix(in srgb,var(--fr-danger) 24%,transparent)}
+.doc-landing-library{display:flex;flex-direction:column;gap:var(--fr-space-3);min-width:0;min-height:0;height:100%;padding:var(--fr-space-6);background:var(--fr-color-canvas)}
+.doc-landing-library-header{flex:none;min-height:28px}
+.doc-landing-library-heading h2{margin:0;font-size:var(--fr-text-md);font-weight:600;color:var(--fr-color-ink);letter-spacing:var(--fr-tracking-heading)}
+.doc-landing-library-count{min-width:22px;height:20px;padding:0 7px;border-radius:var(--fr-radius-full);background:var(--fr-neutral-badge-bg);color:var(--fr-neutral-badge-ink);font-variant-numeric:tabular-nums}
+.doc-landing-library-search{flex:none;display:flex;align-items:center;gap:8px;padding:0 11px;min-height:34px;border-radius:var(--fr-radius-md);border:1px solid var(--fr-border-subtle);background:var(--fr-color-surface);box-shadow:var(--fr-shadow-xs);color:var(--fr-color-muted)}
+.doc-landing-library-search-clear,.doc-landing-history-remove{flex:none;display:inline-flex;align-items:center;justify-content:center;padding:0;border:0;background:transparent;color:var(--fr-color-muted);cursor:pointer}
+.doc-landing-library-search-clear{width:22px;height:22px;border-radius:var(--fr-radius-full)}
+.doc-landing-filter-row{flex:none;display:flex;flex-wrap:wrap;align-items:center;gap:6px}
+.doc-landing-filter-pill{display:inline-flex;align-items:center;justify-content:center;min-height:26px;padding:0 10px;border-radius:var(--fr-radius-full);border:1px solid transparent;background:transparent;color:var(--fr-color-muted);font-size:var(--fr-text-xs);font-weight:500;cursor:pointer}
+.doc-landing-filter-pill[aria-pressed="true"]{border-color:var(--fr-border-subtle);background:var(--fr-color-surface);color:var(--fr-color-ink);box-shadow:var(--fr-shadow-thumb)}
+.doc-landing-library-state,.doc-landing-library-error{margin:0;font-size:var(--fr-text-sm);color:var(--fr-color-muted)}
+.doc-landing-library-error{gap:8px;color:var(--fr-danger)}
+.doc-landing-library-empty{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;padding:24px 12px;color:var(--fr-color-muted);text-align:center}
+.doc-landing-library-empty strong{font-size:var(--fr-text-base);font-weight:500;color:var(--fr-color-ink)}
+.doc-landing-library-empty p{margin:0;font-size:var(--fr-text-sm);line-height:1.5}
+.doc-landing-history-list{flex:1 1 0;min-height:0;list-style:none;margin:0;padding:2px 2px 24px 0;display:flex;flex-direction:column;gap:8px;overflow-y:auto;overscroll-behavior:contain;scrollbar-width:thin;-webkit-mask-image:linear-gradient(to bottom,var(--fr-color-ink) calc(100% - 20px),transparent 100%);mask-image:linear-gradient(to bottom,var(--fr-color-ink) calc(100% - 20px),transparent 100%)}
+.doc-landing-history-item{position:relative;border-radius:var(--fr-radius-lg);border:1px solid var(--fr-border-subtle);background:var(--fr-color-surface)}
+.doc-landing-history-item:hover,.doc-landing-history-item:focus-within{border-color:var(--fr-color-line-strong);background:var(--fr-color-surface-hover)}
+.doc-landing-history-open{width:100%;min-width:0;display:flex;flex-direction:column;gap:7px;padding:12px 14px;border:0;border-radius:var(--fr-radius-lg);background:transparent;color:var(--fr-color-ink);text-align:left;cursor:pointer}
+.doc-landing-history-open:focus-visible{outline-offset:-2px}
+.doc-landing-history-top{display:flex;align-items:center;gap:8px;width:100%;min-width:0}
+.doc-landing-history-badge{flex:none;min-width:44px;height:20px;padding:0 6px;border-radius:var(--fr-radius-xs);background:var(--fr-neutral-badge-bg);color:var(--fr-neutral-badge-ink);font-family:var(--fr-font-mono);letter-spacing:.02em}
+.doc-landing-history-badge[data-tone="coral"]{background:color-mix(in srgb,var(--fr-color-brand) 10%,transparent);color:var(--fr-color-brand-strong)}
+.doc-landing-history-badge[data-tone="teal"]{background:color-mix(in srgb,var(--fr-info) 12%,transparent);color:var(--fr-info)}
+.doc-landing-history-badge[data-tone="sand"]{background:var(--fr-warning-soft);color:var(--fr-warning)}
+.doc-landing-history-badge[data-tone="violet"]{background:color-mix(in srgb,var(--fr-success) 11%,transparent);color:var(--fr-success)}
+.doc-landing-history-title{flex:1;min-width:0;font-size:var(--fr-text-base);font-weight:600;color:var(--fr-color-ink)}
+.doc-landing-history-time{flex:none;font-size:var(--fr-text-xs);color:var(--fr-color-muted);font-variant-numeric:tabular-nums;transition:opacity var(--fr-duration-micro) var(--fr-ease-out)}
+.doc-landing-history-detail{width:100%;min-width:0;font-size:var(--fr-text-xs);color:var(--fr-color-muted);font-variant-numeric:tabular-nums}
+.doc-landing-history-footer{display:flex;align-items:center;gap:10px;width:100%;min-width:0}
+.doc-landing-history-progress{flex:1;display:block;width:100%;height:4px;border-radius:var(--fr-radius-full);background:var(--fr-border-subtle);overflow:hidden}
+.doc-landing-history-progress i{display:block;width:100%;height:100%;border-radius:var(--fr-radius-full);transform-origin:left center}
+.doc-landing-history-progress i.is-progress{background:var(--fr-color-brand)}
+.doc-landing-history-progress i.is-complete{background:var(--fr-success-indicator)}
+.doc-landing-history-status{flex:none;min-height:18px;padding:0 6px;border-radius:var(--fr-radius-full);background:var(--fr-neutral-badge-bg);color:var(--fr-neutral-badge-ink);font-variant-numeric:tabular-nums}
+.doc-landing-history-status.is-complete{background:var(--fr-success-soft);color:var(--fr-success)}
+.doc-landing-history-status.is-progress{background:var(--fr-color-brand-soft);color:var(--fr-color-brand-on-soft)}
+.doc-landing-history-status.is-ocr{background:var(--fr-warning-soft);color:var(--fr-warning)}
+.doc-landing-history-remove{position:absolute;top:9px;right:10px;width:24px;height:24px;border-radius:var(--fr-radius-xs);opacity:0;pointer-events:none}
+.doc-landing-history-item:hover .doc-landing-history-remove,.doc-landing-history-item:focus-within .doc-landing-history-remove{opacity:1;pointer-events:auto}
+.doc-landing-history-remove:hover:not(:disabled){color:var(--fr-danger);background:var(--fr-danger-soft)}
+.doc-landing :is(button,.doc-landing-drop,.doc-landing-url-bar,.doc-landing-library-search,.doc-landing-history-item){transition:background-color var(--fr-duration-micro) var(--fr-ease-out),border-color var(--fr-duration-micro) var(--fr-ease-out),color var(--fr-duration-micro) var(--fr-ease-out),opacity var(--fr-duration-micro) var(--fr-ease-out),transform var(--fr-duration-instant) var(--fr-ease-out)}
+@media (hover:hover){.doc-landing-history-item:hover .doc-landing-history-time,.doc-landing-history-item:focus-within .doc-landing-history-time{opacity:0}}
+@media (max-width:960px){.doc-landing{display:flex;flex-direction:column;height:auto;min-height:100dvh;overflow:visible}.doc-landing-stage{height:auto;border-right:0;border-bottom:1px solid var(--fr-border-subtle)}.doc-landing-sheet,.doc-landing-history-list{overflow:visible}.doc-landing-header{padding:0 var(--fr-space-4)}.doc-landing-primary{padding:var(--fr-space-5) var(--fr-space-4) var(--fr-space-4)}.doc-landing-headline{font-size:24px}.doc-landing-drop{min-height:210px;padding:32px 20px 26px}.doc-landing-library{height:auto;padding:var(--fr-space-5) var(--fr-space-4) var(--fr-space-6)}.doc-landing-history-list{-webkit-mask-image:none;mask-image:none}}
+@media (max-width:520px){.doc-landing-preset-pill{grid-template-columns:minmax(0,1fr)}.doc-landing-preset-segment.is-langs{justify-content:flex-start}}
+@media (prefers-reduced-motion:reduce){.doc-landing-progress.is-indeterminate .doc-landing-progress-bar{animation:none;transform:scaleX(.5)}}
+@media (forced-colors:active){.doc-landing-drop:focus-visible,.doc-landing-url-bar:focus-within,.doc-landing-library-search:focus-within,.doc-landing-preset-pill:focus-visible{outline:2px solid Highlight;outline-offset:2px}.doc-landing-filter-pill[aria-pressed="true"]{outline:1px solid Highlight}}
+@media (any-pointer:coarse){.doc-landing-history-top{padding-right:30px}.doc-landing-history-remove{opacity:1;pointer-events:auto;min-width:32px;min-height:32px;top:6px;right:6px}.doc-landing-sample-link,.doc-landing-sample-btn,.doc-landing-filter-pill{min-height:36px}}
 </style>

@@ -563,9 +563,9 @@ watch(() => props.service, (service) => {
 
 <style scoped>
 .service-catalog { display: flex; flex-direction: column; height: min(650px, 70dvh); min-height: 0; color: var(--fr-color-ink, var(--ink)); background: transparent; }
-.service-group-navigation { margin: 0 var(--settings-navigation-inset, 12px) 14px; }
-.catalog-layout { display: grid; grid-template-columns: 292px minmax(0, 1fr); min-height: 0; flex: 1; overflow: hidden; border-top: 1px solid var(--fr-color-line, var(--line)); background: var(--fr-color-surface, var(--surface)); }
-.service-rail { display: flex; flex-direction: column; min-height: 0; padding: 16px 14px 16px 20px; border-right: 1px solid var(--fr-color-line, var(--line)); background: var(--fr-color-surface, var(--surface)); }
+.service-group-navigation { align-self: flex-start; max-width: calc(100% - var(--settings-navigation-inset, 12px) * 2); margin: 0 var(--settings-navigation-inset, 12px) 14px; }
+.catalog-layout { display: grid; grid-template-columns: 292px minmax(0, 1fr); min-height: 0; flex: 1; overflow: hidden; border-top: 1px solid var(--fr-border-subtle, var(--line)); background: var(--fr-color-surface, var(--surface)); }
+.service-rail { display: flex; flex-direction: column; min-height: 0; padding: 16px 14px 16px 20px; border-right: 1px solid var(--fr-border-subtle, var(--line)); background: var(--fr-color-surface, var(--surface)); }
 .rail-heading { flex-shrink: 0; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; margin: 0 0 10px; }
 .rail-heading > div { display: flex; flex: none; align-items: baseline; gap: 5px; min-width: 0; }
 .rail-heading strong { color: var(--fr-color-ink, var(--ink)); font-size: 13px; font-weight: 700; }
@@ -690,7 +690,7 @@ button:focus-visible, a:focus-visible { outline: var(--fr-focus-width, 2px) soli
   .service-catalog { height: auto; min-height: 0; }
   .service-group-navigation { display: none; }
   .catalog-layout { display: block; border-top: 0; }
-  .service-rail { border-right: 0; border-bottom: 1px solid var(--fr-color-line, var(--line)); padding: 10px 12px; }
+  .service-rail { border-right: 0; border-bottom: 1px solid var(--fr-border-subtle, var(--line)); padding: 10px 12px; }
   .rail-heading { margin-bottom: 6px; }
   .service-groups { min-height: 80px; }
   .directory-items { grid-template-columns: minmax(0, 1fr); }

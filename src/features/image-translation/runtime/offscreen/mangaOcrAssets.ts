@@ -73,16 +73,19 @@ export function subscribeMangaDownloadState(listener: (state?: MangaDownloadStat
 /** 删除只阻止新任务入队，已入队的工作仍由各自运行时完成，不中止其他调用方。 */
 export function withMangaModelAdmission<T>(operation: () => Promise<T>): Promise<T> {
     // 等待恢复的微任务运行前可能已开始下一次删除，入队时必须重新检查当前边界。
-    return removal ? removal.catch(() => undefined).then(() => withMangaModelAdmission(operation)) : operation();
+    return removal ? removal.then(() => withMangaModelAdmission(operation)) : operation();
 }
 
-/** 同一模块实例的两个会话队列共用删除边界；失败也须开放后续任务，重复删除复用当前操作。 */
+/** 同一模块实例的两个会话队列共用串行 FIFO 删除边界；并发删除不同模型依次执行，失败也须开放后续任务。 */
 export function withMangaModelRemoval(operation: () => Promise<void>): Promise<void> {
-    if (removal) return removal;
-    // removal 持有期间所有删除都复用它，只有该 finally 能释放。
-    const pending = Promise.resolve().then(operation).finally(() => {removal = undefined;});
-    removal = pending;
-    return pending;
+    const next = removal
+        ? removal.then(operation)
+        : Promise.resolve().then(operation);
+    const tail = next.then(() => undefined, () => undefined).finally(() => {
+        if (removal === tail) removal = undefined;
+    });
+    removal = tail;
+    return next;
 }
 async function downloadAsset(url:string,asset:{bytes:number;sha256:string},owner:number,signal?:AbortSignal,onProgress?:(bytes:number)=>void):Promise<ArrayBuffer> {
     // 同一公开加载请求的多个文件和备用来源共享身份，旧请求进入下一文件也不能夺回新请求的快照。
@@ -370,8 +373,15 @@ export async function mangaOcrModelStatus(externalDownload?: MangaDownloadState)
     const cache = await caches.open(MANGA_OCR_CACHE);
     const responses = await Promise.all(MANGA_OCR_ASSETS.map(asset => cache.match(ROOT + asset.path)));
     const bytes = responses.reduce((sum, response, index) => sum + (response ? MANGA_OCR_ASSETS[index].bytes : 0), 0);
-    const inpaintingReady = !!await cache.match(MANGA_INPAINT_ASSET.url);
-    const segmentationReady=!!await cache.match(MANGA_TEXT_SEGMENTATION_ASSET.url);
+    const [enRec, enDict, inpaintHit, segHit] = await Promise.all([
+        cache.match(V5_EN_INT8_REC_ASSET.url),
+        cache.match(V5_EN_DICT_ASSET.url),
+        cache.match(MANGA_INPAINT_ASSET.url),
+        cache.match(MANGA_TEXT_SEGMENTATION_ASSET.url),
+    ]);
+    const optionalEnBytes = (enRec ? V5_EN_INT8_REC_ASSET.bytes : 0) + (enDict ? V5_EN_DICT_ASSET.bytes : 0);
+    const inpaintingReady = !!inpaintHit;
+    const segmentationReady = !!segHit;
     // 设置页的离线导入与 Offscreen/Worker 属于不同模块实例，共享缓存后解除旧的暂停/失败提示。
     let activeDownload = download ?? externalDownload;
     if (activeDownload && ['paused','error'].includes(activeDownload.phase)) {
@@ -381,7 +391,7 @@ export async function mangaOcrModelStatus(externalDownload?: MangaDownloadState)
             activeDownload = undefined;
         }
     }
-    return {ready: bytes === MANGA_OCR_MODEL_BYTES, bytes: bytes + (inpaintingReady ? MANGA_INPAINT_ASSET.bytes : 0)+(segmentationReady?MANGA_TEXT_SEGMENTATION_ASSET.bytes:0), inpaintingReady,segmentationReady,source:'auto',...(activeDownload?{download:{...activeDownload}}:{})};
+    return {ready: bytes === MANGA_OCR_MODEL_BYTES, bytes: bytes + optionalEnBytes + (inpaintingReady ? MANGA_INPAINT_ASSET.bytes : 0)+(segmentationReady?MANGA_TEXT_SEGMENTATION_ASSET.bytes:0), inpaintingReady,segmentationReady,source:'auto',...(activeDownload?{download:{...activeDownload}}:{})};
 }
 
 export type MangaModelAssetKind = 'ocr' | 'inpainting' | 'segmentation' | 'all';
@@ -395,7 +405,11 @@ export async function removeMangaModelAsset(kind: MangaModelAssetKind): Promise<
     const owner = downloadOwner;
     const cache = await caches.open(MANGA_OCR_CACHE);
     if (kind === 'ocr') {
-        await Promise.all(MANGA_OCR_ASSETS.map(asset => cache.delete(ROOT + asset.path)));
+        await Promise.all([
+            ...MANGA_OCR_ASSETS.map(asset => cache.delete(ROOT + asset.path)),
+            cache.delete(V5_EN_INT8_REC_ASSET.url),
+            cache.delete(V5_EN_DICT_ASSET.url),
+        ]);
         if (downloadOwner === owner && download && MANGA_OCR_ASSETS.some(asset => asset.path.endsWith('/' + download!.file))) {
             download = undefined;
             downloadOwner = undefined;

@@ -218,8 +218,10 @@ export function layoutImageTextSecant(
         options.text.length > MAX_IMAGE_LAYOUT_TEXT_LENGTH
         || !Number.isFinite(options.width)
         || !Number.isFinite(options.height)
+        || !Number.isFinite(options.maxFontSize)
         || options.width <= 0
         || options.height <= 0
+        || options.maxFontSize <= 0
     ) {
         return {lines: [], fontSize: 0, lineHeight: 0, secantSteps: 0, totalHeight: 0};
     }
@@ -231,8 +233,9 @@ export function layoutImageTextSecant(
     const weight = normalizeImageFontWeight(options.fontWeight);
     const isBodyText = options.isBodyText ?? false;
     const baseSpacing = options.lineSpacing ?? (isBodyText ? BODY_COMFORTABLE_LEADING_MIN : 1.18);
-    const minSize = options.minFontSize ?? MIN_LEGIBLE_FONT_SIZE;
-    const hardFloor = options.minFontSize === undefined ? HARD_MIN_FONT_SIZE : minSize;
+    const effectiveMax = options.maxFontSize;
+    const minSize = Math.min(options.minFontSize ?? MIN_LEGIBLE_FONT_SIZE, effectiveMax);
+    const hardFloor = Math.min(options.minFontSize === undefined ? HARD_MIN_FONT_SIZE : minSize, minSize);
     const telemetry = options.telemetry;
 
     const paragraphs = normalized.split('\n').map(line => line.trim());
@@ -495,7 +498,7 @@ export function layoutImageTextSecant(
     };
 
     let activeMinSize = minSize;
-    const upper = Math.min(options.maxFontSize, Math.max(minSize, (options.height / baseSpacing) * 1.15));
+    const upper = Math.min(effectiveMax, Math.max(minSize, (options.height / baseSpacing) * 1.15));
     let estSize = upper;
     if (!fitsArithmetic(upper)) {
         let low = minSize;

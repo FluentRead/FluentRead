@@ -492,9 +492,9 @@ describe('基于共享 ONNX PaddleOCR 的统一 OCR 运行时', () => {
         expect(mocks.mangaRecognize.mock.calls.at(-1)).toHaveLength(8);
     });
 
-    it('已知非 SVG 图片尺寸时跳过重复 DOM Image 解码，SVG 与非法 dimensions 仍安全校验', async () => {
+    it('已知非 SVG 普通图片尺寸时跳过重复 DOM Image 解码，area 预处理、SVG 与非法 dimensions 仍安全校验', async () => {
         const result = await recognizeImage('data:image/png;base64,known-size', 'en', undefined, {
-            profile: 'area',
+            profile: 'image',
             dimensions: {width: 320, height: 180},
         });
         expect(result).toEqual([sampleLine()]);
@@ -508,16 +508,23 @@ describe('基于共享 ONNX PaddleOCR 的统一 OCR 运行时', () => {
             expect.any(Function),
             undefined,
             'image',
-            {skipImageEvidence: true},
         );
 
-        // SVG 必须继续解码出 HTMLImageElement 供 Worker 栅格化，即使传入了 dimensions
-        await recognizeImage('data:image/svg+xml;base64,PHN2Zz48L3N2Zz4=', 'en', undefined, {
+        // area 需要 2× + 10px 留白预处理，即使传入 dimensions 也必须解码以执行预处理
+        await recognizeImage('data:image/png;base64,area-size', 'en', undefined, {
             profile: 'area',
-            dimensions: {width: 120, height: 60},
+            dimensions: {width: 320, height: 180},
         });
         expect(createdImages).toHaveLength(1);
         expect(createdImages[0].src).toBe('');
+
+        // SVG 必须继续解码出 HTMLImageElement 供 Worker 栅格化，即使传入了 dimensions
+        await recognizeImage('data:image/svg+xml;base64,PHN2Zz48L3N2Zz4=', 'en', undefined, {
+            profile: 'image',
+            dimensions: {width: 120, height: 60},
+        });
+        expect(createdImages).toHaveLength(2);
+        expect(createdImages[1].src).toBe('');
 
         // 非法 dimensions 直接报错且不触发解码或推理
         const callCount = mocks.mangaRecognize.mock.calls.length;
@@ -527,8 +534,19 @@ describe('基于共享 ONNX PaddleOCR 的统一 OCR 运行时', () => {
                 dimensions: bad,
             })).rejects.toThrow('图片尺寸无效');
         }
-        expect(createdImages).toHaveLength(1);
+        expect(createdImages).toHaveLength(2);
         expect(mocks.mangaRecognize).toHaveBeenCalledTimes(callCount);
+    });
+
+    it('storeCachedImageRecognition 重复写入同键时正确扣除旧字节，避免 OCR LRU 容量饥饿至 0', () => {
+        const bigImage = `data:image/png;base64,${'A'.repeat(4_000_000)}`;
+        const otherImage = `data:image/png;base64,${'B'.repeat(1_000_000)}`;
+        const line = [sampleLine()];
+        storeCachedImageRecognition(bigImage, 'en', line);
+        storeCachedImageRecognition(bigImage, 'en', line);
+        storeCachedImageRecognition(otherImage, 'en', line);
+        expect(lookupCachedImageRecognition(otherImage, 'en')).toEqual(line);
+        expect(lookupCachedImageRecognition(bigImage, 'en')).toEqual(line);
     });
 });
 

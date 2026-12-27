@@ -5,6 +5,7 @@
  * 模块边界：仅通过类型依赖 sceneIr 并复用 harmonization.resolveImageFontFamily；无 DOM 挂载、无网络请求、无全局状态，仅作用于调用方传入的 2D 渲染上下文。
  */
 import type {RenderTextBlock} from '../core/sceneIr';
+import {getImageTextDirection} from '../textBoundary';
 import {resolveImageFontFamily} from './harmonization';
 
 /** 兼容 RenderTextBlock、renderPlan 与 hybridCompositor 的可绘制文本块结构契约。 */
@@ -24,7 +25,8 @@ export function drawSingleRenderTextBlock(
     ctx: TextBlockDrawContext,
     block: DrawableRenderTextBlock,
 ): void {
-    const lines = block.lines && block.lines.length > 0
+    if (!Number.isFinite(block.fontSize) || block.fontSize <= 0) return;
+    const lines = block.lines !== undefined
         ? block.lines
         : block.text
             ? [block.text]
@@ -44,6 +46,7 @@ export function drawSingleRenderTextBlock(
         ctx.rect(block.bbox.x0, block.bbox.y0, boxWidth, boxHeight);
         ctx.clip();
         ctx.font = `${block.fontWeight} ${block.fontSize}px ${fontFamily}`;
+        ctx.direction = getImageTextDirection(lines.join('\n'));
         ctx.textAlign = block.align;
         ctx.textBaseline = 'middle';
 

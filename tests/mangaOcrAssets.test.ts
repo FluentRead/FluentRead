@@ -1,5 +1,6 @@
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 import {MANGA_INPAINT_ASSET, MANGA_OCR_ASSETS, MANGA_OCR_CACHE, MANGA_OCR_MODEL_BYTES,MANGA_TEXT_SEGMENTATION_ASSET, MangaModelAssetError,
+    V5_EN_DICT_ASSET, V5_EN_INT8_REC_ASSET,
     assertMangaOcrActive, isMangaInpaintAssetCached, loadMangaInpaintAsset, loadMangaOcrAssets, mangaOcrModelStatus, removeMangaOcrAssets, importMangaModel,loadMangaTextSegmentationAsset,subscribeMangaDownloadState,withMangaModelAdmission,withMangaModelRemoval} from '@/src/features/image-translation/runtime/offscreen/mangaOcrAssets';
 import {createVirtualModelResponsePort, virtualModelBuffer} from './helpers/virtualModelResponse';
 // 资源生命周期使用显式虚拟容量，不伪装为真实 ONNX；实际 wire 与固定配方由独立测试及外部字节 replay 验证。
@@ -224,7 +225,7 @@ describe('漫画模型固定版本和完整性',()=>{
         expect(await mangaOcrModelStatus()).toEqual({ready:false,bytes:0,inpaintingReady:false,segmentationReady:false,source:'auto'});
         cache.match.mockImplementation(async(url:string)=>MANGA_OCR_ASSETS.some(asset=>url.endsWith(asset.path))?response(1):undefined);
         expect(await mangaOcrModelStatus()).toEqual({ready:true,bytes:MANGA_OCR_MODEL_BYTES,inpaintingReady:false,segmentationReady:false,source:'auto'});
-        cache.match.mockResolvedValue(response(1));expect(await mangaOcrModelStatus()).toEqual({ready:true,bytes:MANGA_OCR_MODEL_BYTES+MANGA_INPAINT_ASSET.bytes+MANGA_TEXT_SEGMENTATION_ASSET.bytes,inpaintingReady:true,segmentationReady:true,source:'auto'});
+        cache.match.mockResolvedValue(response(1));expect(await mangaOcrModelStatus()).toEqual({ready:true,bytes:MANGA_OCR_MODEL_BYTES+V5_EN_INT8_REC_ASSET.bytes+V5_EN_DICT_ASSET.bytes+MANGA_INPAINT_ASSET.bytes+MANGA_TEXT_SEGMENTATION_ASSET.bytes,inpaintingReady:true,segmentationReady:true,source:'auto'});
         expect(await isMangaInpaintAssetCached()).toBe(true);
         cache.match.mockResolvedValueOnce(undefined);
         expect(await isMangaInpaintAssetCached()).toBe(false);
@@ -275,12 +276,16 @@ describe('漫画模型固定版本和完整性',()=>{
 });
 
 describe('可选离线 CTD 模型',()=>{
-    it('共用删除边界，重复删除复用同promise，失败删除后仍允许cached-only准备',async()=>{
-        const gate=deferred<void>(),remove=vi.fn(()=>gate.promise),duplicate=vi.fn(async()=>{});
-        const removal=withMangaModelRemoval(remove);expect(withMangaModelRemoval(duplicate)).toBe(removal);
+    it('共用删除边界，并发删除不同模型按 FIFO 串行执行，失败删除后仍允许cached-only准备',async()=>{
+        const gate=deferred<void>(),order:string[]=[],remove=vi.fn(async()=>{order.push('first-start');await gate.promise;order.push('first-end');}),second=vi.fn(async()=>{order.push('second');});
+        const removal=withMangaModelRemoval(remove);
+        const queuedRemoval=withMangaModelRemoval(second);
         const queued=withMangaModelAdmission(()=>loadMangaTextSegmentationAsset());
-        await Promise.resolve();expect(cache.match).not.toHaveBeenCalled();expect(duplicate).not.toHaveBeenCalled();
-        gate.resolve();await removal;await expect(queued).resolves.toBeUndefined();expect(remove).toHaveBeenCalledOnce();
+        await Promise.resolve();await Promise.resolve();
+        expect(cache.match).not.toHaveBeenCalled();expect(second).not.toHaveBeenCalled();
+        gate.resolve();await Promise.all([removal,queuedRemoval]);await expect(queued).resolves.toBeUndefined();
+        expect(remove).toHaveBeenCalledOnce();expect(second).toHaveBeenCalledOnce();
+        expect(order).toEqual(['first-start','first-end','second']);
         const failure=new Error('delete failure'),bad=withMangaModelRemoval(async()=>{throw failure;});
         const after=withMangaModelAdmission(()=>loadMangaTextSegmentationAsset());await expect(bad).rejects.toBe(failure);await after;
         expect(cache.match).toHaveBeenCalledTimes(2);expect(fetch).not.toHaveBeenCalled();

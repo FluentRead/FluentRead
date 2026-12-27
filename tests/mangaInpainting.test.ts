@@ -1272,4 +1272,37 @@ describe('漫画局部神经修补',()=>{
             await runtime.dispose();
         }
     });
+
+    it('inpaintPatch 复用准入、串行队列、错误释放与空闲释放生命周期', async () => {
+        vi.useFakeTimers();
+        const patch = {image: new Float32Array(12), mask: new Float32Array(4), width: 2, height: 2};
+        const out = new Float32Array(12).fill(0.5);
+        const port = {
+            run: vi.fn()
+                .mockResolvedValueOnce(out)
+                .mockRejectedValueOnce(new Error('patch fail')),
+            release: vi.fn().mockRejectedValueOnce(new Error('release fail')),
+        };
+        const create = vi.fn(async () => port);
+        const runtime = createMangaInpaintingRuntime(create);
+        try {
+            expect(await runtime.inpaintPatch(patch)).toBe(out);
+            expect(create).toHaveBeenCalledTimes(1);
+            await expect(runtime.inpaintPatch(patch)).rejects.toThrow('patch fail');
+            expect(port.release).toHaveBeenCalledTimes(1);
+
+            const ac = new AbortController();
+            const abortedPort = {run: vi.fn(async () => {ac.abort(); throw Object.assign(new Error('aborted'), {name: 'AbortError'});}), release: vi.fn(async () => undefined)};
+            const abortedRuntime = createMangaInpaintingRuntime(async () => abortedPort);
+            await expect(abortedRuntime.inpaintPatch(patch, ac.signal)).rejects.toMatchObject({name: 'AbortError'});
+            expect(abortedPort.release).not.toHaveBeenCalled();
+
+            await vi.advanceTimersByTimeAsync(180_000);
+            await Promise.resolve();
+            expect(abortedPort.release).toHaveBeenCalledTimes(1);
+        } finally {
+            await runtime.dispose();
+            vi.useRealTimers();
+        }
+    });
 });

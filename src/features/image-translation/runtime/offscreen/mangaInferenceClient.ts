@@ -140,7 +140,20 @@ export function createMangaInferenceClient(createWorker: () => Worker, options?:
             return operation();
         });
     }
-    function terminate() { clearWarmIdle();clearSegIdle();ports.clear(); orphanWarm = false; const current = worker; worker = undefined; executionProviders = []; if (residency && engineId) residency.markDisposed(engineId); current?.terminate(); }
+    function terminate(reason?: Error) {
+        clearWarmIdle();
+        clearSegIdle();
+        ports.clear();
+        orphanWarm = false;
+        const currentActive = active;
+        active = undefined;
+        const current = worker;
+        worker = undefined;
+        executionProviders = [];
+        if (residency && engineId) residency.markDisposed(engineId);
+        current?.terminate();
+        currentActive?.reject(reason ?? new Error('本地推理 Worker 已终止'));
+    }
     function keepSegWarm(){
         clearSegIdle();const current=worker,epoch=segEpoch;
         if(!current||!ports.has('seg'))return;
@@ -387,8 +400,25 @@ export function createMangaInferenceClient(createWorker: () => Worker, options?:
             try{return await admitted(owner,()=>request<Uint8Array>(requestMessage,signal,progress,inputFactory));}
             finally{if(owner===generation)keepSegWarm();}
         },
-        async release(kind: 'ocr' | 'inpaint'|'seg') { if(kind==='seg')clearSegIdle();ports.delete(kind); if (worker) await request({type: `dispose-${kind}`});if(kind==='seg')ports.delete(kind); if (!ports.size) { terminate(); cpu = false; } },
-        dispose() { generation++; active?.reject(new DOMException('漫画处理已取消', 'AbortError')); terminate(); downloadState = undefined; cpu = false; stage = 'idle'; },
+        async release(kind: 'ocr' | 'inpaint' | 'seg') {
+            if (kind === 'seg') clearSegIdle();
+            ports.delete(kind);
+            if (!worker) {
+                cpu = false;
+                return;
+            }
+            const disposeType = `dispose-${kind}` as const;
+            await schedule(laneOf(disposeType), () => withLocalInferenceBudget(async () => {
+                ports.delete(kind);
+                if (worker) await attempt<void>({type: disposeType});
+                ports.delete(kind);
+                if (!ports.size && !active && ocrQueue.length === 0 && inpaintQueue.length === 0) {
+                    terminate();
+                    cpu = false;
+                }
+            }));
+        },
+        dispose() { generation++; terminate(new DOMException('漫画处理已取消', 'AbortError')); downloadState = undefined; cpu = false; stage = 'idle'; },
     };
 }
 

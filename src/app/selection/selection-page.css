@@ -48,8 +48,8 @@ html, body, #app { box-sizing: border-box; width: 100%; height: 100%; min-width:
     --fr-color-surface-soft: #232833;
     --fr-color-ink: #f1f3f7;
     --fr-color-muted: #b0b9ca;
-    --fr-color-line: #2f3542;
-    --fr-color-line-strong: #434b5c;
+    --fr-color-line: #394152;
+    --fr-color-line-strong: #525d73;
     color-scheme: dark;
     -webkit-font-smoothing: antialiased;
   }

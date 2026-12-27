@@ -7,7 +7,7 @@
 import {createHash, randomUUID} from 'node:crypto';
 import {createRequire} from 'node:module';
 import {availableParallelism} from 'node:os';
-import {readFile, open, mkdir, rename, rm, stat} from 'node:fs/promises';
+import {readFile, open, mkdir, rename, rm, stat, type FileHandle} from 'node:fs/promises';
 import {resolve} from 'node:path';
 import {Worker} from 'node:worker_threads';
 import {crc32 as nativeCrc32, deflateRawSync, inflateRawSync} from 'node:zlib';
@@ -36,6 +36,7 @@ const HUGE_WASM_THRESHOLD_BYTES = 2 * 1024 * 1024;
 const MEDIUM_ENTRY_THRESHOLD_BYTES = 64 * 1024;
 const DEFAULT_COMPACT_CONCURRENCY = 6;
 const MAX_ADAPTIVE_CONCURRENCY = 10;
+const FILE_COMPARE_CHUNK_BYTES = 1024 * 1024;
 
 function resolveCompactTargetFiles(entries: readonly StandardZipEntry[], requiredWasmFiles: readonly string[]): readonly string[] {
     const requiredSet = new Set(requiredWasmFiles);
@@ -217,12 +218,57 @@ function verifyDeflate(compact: Buffer, original: Buffer): void {
     requireZip(inflateRawSync(compact, {maxOutputLength: original.length + 1}).equals(original), '压缩流解压字节不一致');
 }
 
-async function atomicWrite(file: string, bytes: Buffer, validate: () => Promise<void>, mode = 0o666): Promise<void> {
+async function writeAllBuffers(handle: FileHandle, parts: readonly Buffer[]): Promise<void> {
+    for (const part of parts) {
+        let offset = 0;
+        while (offset < part.length) {
+            const {bytesWritten} = await handle.write(part, offset, part.length - offset);
+            if (bytesWritten <= 0) {
+                throw new Error('写入临时文件未推进字节偏移');
+            }
+            offset += bytesWritten;
+        }
+    }
+}
+
+async function fileEqualsBuffer(file: string, expected: Buffer): Promise<boolean> {
+    const handle = await open(file, 'r');
+    try {
+        const info = await handle.stat();
+        if (info.size !== expected.length) return false;
+        const chunk = Buffer.allocUnsafe(Math.min(FILE_COMPARE_CHUNK_BYTES, expected.length));
+        let offset = 0;
+        while (offset < expected.length) {
+            const target = Math.min(chunk.length, expected.length - offset);
+            const {bytesRead} = await handle.read(chunk, 0, target, offset);
+            if (bytesRead === 0) return false;
+            if (!chunk.subarray(0, bytesRead).equals(expected.subarray(offset, offset + bytesRead))) return false;
+            offset += bytesRead;
+        }
+        const tail = Buffer.allocUnsafe(1);
+        const {bytesRead: extraBytes} = await handle.read(tail, 0, 1, offset);
+        return extraBytes === 0;
+    } finally {
+        await handle.close();
+    }
+}
+
+async function atomicWrite(
+    file: string,
+    payload: Buffer | readonly Buffer[],
+    validate: () => Promise<void>,
+    mode = 0o666,
+): Promise<void> {
     const temporary = `${file}.${randomUUID()}.tmp`;
     // 只有成功独占创建后才拥有清理权；碰撞时不能删除别的构建写下的临时文件。
     const handle = await open(temporary, 'wx', mode);
     try {
-        try {await handle.writeFile(bytes);} finally {await handle.close();}
+        try {
+            if (Buffer.isBuffer(payload)) await handle.writeFile(payload);
+            else await writeAllBuffers(handle, payload);
+        } finally {
+            await handle.close();
+        }
         await validate();
         await rename(temporary, file);
     } catch (error) {
@@ -271,7 +317,7 @@ async function runWorkerTask(worker: Worker, taskId: number, data: Buffer, timeo
                 const payload = value as {id?: unknown; bytes?: unknown; error?: unknown};
                 if (payload.id !== taskId) return;
                 if (payload.bytes instanceof Uint8Array) {
-                    finish(true, Buffer.from(payload.bytes));
+                    finish(true, Buffer.from(payload.bytes.buffer, payload.bytes.byteOffset, payload.bytes.byteLength));
                     return;
                 }
                 if (typeof payload.error === 'string' && payload.error.length > 0) {
@@ -342,7 +388,8 @@ async function compressMissesInWorkerPool(
                     cacheDirReady ??= mkdir(cache, {recursive: true}).then(() => undefined);
                     await cacheDirReady;
                     const file = resolve(cache, `${item.sha256}.deflate-cache`);
-                    await atomicWrite(file, Buffer.concat([createHash('sha256').update(compact).digest(), compact]), async () => {});
+                    const digest = createHash('sha256').update(compact).digest();
+                    await atomicWrite(file, [digest, compact], async () => {});
                     results.set(item.sha256, compact);
                 } catch (error) {
                     if (!failed) {
@@ -498,10 +545,36 @@ export async function compactExtensionZip(zipPath: string, root: string,
         }
     }
 
+    const uniqueEntries = [...uniqueBySha256.entries()];
+    const cacheHits = new Array<{compact: Buffer; sha256: string; cacheHit: true} | null>(uniqueEntries.length).fill(null);
+    const cacheReadConcurrency = Math.min(Math.max(1, availableParallelism()), MAX_ADAPTIVE_CONCURRENCY, uniqueEntries.length);
+    let nextCacheIndex = 0;
+    let cacheReadFailed = false;
+    let firstCacheError: unknown;
+    const readSlot = async (): Promise<void> => {
+        while (!cacheReadFailed && nextCacheIndex < uniqueEntries.length) {
+            const index = nextCacheIndex;
+            nextCacheIndex += 1;
+            const [sha256, bytes] = uniqueEntries[index]!;
+            try {
+                cacheHits[index] = await tryReadCachedDeflate(bytes, sha256, cache);
+            } catch (error) {
+                if (!cacheReadFailed) {
+                    cacheReadFailed = true;
+                    firstCacheError = error;
+                }
+                return;
+            }
+        }
+    };
+    await Promise.all(Array.from({length: cacheReadConcurrency}, () => readSlot()));
+    if (cacheReadFailed) throw firstCacheError;
+
     const compactBySha256 = new Map<string, {compact: Buffer; cacheHit: boolean}>();
     const misses: ZopfliMissTask[] = [];
-    for (const [sha256, bytes] of uniqueBySha256.entries()) {
-        const hit = await tryReadCachedDeflate(bytes, sha256, cache);
+    for (let index = 0; index < uniqueEntries.length; index += 1) {
+        const [sha256, bytes] = uniqueEntries[index]!;
+        const hit = cacheHits[index];
         if (hit) compactBySha256.set(sha256, {compact: hit.compact, cacheHit: true});
         else misses.push({sha256, bytes});
     }
@@ -540,7 +613,7 @@ export async function compactExtensionZip(zipPath: string, root: string,
 
     const output = replacements.size > 0 ? repack(original, layout, replacements) : original;
     verifyPreservationInternal(original, output, {layout, decodedEntries, verifiedReplacements: replacements});
-    const validate = async () => requireZip((await readFile(zipPath)).equals(original), '压缩期间 ZIP 已被其他任务改写');
+    const validate = async () => requireZip(await fileEqualsBuffer(zipPath, original), '压缩期间 ZIP 已被其他任务改写');
     if (output !== original) {
         const mode = (await stat(zipPath)).mode;
         await atomicWrite(zipPath, output, validate, mode);

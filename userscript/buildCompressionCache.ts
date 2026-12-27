@@ -11,27 +11,32 @@ import {gunzipSync} from 'node:zlib';
 
 const pending = new Map<string, Promise<Buffer>>();
 const digest = (bytes: Uint8Array) => createHash('sha256').update(bytes).digest('hex');
-const LARGE_SOURCE_MEMO_THRESHOLD = 65_536;
-const sourceDigestCache = new Map<string, {mtimeMs: number; ctimeMs: number; size: number; ino: number; digest: string}>();
+// 避免粗糙文件系统时间刻度下（如 Linux ext4 1-4ms tick）同尺寸原地覆写误命中摘要缓存。
+const RACY_CLEAN_WINDOW_NS = 1_000_000_000n;
+const sourceDigestCache = new Map<string, {mtimeNs: bigint; ctimeNs: bigint; size: bigint; ino: bigint; digest: string}>();
+
+function isStableTimestamp(info: {mtimeNs: bigint; ctimeNs: bigint}): boolean {
+    const nowNs = BigInt(Date.now()) * 1_000_000n;
+    return nowNs >= info.mtimeNs + RACY_CLEAN_WINDOW_NS && nowNs >= info.ctimeNs + RACY_CLEAN_WINDOW_NS;
+}
 
 function fileDigest(file: string, optional: boolean): string {
     let info;
-    try {info = statSync(file);}
+    try {info = statSync(file, {bigint: true});}
     catch (error) {
         if (optional && (error as NodeJS.ErrnoException).code === 'ENOENT') return digest(Buffer.alloc(0));
         throw error;
     }
-    if (info.size >= LARGE_SOURCE_MEMO_THRESHOLD) {
+    if (isStableTimestamp(info)) {
         const cached = sourceDigestCache.get(file);
-        if (cached && cached.mtimeMs === info.mtimeMs && cached.ctimeMs === info.ctimeMs
+        if (cached && cached.mtimeNs === info.mtimeNs && cached.ctimeNs === info.ctimeNs
             && cached.size === info.size && cached.ino === info.ino) {
             return cached.digest;
         }
-        const computed = digest(readFileSync(file));
-        sourceDigestCache.set(file, {mtimeMs: info.mtimeMs, ctimeMs: info.ctimeMs, size: info.size, ino: info.ino, digest: computed});
-        return computed;
     }
-    return digest(readFileSync(file));
+    const computed = digest(readFileSync(file));
+    sourceDigestCache.set(file, {mtimeNs: info.mtimeNs, ctimeNs: info.ctimeNs, size: info.size, ino: info.ino, digest: computed});
+    return computed;
 }
 
 function cachePath(input: Buffer, root: string, variant = ''): string {

@@ -7,7 +7,7 @@
 import {resolve} from 'node:path';
 import {normalizePath, transformWithEsbuild, type Plugin} from 'vite-userscript';
 import {encodeUserscriptDataCompact} from '../buildDataEncoding';
-import {gzipLargeStandaloneUserscriptData} from '../buildGzip';
+import {gzipStandaloneUserscriptDataBest} from '../buildGzip';
 import {findFreeBrowserGlobals} from './browserShimPlugin';
 import {
     compatibilityPrelude,
@@ -49,7 +49,9 @@ export function classifyUserscriptCssTier(id: string, root: string): 'page' | 'o
 }
 
 function isBundledCssRequest(id: string): boolean {
+    if (!id.includes('.css') && !(id.includes('.vue?') && id.includes('type=style'))) return false;
     const [cleanId, query = ''] = id.split('?', 2);
+    if (!query) return cleanId.endsWith('.css');
     const params = new URLSearchParams(query);
     if (params.has('inline') || params.has('raw') || params.has('url')) return false;
     return cleanId.endsWith('.css') || (cleanId.endsWith('.vue') && params.get('type') === 'style');
@@ -87,6 +89,7 @@ export function createUserscriptCssPlugins(options: UserscriptCssBundleOptions):
             order: 'pre',
             handler(code, id) {
                 // page.css 使用 ?inline 进入 JS，必须在 Vite CSS 转换前排除不可达的扩展来源提示。
+                if (!id.includes('page.css')) return null;
                 if (normalizePath(id.split('?', 1)[0]) !== normalizePath(resolve(root, 'src/app/content/page.css'))) return null;
                 const withoutCorrectionBadge = code.replace(/\.fluent-read-bilingual-content\[data-fr-personal-correction="true"\]::after\s*\{[^}]*\}/gu, '');
                 return withoutCorrectionBadge === code ? null : {code: withoutCorrectionBadge, map: null};
@@ -108,28 +111,47 @@ export function createUserscriptCssPlugins(options: UserscriptCssBundleOptions):
                 const entry = Object.values(bundle).find((item) => item.type === 'chunk' && item.isEntry);
                 if (!entry || entry.type !== 'chunk') throw new Error('Userscript entry chunk was not generated');
 
-                const cssEntries = Object.entries(bundle).filter(([, item]) => item.type === 'asset' && item.fileName.endsWith('.css'));
+                const cssEntries = Object.entries(bundle)
+                    .filter(([, item]) => item.type === 'asset' && item.fileName.endsWith('.css'))
+                    .sort(([, a], [, b]) => {
+                        const nameA = a.type === 'asset' ? a.fileName : '';
+                        const nameB = b.type === 'asset' ? b.fileName : '';
+                        return nameA < nameB ? -1 : nameA > nameB ? 1 : 0;
+                    });
                 const pageCss = cssEntries.map(([, item]) => String(item.type === 'asset' ? item.source : '')).join('\n');
-                const pageCssBytes = await gzipLargeStandaloneUserscriptData(Buffer.from(pageCss, 'utf8'), root);
-                const compressedPageCss = encodeUserscriptDataCompact(pageCssBytes);
                 cssEntries.forEach(([fileName]) => delete bundle[fileName]);
 
-                const includedModuleIds = new Set(entry.moduleIds);
-                const rawOptionsCss = [...capturedOptionsCssByModule.entries()]
-                    .filter(([id]) => includedModuleIds.has(id))
-                    .map(([, css]) => css.replace(/@charset\s+["'][^"']+["'];?/giu, ''))
+                // 按 Rollup 确定的 entry.moduleIds 拓扑顺序拼接，避免 async transform() 完成顺序波动导致 CSS 层叠和 Zopfli 缓存抖动。
+                const seenModuleIds = new Set<string>();
+                const rawOptionsCss = entry.moduleIds
+                    .filter((id) => {
+                        if (seenModuleIds.has(id)) return false;
+                        seenModuleIds.add(id);
+                        return capturedOptionsCssByModule.has(id);
+                    })
+                    .map((id) => capturedOptionsCssByModule.get(id)!.replace(/@charset\s+["'][^"']+["'];?/giu, ''))
                     .filter((css) => css.trim().length > 0)
                     .join('\n');
-                let compressedOptionsCss = '';
-                if (rawOptionsCss) {
-                    const minifiedOptionsCss = (await transformWithEsbuild(
-                        rawOptionsCss,
-                        'userscript-options.css',
-                        {loader: 'css', minify: true},
-                    )).code;
-                    const optionsCssBytes = await gzipLargeStandaloneUserscriptData(Buffer.from(minifiedOptionsCss, 'utf8'), root);
-                    compressedOptionsCss = encodeUserscriptDataCompact(optionsCssBytes);
-                }
+
+                const [pageCssBytes, optionsCssBytes] = await Promise.all([
+                    gzipStandaloneUserscriptDataBest(Buffer.from(pageCss, 'utf8'), root, {
+                        minimumSize: 65_536,
+                        variant: 'standalone-pako-vs-zopfli-v1',
+                    }),
+                    rawOptionsCss
+                        ? transformWithEsbuild(
+                            rawOptionsCss,
+                            'userscript-options.css',
+                            {loader: 'css', minify: true},
+                        ).then(({code: minifiedOptionsCss}) => gzipStandaloneUserscriptDataBest(
+                            Buffer.from(minifiedOptionsCss, 'utf8'),
+                            root,
+                            {minimumSize: 65_536, variant: 'standalone-pako-vs-zopfli-v1'},
+                        ))
+                        : Promise.resolve<Buffer | undefined>(undefined),
+                ]);
+                const compressedPageCss = encodeUserscriptDataCompact(pageCssBytes);
+                const compressedOptionsCss = optionsCssBytes ? encodeUserscriptDataCompact(optionsCssBytes) : '';
 
                 // 兼容层在 Vite 主产物之外拼接，也需压缩空白和局部变量；不改语法或许可声明。
                 const preludeCode = (await transformWithEsbuild(

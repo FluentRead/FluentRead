@@ -93,7 +93,8 @@ export function mountVideoSubtitleTranslation(): () => void {
 const isMediaSubtitlePage = () => isXVideoPage() || isHtmlMediaPage();
 
 function mountVideoSubtitleRuntime(): () => void {
-  const platform = getCaptionPlatform(window.location);
+  const loc = window.location;
+  const platform = getCaptionPlatform(loc);
   const startPlatform = () => {
     let cancelled = false;
     let disposePlatform: (() => void) | undefined;
@@ -128,8 +129,8 @@ function mountVideoSubtitleRuntime(): () => void {
   // Coursera 只在播放器已发布可读取的完整轨时使用课程入口，未就绪时监听异步 track 挂载后升级。
   if (platform && platform !== 'coursera') return startPlatform();
   if (import.meta.env.BROWSER !== 'userscript' && platform === 'coursera') {
-    if (hasCourseraCourseTrack(document, window.location.href)) return startPlatform();
-    return mountCourseraWithTrackUpgrade(document, () => window.location.href, mountFallbackVideoSubtitleRuntime, startPlatform);
+    if (hasCourseraCourseTrack(document, loc.href)) return startPlatform();
+    return mountCourseraWithTrackUpgrade(document, () => loc.href, mountFallbackVideoSubtitleRuntime, startPlatform);
   }
   return mountFallbackVideoSubtitleRuntime();
 }
@@ -146,6 +147,9 @@ function mountFallbackVideoSubtitleRuntime(): () => void {
   let uiSyncTimer: number | undefined;
   let captionObserver: MutationObserver | undefined;
   let observedContainer: HTMLElement | null = null;
+  const disconnectObs = () => { captionObserver?.disconnect(); captionObserver = undefined; observedContainer = null; };
+  const clearMissing = () => { if (mediaMissingTimer) clearTimeout(mediaMissingTimer); mediaMissingTimer = undefined; };
+  const resetXMedia = () => { xSubtitleLoader.reset(); xSubtitleCues = []; capturedSubtitleTracks.clear(); };
   const nativeCaptionVisibility = createYoutubeNativeCaptionVisibility();
   let menuControls!: VideoRuntimeMenuControls;
   let subtitleOffsetMs = normalizeVideoSubtitleOffsetMs(config.videoSubtitleOffsetMs);
@@ -160,6 +164,8 @@ function mountFallbackVideoSubtitleRuntime(): () => void {
   const vidOn = () => config.on && config.videoTranslationEnabled;
   const vidVis = () => vidOn() && config.videoSubtitleVisible !== false;
   const vidSrcLang = () => isMediaSubtitlePage() ? config.videoSourceLanguage : undefined;
+  const prefHuman = () => config.videoPreferHumanSubtitles;
+  const dispMode = () => config.videoSubtitleDisplayMode;
   const videoMemoryPorts = () => ({getHref: () => loc.href, getSourceLanguageFallback: () => config.from, getTargetLanguage: () => config.to, getCues: () => asrTrack?.context ?? pretranslationCues, translate: translateVideoText, translateBatch: translateVideoTextBatchWithFallback, config, serviceId: config.videoService || config.service});
   const translateSubtitleWithMemory = (text: string, signal?: AbortSignal, sourceLang?: string, prefetch?: boolean): Promise<string> => translateVideoSubtitleWithMemory(text, signal, sourceLang, videoMemoryPorts(), prefetch === undefined ? undefined : {prefetch});
   const videoTranslator = new VideoTranslationCache((text, signal, prefetch) => translateSubtitleWithMemory(text, signal, vidSrcLang(), prefetch), {translateBatch: (texts, signal, prefetch, onSegment) => translateVideoSubtitlesBatchWithMemory(texts, signal, vidSrcLang(), videoMemoryPorts(), {prefetch}, undefined, onSegment)});
@@ -178,7 +184,7 @@ function mountFallbackVideoSubtitleRuntime(): () => void {
     isDestroyed: () => destroyed, getVideo: () => observedVideo, isEnabled: () => !destroyed && vidOn() && canReadVideo(),
     getSubtitleOffsetMs: () => subtitleOffsetMs, getCurrentTimeMs: () => getCurrentVideoTimeMs(), getCues: () => pretranslationCues,
     setSubtitleOffsetMs: (nextOffset) => { subtitleOffsetMs = nextOffset; resetTranslationState(); schedulePretranslation(); persistVideoConfig({videoSubtitleOffsetMs: nextOffset}); },
-    getTranslation: (text) => videoTranslator.peek(text) ?? pipeline.getLastTranslatedText(), getLanguages: () => ({sourceLanguage: srcCtx().getLanguage() || config.from, targetLanguage: config.to}),
+    getTranslation: (text) => videoTranslator.peek(text) ?? pipeline.lastTx(), getLanguages: () => ({sourceLanguage: srcCtx().getLanguage() || config.from, targetLanguage: config.to}),
     onBlindModeVisibilityChange: (hidden) => { if (hidden) resetTranslationState(); else scheduleUpdate(); }, onLoadDroppedSubtitles: (fileName, cues) => { const entry = {url: `dropped:${fileName}`, cues}; capturedSubtitleTracks.set('dropped:subtitle', entry); if (isMediaSubtitlePage()) xSubtitleCues = cues; setPretranslationTrack('dropped:subtitle', entry); scheduleUpdate(); updatePlayerUiState(); },
   });
   const reading = createVideoReadingPlayer({
@@ -186,13 +192,13 @@ function mountFallbackVideoSubtitleRuntime(): () => void {
     getCurrentTimeMs: () => getCurrentVideoTimeMs(),
     getSourceContext: () => ({key: pretranslationTrackKey, captured: capturedSubtitleTracks.get(pretranslationTrackKey), cues: pretranslationCues}),
     nativeSync: () => nativeFullscreen.sync(), scheduleLayout: () => scheduleSubtitleLayout(), updateMenu: () => updatePlayerUiState(),
-    updateCaption: () => { pipeline.clearLastSource(); scheduleUpdate(); }, resetCaption: (preserveReading) => resetTranslationState(false, preserveReading),
+    updateCaption: () => { pipeline.clearSrc(); scheduleUpdate(); }, resetCaption: (preserveReading) => resetTranslationState(false, preserveReading),
   });
   const learning = createVideoSentenceLearningSession({markUi: markVideoUi, place: learningPlacement.place,
     load: async () => (await import('../ui/VideoSentenceLearning.vue')).default,
     mount: (view, host, props) => {const app = createApp({render: () => h(view, props)}); app.use(createUiI18nPlugin({uiRoot: null})); try {app.mount(host);} catch (error) {app.unmount(); throw error;} return () => app.unmount();},
     readTarget: () => {const target = getTarget(); return target?.video === observedVideo ? target : null;},
-    canOpen: () => !destroyed && !isXVideoPage() && canReadVideo() && (!ai.isActive() || ai.getPhase() === 'ready' || ai.getProgress().captureMode === 'playback'),
+    canOpen: () => !destroyed && !isXVideoPage() && canReadVideo() && (!ai.act() || ai.ph() === 'ready' || ai.prog().captureMode === 'playback'),
     readProps: ({video}, onClose) => shallowReactive<MutableVideoSentenceLearningProps>({...getVideoLearningSource(video, loc, document), video, cues: srcCtx().getCues(),
       sourceLanguage: srcCtx().getLanguage() || config.from, targetLanguage: config.to, onClose, readingSession: reading.session,
       translate: (text, signal) => translateSubtitleWithMemory(text, signal, srcCtx().getLanguage() || undefined),
@@ -247,14 +253,14 @@ function mountFallbackVideoSubtitleRuntime(): () => void {
   let xSubtitleCues: VideoSubtitleCue[] = [];
 
   const xCaptionSource = new XCaptionSource(() => ({
-    video: observedVideo, player: getTarget()?.player, aiActive: ai.isActive(), aiCues: ai.getCues(),
+    video: observedVideo, player: getTarget()?.player, aiActive: ai.act(), aiCues: ai.cues(),
     enabled: vidVis(),
     sidecarCues: pretranslationTrackKey.startsWith('x:') ? pretranslationCues : [], language: config.videoSourceLanguage,
   }));
   const syncXVideoCaptionSource = () => xCaptionSource.sync();
 
   const canReadVideo = vidVis;
-  const canTranslateVideo = () => canReadVideo() && normalizeVideoSubtitleDisplayMode(config.videoSubtitleDisplayMode) !== 'original-only';
+  const canTranslateVideo = () => canReadVideo() && normalizeVideoSubtitleDisplayMode(dispMode()) !== 'original-only';
 
   const syncNativeCaptionVisibility = () => {
     const nextPlayer = vidOn() && isYouTubeVideoPage() ? targetPlayer() : null;
@@ -265,17 +271,17 @@ function mountFallbackVideoSubtitleRuntime(): () => void {
   const hasAdjustedTimeline = () => subtitleOffsetMs !== 0 && pretranslationCues.length > 0;
   const getAdjustedCaptionCue = () => selectVideoSubtitleCueAtOffset(pretranslationCues, getCurrentVideoTimeMs(), subtitleOffsetMs);
   const karaoke = createVideoSubtitleKaraoke(() => canReadVideo() ? observedVideo : null,
-    () => pipeline.getProgressiveCue() || getAdjustedCaptionCue(), () => subtitleOffsetMs);
+    () => pipeline.cue() || getAdjustedCaptionCue(), () => subtitleOffsetMs);
   const readCurrentCaptionText = (container: Element | null): string => {
     if (!container) return '';
     if (!hasAdjustedTimeline()) return readVisibleCaptionText(container);
     if (isYouTubeVideoPage() && document.querySelector('.ytp-subtitles-button')?.getAttribute('aria-pressed') === 'false') return '';
-    if (isXVideoPage() && !ai.isActive() && !xCaptionSource.isNativeCaptionActive()) return '';
+    if (isXVideoPage() && !ai.act() && !xCaptionSource.isNativeCaptionActive()) return '';
     return getAdjustedCaptionCue()?.text || '';
   };
 
   const getCachedVideoTranslation = (source: string, prefetch = false, cue?: VideoSubtitleCue): Promise<string> => {
-    if (config.videoPreferHumanSubtitles && isYouTubeVideoPage()) {
+    if (prefHuman() && isYouTubeVideoPage()) {
       const currentMs = getCurrentVideoTimeMs() - subtitleOffsetMs;
       const active = cue || findProgressiveVideoCaptionCue(pretranslationCues, source, currentMs);
       const time = prefetch && active ? active.startMs + active.durationMs / 2 : currentMs;
@@ -303,11 +309,11 @@ function mountFallbackVideoSubtitleRuntime(): () => void {
     tx: getCachedVideoTranslation, tr: videoTranslator, reading,
     coarse: () => coarsePointerQuery?.matches === true,
     clock: () => startCaptionClock(),
-    unobs: () => { captionObserver?.disconnect(); captionObserver = undefined; observedContainer = null; },
+    unobs: disconnectObs,
     ui: () => updatePlayerUiState(),
   });
   const resetTranslationState = (preserveCaptionWait = false, preserveReading = false) => pipeline.reset(preserveCaptionWait, preserveReading);
-  const scheduleUpdate = () => pipeline.updateCaption();
+  const scheduleUpdate = () => pipeline.update();
 
   const clearPretranslationState = (clearTrack = false, preserveTranslations = false) => {
     pretranslationController.clear(); trackCacheHydrator.cancel();
@@ -333,37 +339,36 @@ function mountFallbackVideoSubtitleRuntime(): () => void {
   };
 
   const nativeFullscreen = createNativeFullscreenSubtitles(() => {
-    const mode = normalizeVideoSubtitleDisplayMode(config.videoSubtitleDisplayMode);
+    const mode = normalizeVideoSubtitleDisplayMode(dispMode());
     return {
       video: observedVideo as HTMLVideoElement | null, enabled: canReadVideo() && isSupportedVideoPage(),
       cues: mode === 'original-only' ? pretranslationCues : translationCues(), mode, offsetMs: subtitleOffsetMs,
       language: mode === 'original-only' ? (reading.sourceContext.getLanguage() || config.from) : config.to,
       bilingualOrder: config.videoSubtitleAppearance.bilingualOrder,
-      revision: `${videoTranslator.revision}:${humanCaptions.revision}:${config.to}:${config.videoPreferHumanSubtitles}`,
-      translation: (source, cue) => (config.videoPreferHumanSubtitles ? humanCaptions.at(cue.startMs + cue.durationMs / 2) : '')
+      revision: `${videoTranslator.revision}:${humanCaptions.revision}:${config.to}:${prefHuman()}`,
+      translation: (source, cue) => (prefHuman() ? humanCaptions.at(cue.startMs + cue.durationMs / 2) : '')
         || (isVideoSubtitleInTargetLanguage(source, config.to) ? source : videoTranslator.peek(source)),
       reading: {enabled: reading.enabled(), source: reading.state.source, text: reading.state.result?.text || ''},
     };
   });
 
+  const preWinMs = () => getVideoPretranslationWindowMs(config.videoService || config.service);
+  const curCueMs = () => observedVideo!.currentTime * 1000 - subtitleOffsetMs;
   const primeUpcomingVideoCaptions = () => {
     if (destroyed || !canReadVideo() || !observedVideo || pretranslationCues.length === 0) return;
-    if (isXVideoPage() && !ai.isActive() && !xCaptionSource.isNativeCaptionActive()) return;
-    const currentMs = observedVideo.currentTime * 1000 - subtitleOffsetMs;
+    if (isXVideoPage() && !ai.act() && !xCaptionSource.isNativeCaptionActive()) return;
+    const currentMs = curCueMs();
     const activeTrack = translationCues();
-    const cues = isMediaSubtitlePage() && ai.isActive() ? filterStabilizedPretranslationCues(activeTrack) : activeTrack;
+    const cues = isMediaSubtitlePage() && ai.act() ? filterStabilizedPretranslationCues(activeTrack) : activeTrack;
     if (canTranslateVideo() && cues.length > 0) {
-      videoTranslator.primeUpcoming(cues, currentMs,
-        getVideoPretranslationWindowMs(config.videoService || config.service), observedVideo.playbackRate, getCachedVideoTranslation);
+      videoTranslator.primeUpcoming(cues, currentMs, preWinMs(), observedVideo.playbackRate, getCachedVideoTranslation);
     }
     if (reading.enabled()) reading.prefetchUpcoming(pretranslationCues, currentMs);
   };
 
   const abortStaleSeekPrefetches = () => {
     if (destroyed || !observedVideo) return;
-    const currentMs = observedVideo.currentTime * 1000 - subtitleOffsetMs;
-    const windowMs = getVideoPretranslationWindowMs(config.videoService || config.service);
-    videoTranslator.abortPrefetchesNotIn(pretranslationCues.length > 0 ? computeSeekKeepSources(translationCues(), currentMs, windowMs, observedVideo.playbackRate) : []);
+    videoTranslator.abortPrefetchesNotIn(pretranslationCues.length > 0 ? computeSeekKeepSources(translationCues(), curCueMs(), preWinMs(), observedVideo.playbackRate) : []);
   };
 
   const pretranslationController = new VideoPretranslationController(primeUpcomingVideoCaptions, () => {
@@ -372,7 +377,7 @@ function mountFallbackVideoSubtitleRuntime(): () => void {
   });
   const schedulePretranslation = (immediate = false) => {
     if (!canReadVideo() || (!canTranslateVideo() && !reading.enabled())) { pretranslationController.clear(); return; }
-    if (isMediaSubtitlePage() && ai.isActive()) pretranslationController.scheduleStabilized(pretranslationCues, immediate);
+    if (isMediaSubtitlePage() && ai.act()) pretranslationController.scheduleStabilized(pretranslationCues, immediate);
     else pretranslationController.schedule(immediate);
   };
 
@@ -381,7 +386,7 @@ function mountFallbackVideoSubtitleRuntime(): () => void {
     const hadNoCues = pretranslationCues.length === 0;
     if (changed || entry.cues !== pretranslationCues) {
       const params = isYouTubeVideoPage() && new URL(entry.url, loc.href).searchParams;
-      asrTrack = key === 'ai:capture' && ai.getMenuState().provider === 'browser' ? buildAsrTranslationTrack(entry.cues, 'whisper')
+      asrTrack = key === 'ai:capture' && ai.menu().provider === 'browser' ? buildAsrTranslationTrack(entry.cues, 'whisper')
         : params && params.get('kind') === 'asr' && !params.get('tlang') ? buildAsrTranslationTrack(entry.cues) : undefined;
     }
     const activeMenu = menuControls?.getMenuElement();
@@ -417,7 +422,7 @@ function mountFallbackVideoSubtitleRuntime(): () => void {
     xSubtitleCues = mergeSubtitleCuesIncremental(xSubtitleCues, cues, 4000);
     const entry = {url, cues: xSubtitleCues};
     capturedSubtitleTracks.set(xSubtitleTrackKey, entry);
-    if (canReadVideo() && !ai.isActive()) {
+    if (canReadVideo() && !ai.act()) {
       ensurePretranslationTrack();
       scheduleUpdate();
     }
@@ -445,11 +450,11 @@ function mountFallbackVideoSubtitleRuntime(): () => void {
 
   const ensurePretranslationTrack = () => {
     if (destroyed || !canReadVideo()) return;
-    if (isYouTubeVideoPage() && canTranslateVideo()) humanCaptions.sync(document, loc, config.to, config.videoPreferHumanSubtitles);
+    if (isYouTubeVideoPage() && canTranslateVideo()) humanCaptions.sync(document, loc, config.to, prefHuman());
     const native = isMediaSubtitlePage() ? xCaptionSource.readNativeTrack() : null;
-    if (ai.getMenuState().isRestored && (native || xSubtitleCues.length > 0)) ai.stopFull();
-    if (isMediaSubtitlePage() && ai.isActive()) {
-      setPretranslationTrack('ai:capture', {url: 'ai:capture', cues: ai.getCues()});
+    if (ai.menu().isRestored && (native || xSubtitleCues.length > 0)) ai.stop();
+    if (isMediaSubtitlePage() && ai.act()) {
+      setPretranslationTrack('ai:capture', {url: 'ai:capture', cues: ai.cues()});
       return;
     }
     if (isXVideoPage() && !xCaptionSource.isNativeCaptionActive()) return;
@@ -547,14 +552,13 @@ function mountFallbackVideoSubtitleRuntime(): () => void {
   const syncVideoElement = (confirmMissing = false) => {
     const nextVideo = playerLocator.sync()?.video || null;
     if (!nextVideo && observedVideo && (observedVideo.isConnected || !confirmMissing)) {
-      if (observedVideo.isConnected) { if (mediaMissingTimer) clearTimeout(mediaMissingTimer); mediaMissingTimer = undefined; return; }
+      if (observedVideo.isConnected) { clearMissing(); return; }
       mediaMissingTimer ??= setTimeout(() => { mediaMissingTimer = undefined; syncVideoElement(true); }, 1500);
       return;
     }
-    if (mediaMissingTimer) clearTimeout(mediaMissingTimer);
-    mediaMissingTimer = undefined;
+    clearMissing();
     const nextSource = nextVideo?.currentSrc || nextVideo?.src || '';
-    const nextIdentity = getVideoTranscriptionCacheRequest(nextVideo, ai.getMenuState().model, ai.getActiveLanguage(), loc.href)?.source || null;
+    const nextIdentity = getVideoTranscriptionCacheRequest(nextVideo, ai.menu().model, ai.lang(), loc.href)?.source || null;
     const previousVideo = observedVideo, previousSource = observedMediaSource, previousIdentity = observedMediaIdentity;
     const {sameMedia, identity: nextObservedIdentity, key: nextObservedKey} = getVideoTranscriptionMediaTransition(
       observedMediaIdentity, nextIdentity, Boolean(previousVideo && previousVideo === nextVideo),
@@ -567,7 +571,7 @@ function mountFallbackVideoSubtitleRuntime(): () => void {
     }
     const identityChanged = nextObservedKey !== observedStableMediaKey;
     if (sameMedia && identityChanged) mediaGuard.noteSameMediaIdentityChange();
-    if (sameMedia && identityChanged && !ai.isActive()) ai.invalidateCache();
+    if (sameMedia && identityChanged && !ai.act()) ai.inv();
     xCaptionSource.restoreTracks();
     stopCaptionClock();
     pretranslationController.observe(null);
@@ -576,14 +580,13 @@ function mountFallbackVideoSubtitleRuntime(): () => void {
     observedMediaIdentity = nextObservedIdentity;
     observedStableMediaKey = nextObservedKey;
     if (sameMedia && identityChanged) {
-      ai.updateMediaIdentity();
-      ai.persistCompletedIfReady();
+      ai.updId();
+      ai.persist();
     }
     if (previousVideo && isMediaSubtitlePage() && !sameMedia) {
       hlsAudio.noteMediaSwitch(previousIdentity, previousSource);
-      ai.clearForMediaSwitch(); xSubtitleLoader.reset();
-      xSubtitleCues = []; capturedSubtitleTracks.clear();
-      ai.stopFull(); clearPretranslationState(true); removeTranslationOverlay();
+      ai.clear(); resetXMedia();
+      ai.stop(); clearPretranslationState(true); removeTranslationOverlay();
       if (!observedVideo) document.getElementById(VIDEO_AI_CAPTION_CONTAINER_ID)?.remove();
       nativeFullscreen.sync();
     }
@@ -594,7 +597,7 @@ function mountFallbackVideoSubtitleRuntime(): () => void {
     if (isMediaSubtitlePage()) replayXVideoBridge();
     startCaptionClock();
     schedulePretranslation();
-    if (isMediaSubtitlePage() && (!sameMedia || identityChanged)) void ai.restoreCached();
+    if (isMediaSubtitlePage() && (!sameMedia || identityChanged)) void ai.restore();
   };
 
   const ensureNativeCaptions = () => {
@@ -617,12 +620,12 @@ function mountFallbackVideoSubtitleRuntime(): () => void {
 
   const downloads = createVideoSubtitleDownloads({
     config, document, location: loc, request: (input, init) => fetch(input, init), isX: isMediaSubtitlePage, isDisposed: () => destroyed,
-    isAiActive: () => ai.isActive(),
-    isAiComplete: () => ai.getPhase() === 'ready' || (!ai.isActive() && ai.getCues().length === 0),
-    nativeX: () => xCaptionSource.readNativeTrack(), aiCues: () => ai.getCues(),
+    isAiActive: ai.act,
+    isAiComplete: () => ai.ph() === 'ready' || (!ai.act() && ai.cues().length === 0),
+    nativeX: () => xCaptionSource.readNativeTrack(), aiCues: ai.cues,
     captured: () => Array.from(capturedSubtitleTracks.values()).reverse(),
     human: {ready: async () => {
-      if (isYouTubeVideoPage()) humanCaptions.sync(document, loc, config.to, config.videoPreferHumanSubtitles);
+      if (isYouTubeVideoPage()) humanCaptions.sync(document, loc, config.to, prefHuman());
       await humanCaptions.ready();
     }, at: time => humanCaptions.at(time)},
     translate: source => videoTranslator.request(source), peek: source => pretranslationConfigKey === readConfigFingerprint(config) ? videoTranslator.peek(source) : undefined,
@@ -631,7 +634,7 @@ function mountFallbackVideoSubtitleRuntime(): () => void {
     contextKey: () => `${getVideoPageKey()}:${mediaGuard.epoch}`,
     confirm: (menu, preview, bilingual, signal) => confirmVideoSubtitleExport(menu, preview, bilingual, signal, videoUi), ui: videoUi, status: setVideoMenuDownloadStatus, save: (srt, language, cues) => {
       const value = menuControls.getMenuElement()?.querySelector<HTMLSelectElement>('[data-subtitle-format]')?.value;
-      downloadSubtitleSrt(srt, language + (ai.getProgress().captureMode === 'playback' ? '-partial' : ''), cues, value === 'vtt' || value === 'md' ? value : 'srt');
+      downloadSubtitleSrt(srt, language + (ai.prog().captureMode === 'playback' ? '-partial' : ''), cues, value === 'vtt' || value === 'md' ? value : 'srt');
     }, refreshButtons: updatePlayerUiState,
     remember: entry => { const key = getTimedTextCacheKey(entry.url); capturedSubtitleTracks.set(key, entry);
       if (canReadVideo()) setPretranslationTrack(key, entry); },
@@ -656,14 +659,14 @@ function mountFallbackVideoSubtitleRuntime(): () => void {
     getSubtitleOffsetMs: () => subtitleOffsetMs,
     getPretranslationCues: () => pretranslationCues,
     getPretranslationTrackKey: () => pretranslationTrackKey,
-    getProgressiveCueText: () => pipeline.getProgressiveCue()?.text || '',
+    getProgressiveCueText: () => pipeline.cue()?.text || '',
     readCurrentCaptionText, videoTranslator, reading, downloads,
     aiModelSetup: ai.modelSetup,
     aiModelMenu: ai.modelMenu,
-    getAiState: () => ai.getMenuState(),
+    getAiState: ai.menu,
     persistVideoConfig, ensureNativeCaptions, ensurePretranslationTrack,
-    restoreCachedAiSubtitles: () => ai.restoreCached(),
-    stopFullAiSubtitleGeneration: () => ai.stopFull(),
+    restoreCachedAiSubtitles: ai.restore,
+    stopFullAiSubtitleGeneration: ai.stop,
     openSentenceLearning, closeSentenceLearning, resetTranslationState,
     scheduleUpdate, schedulePretranslation: () => schedulePretranslation(),
     syncPretranslationConfig: () => syncPretranslationConfig(),
@@ -678,19 +681,19 @@ function mountFallbackVideoSubtitleRuntime(): () => void {
   const captionClock = createVideoCaptionClock({
     getVideo: () => observedVideo,
     isActive: () => !destroyed && document.visibilityState !== 'hidden' && canReadVideo()
-      && (isMediaSubtitlePage() || hasAdjustedTimeline() || Boolean(pipeline.getProgressiveCue())),
+      && (isMediaSubtitlePage() || hasAdjustedTimeline() || Boolean(pipeline.cue())),
     onTick: (video) => {
       if (hasAdjustedTimeline()) {
         const cue = getAdjustedCaptionCue();
         const key = cue ? getProgressiveCueKey(cue) : '';
-        if (key !== clockAdjustedCueKey) { clockAdjustedCueKey = key; pipeline.updateCaption(); }
+        if (key !== clockAdjustedCueKey) { clockAdjustedCueKey = key; pipeline.update(); }
       } else if (isMediaSubtitlePage()) {
-        xCaptionSource.sync(pipeline.updateCaption);
+        xCaptionSource.sync(pipeline.update);
       } else {
-        const progressiveCue = pipeline.getProgressiveCue();
+        const progressiveCue = pipeline.cue();
         if (progressiveCue && (video.currentTime * 1000 < progressiveCue.startMs
           || video.currentTime * 1000 >= progressiveCue.startMs + progressiveCue.durationMs)) {
-          pipeline.updateCaption();
+          pipeline.update();
         }
       }
     },
@@ -713,7 +716,7 @@ function mountFallbackVideoSubtitleRuntime(): () => void {
     if (['loadedmetadata', 'seeked', 'play', 'ratechange'].includes(event.type)) ensurePretranslationTrack();
     schedulePretranslation(['loadedmetadata', 'seeked', 'play', 'ratechange'].includes(event.type));
     if (document.visibilityState === 'hidden' && isElementInPictureInPicture(document, observedVideo)) nativeFullscreen.sync();
-    pipeline.updateCaption(syncedX || undefined);
+    pipeline.update(syncedX || undefined);
   };
 
   const stopUiSyncTimer = () => { if (uiSyncTimer !== undefined) window.clearInterval(uiSyncTimer); uiSyncTimer = undefined; };
@@ -727,14 +730,14 @@ function mountFallbackVideoSubtitleRuntime(): () => void {
 
   const observeCaptionContainer = () => {
     if (!canReadVideo()) {
-      captionObserver?.disconnect(); captionObserver = undefined; observedContainer = null;
+      disconnectObs();
       const container = findCaptionContainer();
       if (container) applyVideoDisplayState(container);
       return;
     }
     const container = findCaptionContainer();
     if (!container) {
-      captionObserver?.disconnect(); captionObserver = undefined; observedContainer = null; resetTranslationState();
+      disconnectObs(); resetTranslationState();
       return;
     }
     if (container === observedContainer && container.isConnected) { applyVideoDisplayState(container); return; }
@@ -768,10 +771,10 @@ function mountFallbackVideoSubtitleRuntime(): () => void {
       closeSentenceLearning();
       videoPageKey = nextVideoPageKey;
       downloads.cancel();
-      captionObserver?.disconnect(); captionObserver = undefined; observedContainer = null;
-      humanCaptions.clear(); capturedSubtitleTracks.clear();
-      xSubtitleLoader.reset(); hlsAudio.reset(); xSubtitleCues = []; ai.clearForMediaSwitch();
-      ai.stopFull(); clearPretranslationState(true); resetTranslationState();
+      disconnectObs();
+      humanCaptions.clear(); resetXMedia();
+      hlsAudio.reset(); ai.clear();
+      ai.stop(); clearPretranslationState(true); resetTranslationState();
     }
     videoPageKey = nextVideoPageKey;
     syncNativeCaptionVisibility();
@@ -802,7 +805,7 @@ function mountFallbackVideoSubtitleRuntime(): () => void {
     const syncedX = isMediaSubtitlePage() ? syncXVideoCaptionSource() : null;
     observeCaptionContainer();
     updatePlayerUiState();
-    pipeline.updateCaption(syncedX || undefined);
+    pipeline.update(syncedX || undefined);
     schedulePretranslation();
     syncTranslationOverlayPosition(observedContainer);
   };
@@ -810,7 +813,7 @@ function mountFallbackVideoSubtitleRuntime(): () => void {
   playerBinding = createVideoPlayerBinding({
     locator: playerLocator,
     getState: () => ({enabled: !destroyed && vidOn() && isSupportedVideoPage(),
-      progress: ai.isActive() && ai.getPhase() !== 'ready' ? ai.getProgress().progress : null}),
+      progress: ai.act() && ai.ph() !== 'ready' ? ai.prog().progress : null}),
     createButton: () => menuControls.createPlayerButton(),
     createMenu: target => menuControls.createPlayerMenu(target.player),
   });
@@ -848,21 +851,19 @@ function mountFallbackVideoSubtitleRuntime(): () => void {
     const subtitlesVisible = subtitlesEnabled && nextConfig.videoSubtitleVisible !== false;
     const newlyEnabled = subtitlesVisible && !subtitlesPreviouslyVisible;
     subtitlesPreviouslyVisible = subtitlesVisible;
-    if (!subtitlesEnabled) ai.invalidateCache();
-    const languageChanged = nextConfig.videoSourceLanguage !== ai.getActiveLanguage();
+    if (!subtitlesEnabled) ai.inv();
+    const languageChanged = nextConfig.videoSourceLanguage !== ai.lang();
     if (languageChanged) {
-      xSubtitleLoader.reset();
-      xSubtitleCues = [];
-      capturedSubtitleTracks.clear();
+      resetXMedia();
       clearPretranslationState(true);
     }
-    ai.handleConfigChange(nextConfig, languageChanged, isMediaSubtitlePage());
+    ai.onCfg(nextConfig, languageChanged, isMediaSubtitlePage());
     readConfigFingerprint.invalidate();
     syncPretranslationConfig();
     const displayMode = normalizeVideoSubtitleDisplayMode(nextConfig.videoSubtitleDisplayMode);
     if (!nextConfig.on || !nextConfig.videoTranslationEnabled || nextConfig.videoSubtitleVisible === false) {
       if (!nextConfig.on || !nextConfig.videoTranslationEnabled) {
-        humanCaptions.clear(); downloads.cancel(); ai.handleDisabled();
+        humanCaptions.clear(); downloads.cancel(); ai.onOff();
       }
       clearPretranslationState(false, true);
       syncPlayerUi(); karaoke.sync();
@@ -872,11 +873,11 @@ function mountFallbackVideoSubtitleRuntime(): () => void {
       pretranslationController.clear();
       videoTranslator.cancelPending();
       syncPlayerUi(); karaoke.sync();
-      if (newlyEnabled && isMediaSubtitlePage()) void ai.restoreCached();
+      if (newlyEnabled && isMediaSubtitlePage()) void ai.restore();
       return;
     }
     syncPlayerUi(); karaoke.sync();
-    if (newlyEnabled && isMediaSubtitlePage()) void ai.restoreCached();
+    if (newlyEnabled && isMediaSubtitlePage()) void ai.restore();
   });
 
   const dispose = () => {
@@ -891,11 +892,11 @@ function mountFallbackVideoSubtitleRuntime(): () => void {
     playerBinding?.destroy(); playerLocator.destroy(); htmlMediaHost?.destroy();
     xSubtitleLoader.reset(); hlsAudio.reset(); mediaGuard.reset();
     pretranslationController.destroy(); videoTranslator.clear(); pipeline.destroy();
-    if (mediaMissingTimer) clearTimeout(mediaMissingTimer);
+    clearMissing();
     if (xNativeCaptionSyncTimer !== undefined) clearTimeout(xNativeCaptionSyncTimer);
     clearPretranslationState(true); stopCaptionClock();
     xCaptionSource.restoreTracks(); observedVideo = null; stopUiSyncTimer();
-    captionObserver?.disconnect(); captionObserver = undefined; observedContainer = null;
+    disconnectObs();
     subtitleLayout.destroy(); unsubscribeConfig(); unsubscribePersonalCorrections(); unsubscribeCacheCleared(); unsubscribeFullscreen();
     toggleListeners(false);
     document.getElementById(VIDEO_AI_CAPTION_CONTAINER_ID)?.remove(); closeMenu();

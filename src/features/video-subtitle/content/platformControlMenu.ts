@@ -81,10 +81,12 @@ export interface PlatformControlMenu {
 }
 
 const MENU_SEL = `#${VIDEO_TRANSLATION_MENU_ID}`;
-const MC = '.fluent-read-video-menu-';
+const MCLS = 'fluent-read-video-menu-';
+const MC = `.${MCLS}`;
+const I = '!important';
 const DL_ORIG = 'download-subtitles', DL_TR = 'download-translated-subtitles', DL_BI = 'download-bilingual-subtitles';
 const ACT_AI = 'generate-bilibili-ai', ACT_AUTO = 'toggle-course-auto', ACT_LEARN = 'open-sentence-learning', ACT_RST = 'reset-subtitle-timing';
-const CONTROL_MENU_STYLE = `:host{all:initial;display:inline-flex;position:relative;flex:0 0 auto;align-self:auto;z-index:1000}${MENU_SEL}[data-original-download-only] ${MC}downloads{grid-template-columns:minmax(0,1fr)!important}${MENU_SEL} ${MC}course-auto{justify-content:space-between!important;gap:12px!important}${MENU_SEL} ${MC}switch{width:30px!important;height:18px!important;min-height:18px!important;border-radius:9px!important;position:relative!important;background:var(--fr-video-menu-control-hover)!important;padding:0!important}${MENU_SEL} ${MC}switch::after{content:'';position:absolute;width:12px;height:12px;top:3px;left:3px;border-radius:50%;background:var(--fr-video-menu-text)}${MENU_SEL} ${MC}switch[aria-checked="true"]{background:var(--fr-video-menu-brand)!important}${MENU_SEL} ${MC}switch[aria-checked="true"]::after{left:15px}${MENU_SEL} [hidden]{display:none!important}#${VIDEO_TRANSLATION_BUTTON_ID} .fluent-read-video-subtitle-button-icon{width:min(22px,78%)!important;height:min(22px,78%)!important}#${VIDEO_TRANSLATION_BUTTON_ID}::before{bottom:min(3px,8%)!important}`;
+const CONTROL_MENU_STYLE = `:host{all:initial;display:inline-flex;position:relative;flex:0 0 auto;align-self:auto;z-index:1000}${MENU_SEL}[data-original-download-only] ${MC}downloads{grid-template-columns:minmax(0,1fr)${I}}${MENU_SEL} ${MC}course-auto{justify-content:space-between${I};gap:12px${I}}${MENU_SEL} ${MC}switch{width:30px${I};height:18px${I};min-height:18px${I};border-radius:9px${I};position:relative${I};background:var(--fr-video-menu-control-hover)${I};padding:0${I}}${MENU_SEL} ${MC}switch::after{content:'';position:absolute;width:12px;height:12px;top:3px;left:3px;border-radius:50%;background:var(--fr-video-menu-text)}${MENU_SEL} ${MC}switch[aria-checked="true"]{background:var(--fr-video-menu-brand)${I}}${MENU_SEL} ${MC}switch[aria-checked="true"]::after{left:15px}${MENU_SEL} [hidden]{display:none${I}}#${VIDEO_TRANSLATION_BUTTON_ID} .fluent-read-video-subtitle-button-icon{width:min(22px,78%)${I};height:min(22px,78%)${I}}#${VIDEO_TRANSLATION_BUTTON_ID}::before{bottom:min(3px,8%)${I}}`;
 
 /** 创建课程与流媒体平台的控制栏入口按钮与弹出菜单控制器。 */
 export function createPlatformControlMenu(ports: PlatformControlMenuPorts): PlatformControlMenu {
@@ -214,23 +216,23 @@ export function createPlatformControlMenu(ports: PlatformControlMenuPorts): Plat
         if (!tools) unavailable.push(`[data-action="${ACT_LEARN}"]`, '[data-subtitle-format]',
             `[data-action="${DL_TR}"]`, `[data-action="${DL_BI}"]`);
         for (const selector of unavailable) m.querySelector(selector)?.remove();
-        for (const [k, v] of [['position', 'fixed'], ['inset', 'auto'], ['margin', '0']]) m.style.setProperty(k, v, 'important');
+        m.style.cssText += ';position:fixed!important;inset:auto!important;margin:0!important';
         const source = q(`${MC}source`);
         courseStatus = source.querySelector<HTMLElement>('[data-source-status]')!;
         setAttr(courseStatus, 'role', 'status');
         source.querySelector('[data-source-hint]')!.remove();
-        courseRetry = mkBtn('fluent-read-video-menu-secondary', 'menuitem', 'retry-course-source');
+        courseRetry = mkBtn(`${MCLS}secondary`, 'menuitem', 'retry-course-source');
         source.querySelector(`${MC}source-actions`)!.appendChild(courseRetry);
         const toolsBox = q(`${MC}tools`);
-        const autoRow = mk('div', 'fluent-read-video-menu-row fluent-read-video-menu-course-auto');
+        const autoRow = mk('div', `${MCLS}row ${MCLS}course-auto`);
         if (!autoCourse) autoRow.hidden = true;
-        autoLabelEl = mk('span', 'fluent-read-video-menu-row-label');
+        autoLabelEl = mk('span', `${MCLS}row-label`);
         (autoLabelEl as HTMLElement).dataset.courseAutoLabel = '';
-        courseAuto = mkBtn('fluent-read-video-menu-switch', 'switch', ACT_AUTO);
+        courseAuto = mkBtn(`${MCLS}switch`, 'switch', ACT_AUTO);
         autoRow.append(autoLabelEl, courseAuto);
         toolsBox.appendChild(autoRow);
         if (ai) {
-            aiButton = mkBtn('fluent-read-video-menu-secondary', 'menuitem', ACT_AI);
+            aiButton = mkBtn(`${MCLS}secondary`, 'menuitem', ACT_AI);
             toolsBox.appendChild(aiButton);
         }
         orderSetting = q(`${MC}order-setting`);
@@ -244,23 +246,24 @@ export function createPlatformControlMenu(ports: PlatformControlMenuPorts): Plat
         m.addEventListener('click', event => {
             const target = (event.target as Element).closest<HTMLButtonElement>('button');
             if (!target || target.disabled) return;
-            const action = target.dataset.action;
+            const ds = target.dataset, action = ds.action, mode = ds.mode, order = ds.subtitleOrder;
             // B 站开放的 Shadow DOM 可被页面派发合成点击；音轨授权只接受浏览器的真实事件。
-            if (ai && !event.isTrusted && (target.dataset.mode || action === ACT_AUTO || action === ACT_AI)) return;
-            if (target.dataset.mode) {
+            if (ai && !event.isTrusted && (mode || action === ACT_AUTO || action === ACT_AI)) return;
+            const ap = cfg.videoSubtitleAppearance;
+            if (mode) {
                 const ep = getEpoch();
                 if (course) {
-                    const nextEnabled = target.dataset.mode !== 'off';
+                    const nextEnabled = mode !== 'off';
                     setManual(nextEnabled);
-                    if (nextEnabled) patch({videoSubtitleVisible: true, videoSubtitleDisplayMode: target.dataset.mode as Config['videoSubtitleDisplayMode']});
-                } else if (target.dataset.mode === 'off') {
+                    if (nextEnabled) patch({videoSubtitleVisible: true, videoSubtitleDisplayMode: mode as Config['videoSubtitleDisplayMode']});
+                } else if (mode === 'off') {
                     patch({videoSubtitleVisible: false});
                 } else {
-                    patch({videoSubtitleVisible: true, videoSubtitleDisplayMode: target.dataset.mode as Config['videoSubtitleDisplayMode']});
+                    patch({videoSubtitleVisible: true, videoSubtitleDisplayMode: mode as Config['videoSubtitleDisplayMode']});
                 }
                 if (getEpoch() === ep) onSync();
-            } else if (target.dataset.subtitleOrder) {
-                patch({videoSubtitleAppearance: {...cfg.videoSubtitleAppearance, bilingualOrder: target.dataset.subtitleOrder as Config['videoSubtitleAppearance']['bilingualOrder']}});
+            } else if (order) {
+                patch({videoSubtitleAppearance: {...ap, bilingualOrder: order as Config['videoSubtitleAppearance']['bilingualOrder']}});
             } else if (handleVideoMenuDisclosure(m, action)) positionCourseMenu();
             else if (action === 'close-menu') { setCourseMenuOpen(false); courseButton!.focus({preventScroll: true}); }
             else if (action === 'open-subtitle-tools' || action === 'close-subtitle-tools') { setVideoMenuToolsOpen(m, action === 'open-subtitle-tools'); positionCourseMenu(); }
@@ -276,7 +279,7 @@ export function createPlatformControlMenu(ports: PlatformControlMenuPorts): Plat
             }
             else if (action === 'retry-course-source') retrySrc();
             else if (action === 'retry-subtitle-translation') retryTx();
-            else if (action === 'toggle-reading-annotation') patch({videoSubtitleAppearance: {...cfg.videoSubtitleAppearance, readingAnnotation: !cfg.videoSubtitleAppearance.readingAnnotation}});
+            else if (action === 'toggle-reading-annotation') patch({videoSubtitleAppearance: {...ap, readingAnnotation: !ap.readingAnnotation}});
             else if (action === 'subtitle-earlier' || action === 'subtitle-later' || action === ACT_RST) {
                 patch({videoSubtitleOffsetMs: action === ACT_RST ? 0 : Math.max(-10_000, Math.min(10_000, cfg.videoSubtitleOffsetMs + (action === 'subtitle-earlier' ? -500 : 500)))});
             } else if (action === 'open-settings') { setCourseMenuOpen(false); settings?.(); }
@@ -325,14 +328,15 @@ export function createPlatformControlMenu(ports: PlatformControlMenuPorts): Plat
         const anchorScale = anchor?.offsetHeight ? rect(anchor).height / anchor.offsetHeight || 1 : 1;
         const nativeHeight = marker ? rect(marker).height / anchorScale : (anchor?.offsetHeight || 0) - topInset - bottomInset;
         const controlHeight = Math.max(16, Math.min(48, nativeHeight || (controls !== root ? controls.clientHeight : 32) || 32));
+        const st = controlsHost!.style;
         if (controls === root) {
-            setStyleIfChanged(controlsHost!.style, 'position', 'absolute');
-            setStyleIfChanged(controlsHost!.style, 'right', `${nativeFallback ? 152 : 8}px`);
-            setStyleIfChanged(controlsHost!.style, 'bottom', `${nativeFallback ? 32 : 8}px`);
+            setStyleIfChanged(st, 'position', 'absolute');
+            setStyleIfChanged(st, 'right', `${nativeFallback ? 152 : 8}px`);
+            setStyleIfChanged(st, 'bottom', `${nativeFallback ? 32 : 8}px`);
         } else {
-            for (const p of ['position', 'right', 'bottom']) if (controlsHost!.style.getPropertyValue(p)) controlsHost!.style.removeProperty(p);
+            for (const p of ['position', 'right', 'bottom']) if (st.getPropertyValue(p)) st.removeProperty(p);
         }
-        setStyleIfChanged(controlsHost!.style, 'height', `${controlHeight}px`);
+        setStyleIfChanged(st, 'height', `${controlHeight}px`);
         for (const p of ['width', 'height']) setStyleIfChanged(courseButton!.style, p, `${controlHeight}px`, 'important');
         if (anchor) {
             const nativeBounds = rect(marker || anchor), ownBounds = rect(controlsHost!);
@@ -340,9 +344,9 @@ export function createPlatformControlMenu(ports: PlatformControlMenuPorts): Plat
                 const scale = ownBounds.height / controlHeight;
                 const nativeCenter = nativeBounds.top + nativeBounds.height / 2 + (marker ? 0 : (topInset - bottomInset) * anchorScale / 2);
                 // controlsHost 为 position: relative，ownBounds 已包含当前的 top 偏移，必须相对当前偏移增量修正而非直接覆写。
-                const currentTop = Number.parseFloat(controlsHost!.style.top) || 0;
+                const currentTop = Number.parseFloat(st.top) || 0;
                 const delta = (nativeCenter - ownBounds.top - ownBounds.height / 2) / scale;
-                if (Math.abs(delta) >= 0.5) setStyleIfChanged(controlsHost!.style, 'top', `${Math.round((currentTop + delta) * 2) / 2}px`);
+                if (Math.abs(delta) >= 0.5) setStyleIfChanged(st, 'top', `${Math.round((currentTop + delta) * 2) / 2}px`);
             }
         }
         const ap = cfg.videoSubtitleAppearance, dm = cfg.videoSubtitleDisplayMode, uiLang = cfg.uiLanguage;

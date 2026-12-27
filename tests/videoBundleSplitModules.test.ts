@@ -415,7 +415,7 @@ describe('runtimeAiController', () => {
         const origCrypto = globalThis.crypto;
         vi.stubGlobal('crypto', {});
         const cNoUuid = makeController({isMedia: () => false});
-        expect(cNoUuid.ctrl.startFull()).toBe(false);
+        expect(cNoUuid.ctrl.start()).toBe(false);
         cNoUuid.ctrl.destroy();
         vi.stubGlobal('crypto', origCrypto);
 
@@ -425,10 +425,10 @@ describe('runtimeAiController', () => {
             isHtml: () => true,
             load: () => Promise.reject('raw-load-error'),
         });
-        expect(cErr.ctrl.startFull()).toBe(true);
+        expect(cErr.ctrl.start()).toBe(true);
         await flush();
-        expect(cErr.ctrl.getPhase()).toBe('error');
-        expect(cErr.ctrl.getMenuState().error).toBe('raw-load-error');
+        expect(cErr.ctrl.ph()).toBe('error');
+        expect(cErr.ctrl.menu().error).toBe('raw-load-error');
         cErr.ctrl.destroy();
 
         // Cancel before lazy load resolves ignores late toolkit and late reject
@@ -436,29 +436,29 @@ describe('runtimeAiController', () => {
         const cCancel = makeController({
             load: () => new Promise(r => { resolveKit = r; }),
         });
-        expect(cCancel.ctrl.startFull()).toBe(true);
-        cCancel.ctrl.stopFull();
+        expect(cCancel.ctrl.start()).toBe(true);
+        cCancel.ctrl.stop();
         resolveKit({createVideoAiCaptureToolkit});
         await flush();
-        expect(cCancel.ctrl.isActive()).toBe(false);
+        expect(cCancel.ctrl.act()).toBe(false);
 
         let rejectKit!: (e: unknown) => void;
         const cCancelRej = makeController({
             load: () => new Promise((_r, j) => { rejectKit = j; }),
         });
-        expect(cCancelRej.ctrl.startFull()).toBe(true);
-        cCancelRej.ctrl.stopFull();
+        expect(cCancelRej.ctrl.start()).toBe(true);
+        cCancelRej.ctrl.stop();
         rejectKit(new Error('ignored'));
         await flush();
-        expect(cCancelRej.ctrl.getPhase()).toBe('idle');
+        expect(cCancelRej.ctrl.ph()).toBe('idle');
 
         // Start returns false both on async load and when toolkit already cached
         mocks.controllerInstance.start.mockReturnValue(false);
         const cStartFalse = makeController();
-        expect(cStartFalse.ctrl.startFull()).toBe(true);
+        expect(cStartFalse.ctrl.start()).toBe(true);
         await flush();
-        expect(cStartFalse.ctrl.getPhase()).toBe('idle');
-        expect(cStartFalse.ctrl.startFull()).toBe(false);
+        expect(cStartFalse.ctrl.ph()).toBe('idle');
+        expect(cStartFalse.ctrl.start()).toBe(false);
         cStartFalse.ctrl.destroy();
 
         // Destroyed before lazy load resolves throws guarded error
@@ -468,7 +468,7 @@ describe('runtimeAiController', () => {
             dead: () => destroyed,
             load: () => new Promise(r => { resolveDestroyed = r; }),
         });
-        cDestroyed.ctrl.startFull();
+        cDestroyed.ctrl.start();
         destroyed = true;
         resolveDestroyed({createVideoAiCaptureToolkit});
         await flush();
@@ -489,8 +489,8 @@ describe('runtimeAiController', () => {
             }) as never,
         });
         cFull.config.videoTranscriptionProvider = 'native-qwen';
-        expect(await cFull.ctrl.restoreCached()).toBe(false);
-        cFull.ctrl.startFull();
+        expect(await cFull.ctrl.restore()).toBe(false);
+        cFull.ctrl.start();
         await flush();
         const opts = mocks.controllerOptions!;
         expect((opts.getModel as () => string)()).toBeTruthy();
@@ -519,30 +519,30 @@ describe('runtimeAiController', () => {
         await (opts.onTranscriptionComplete as (cues: unknown[], id: number) => Promise<void>)([{startMs: 0, durationMs: 500, text: 'done'}], 1);
         (opts.onProgress as (p: {phase: string; progress: number}) => void)({phase: 'ready', progress: 1});
         (opts.onError as (e: Error) => void)(new Error('扫描副本无法读取 X 视频音频'));
-        expect(cFull.ctrl.getMenuState().error).toContain('暂时无法生成 AI 字幕');
+        expect(cFull.ctrl.menu().error).toContain('暂时无法生成 AI 字幕');
         cFull.mediaGuard.bindAiSession(cFull.video);
         (opts.onError as (e: Error) => void)(new Error('decode failure'));
-        expect(cFull.ctrl.getMenuState().error).toContain('音频格式暂不支持');
+        expect(cFull.ctrl.menu().error).toContain('音频格式暂不支持');
         cFull.mediaGuard.bindAiSession(cFull.video);
         (opts.onError as (e: Error) => void)(new Error('generic err'));
-        expect(cFull.ctrl.getMenuState().error).toBe('generic err');
+        expect(cFull.ctrl.menu().error).toBe('generic err');
 
         // Config change, language change, disable, persist, media switch
-        cFull.ctrl.updateMediaIdentity();
-        cFull.ctrl.persistCompletedIfReady();
-        cFull.ctrl.clearForMediaSwitch();
+        cFull.ctrl.updId();
+        cFull.ctrl.persist();
+        cFull.ctrl.clear();
         cFull.config.videoSourceLanguage = 'ja';
-        cFull.ctrl.handleConfigChange(cFull.config, true, true);
+        cFull.ctrl.onCfg(cFull.config, true, true);
         expect(cFull.replayXVideoBridge).toHaveBeenCalled();
-        cFull.ctrl.handleDisabled();
-        cFull.ctrl.invalidateCache();
-        expect(cFull.ctrl.getCues()).toEqual([]);
-        expect(cFull.ctrl.getActiveLanguage()).toBe('ja');
+        cFull.ctrl.onOff();
+        cFull.ctrl.inv();
+        expect(cFull.ctrl.cues()).toEqual([]);
+        expect(cFull.ctrl.lang()).toBe('ja');
         cFull.ctrl.destroy();
 
         // Non-default loadToolkit & watchDownload check
         const cDefault = makeController({watch: undefined, load: undefined});
-        expect(cDefault.ctrl.getMenuState().fullActive).toBe(false);
+        expect(cDefault.ctrl.menu().fullActive).toBe(false);
         cDefault.ctrl.destroy();
         warn.mockRestore();
     });
@@ -591,11 +591,11 @@ describe('runtimeTranslationPipeline & platform split helpers', () => {
             unobs: vi.fn(),
             ui: vi.fn(),
         });
-        pipeline.updateCaption();
+        pipeline.update();
         await flush();
-        pipeline.clearLastSource();
-        expect(pipeline.getLastTranslatedText()).toBe('');
-        expect(pipeline.getProgressiveCue()).toBeNull();
+        pipeline.clearSrc();
+        expect(pipeline.lastTx()).toBe('');
+        expect(pipeline.cue()).toBeNull();
         pipeline.destroy();
 
         // platformMediaDiscovery
@@ -628,11 +628,11 @@ describe('runtimeTranslationPipeline & platform split helpers', () => {
         });
         overlay.render({source: 'こんにちは', language: 'ja', cues: [{startMs: 1000, durationMs: 1000, text: '次の文'}], currentMs: 0});
         await flush();
-        overlay.setTranslatedText('你好');
-        expect(overlay.getTranslatedText()).toBe('你好');
-        overlay.setRetryHidden(false);
-        expect(overlay.isRetryVisible()).toBe(true);
-        overlay.invalidateLayout();
+        overlay.setTr('你好');
+        expect(overlay.getTr()).toBe('你好');
+        overlay.setRetry(false);
+        expect(overlay.retryOn()).toBe(true);
+        overlay.inv();
         overlay.fit();
         overlay.clear();
         overlay.destroy();
@@ -900,48 +900,48 @@ describe('runtimeTranslationPipeline & platform split helpers', () => {
             // original-only empty + matched cue + same cue reuse
             config.videoSubtitleDisplayMode = 'original-only';
             container.textContent = '';
-            pipeline.updateCaption();
+            pipeline.update();
             container.textContent = 'First line';
             cues = [{startMs: 0, durationMs: 2000, text: 'First line'}];
-            pipeline.updateCaption();
-            pipeline.updateCaption();
+            pipeline.update();
+            pipeline.update();
             // human track branch
             config.videoSubtitleDisplayMode = 'bilingual';
             config.videoPreferHumanSubtitles = true;
             humanAt = '人工字幕';
-            pipeline.updateCaption();
-            pipeline.updateCaption();
+            pipeline.update();
+            pipeline.update();
             humanAt = '';
             // progressive cue cached + uncached + error
             peekVal = undefined;
             txResult = 'throw';
-            pipeline.updateCaption();
+            pipeline.update();
             await vi.advanceTimersByTimeAsync(10);
             txResult = '逐词译文';
-            pipeline.updateCaption();
+            pipeline.update();
             await vi.advanceTimersByTimeAsync(10);
             // non-progressive debounce + cached commit + error
             cues = [];
             container.textContent = 'Second line.';
-            pipeline.updateCaption();
+            pipeline.update();
             await vi.advanceTimersByTimeAsync(1000);
             container.textContent = 'Third line.';
             peekVal = '第三行';
-            pipeline.updateCaption();
-            pipeline.updateCaption();
+            pipeline.update();
+            pipeline.update();
             peekVal = undefined;
             txResult = 'throw';
             container.textContent = 'Fourth line.';
-            pipeline.updateCaption();
+            pipeline.update();
             await vi.advanceTimersByTimeAsync(1000);
             // YouTube seeking & missing container & visibility off
             Object.defineProperty(video, 'seeking', {configurable: true, value: true});
-            pipeline.updateCaption();
+            pipeline.update();
             Object.defineProperty(video, 'seeking', {configurable: true, value: false});
             config.videoSubtitleVisible = false;
-            pipeline.updateCaption();
+            pipeline.update();
             container.remove();
-            pipeline.updateCaption();
+            pipeline.update();
             pipeline.destroy();
 
             // Non-YouTube, non-media progressive cue (distinct vs identical translation), null player, re-entry loop & X error
@@ -980,14 +980,14 @@ describe('runtimeTranslationPipeline & platform split helpers', () => {
                 unobs: vi.fn(),
                 ui: vi.fn(),
             });
-            ntPipeline.updateCaption();
+            ntPipeline.update();
             await vi.advanceTimersByTimeAsync(10);
             ntTx = '你好';
             ntCues = [{startMs: 0, durationMs: 2000, text: 'Hello'}];
-            ntPipeline.updateCaption();
+            ntPipeline.update();
             await vi.advanceTimersByTimeAsync(10);
             ntPlayer = null;
-            ntPipeline.updateCaption();
+            ntPipeline.update();
             ntPipeline.destroy();
             ntContainer.remove();
 
@@ -1027,17 +1027,17 @@ describe('runtimeTranslationPipeline & platform split helpers', () => {
                 unobs: vi.fn(),
                 ui: vi.fn(),
             });
-            xPipeline.updateCaption();
+            xPipeline.update();
             xContainer.textContent = 'Line B';
-            xPipeline.updateCaption();
+            xPipeline.update();
             xReject(new Error('x loop fail'));
             await vi.advanceTimersByTimeAsync(10);
             xCues = [{startMs: 0, durationMs: 2000, text: 'Line B'}];
-            xPipeline.updateCaption();
+            xPipeline.update();
             xReject(new Error('x prog fail'));
             await vi.advanceTimersByTimeAsync(10);
             xPlayer = null;
-            xPipeline.updateCaption();
+            xPipeline.update();
             xPipeline.destroy();
             xContainer.remove();
 
@@ -1075,14 +1075,14 @@ describe('runtimeTranslationPipeline & platform split helpers', () => {
                 unobs: vi.fn(),
                 ui: vi.fn(),
             });
-            yPipeline.updateCaption();
+            yPipeline.update();
             // Force overlay text mismatch so source === lastSource re-writes overlay
             const overlayEl = document.getElementById('fluent-read-video-subtitle');
             if (overlayEl) overlayEl.textContent = 'stale';
-            yPipeline.updateCaption();
+            yPipeline.update();
             yPeek = undefined;
             yContainer.textContent = 'Switch!';
-            yPipeline.updateCaption();
+            yPipeline.update();
             await vi.advanceTimersByTimeAsync(10);
             yPipeline.destroy();
             yContainer.remove();
@@ -1110,12 +1110,12 @@ describe('runtimeTranslationPipeline & platform split helpers', () => {
         overlay.render({source: 'a', language: 'en', cues: [], currentMs: 0});
         hideTools = true;
         overlay.render({source: 'a', language: 'en', cues: [], currentMs: 0});
-        expect(overlay.isRetryVisible()).toBe(false);
-        overlay.setRetryHidden(true);
+        expect(overlay.retryOn()).toBe(false);
+        overlay.setRetry(true);
         overlay.destroy();
-        expect(overlay.isRetryVisible()).toBe(false);
-        overlay.setRetryHidden(false);
-        expect(overlay.getTranslatedText()).toBe('');
+        expect(overlay.retryOn()).toBe(false);
+        overlay.setRetry(false);
+        expect(overlay.getTr()).toBe('');
 
         // platformMediaDiscovery: teams button fallback to textContent when aria-label absent, empty restore, and shadow host fallback
         const teamsBtn = document.createElement('button');
@@ -1229,16 +1229,16 @@ describe('runtimeTranslationPipeline & platform split helpers', () => {
         await ctrl.modelMenu.select(dummyMenu);
         mocks.controllerInstance.start.mockReturnValue(true);
         mocks.controllerInstance.isActive.mockReturnValue(true);
-        ctrl.startFull();
+        ctrl.start();
         await flush();
         const opts = mocks.controllerOptions!;
         (opts.onSessionStart as (id: number) => void)(1);
         (opts.onProgress as (p: {phase: string; progress: number; captureMode?: string}) => void)({phase: 'ready', progress: 1, captureMode: 'direct'});
-        ctrl.persistCompletedIfReady();
+        ctrl.persist();
         (opts.onInvalidate as (r: string, id: number) => void)('cancel', 1);
-        ctrl.handleConfigChange({...config, videoLocalModel: 'small'}, false, true);
-        ctrl.startFull();
-        ctrl.handleDisabled();
+        ctrl.onCfg({...config, videoLocalModel: 'small'}, false, true);
+        ctrl.start();
+        ctrl.onOff();
         ctrl.destroy();
         // Unsupported local AI hits modelMenu.setError & supportsLocal fallback
         const noLocalCtrl = createVideoRuntimeAiController({
@@ -1254,7 +1254,7 @@ describe('runtimeTranslationPipeline & platform split helpers', () => {
             localAi: () => false,
         });
         await noLocalCtrl.modelMenu.request(dummyMenu);
-        expect(noLocalCtrl.getMenuState().error).toBeTruthy();
+        expect(noLocalCtrl.menu().error).toBeTruthy();
         noLocalCtrl.destroy();
         warn.mockRestore();
     });
@@ -1442,8 +1442,8 @@ describe('runtimeTranslationPipeline & platform split helpers', () => {
             load: async () => { kitLoaded = true; return {createVideoAiCaptureToolkit}; },
         });
         mocks.controllerInstance.start.mockReturnValue(true);
-        expect(rc.getMenuState().finishPlaybackCapture()).toBe(false);
-        rc.startFull();
+        expect(rc.menu().finishPlaybackCapture()).toBe(false);
+        rc.start();
         // Concurrent second call hits existing toolkitPromise branch
         let resolveSlow!: (v: {createVideoAiCaptureToolkit: typeof createVideoAiCaptureToolkit}) => void;
         const slowCtrl = createVideoRuntimeAiController({
@@ -1461,11 +1461,11 @@ describe('runtimeTranslationPipeline & platform split helpers', () => {
             }) as never,
             load: () => new Promise(r => { resolveSlow = r; }),
         });
-        slowCtrl.startFull();
-        slowCtrl.startFull();
+        slowCtrl.start();
+        slowCtrl.start();
         resolveSlow({createVideoAiCaptureToolkit});
         await flush();
-        await slowCtrl.restoreCached();
+        await slowCtrl.restore();
         slowCtrl.destroy();
         await flush();
         expect(kitLoaded).toBe(true);
@@ -1494,7 +1494,7 @@ describe('runtimeTranslationPipeline & platform split helpers', () => {
             send: vi.fn(async () => ({success: true, models: []})) as never,
             load: async () => { throw new Error('err-instance'); },
         });
-        errCtrl.startFull();
+        errCtrl.start();
         await flush();
         errCtrl.destroy();
         // Exercise default watchDownload, captureMode==='playback' completion, toolkit already cached in ensureToolkit, restore returning false, and destroyed onSessionStart
@@ -1528,11 +1528,11 @@ describe('runtimeTranslationPipeline & platform split helpers', () => {
         await flush();
         // First and second restoreCached hit ensureToolkit() lazy load (line 245) and restore()===false (line 307)
         mocks.controllerInstance.isActive.mockReturnValue(false);
-        expect(await rfCtrl.restoreCached()).toBe(false);
+        expect(await rfCtrl.restore()).toBe(false);
         expect(mocks.controllerInstance.restore).toHaveBeenCalledTimes(1);
-        rfCtrl.startFull();
+        rfCtrl.start();
         await flush();
-        expect(await rfCtrl.restoreCached()).toBe(false);
+        expect(await rfCtrl.restore()).toBe(false);
         expect(mocks.controllerInstance.restore).toHaveBeenCalledTimes(2);
         mocks.controllerInstance.restore.mockReturnValue(true);
         rfGuard.bindAiSession(rfVideo);
@@ -1557,7 +1557,7 @@ describe('runtimeTranslationPipeline & platform split helpers', () => {
         (o.onSessionStart as (id: number) => void)(999);
         expect(await (o.transcribe as (c: {sessionId: number; pcm: Float32Array}) => Promise<unknown>)({sessionId: 999, pcm: new Float32Array(4)})).toEqual({skipped: true});
         dead = true;
-        rc.startFull();
+        rc.start();
         rc.destroy();
 
         // runtimeTranslationPipeline: remaining edge branches (empty source on adjusted timeline, media seek/abort, stale youtubeSelection, human key reset, compact YouTube, destroy mid-loop)
@@ -1590,15 +1590,15 @@ describe('runtimeTranslationPipeline & platform split helpers', () => {
                 coarse: () => true, clock: vi.fn(), unobs: vi.fn(), ui: vi.fn(),
             });
             c.textContent = '';
-            pipe.updateCaption();
+            pipe.update();
             c.textContent = 'Word';
-            pipe.updateCaption();
+            pipe.update();
             adjusted = false;
             cues = [];
             adjCue = null;
-            pipe.updateCaption();
+            pipe.update();
             deadPipe = true;
-            pipe.updateCaption();
+            pipe.update();
             pipe.destroy();
             p.remove();
 
@@ -1635,52 +1635,52 @@ describe('runtimeTranslationPipeline & platform split helpers', () => {
                 reading: {enabled: () => false, state: {status: 'idle'}, clear: vi.fn(), renderCaption: vi.fn()},
                 coarse: () => false, clock: vi.fn(), unobs: vi.fn(), ui: vi.fn(),
             });
-            rPipe.updateCaption(); // shouldHideSubtitles()===true
+            rPipe.update(); // shouldHideSubtitles()===true
             rHide = false;
-            rPipe.updateCaption(); // starts translation loop (pending)
-            rPipe.clearLastSource();
+            rPipe.update(); // starts translation loop (pending)
+            rPipe.clearSrc();
             rResolve('stale-ignored'); // hits line 268 nextSource !== lastSource
             await vi.advanceTimersByTimeAsync(10);
             rc.textContent = 'Hello world again';
-            rPipe.updateCaption();
+            rPipe.update();
             rPlayer = null;
             rResolve('你好世界'); // renderSynchronizedXCaption with null player
             await vi.advanceTimersByTimeAsync(10);
             rPlayer = rp;
             rc.textContent = 'Next line';
-            rPipe.updateCaption();
+            rPipe.update();
             rc.remove();
             rResolve('下一行'); // currentContainer missing
             await vi.advanceTimersByTimeAsync(10);
             rp.appendChild(rc);
             rMedia = false;
             rc.textContent = 'Non-media';
-            rPipe.updateCaption();
+            rPipe.update();
             await vi.advanceTimersByTimeAsync(500);
             rResolve('Non-media'); // shown === '' in loop
             await vi.advanceTimersByTimeAsync(10);
             rPeek = '已缓存';
             rMedia = true;
             rc.textContent = 'Cached X';
-            rPipe.updateCaption(); // commitStableCaption cached branch for X
+            rPipe.update(); // commitStableCaption cached branch for X
             rPeek = undefined;
             rCues = [{startMs: 0, durationMs: 2000, text: 'Prog A'}];
             rc.textContent = 'Prog A';
             rMedia = false;
-            rPipe.updateCaption(); // non-media progressive cue
+            rPipe.update(); // non-media progressive cue
             rMode = 'bilingual';
             rResolve('   '); // empty trimmed translation
             await vi.advanceTimersByTimeAsync(10);
             rc.textContent = 'Prog B';
             rCues = [{startMs: 0, durationMs: 2000, text: 'Prog B'}];
-            rPipe.updateCaption();
+            rPipe.update();
             Object.defineProperty(rvid, 'seeking', {configurable: true, value: true});
             rResolve('进度B'); // seeking guard
             await vi.advanceTimersByTimeAsync(10);
             Object.defineProperty(rvid, 'seeking', {configurable: true, value: false});
             rc.textContent = 'Prog C';
             rCues = [{startMs: 0, durationMs: 2000, text: 'Prog C'}];
-            rPipe.updateCaption();
+            rPipe.update();
             rReject(new Error('prog rejected'));
             await vi.advanceTimersByTimeAsync(10);
             rPipe.destroy();
@@ -1767,13 +1767,13 @@ describe('runtimeTranslationPipeline & platform split helpers', () => {
 
             // resolvePlayer returns null on non-YouTube
             activePlayer = null;
-            pipe.updateCaption();
+            pipe.update();
             activePlayer = player;
 
             // translation-only visibleTranslation returning source when translation equals source
             baseConfig.videoSubtitleDisplayMode = 'translation-only';
             peekVal = 'Hello';
-            pipe.updateCaption();
+            pipe.update();
             baseConfig.videoSubtitleDisplayMode = 'bilingual';
             peekVal = undefined;
 
@@ -1781,24 +1781,24 @@ describe('runtimeTranslationPipeline & platform split helpers', () => {
             mediaPage = true;
             container.id = VIDEO_AI_CAPTION_CONTAINER_ID;
             container.textContent = '你好世界';
-            pipe.updateCaption();
+            pipe.update();
             rejectTx?.(new Error('media tx err'));
             await vi.advanceTimersByTimeAsync(10);
             container.textContent = 'Removed before reject';
-            pipe.updateCaption();
+            pipe.update();
             container.remove();
             rejectTx?.(new Error('media tx err removed'));
             await vi.advanceTimersByTimeAsync(10);
             player.appendChild(container);
             container.textContent = 'Hello again';
-            pipe.updateCaption();
+            pipe.update();
             mediaEpoch += 1;
             rejectTx?.(new Error('stale epoch tx err'));
             await vi.advanceTimersByTimeAsync(10);
 
             // media page: non-string resolved translation + null player in renderSynchronizedXCaption
             container.textContent = 'Loop line';
-            pipe.updateCaption();
+            pipe.update();
             activePlayer = null;
             resolveTx?.(undefined as never);
             await vi.advanceTimersByTimeAsync(10);
@@ -1813,7 +1813,7 @@ describe('runtimeTranslationPipeline & platform split helpers', () => {
             mediaPage = false;
             activePlayer = null;
             container.textContent = 'Fallback player line';
-            pipe.updateCaption();
+            pipe.update();
             await vi.advanceTimersByTimeAsync(1000);
             resolveTx?.('回退播放器');
             await vi.advanceTimersByTimeAsync(10);
@@ -1826,13 +1826,13 @@ describe('runtimeTranslationPipeline & platform split helpers', () => {
             flipReadOnSecond = true;
             container.textContent = 'Flip line';
             peekVal = '翻转';
-            pipe.updateCaption();
+            pipe.update();
             flipReadOnSecond = false;
             peekVal = undefined;
 
             // non-media loop with empty visible translation hits `if (!shown) continue;`
             container.textContent = 'Same loop';
-            pipe.updateCaption();
+            pipe.update();
             await vi.advanceTimersByTimeAsync(1000);
             resolveTx?.('Same loop');
             await vi.advanceTimersByTimeAsync(10);
@@ -1841,19 +1841,19 @@ describe('runtimeTranslationPipeline & platform split helpers', () => {
             pipe.reset();
             cues = [{startMs: 0, durationMs: 2000, text: 'Exact cue'}];
             container.textContent = 'Exact cue';
-            pipe.updateCaption();
+            pipe.update();
             resolveTx?.('精确字幕');
             await vi.advanceTimersByTimeAsync(10);
 
             // progressive cue: non-string response, seeking guard, and non-media normalized render
             cues = [{startMs: 0, durationMs: 2000, text: 'Full cue text'}];
             container.textContent = 'Full cue';
-            pipe.updateCaption();
+            pipe.update();
             resolveTx?.(undefined as never);
             await vi.advanceTimersByTimeAsync(10);
             cues = [{startMs: 0, durationMs: 2000, text: 'Second cue text'}];
             container.textContent = 'Second cue';
-            pipe.updateCaption();
+            pipe.update();
             Object.defineProperty(video, 'seeking', {configurable: true, value: true});
             resolveTx?.('第二句');
             await vi.advanceTimersByTimeAsync(10);
@@ -1861,7 +1861,7 @@ describe('runtimeTranslationPipeline & platform split helpers', () => {
             canTranslate = true;
             cues = [{startMs: 0, durationMs: 2000, text: 'Third cue text'}];
             container.textContent = 'Third cue';
-            pipe.updateCaption();
+            pipe.update();
             resolveTx?.('第三句');
             await vi.advanceTimersByTimeAsync(10);
 
@@ -1869,51 +1869,51 @@ describe('runtimeTranslationPipeline & platform split helpers', () => {
             cues = [];
             ytPage = true;
             container.textContent = 'hello world';
-            pipe.updateCaption();
+            pipe.update();
             container.textContent = 'hello world friend';
-            pipe.updateCaption();
+            pipe.update();
             mediaEpoch += 1;
             await vi.advanceTimersByTimeAsync(1000);
             container.textContent = 'one two';
-            pipe.updateCaption();
+            pipe.update();
             container.remove();
             await vi.advanceTimersByTimeAsync(1000);
             player.appendChild(container);
             container.textContent = 'two three';
-            pipe.updateCaption();
+            pipe.update();
             const oldOverlay = player.querySelector('#fluent-read-video-subtitle');
             oldOverlay?.remove();
             await vi.advanceTimersByTimeAsync(1000);
             // source === lastSource before translation resolves hits false arm of lastTranslatedSource === source
-            pipe.updateCaption();
+            pipe.update();
             resolveTx?.('二三');
             await vi.advanceTimersByTimeAsync(10);
             // live immediate flush (delayMs === 0) with detached overlay & then changed container text
             container.textContent = 'Done!';
             detachOverlayOnDone = true;
-            pipe.updateCaption();
+            pipe.update();
             detachOverlayOnDone = false;
             resolveTx?.('完成！');
             await vi.advanceTimersByTimeAsync(10);
             // source === lastSource with translated text already matching
-            pipe.updateCaption();
+            pipe.update();
             readCalls = 0;
             flipReadOnSecond = true;
             container.textContent = 'Skip flush!';
-            pipe.updateCaption();
+            pipe.update();
             flipReadOnSecond = false;
 
             // original-only empty source with adjusted timeline, adjusted non-empty cue, & YouTube cue missing
             baseConfig.videoSubtitleDisplayMode = 'original-only';
             adjusted = true;
             container.textContent = '';
-            pipe.updateCaption();
+            pipe.update();
             container.textContent = 'Adjusted line';
-            pipe.updateCaption();
+            pipe.update();
             adjusted = false;
             cues = [];
             container.textContent = 'Unmatched cue';
-            pipe.updateCaption();
+            pipe.update();
 
             pipe.destroy();
             player.remove();

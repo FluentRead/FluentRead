@@ -77,21 +77,21 @@ export interface RuntimeAiControllerPorts {
 export interface RuntimeAiController {
     readonly modelSetup: VideoAiModelSetup;
     readonly modelMenu: ReturnType<typeof createVideoAiModelMenu>;
-    isActive(): boolean;
-    getPhase(): VideoAiFullCapturePhase;
-    getProgress(): VideoAiFullCaptureProgress;
-    getCues(): VideoSubtitleCue[];
-    getActiveLanguage(): string;
-    getMenuState(): RuntimeAiMenuState;
-    startFull(): boolean;
-    stopFull(): void;
-    restoreCached(): Promise<boolean>;
-    invalidateCache(): void;
-    updateMediaIdentity(): void;
-    persistCompletedIfReady(): void;
-    clearForMediaSwitch(): void;
-    handleConfigChange(nextConfig: Config, languageChanged: boolean, mediaPage: boolean): void;
-    handleDisabled(): void;
+    act(): boolean;
+    ph(): VideoAiFullCapturePhase;
+    prog(): VideoAiFullCaptureProgress;
+    cues(): VideoSubtitleCue[];
+    lang(): string;
+    menu(): RuntimeAiMenuState;
+    start(): boolean;
+    stop(): void;
+    restore(): Promise<boolean>;
+    inv(): void;
+    updId(): void;
+    persist(): void;
+    clear(): void;
+    onCfg(nextConfig: Config, languageChanged: boolean, mediaPage: boolean): void;
+    onOff(): void;
     destroy(): void;
 }
 
@@ -393,12 +393,12 @@ export function createVideoRuntimeAiController(ports: RuntimeAiControllerPorts):
     return {
         modelSetup,
         modelMenu,
-        isActive,
-        getPhase: () => aiFullPhase,
-        getProgress: () => aiFullProgress,
-        getCues: () => aiCues,
-        getActiveLanguage: () => activeVideoLanguage,
-        getMenuState: () => ({
+        act: isActive,
+        ph: () => aiFullPhase,
+        prog: () => aiFullProgress,
+        cues: () => aiCues,
+        lang: () => activeVideoLanguage,
+        menu: () => ({
             fullActive: isActive(),
             phase: aiFullPhase,
             progress: aiFullProgress,
@@ -410,20 +410,20 @@ export function createVideoRuntimeAiController(ports: RuntimeAiControllerPorts):
             isRestoring: aiSubtitleSession.isRestoring,
             finishPlaybackCapture: () => ctrl()?.finishPlaybackCapture() ?? false,
         }),
-        startFull,
-        stopFull,
-        restoreCached,
-        invalidateCache: () => aiSubtitleSession.invalidate(),
-        updateMediaIdentity: () => aiSubtitleSession.updateMediaIdentity(),
-        persistCompletedIfReady: () => {
+        start: startFull,
+        stop: stopFull,
+        restore: restoreCached,
+        inv: () => aiSubtitleSession.invalidate(),
+        updId: () => aiSubtitleSession.updateMediaIdentity(),
+        persist: () => {
             if (aiFullPhase === 'ready' && aiFullProgress.captureMode !== 'playback') aiSubtitleSession.persistCompleted(aiCues);
         },
-        clearForMediaSwitch: () => {
+        clear: () => {
             modelSetup.reset();
             regenerateAiRequested = false;
             aiCues = [];
         },
-        handleConfigChange: (nextConfig, languageChanged, mediaPage) => {
+        onCfg: (nextConfig, languageChanged, mediaPage) => {
             const nextAiModel = normModel(nextConfig);
             const providerChanged = nextConfig.videoTranscriptionProvider !== activeAiProvider
                 || nextConfig.videoNativeAsrBaseUrl !== activeNativeBaseUrl;
@@ -441,7 +441,7 @@ export function createVideoRuntimeAiController(ports: RuntimeAiControllerPorts):
             }
             if (languageChanged && mediaPage) replay();
         },
-        handleDisabled: () => {
+        onOff: () => {
             modelSetup.reset();
             if (isActive()) stopFull();
         },

@@ -4,9 +4,13 @@
  * 主要内容：俄语保留大小写、软硬音符及已有重音；现代希腊语处理双字母、清浊组合及已有重音；阿拉伯语只转换已写出的元音和显式双辅音，不猜测缺失短元音。
  * 模块边界：纯字符串规则，无词典、DOM 或网络；规则参考 Unicode CLDR 文字映射，来源及 Unicode 许可保留于 public/third-party-notices/reading-annotation-NOTICE.md。
  */
-const russian = Object.fromEntries([...('абвгдеёжзийклмнопрстуфхцчшщъыьэюя')].map((key,index) => [key, ['a','b','v','g','d','e','ë','ž','z','i','j','k','l','m','n','o','p','r','s','t','u','f','h','c','č','š','šč','ʺ','y','ʹ','è','ju','ja'][index]]));
-const greek: Record<string,string> = {α:'a',β:'v',γ:'g',δ:'d',ε:'e',ζ:'z',η:'i',θ:'th',ι:'i',κ:'k',λ:'l',μ:'m',ν:'n',ξ:'x',ο:'o',π:'p',ρ:'r',σ:'s',ς:'s',τ:'t',υ:'i',φ:'f',χ:'ch',ψ:'ps',ω:'o'};
-const arabic: Record<string,string> = {'ء':'ʾ','آ':'ʾā','أ':'ʾ','إ':'ʾ','ؤ':'ʾ','ئ':'ʾ','ا':'ā','ب':'b','ت':'t','ث':'ṯ','ج':'ǧ','ح':'ḥ','خ':'ḫ','د':'d','ذ':'ḏ','ر':'r','ز':'z','س':'s','ش':'š','ص':'ṣ','ض':'ḍ','ط':'ṭ','ظ':'ẓ','ع':'ʿ','غ':'ġ','ف':'f','ق':'q','ك':'k','ل':'l','م':'m','ن':'n','ه':'h','ة':'ẗ','و':'w','ي':'y','ى':'ā','َ':'a','ُ':'u','ِ':'i','ً':'an','ٌ':'un','ٍ':'in','ْ':'','ٰ':'ā','ـ':'','،':',','؛':';','؟':'?','٠':'0','١':'1','٢':'2','٣':'3','٤':'4','٥':'5','٦':'6','٧':'7','٨':'8','٩':'9'};
+const table = (keys: string, values: string): Record<string, string> => {
+  const list = values.split(' ');
+  return Object.fromEntries([...keys].map((key, index) => [key, list[index]]));
+};
+const russian = table('абвгдеёжзийклмнопрстуфхцчшщъыьэюя', 'a b v g d e ë ž z i j k l m n o p r s t u f h c č š šč ʺ y ʹ è ju ja');
+const greek = table('αβγδεζηθικλμνξοπρσςτυφχψω', 'a v g d e z i th i k l m n x o p r s s t i f ch ps o');
+const arabic = table('ءآأإؤئابتثجحخدذرزسشصضطظعغفقكلمنهةويىًٌٍَُِْٰـ،؛؟٠١٢٣٤٥٦٧٨٩', 'ʾ ʾā ʾ ʾ ʾ ʾ ā b t ṯ ǧ ḥ ḫ d ḏ r z s š ṣ ḍ ṭ ẓ ʿ ġ f q k l m n h ẗ w y ā a u i an un in  ā  , ; ? 0 1 2 3 4 5 6 7 8 9');
 function cased(text: string, table: Record<string,string>, normalization: 'NFC'|'NFD' = 'NFD'): string {
   const allUppercase = text === text.toUpperCase();
   return [...text.normalize(normalization)].map(character => {

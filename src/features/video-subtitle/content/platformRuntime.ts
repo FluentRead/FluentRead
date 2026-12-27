@@ -60,8 +60,11 @@ interface PlatformCaptionPorts {
 /** 生命周期完全属于当前内容 feature；配置停用时取消请求并恢复本功能修改的原生显示。 */
 export function mountPlatformCaptions(ports: PlatformCaptionPorts): () => void {
     const {document, window, config, label, patch, download, captionSource} = ports;
+    const dm = () => config.videoSubtitleDisplayMode;
+    const offMs = () => config.videoSubtitleOffsetMs;
     const platform = getCaptionPlatform(window.location);
     if (!platform) return () => undefined;
+    const onPlatform = () => getCaptionPlatform(window.location) === platform;
     const meeting = isMeetingCaptionPlatform(platform);
     const autoCourse = VIDEO_COURSE_PLATFORMS.includes(platform as VideoCoursePlatform) ? platform as VideoCoursePlatform : null;
     const coursera = import.meta.env.BROWSER !== 'userscript' && platform === 'coursera';
@@ -78,9 +81,10 @@ export function mountPlatformCaptions(ports: PlatformCaptionPorts): () => void {
     let usingAiCues = false;
     const activeCues = () => timeline.status === 'ready' ? timeline.cues : ai?.cues || [];
     const completeTimeline = () => timeline.status === 'ready' || ai?.status === 'ready';
+    const srcLang = () => (usingAiCues ? config.videoSourceLanguage : timeline.language) || config.from;
     const {translate: translateWithMemory, cache} = createVideoSubtitleTranslator({
         getHref: () => window.location.href, getTargetLanguage: () => config.to, getCues: activeCues,
-        getSourceLanguageFallback: () => (usingAiCues ? config.videoSourceLanguage : timeline.language) || config.from || 'auto',
+        getSourceLanguageFallback: () => srcLang() || 'auto',
         getSourceLanguage: () => (usingAiCues ? config.videoSourceLanguage : undefined),
         config, translate: ports.translate, translateBatch: ports.translateBatch,
     });
@@ -151,7 +155,7 @@ export function mountPlatformCaptions(ports: PlatformCaptionPorts): () => void {
                 !completeTimeline()) return null;
             return {
                 cues: activeCues(), languageCode: usingAiCues ? 'ai' : timeline.language || 'original',
-                sourceLanguage: (usingAiCues ? config.videoSourceLanguage : timeline.language) || config.from,
+                sourceLanguage: srcLang(),
             };
         },
         readIdentity: () => `${mediaEpoch}:${courseIdentity}:${timeline.language}:${usingAiCues}:${fingerprint}`,
@@ -166,7 +170,7 @@ export function mountPlatformCaptions(ports: PlatformCaptionPorts): () => void {
         viewport: readSafeViewport, player: playerRoot, video: () => video, enabled: platformFeatureEnabled, active: captionsEnabled,
         status: () => timeline.status, lang: () => timeline.language, cues: activeCues,
         hasCues: () => activeCues().length > 0 || Boolean(sourceTrack?.cues?.length) || nativeNodes().some(node => node.textContent?.trim()),
-        complete: completeTimeline, txFailed: () => overlay.isRetryVisible(), epoch: () => syncEpoch,
+        complete: completeTimeline, txFailed: () => overlay.retryOn(), epoch: () => syncEpoch,
         setManual: value => { manualEnabled = value; },
         sync: () => sync(),
         retrySrc: () => { ai?.stop(); timeline.retry(); sync(); },
@@ -195,7 +199,7 @@ export function mountPlatformCaptions(ports: PlatformCaptionPorts): () => void {
     const abortSeekPrefetches = () => {
         if (!video) return;
         const cues = activeCues();
-        const currentMs = video.currentTime * 1000 - config.videoSubtitleOffsetMs;
+        const currentMs = video.currentTime * 1000 - offMs();
         cache.abortPrefetchesNotIn(cues.length > 0 ? computeSeekKeepSources(cues, currentMs, getPretranslationWindowMs(), video.playbackRate) : []);
     };
     const resetClockThrottle = () => { lastClockCueKey = null; lastClockSyncAt = 0; };
@@ -242,7 +246,7 @@ export function mountPlatformCaptions(ports: PlatformCaptionPorts): () => void {
     };
     const primeUpcomingCues = (cues: readonly VideoSubtitleCue[], time: number) => {
         const stableCues = filterStabilizedPretranslationCues(cues);
-        if (!stableCues.length || !video || video.paused || config.videoSubtitleDisplayMode === 'original-only') return;
+        if (!stableCues.length || !video || video.paused || dm() === 'original-only') return;
         cache.primeUpcoming(stableCues, time * 1000, getPretranslationWindowMs(), video.playbackRate, (text, prefetch) => cache.request(text, prefetch));
     };
 
@@ -250,7 +254,7 @@ export function mountPlatformCaptions(ports: PlatformCaptionPorts): () => void {
         if (!video) return;
         const resolved = resolvePlatformTracks(
             video, sourceTrack, targetTrack, config.to,
-            config.videoPreferHumanSubtitles, config.videoSubtitleDisplayMode,
+            config.videoPreferHumanSubtitles, dm(),
         );
         if (resolved.sourceTrack !== sourceTrack) {
             restoreCaptions(); clear(); sourceTrack = resolved.sourceTrack; targetTrack = resolved.targetTrack;
@@ -267,7 +271,7 @@ export function mountPlatformCaptions(ports: PlatformCaptionPorts): () => void {
     const shortcutPorts: VideoSubtitleModeShortcutPorts = {
         document,
         config,
-        isActive: () => !disposed && getCaptionPlatform(window.location) === platform
+        isActive: () => !disposed && onPlatform()
             && platformFeatureEnabled() && (meeting || Boolean(video || selectVideo())),
         isVisible: captionsEnabled,
         applyMode: (nextMode) => {
@@ -320,7 +324,7 @@ export function mountPlatformCaptions(ports: PlatformCaptionPorts): () => void {
             resetState(true, true);
             courseIdentity = ''; manualEnabled = null; lastPlayedVideo = null;
         }
-        const activePlatform = getCaptionPlatform(window.location) === platform;
+        const activePlatform = onPlatform();
         if (!activePlatform || !platformFeatureEnabled()) {
             courseTools?.sync();
             resetState(true, true, true);
@@ -390,7 +394,7 @@ export function mountPlatformCaptions(ports: PlatformCaptionPorts): () => void {
         const watchDomCaptions = meeting || (!completeTimeline() && !sourceTrack?.cues?.length);
         const scopeRoot = meeting ? null : playerRoot();
         captionObserver.updateScope(watchDomCaptions ? (scopeRoot ? [scopeRoot] : nodes) : [], watchDomCaptions);
-        const offsetMs = config.videoSubtitleOffsetMs, dm = config.videoSubtitleDisplayMode;
+        const offsetMs = offMs(), mode = dm();
         const time = video ? video.currentTime - offsetMs / 1000 : 0;
         const cues = activeCues();
         const cue = cues.length ? selectVideoSubtitleCueAtOffset(cues, time * 1000, 0) : null;
@@ -402,11 +406,11 @@ export function mountPlatformCaptions(ports: PlatformCaptionPorts): () => void {
                     ? nodes.map(node => node.textContent || '').slice(-3).join(' ') || readPlatformTranscriptCue(platform, document, time)
                     : '';
         const source = normalizeVideoCaptionText(rawSource).slice(0, 3000);
-        const human = dm === 'original-only' || (course && timeline.status === 'ready')
+        const human = mode === 'original-only' || (course && timeline.status === 'ready')
             ? '' : trackTextAt(targetTrack, time, offsetMs);
         if (!source) {
             pruneDisconnected();
-            const shouldPrimeGap = Boolean(cues.length && video && !video.paused && dm !== 'original-only');
+            const shouldPrimeGap = Boolean(cues.length && video && !video.paused && mode !== 'original-only');
             clear(shouldPrimeGap);
             if (shouldPrimeGap) primeUpcomingCues(cues, time);
             return;
@@ -419,19 +423,19 @@ export function mountPlatformCaptions(ports: PlatformCaptionPorts): () => void {
             bounds: selection?.bounds,
         });
         hideNodes(nodes);
-        const nextSignature = `${fingerprint}:${dm}:${source}:${human}`;
+        const nextSignature = `${fingerprint}:${mode}:${source}:${human}`;
         if (nextSignature === signature) { overlay.fit(); primeUpcomingCues(cues, time); return; }
         signature = nextSignature;
         const current = ++generation;
-        overlay.setRetryHidden(true);
+        overlay.setRetry(true);
         const show = (text: string) => {
             if (disposed || current !== generation) return;
-            overlay.setTranslatedText(text === source && dm === 'bilingual' ? '' : text);
+            overlay.setTr(text === source && mode === 'bilingual' ? '' : text);
             overlay.fit();
             if (hasControlBar) controlMenu.sync();
         };
-        if (dm === 'original-only') {
-            overlay.setTranslatedText('');
+        if (mode === 'original-only') {
+            overlay.setTr('');
             cache.cancelPending(); overlay.fit();
             if (hasControlBar) controlMenu.sync();
             return;
@@ -443,12 +447,12 @@ export function mountPlatformCaptions(ports: PlatformCaptionPorts): () => void {
             primeUpcomingCues(cues, time);
             return;
         }
-        overlay.setTranslatedText('');
+        overlay.setTr('');
         overlay.fit();
         const showFailure = () => {
             if (disposed || current !== generation) return;
-            overlay.setTranslatedText(course || controlMenu.hasHost() ? '' : label('这句翻译失败'));
-            overlay.setRetryHidden(false);
+            overlay.setTr(course || controlMenu.hasHost() ? '' : label('这句翻译失败'));
+            overlay.setRetry(false);
             overlay.fit();
             if (hasControlBar) controlMenu.sync();
         };
@@ -470,7 +474,7 @@ export function mountPlatformCaptions(ports: PlatformCaptionPorts): () => void {
     };
     const onDocumentPlay = (event: Event) => { if (event.target !== boundVideo) played(event); };
     const paused = () => { captionScheduler.stop(); };
-    const invalidateLayout = () => { overlay.invalidateLayout(); schedule(); };
+    const invalidateLayout = () => { overlay.inv(); schedule(); };
     const onViewportChange = () => { safeViewport = null; invalidateLayout(); };
     const onScroll = () => {
         if (disposed || scrollFrame !== undefined) return;
@@ -494,7 +498,7 @@ export function mountPlatformCaptions(ports: PlatformCaptionPorts): () => void {
     const onClockVideoTick = (currentVideo: HTMLVideoElement) => {
         const cues = activeCues();
         if (cues.length > 0) {
-            const cue = selectVideoSubtitleCueAtOffset(cues, (currentVideo.currentTime - config.videoSubtitleOffsetMs / 1000) * 1000, 0);
+            const cue = selectVideoSubtitleCueAtOffset(cues, (currentVideo.currentTime - offMs() / 1000) * 1000, 0);
             const nextKey = cue ? `${cue.startMs}:${cue.text}` : '';
             if (nextKey !== lastClockCueKey) { lastClockCueKey = nextKey; sync(); }
             return;
@@ -550,11 +554,11 @@ export function mountPlatformCaptions(ports: PlatformCaptionPorts): () => void {
     toggleGlobal(true);
     const unregisterActiveModeController = registerActiveVideoSubtitleModeController({
         isActive: shortcutPorts.isActive,
-        getCurrentMode: () => (captionsEnabled() ? normalizeVideoSubtitleDisplayMode(config.videoSubtitleDisplayMode) : 'off'),
+        getCurrentMode: () => (captionsEnabled() ? normalizeVideoSubtitleDisplayMode(dm()) : 'off'),
         switchMode: () => {
             if (!shortcutPorts.isActive()) return null;
             const nextMode = resolveNextVideoSubtitleMenuMode(
-                normalizeVideoSubtitleDisplayMode(config.videoSubtitleDisplayMode),
+                normalizeVideoSubtitleDisplayMode(dm()),
                 shortcutPorts.isVisible(),
                 normalizeVideoSubtitleModeHotkeyAction(config.videoSubtitleModeHotkeyAction),
             );

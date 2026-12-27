@@ -58,26 +58,27 @@ export function findPlatformNativeCaptionNodes(
     video: HTMLVideoElement | null,
     matchedPlayer: HTMLElement | null,
 ): HTMLElement[] {
+    const sel = PLATFORM_CAPTION_SELECTORS[platform];
     let root: ParentNode = course && matchedPlayer ? matchedPlayer : document;
     if (!meeting && !course) {
-        if (matchedPlayer && hasSelectorDeep(matchedPlayer, PLATFORM_CAPTION_SELECTORS[platform])) {
+        if (matchedPlayer && hasSelectorDeep(matchedPlayer, sel)) {
             root = matchedPlayer;
         } else {
             let parent: ParentNode | null = video?.parentElement || (video?.getRootNode() as ParentNode | null);
             if (!parent) return [];
             while (parent instanceof Element && parent.parentElement && parent !== document.body
-                && !hasSelectorDeep(parent, PLATFORM_CAPTION_SELECTORS[platform])
+                && !hasSelectorDeep(parent, sel)
                 && queryLightThenDeep(parent.parentElement, 'video').length === 1) {
                 parent = parent.parentElement;
             }
-            if (parent instanceof Element && !hasSelectorDeep(parent, PLATFORM_CAPTION_SELECTORS[platform])) {
+            if (parent instanceof Element && !hasSelectorDeep(parent, sel)) {
                 const rootNode = parent.getRootNode();
                 if (rootNode !== document && 'host' in rootNode) parent = (rootNode as ShadowRoot).host;
             }
             root = parent;
         }
     }
-    const candidates = queryLightThenDeep<HTMLElement>(root, PLATFORM_CAPTION_SELECTORS[platform]);
+    const candidates = queryLightThenDeep<HTMLElement>(root, sel);
     return candidates.filter(node => !node.closest('#fluent-read-platform-captions, #fluent-read-platform-controls, #fluent-read-course-controls, [hidden], [aria-hidden="true"]')
         && !candidates.some(other => other !== node && node.contains(other)));
 }

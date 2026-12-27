@@ -44,11 +44,11 @@ export interface PlatformCaptionOverlay {
     render(input: PlatformCaptionOverlayRenderInput): void;
     clear(): void;
     fit(): void;
-    invalidateLayout(): void;
-    isRetryVisible(): boolean;
-    setRetryHidden(hidden: boolean): void;
-    setTranslatedText(text: string): void;
-    getTranslatedText(): string;
+    inv(): void;
+    retryOn(): boolean;
+    setRetry(hidden: boolean): void;
+    setTr(text: string): void;
+    getTr(): string;
     destroy(): void;
 }
 
@@ -85,7 +85,7 @@ export function createPlatformCaptionOverlay(ports: PlatformCaptionOverlayPorts)
 
     const readAppearanceVars = () => {
         const s = cfg.videoSubtitleAppearance;
-        const key = Object.values(s).join('|');
+        const key = JSON.stringify(s);
         if (!cachedAppearanceVars || cachedAppearanceKey !== key) {
             cachedAppearanceKey = key;
             cachedAppearanceVars = getVideoSubtitleAppearanceCssVars(s);
@@ -153,13 +153,11 @@ export function createPlatformCaptionOverlay(ports: PlatformCaptionOverlayPorts)
         fittedInputs = inputs;
     };
 
+    const clearReading = () => { readingLine!.textContent = ''; readingLine!.hidden = true; };
+    const primaryLang = (lang: string) => lang.split('-')[0];
     const applyReadingResult = (result: {text: string; language: string} | null) => {
-        if (!result?.text) {
-            readingLine!.textContent = '';
-            readingLine!.hidden = true;
-            return;
-        }
-        const primary = result.language.split('-')[0];
+        if (!result?.text) { clearReading(); return; }
+        const primary = primaryLang(result.language);
         readingLine!.textContent = result.text;
         readingLine!.lang = `${primary}-Latn`;
         setAttr(readingLine!, 'aria-label', translate(`video.readingAnnotation.${primary}`, cfg.uiLanguage));
@@ -234,10 +232,11 @@ export function createPlatformCaptionOverlay(ports: PlatformCaptionOverlayPorts)
         const hostGeometryKey = `${left}|${top}|${width}|${height}|${position}|${ap.bottomOffset}`;
         if (lastHostGeometryKey !== hostGeometryKey) {
             lastHostGeometryKey = hostGeometryKey;
-            setStyleIfChanged(host.style, 'left', `${left}px`, 'important');
-            setStyleIfChanged(host.style, 'width', `${width}px`, 'important');
-            setStyleIfChanged(host.style, 'top', `${top + height * (position === 'top' ? .08 : position === 'center' ? .5 : 1 - Math.max(.08, ap.bottomOffset / 100))}px`, 'important');
-            setStyleIfChanged(host.style, 'transform', position === 'top' ? 'none' : position === 'center' ? 'translateY(-50%)' : 'translateY(-100%)', 'important');
+            const hs = host.style;
+            setStyleIfChanged(hs, 'left', `${left}px`, 'important');
+            setStyleIfChanged(hs, 'width', `${width}px`, 'important');
+            setStyleIfChanged(hs, 'top', `${top + height * (position === 'top' ? .08 : position === 'center' ? .5 : 1 - Math.max(.08, ap.bottomOffset / 100))}px`, 'important');
+            setStyleIfChanged(hs, 'transform', position === 'top' ? 'none' : position === 'center' ? 'translateY(-50%)' : 'translateY(-100%)', 'important');
             setStyleIfChanged(panel.style, 'max-height', `${maximumHeight}px`);
         }
         setHid(host, false);
@@ -259,7 +258,7 @@ export function createPlatformCaptionOverlay(ports: PlatformCaptionOverlayPorts)
         };
         setText(sourceLine, input.source);
         syncReading(input.source, input.language, input.cues, input.currentMs);
-        if (readingLine && !readingLine.hidden) setAttr(readingLine, 'aria-label', translate(`video.readingAnnotation.${readingLine.lang.split('-')[0]}`, cfg.uiLanguage));
+        if (readingLine && !readingLine.hidden) setAttr(readingLine, 'aria-label', translate(`video.readingAnnotation.${primaryLang(readingLine.lang)}`, cfg.uiLanguage));
     };
 
     const clear = () => {
@@ -272,7 +271,7 @@ export function createPlatformCaptionOverlay(ports: PlatformCaptionOverlayPorts)
         }
         setText(sourceLine, '');
         setText(translatedLine, '');
-        if (readingLine) { readingLine.textContent = ''; readingLine.hidden = true; }
+        if (readingLine) clearReading();
         setHid(retry, true);
         setHid(host, true);
     };
@@ -282,11 +281,11 @@ export function createPlatformCaptionOverlay(ports: PlatformCaptionOverlayPorts)
         render,
         clear,
         fit,
-        invalidateLayout: () => { fittedInputs = null; lastHostGeometryKey = ''; },
-        isRetryVisible: () => Boolean(retry && !retry.hidden),
-        setRetryHidden: (hidden: boolean) => setHid(retry, hidden),
-        setTranslatedText: (text: string) => setText(translatedLine, text),
-        getTranslatedText: () => translatedLine?.textContent || '',
+        inv: () => { fittedInputs = null; lastHostGeometryKey = ''; },
+        retryOn: () => Boolean(retry && !retry.hidden),
+        setRetry: (hidden: boolean) => setHid(retry, hidden),
+        setTr: (text: string) => setText(translatedLine, text),
+        getTr: () => translatedLine?.textContent || '',
         destroy: () => {
             if (sourceLine?.parentElement) resetSubtitlePanelLayout(sourceLine.parentElement, true);
             host?.remove();

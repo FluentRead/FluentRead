@@ -75,12 +75,12 @@ export interface RuntimeTranslationPipelinePorts {
 }
 
 export interface RuntimeTranslationPipeline {
-    getProgressiveCue(): VideoSubtitleCue | null;
-    getLastTranslatedText(): string;
-    clearLastSource(): void;
+    cue(): VideoSubtitleCue | null;
+    lastTx(): string;
+    clearSrc(): void;
     reset(preserveCaptionWait?: boolean, preserveReading?: boolean): void;
-    cancelStableCaption(): void;
-    updateCaption(syncedXContainer?: HTMLElement): void;
+    cancelWait(): void;
+    update(syncedXContainer?: HTMLElement): void;
     destroy(): void;
 }
 
@@ -128,13 +128,22 @@ export function createRuntimeTranslationPipeline(ports: RuntimeTranslationPipeli
         stableCaptionStartedAt = undefined;
     };
 
+    const clearLast = () => {
+        lastSource = '';
+        lastTranslatedSource = '';
+        lastTranslatedText = '';
+    };
+
+    const isStale = (g: number, e: number, v: HTMLMediaElement | null) =>
+        g !== generation || e !== epoch() || v !== video();
+
+    const draw = (p: HTMLElement, c: HTMLElement, s: string, t: string) => reading.renderCaption(p, c, s, t);
+
     const reset = (preserveCaptionWait = false, preserveReading = false) => {
         if (!preserveCaptionWait) cancelStableCaption();
         generation += 1;
         if (!preserveReading) reading.clear();
-        lastSource = '';
-        lastTranslatedSource = '';
-        lastTranslatedText = '';
+        clearLast();
         humanCaptionKey = '';
         pendingTranslationSource = '';
         pendingTranslationOverlay = null;
@@ -154,7 +163,7 @@ export function createRuntimeTranslationPipeline(ports: RuntimeTranslationPipeli
         if (!player) return;
         const result = translation || (isVideoSubtitleInTargetLanguage(source, cfg.to) ? source : '');
         normalizedCaptionActive = true;
-        reading.renderCaption(player, container, result || tr.hasFailure(source) ? source : '', visibleTranslation(result, source));
+        draw(player, container, result || tr.hasFailure(source) ? source : '', visibleTranslation(result, source));
     };
 
     const findActiveProgressiveCue = () => findActiveVideoCaptionCue(getCues(), now());
@@ -213,7 +222,7 @@ export function createRuntimeTranslationPipeline(ports: RuntimeTranslationPipeli
         lastSource = source;
         if (normalizedCaptionActive) {
             if (isMedia()) renderSynchronizedXCaption(container, cue.text, progressiveTranslation);
-            else reading.renderCaption(player, container, cue.text, progressiveTranslation ? visibleTranslation(progressiveTranslation, cue.text).trim() : '');
+            else draw(player, container, cue.text, progressiveTranslation ? visibleTranslation(progressiveTranslation, cue.text).trim() : '');
         } else renderProgressiveCaption(cue, source, overlay, container);
         if (progressiveTranslation) return true;
 
@@ -225,8 +234,7 @@ export function createRuntimeTranslationPipeline(ports: RuntimeTranslationPipeli
         void tx(cue.text, false, cue).then((translated) => {
             const result = typeof translated === 'string' ? translated.trim() : '';
             if (!result || dead() || requestTrackVersion !== trackVer()
-                || requestMediaEpoch !== epoch() || requestVideo !== video()) return;
-            if (requestGeneration !== generation || requestCueKey !== progressiveCueKey) return;
+                || isStale(requestGeneration, requestMediaEpoch, requestVideo) || requestCueKey !== progressiveCueKey) return;
             if (video()?.seeking || !canTx()) return;
             progressiveTranslation = result;
 
@@ -238,8 +246,7 @@ export function createRuntimeTranslationPipeline(ports: RuntimeTranslationPipeli
             lastSource = currentSource;
             renderProgressiveCaption(currentCue!, currentSource, overlay, currentContainer);
         }).catch((error) => {
-            if (!dead() && requestGeneration === generation
-                && requestMediaEpoch === epoch() && requestVideo === video()) {
+            if (!dead() && !isStale(requestGeneration, requestMediaEpoch, requestVideo)) {
                 if (isMedia()) updateCaption();
                 ui();
                 console.warn('[FluentRead] 视频字幕前置翻译失败', error);
@@ -265,8 +272,7 @@ export function createRuntimeTranslationPipeline(ports: RuntimeTranslationPipeli
                     try {
                         const translated = await tx(nextSource);
                         if (!nextOverlay || dead() || video()?.seeking || !canTx()
-                            || requestGeneration !== generation || requestMediaEpoch !== epoch()
-                            || requestVideo !== video() || nextSource !== lastSource) continue;
+                            || isStale(requestGeneration, requestMediaEpoch, requestVideo) || nextSource !== lastSource) continue;
                         const result = typeof translated === 'string' ? translated.trim() : '';
                         lastTranslatedSource = nextSource;
                         lastTranslatedText = result;
@@ -278,8 +284,7 @@ export function createRuntimeTranslationPipeline(ports: RuntimeTranslationPipeli
                         writeVideoCaptionText(nextOverlay, shown);
                         syncTranslationOverlayPosition(currentContainer);
                     } catch (error) {
-                        if (!dead() && requestGeneration === generation
-                            && requestMediaEpoch === epoch() && requestVideo === video()) {
+                        if (!dead() && !isStale(requestGeneration, requestMediaEpoch, requestVideo)) {
                             if (isMedia()) {
                                 const container = findCaptionContainer();
                                 if (container && readText(container) === nextSource) renderSynchronizedXCaption(container, nextSource);
@@ -304,7 +309,7 @@ export function createRuntimeTranslationPipeline(ports: RuntimeTranslationPipeli
         lastTranslatedText = '';
         writeVideoCaptionText(overlay, '');
         if (container.id === VIDEO_AI_CAPTION_CONTAINER_ID || isYt()) {
-            reading.renderCaption(player, container, isMedia() ? '' : source, '');
+            draw(player, container, isMedia() ? '' : source, '');
             normalizedCaptionActive = true;
         }
         const cached = tr.peek(source);
@@ -416,7 +421,7 @@ export function createRuntimeTranslationPipeline(ports: RuntimeTranslationPipeli
                     progressiveTranslation = '';
                 }
                 if (matchedCue) clock();
-                reading.renderCaption(player, container, original, '');
+                draw(player, container, original, '');
                 normalizedCaptionActive = true;
                 return;
             }
@@ -448,7 +453,7 @@ export function createRuntimeTranslationPipeline(ports: RuntimeTranslationPipeli
                 humanCaptionKey = key;
             }
             normalizedCaptionActive = true;
-            reading.renderCaption(player, container, original, visibleTranslation(human, original));
+            draw(player, container, original, visibleTranslation(human, original));
             return;
         }
         if (humanCaptionKey) reset();
@@ -456,16 +461,14 @@ export function createRuntimeTranslationPipeline(ports: RuntimeTranslationPipeli
 
         if (progressiveCueKey) {
             clearProgressiveCaption();
-            lastSource = '';
-            lastTranslatedSource = '';
-            lastTranslatedText = '';
+            clearLast();
             writeVideoCaptionText(overlay, '');
         }
 
         const compactYoutube = isYt() && (reading.enabled() || (player.clientWidth || player.getBoundingClientRect().width) <= 600 || coarse());
         if (compactYoutube) {
             normalizedCaptionActive = true;
-            reading.renderCaption(player, container, source, lastTranslatedSource === source ? visibleTranslation(lastTranslatedText, source) : '');
+            draw(player, container, source, lastTranslatedSource === source ? visibleTranslation(lastTranslatedText, source) : '');
         }
         if (source === lastSource) {
             syncTranslationOverlayPosition(container);
@@ -480,7 +483,7 @@ export function createRuntimeTranslationPipeline(ports: RuntimeTranslationPipeli
         const previousCaptionSource = stableCaptionSource || lastSource;
         if (isYt() && source !== stableCaptionSource) {
             reset(true, true);
-            reading.renderCaption(player, container, source, '');
+            draw(player, container, source, '');
             normalizedCaptionActive = true;
         }
 
@@ -489,12 +492,12 @@ export function createRuntimeTranslationPipeline(ports: RuntimeTranslationPipeli
     };
 
     return {
-        getProgressiveCue: () => progressiveCue,
-        getLastTranslatedText: () => lastTranslatedText,
-        clearLastSource: () => { lastSource = ''; },
+        cue: () => progressiveCue,
+        lastTx: () => lastTranslatedText,
+        clearSrc: () => { lastSource = ''; },
         reset,
-        cancelStableCaption,
-        updateCaption,
+        cancelWait: cancelStableCaption,
+        update: updateCaption,
         destroy: () => {
             generation += 1;
             pendingTranslationSource = '';

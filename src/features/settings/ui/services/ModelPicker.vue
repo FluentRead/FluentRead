@@ -349,9 +349,9 @@ watch(pickerOpen, (open) => {
 .model-picker-option strong { min-width: 0; font-size: 13px; font-weight: 600; overflow-wrap: anywhere; }
 .model-picker-chip.active .model-picker-option { color: var(--ink); }
 .model-check { color: var(--brand-strong); font-size: 11px; }
-.model-remove-button { width: 28px; padding: 0; border: 0; border-left: 1px solid #efd6dd; color: #a84a62; background: transparent; font-size: 15px; cursor: pointer; }
-.model-remove-button:hover { background: #fff0f4; }
-.model-picker-empty { margin: 18px 0 8px; color: #9299a8; font-size: 11px; text-align: center; }
+.model-remove-button { width: 28px; padding: 0; border: 0; border-left: 1px solid var(--line); color: var(--fr-danger); background: transparent; font-size: 15px; cursor: pointer; }
+.model-remove-button:hover { background: var(--fr-danger-soft); }
+.model-picker-empty { margin: 18px 0 8px; color: var(--muted); font-size: 11px; text-align: center; }
 .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
 :global(:root.dark .model-picker-popper.el-popper),
 :global(:root.dark .model-picker-panel) { border-color: var(--line); color: var(--ink); background: var(--surface); }

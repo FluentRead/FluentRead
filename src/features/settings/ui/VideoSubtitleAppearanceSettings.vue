@@ -476,6 +476,7 @@ function skinSwatchStyle(skin: typeof VIDEO_SUBTITLE_SKINS[number]): Record<stri
 .subtitle-percent-pill:focus-within { border-color: var(--brand); outline: 2px solid var(--brand-soft); }
 .subtitle-compact-pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px 18px; }
 .subtitle-inline-field { display: flex; align-items: center; justify-content: space-between; gap: 12px; font-size: 12px; color: var(--muted); }
+.subtitle-inline-field > span { flex: none; white-space: nowrap; }
 .subtitle-inline-field :deep(.el-select) { max-width: 180px; }
 .subtitle-switch-row {
   display: flex; align-items: center; justify-content: space-between; gap: 12px;
@@ -487,7 +488,7 @@ function skinSwatchStyle(skin: typeof VIDEO_SUBTITLE_SKINS[number]): Record<stri
   min-height: 38px; padding: 4px 10px; border: 1px solid var(--line); border-radius: 8px;
   background: var(--surface-soft); color: var(--ink); font-size: 11.5px; cursor: pointer;
 }
-.subtitle-outline-style { display: grid; gap: 5px; color: var(--muted); font-size: 11.5px; }
+.subtitle-outline-style { display: grid; gap: 5px; min-width: 0; color: var(--muted); font-size: 11.5px; }
 
 /* 逐字高亮动画 */
 .subtitle-preview-karaoke { position: relative; --subtitle-preview-karaoke-color: var(--fluent-read-video-subtitle-text-color); color: color-mix(in srgb, var(--subtitle-preview-karaoke-color) 46%, transparent) !important; }

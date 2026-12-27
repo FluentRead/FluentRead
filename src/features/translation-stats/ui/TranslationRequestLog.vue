@@ -118,6 +118,7 @@
       <span>{{ t('translationStats.log.pageSize') }}</span>
       <UiSelect
         :model-value="pageSize"
+        popper-class="fluentread-select-popper--compact"
         :disabled="disabled"
         :filterable="false"
         :wrap-label="false"

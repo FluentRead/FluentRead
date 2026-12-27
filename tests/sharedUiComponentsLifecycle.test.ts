@@ -391,6 +391,21 @@ describe('shared UI actual client SFC lifecycle', () => {
     expect(port.props.disabled).toBe(true);expect(port.props.multiple).toBe(true);expect(port.props.popperClass).not.toContain('--searchable');
     expect(mounted.root.querySelector('.fluentread-select-search-icon')).toBeNull();
   });
+  it('keeps wrap-label class active while non-searchable select is open and drops it while searchable select is open', async () => {
+    const nonSearchable = await mount(UiSelect, {modelValue: 'a', filterable: false, wrapLabel: true});
+    const el1 = nonSearchable.root.querySelector('.fluentread-select')!;
+    expect(el1.classList.contains('fluentread-select--wrap-label')).toBe(true);
+    ports.selects[0].emit('visible-change', true);await settle();
+    expect(el1.classList.contains('fluentread-select--wrap-label')).toBe(true);
+    nonSearchable.unmount();
+
+    const searchable = await mount(UiSelect, {modelValue: 'a', filterable: true, wrapLabel: true});
+    const el2 = searchable.root.querySelector('.fluentread-select')!;
+    expect(el2.classList.contains('fluentread-select--wrap-label')).toBe(true);
+    ports.selects[1].emit('visible-change', true);await settle();
+    expect(el2.classList.contains('fluentread-select--wrap-label')).toBe(false);
+    searchable.unmount();
+  });
   it('keeps caller prefix and label slots while closed, switches the search prefix only while open', async () => {
     const mounted = await mount(UiSelect, {filterable: true, showSearchIcon: false, wrapLabel: false},
       {slots: {prefix: () => h('b', {'data-prefix': ''}, 'Prefix'), label: () => h('i', 'Custom label')}});

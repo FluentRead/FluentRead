@@ -167,10 +167,11 @@ const listRef = shallowRef<HTMLElement | null>(null);
 const open = ref(false);
 const query = ref('');
 const activeIndex = ref(0);
-const popperCoords = ref<{top: number; left: number; width: number; maxHeight: number; up: boolean}>({
+const popperCoords = ref<{top: number; left?: number; right?: number; width: number; maxWidth: number; maxHeight: number; up: boolean}>({
   top: 0,
   left: 0,
   width: 220,
+  maxWidth: 320,
   maxHeight: 320,
   up: false,
 });
@@ -210,9 +211,10 @@ const popperStyle = computed(() => {
     position: 'fixed' as const,
     top: coords.up ? undefined : `${coords.top}px`,
     bottom: coords.up ? `${Math.max(4, window.innerHeight - coords.top)}px` : undefined,
-    left: `${coords.left}px`,
+    left: coords.left !== undefined ? `${coords.left}px` : undefined,
+    right: coords.right !== undefined ? `${coords.right}px` : undefined,
     minWidth: `${coords.width}px`,
-    maxWidth: 'calc(100vw - 16px)',
+    maxWidth: `${coords.maxWidth}px`,
     maxHeight: `${coords.maxHeight}px`,
     ...(props.touchHeight ? {'--fluentread-popup-language-height': `${props.touchHeight}px`} : {}),
   };
@@ -229,11 +231,35 @@ function updatePosition(): void {
   const up = spaceBelow < 180 && spaceAbove > spaceBelow;
   const avail = Math.min(maxAllowed, Math.max(120, up ? spaceAbove : spaceBelow));
   const width = Math.min(Math.max(rect.width, props.filterable ? 220 : rect.width), viewportWidth - 16);
-  const left = Math.max(8, Math.min(rect.left, viewportWidth - width - 8));
+  const alignRight = rect.left + rect.width / 2 > viewportWidth / 2;
+  let left: number | undefined;
+  let right: number | undefined;
+  let maxWidth = viewportWidth - 16;
+  if (alignRight) {
+    const desiredRight = Math.max(8, viewportWidth - rect.right);
+    const availableLeft = viewportWidth - desiredRight - 8;
+    if (availableLeft >= width) {
+      right = desiredRight;
+      maxWidth = availableLeft;
+    } else {
+      right = 8;
+    }
+  } else {
+    const desiredLeft = Math.max(8, rect.left);
+    const availableRight = viewportWidth - desiredLeft - 8;
+    if (availableRight >= width) {
+      left = desiredLeft;
+      maxWidth = availableRight;
+    } else {
+      left = 8;
+    }
+  }
   popperCoords.value = {
     top: up ? rect.top - 6 : rect.bottom + 6,
     left,
+    right,
     width,
+    maxWidth,
     maxHeight: avail,
     up,
   };
@@ -442,7 +468,7 @@ defineExpose({
 }
 .fr-select-lite__trigger:disabled { opacity: 0.6; cursor: not-allowed; }
 .fr-select-lite__label { min-width: 0; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.fr-select-lite--wrap-label .fr-select-lite__label { white-space: normal; overflow: visible; line-height: 1.4; overflow-wrap: anywhere; }
+.fr-select-lite--wrap-label .fr-select-lite__label { white-space: normal; overflow: visible; line-height: 1.4; overflow-wrap: break-word; word-break: normal; }
 .fr-select-lite__caret { width: 14px; height: 14px; flex: none; color: var(--muted, var(--fr-color-muted)); transition: transform var(--fr-duration-instant, 120ms) var(--fr-ease-out, cubic-bezier(0.23, 1, 0.32, 1)); }
 .fr-select-lite.is-open .fr-select-lite__caret { transform: rotate(180deg); }
 
@@ -495,7 +521,8 @@ defineExpose({
   font-weight: 500;
   line-height: 1.45;
   cursor: pointer;
-  overflow-wrap: anywhere;
+  overflow-wrap: break-word;
+  word-break: normal;
   transition:
     background-color var(--fr-duration-micro, 90ms) var(--fr-ease-out, cubic-bezier(0.23, 1, 0.32, 1)),
     color var(--fr-duration-micro, 90ms) var(--fr-ease-out, cubic-bezier(0.23, 1, 0.32, 1));

@@ -544,6 +544,8 @@ function resetThresholds(): void {
   display: flex;
   flex-direction: column;
   gap: var(--fr-space-1);
+  width: 100%;
+  min-width: 0;
 }
 .smart-routing-warning {
   display: flex;

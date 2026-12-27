@@ -22,7 +22,7 @@ beforeEach(async () => {
   vi.doMock('element-plus/es/components/checkbox/style/css', () => ({}))
   vi.doMock('element-plus', () => ({ElPopover: {setup(_: unknown, {slots}: any) {const instance = runtime.getCurrentInstance()!;return () => runtime.h('div', {'data-port-popover-key': instance.vnode.key}, [slots.reference?.(), slots.default?.()])}}, ElButton: {}, ElCheckbox: {}, ElInput: runtime.defineComponent({setup(_props, {attrs}) {return () => runtime.h('input', attrs)}})}))
   vi.doMock('@/src/features/settings/ui/components/FieldHelp.vue', () => ({default: {render: () => null}}))
-  vi.doMock('@/src/ui/i18n', () => ({useUiI18n: () => ({t: (key: string) => key, translateLegacy: (text: string) => text}), localizeServiceOptions: (options: unknown) => options}))
+  vi.doMock('@/src/ui/i18n', () => ({useUiI18n: () => ({t: (key: string, params?: Record<string, unknown>) => params ? `${key}:${JSON.stringify(params)}` : key, translateLegacy: (text: string) => text}), localizeServiceOptions: (options: unknown) => options}))
 })
 afterEach(async () => {app?.unmount();await settle();vi.unstubAllGlobals()})
 async function mount(name: string, values: Record<string, unknown>, listeners: Record<string, unknown> = {}) {
@@ -448,5 +448,18 @@ describe('服务子编辑器的写入与焦点归属', () => {
     })
     expect(state.scriptDraft.apiKey).toBe('')
     expect(state.ownedOpen).toBe(false)
+  })
+  it('添加兼容接口的超长校验返回参数化 i18n 消息', async () => {
+    const submitSpy = vi.fn()
+    await mount('CustomOpenAIProviderDialog', {config: runtime.reactive(new Config()), modelValue: true, maximumNameLength: 4, maximumEndpointLength: 20, maximumModelLength: 5}, {onSubmit: submitSpy})
+    Object.assign(state.draft, {name: '12345', endpoint: 'https://example.com/v1/chat/completions', model: '123456'})
+    state.actions.submit()
+    expect(submitSpy).not.toHaveBeenCalled()
+    expect(state.nameError).toBe('settings.services.interface.nameTooLong:{"max":4}')
+    expect(state.resolveInterfaceError(state.errors.endpoint)).toBe('settings.services.interface.endpointTooLong:{"max":20}')
+    expect(state.resolveInterfaceError(state.errors.model)).toBe('settings.services.interface.modelTooLong:{"max":5}')
+    state.draft.model = CUSTOM_OPENAI_RESERVED_MODEL_ID
+    state.actions.submit()
+    expect(state.resolveInterfaceError(state.errors.model)).toBe(`“${CUSTOM_OPENAI_RESERVED_MODEL_ID}”是界面保留名称，请换一个模型标识`)
   })
 })

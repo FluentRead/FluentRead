@@ -36,7 +36,7 @@
             <span>{{ translateLegacy('接口地址') }}</span>
             <input :value="draft.endpoint" :onInput="actions.draft.bind(null, 'endpoint')" type="url" autocomplete="url" data-testid="custom-service-endpoint" placeholder="http://localhost:11434/v1/chat/completions" :maxlength="maximumEndpointLength" :aria-invalid="Boolean(errors.endpoint)" />
             <small>{{ translateLegacy('支持完整 Chat Completions 地址或以 /v1 结尾的 Base URL；模型须支持 Chat Completions') }}</small>
-            <small v-if="errors.endpoint" class="field-error" role="alert">{{ translateLegacy(errors.endpoint) }}</small>
+            <small v-if="errors.endpoint" class="field-error" role="alert">{{ resolveInterfaceError(errors.endpoint) }}</small>
           </label>
           <label>
             <span>API Key <small>{{ translateLegacy('可选') }}</small></span>
@@ -44,8 +44,8 @@
           </label>
           <label>
             <span>{{ translateLegacy('首个模型') }}</span>
-            <input :value="draft.model" :onInput="actions.draft.bind(null, 'model')" type="text" autocomplete="off" spellcheck="false" data-testid="custom-service-model" placeholder="例如：gpt-4.1-mini" :maxlength="maximumModelLength" :aria-invalid="Boolean(errors.model)" :onKeydown="withKeys(withModifiers(actions.close, ['stop']), ['esc'])" />
-            <small v-if="errors.model" class="field-error" role="alert">{{ translateLegacy(errors.model) }}</small>
+            <input :value="draft.model" :onInput="actions.draft.bind(null, 'model')" type="text" autocomplete="off" spellcheck="false" data-testid="custom-service-model" :placeholder="translateLegacy('例如：gpt-4.1-mini')" :maxlength="maximumModelLength" :aria-invalid="Boolean(errors.model)" :onKeydown="withKeys(withModifiers(actions.close, ['stop']), ['esc'])" />
+            <small v-if="errors.model" class="field-error" role="alert">{{ resolveInterfaceError(errors.model) }}</small>
           </label>
         </template>
         <CompositeTranslationFields v-else-if="serviceType === 'composite'" :draft="compositeFormDraft" :members="members" :errors="compositeErrors" :active="active && ownedOpen && serviceType === 'composite'" :context="props.config || props.context" :show-name="false" :onUpdate="actions.composite" />
@@ -106,11 +106,20 @@ const compositeFormDraft = computed(() => ({...compositeDraft, name: draft.name}
 const scriptFormDraft = computed(() => ({...scriptDraft, name: draft.name}))
 const ownedOpen = ref(props.modelValue)
 const errors = reactive({name: '', endpoint: '', model: ''})
+const errorMaxLengths: Record<string, () => number> = {
+  'settings.services.interface.nameTooLong': () => props.maximumNameLength,
+  'settings.services.interface.endpointTooLong': () => props.maximumEndpointLength,
+  'settings.services.interface.modelTooLong': () => props.maximumModelLength,
+}
+const resolveInterfaceError = (message: string) => {
+  const getMax = errorMaxLengths[message]
+  return getMax ? t(message, {max: getMax()}) : translateLegacy(message)
+}
 const nameError = computed(() => serviceType.value === 'composite'
   ? compositeErrors.value.name ? t(compositeErrors.value.name) : ''
   : serviceType.value === 'script'
     ? scriptErrors.value.name ? t(scriptErrors.value.name) : ''
-    : translateLegacy(errors.name))
+    : resolveInterfaceError(errors.name))
 const {active, capture} = useSettingsActionContext(() => props.active !== false, () => [props.context, props.config, props.modelValue, serviceType.value, props.restoreServices])
 const dialogViewportStyle = ref<Record<string, string>>()
 // 变量只写入本窗口，CSS 决定是否采用触屏布局；订阅随关闭、停用、缓存和卸载释放，不改变表单或焦点归属。
@@ -193,9 +202,9 @@ function submitProvider(): void {
     closeDialog();emit('submit:script', result.value);return
   }
   const value: CustomOpenAIProviderDraft = {name: draft.name.trim(), endpoint: draft.endpoint.trim(), apiKey: draft.apiKey.trim(), model: draft.model.trim()}
-  errors.name = !value.name ? '请输入服务名称' : value.name.length > props.maximumNameLength ? `服务名称最多 ${props.maximumNameLength} 个字符` : ''
-  errors.endpoint = !value.endpoint ? '请输入接口地址' : value.endpoint.length > props.maximumEndpointLength ? `接口地址最多 ${props.maximumEndpointLength} 个字符` : isValidEndpoint(value.endpoint) ? '' : '请输入有效的 HTTP 或 HTTPS 地址'
-  errors.model = !value.model ? '请输入至少一个模型' : value.model.length > props.maximumModelLength ? `模型标识最多 ${props.maximumModelLength} 个字符` : value.model === CUSTOM_OPENAI_RESERVED_MODEL_ID ? `“${CUSTOM_OPENAI_RESERVED_MODEL_ID}”是界面保留名称，请换一个模型标识` : ''
+  errors.name = !value.name ? '请输入服务名称' : value.name.length > props.maximumNameLength ? 'settings.services.interface.nameTooLong' : ''
+  errors.endpoint = !value.endpoint ? '请输入接口地址' : value.endpoint.length > props.maximumEndpointLength ? 'settings.services.interface.endpointTooLong' : isValidEndpoint(value.endpoint) ? '' : '请输入有效的 HTTP 或 HTTPS 地址'
+  errors.model = !value.model ? '请输入至少一个模型' : value.model.length > props.maximumModelLength ? 'settings.services.interface.modelTooLong' : value.model === CUSTOM_OPENAI_RESERVED_MODEL_ID ? `“${CUSTOM_OPENAI_RESERVED_MODEL_ID}”是界面保留名称，请换一个模型标识` : ''
   if (errors.name || errors.endpoint || errors.model) return
   closeDialog();emit('submit', value)
 }
@@ -229,7 +238,8 @@ watch(() => [active.value, props.context, props.config], () => closeDialog(), {f
 .custom-provider-form footer button { min-height: 36px; padding: 7px 14px; border-radius: 8px; font: inherit; font-size: 12px; font-weight: 600; cursor: pointer; }
 .secondary-button { border: 1px solid var(--line); color: var(--muted); background: var(--surface); }
 .primary-button:disabled { opacity: .55; cursor: default; }
-.primary-button { border: 1px solid var(--brand, #ef4776); color: #fff; background: var(--brand, #ef4776); }
+.primary-button { border: 1px solid var(--fr-color-brand-action); color: var(--fr-on-brand, white); background: var(--fr-color-brand-action); }
+.primary-button:hover:not(:disabled) { border-color: var(--fr-color-brand-action-hover); background: var(--fr-color-brand-action-hover); }
 
 /* 专属选择器在 Element Plus 的 portal 中同样有效；整窗滚动，极短横屏不为固定页头或页脚预占编辑高度。 */
 @media (max-width: 700px), (any-pointer: coarse) {

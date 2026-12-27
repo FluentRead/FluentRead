@@ -74,9 +74,9 @@ footer { display: flex; align-items: center; justify-content: space-between; fle
 button { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: var(--fr-service-control-height, 40px); padding: 8px 16px; border: 1px solid var(--line); border-radius: 8px; color: var(--ink); background: var(--surface); font: inherit; font-size: 12px; font-weight: 550; line-height: 1.5; cursor: pointer; }
 .delete-button { border-color: transparent; color: var(--el-color-danger); }
 .delete-button svg { flex: none; width: 16px; height: 16px; }
-.save-button { border-color: var(--brand, #ef4776); color: white; background: var(--brand, #ef4776); }
+.save-button { border-color: var(--fr-color-brand-action); color: var(--fr-on-brand, white); background: var(--fr-color-brand-action); }
 .delete-button:hover:not(:disabled) { background: var(--el-color-danger-light-9); }
-.save-button:hover:not(:disabled) { background: var(--brand-strong); border-color: var(--brand-strong); }
+.save-button:hover:not(:disabled) { background: var(--fr-color-brand-action-hover); border-color: var(--fr-color-brand-action-hover); }
 button:focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; }
 .saved-status { color: var(--muted); font-size: 12px; }
 button:disabled { opacity: .5; cursor: default; }

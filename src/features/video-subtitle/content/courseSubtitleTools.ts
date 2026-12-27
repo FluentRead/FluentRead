@@ -17,6 +17,7 @@ import type {MutableVideoSentenceLearningProps} from './sentenceLearningHost';
 import {getVideoUiLanguage, markVideoUi, translateVideoUi} from './ui';
 import {createVideoSubtitleAbortError} from './subtitleLogic';
 import type {SubtitleExportFormat} from './subtitleExport';
+import type {VideoReadingAnnotationSession} from './readingAnnotationSession';
 import type {VideoSubtitleCue} from './youtubeSubtitleData';
 
 interface CourseTrack {cues: VideoSubtitleCue[]; languageCode: string; sourceLanguage: string}
@@ -35,8 +36,10 @@ interface CourseSubtitleToolsPorts {
     peek(source: string): string | undefined;
     save(srt: string, label: string, cues: readonly VideoSubtitleCue[], format: SubtitleExportFormat): void;
     updateMenu(): void;
+    readingSession?: VideoReadingAnnotationSession;
 }
 
+export type CourseSubtitleTools = ReturnType<typeof createCourseSubtitleTools>;
 export function createCourseSubtitleTools(ports: CourseSubtitleToolsPorts) {
     const {config, document, location} = ports;
     let disposed = false;
@@ -97,6 +100,7 @@ export function createCourseSubtitleTools(ports: CourseSubtitleToolsPorts) {
                 platform: ports.platform === 'bilibili' ? 'bilibili' : 'html', sourceUrl: sourceUrl(), title: document.title, video,
                 cues: track.cues, sourceLanguage: track.sourceLanguage,
                 targetLanguage: config.to, onClose, translate,
+                ...(ports.readingSession ? {readingSession: ports.readingSession} : {}),
             });
         },
     });

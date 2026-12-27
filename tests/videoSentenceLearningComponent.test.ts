@@ -1118,7 +1118,7 @@ describe('学习面板韧性、快捷键与共享读音会话', () => {
     await flush();
   });
 
-  it('注入共享 readingSession 复用规范化语言缓存且与面板本地请求互不取消', async () => {
+  it('注入共享 readingSession 统一承担命中、未命中与去重请求，切视频与卸载绝不清空或销毁共享会话', async () => {
     const sharedPending = deferred<{text: string; language: string; scheme: string} | null>();
     const sharedAnnotate = vi.fn(async (text: string, language: string) => {
       if (text === jaSecond) return null;
@@ -1126,6 +1126,8 @@ describe('学习面板韧性、快捷键与共享读音会话', () => {
       return {text: `Shared: ${text}`, language, scheme: 'shared'};
     });
     const shared = new VideoReadingAnnotationSession(sharedAnnotate);
+    const clearSpy = vi.spyOn(shared, 'clear');
+    const destroySpy = vi.spyOn(shared, 'destroy');
     await shared.request(jaFirst, 'ja');
     await shared.request(jaSecond, 'ja');
     expect(sharedAnnotate).toHaveBeenCalledTimes(2);
@@ -1140,31 +1142,33 @@ describe('学习面板韧性、快捷键与共享读音会话', () => {
     expect(state.readingLanguage).toBe('ja');
     expect(annotateVideoReading).not.toHaveBeenCalled();
 
-    // 共享会话缓存 null（无适用读音）时直接跳过本地请求且不报错。
+    // 共享会话缓存 null（无适用读音）时直接跳过请求且不报错。
     await step(1);
     await flush();
     expect(state.readingText).toBe('');
     expect(state.readingError).toBe(false);
     expect(annotateVideoReading).not.toHaveBeenCalled();
 
-    // 共享会话正在进行前台任务时，面板未命中缓存应使用本地会话，互不取消也不误报错误。
+    // 未命中缓存直接走共享会话并与在途同句请求去重，绝不另建本地 fallback 会话。
     const playerJob = shared.request(jaThird, 'ja');
-    const localPending = deferred<{text: string; language: string; scheme: string}>();
-    annotateVideoReading.mockReturnValueOnce(localPending.promise);
     await step(1);
     await flush();
-    expect(annotateVideoReading).toHaveBeenCalledWith(jaThird, 'ja', expect.any(AbortSignal));
+    expect(annotateVideoReading).not.toHaveBeenCalled();
+    expect(sharedAnnotate).toHaveBeenCalledTimes(3);
     sharedPending.resolve({text: 'Player shared result', language: 'ja', scheme: 'shared'});
     await expect(playerJob).resolves.toEqual({text: 'Player shared result', language: 'ja', scheme: 'shared'});
-    localPending.resolve({text: 'Local panel result', language: 'ja', scheme: 'local'});
     await flush();
-    expect(state.readingText).toBe('Local panel result');
+    expect(state.readingText).toBe('Player shared result');
+    expect(state.readingLanguage).toBe('ja');
     expect(state.readingError).toBe(false);
 
+    // 切换视频或卸载面板不得 clear() / destroy() 外部注入的共享会话。
     props.sourceUrl = 'https://www.youtube.com/watch?v=other';
     await flush();
+    expect(clearSpy).not.toHaveBeenCalled();
     expect(shared.peek(jaFirst, 'ja')).toEqual({text: `Shared: ${jaFirst}`, language: 'ja', scheme: 'shared'});
     close();
+    expect(destroySpy).not.toHaveBeenCalled();
     expect(shared.peek(jaFirst, 'ja')).toEqual({text: `Shared: ${jaFirst}`, language: 'ja', scheme: 'shared'});
     shared.destroy();
   });

@@ -10,7 +10,7 @@ import {getErrorMessage as errorMessage, isRecord} from '@/src/shared/function/g
 import type {OffscreenRequestMap, VideoTranscriptionResult, VideoPreparationResult, LocalTtsPreparation, LocalTtsStatus, LocalTranslationStatus, LocalTranslationInput, LocalTranslationPriority} from '@/src/core/messaging/offscreen';
 import type {Validator} from '@/src/core/messaging/validation';
 import type {ImageViewport} from '@/src/shared/image/types';
-import type {ReadingAnnotationInput, VideoReadingAnnotation} from '@/src/core/messaging/readingAnnotation';
+import type {ReadingAnnotationBatchItemOutcome, ReadingAnnotationInput, VideoReadingAnnotation} from '@/src/core/messaging/readingAnnotation';
 import type {LocalTranslationDownloadSnapshot} from '@/src/core/config/localTranslation';
 import type {LocalTtsAudio, LocalTtsStreamChunk, LocalTtsStreamChunkPacket, LocalTtsStreamResult} from '@/src/features/local-tts/protocol';
 import type {LocalTtsStreamRequest} from '@/src/features/local-tts/offscreen/tts';
@@ -67,7 +67,10 @@ export interface EdgeAiMirrorSyncPayload {
 }
 
 export interface OffscreenMessageDependencies {
-    readonly readingAnnotation?: {annotate(input: ReadingAnnotationInput, signal?: AbortSignal): Promise<VideoReadingAnnotation | null>};
+    readonly readingAnnotation?: {
+        annotate(input: ReadingAnnotationInput, signal?: AbortSignal): Promise<VideoReadingAnnotation | null>;
+        annotateBatch?(items: readonly ReadingAnnotationInput[], signal?: AbortSignal): Promise<ReadingAnnotationBatchItemOutcome[]>;
+    };
     /** 生产组合根注入自身扩展 ID，Offscreen 路由器全局校验同扩展且无 tab 的发送方。 */
     readonly runtimeId?: string;
     readonly translate: (data: unknown, signal: AbortSignal) => Promise<string>;

@@ -1,5 +1,5 @@
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
-import {annotateVideoReading} from '@/src/features/video-subtitle/content/readingAnnotationClient';
+import {annotateVideoReading, annotateVideoReadingBatch} from '@/src/features/video-subtitle/content/readingAnnotationClient';
 import {createVideoReadingController} from '@/src/features/video-subtitle/content/readingAnnotationController';
 import {VideoReadingAnnotationSession} from '@/src/features/video-subtitle/content/readingAnnotationSession';
 import {startReadingAnnotationWorkerApp as startReadingAnnotationWorker} from '@/src/app/offscreen/readingAnnotationWorker';
@@ -46,6 +46,161 @@ describe('内容脚本读音传输', () => {
     await expect(annotateVideoReading('こんにちは', 'ja', controller.signal)).rejects.toThrow('读音暂不可用');
     mocks.send.mockResolvedValueOnce({success: true, result: {text: 'missing fields'}});
     await expect(annotateVideoReading('こんにちは', 'ja', controller.signal)).rejects.toThrow('格式');
+  });
+
+  it('俄语、希腊语与阿拉伯语在 content 侧走本地规则快路径，零 IPC 往返并保持规整与取消语义', async () => {
+    await expect(annotateVideoReading('Привет', 'ru', new AbortController().signal)).resolves.toEqual({
+      text: 'Privet', language: 'ru', scheme: 'scientific-cyrillic-v1',
+    });
+    await expect(annotateVideoReading('Ευχαριστώ', 'el', new AbortController().signal)).resolves.toEqual({
+      text: 'Efcharistó', language: 'el', scheme: 'modern-greek-romanization-v1',
+    });
+    await expect(annotateVideoReading('كتب', 'ar', new AbortController().signal)).resolves.toEqual({
+      text: 'ktb', language: 'ar', scheme: 'arabic-written-transliteration-v1',
+    });
+    await expect(annotateVideoReading('123 !?', 'ru', new AbortController().signal)).resolves.toBeNull();
+    // 希腊语古字母原样返回时与原文一致，应与 engine.ts 一样返回 null。
+    await expect(annotateVideoReading('Ϝ', 'el', new AbortController().signal)).resolves.toBeNull();
+    await expect(annotateVideoReading('а', 'ru', new AbortController().signal)).resolves.toEqual({
+      text: 'a', language: 'ru', scheme: 'scientific-cyrillic-v1',
+    });
+    expect(mocks.send).not.toHaveBeenCalled();
+
+    const stopped = new AbortController();
+    stopped.abort();
+    await expect(annotateVideoReading('Привет', 'ru', stopped.signal)).rejects.toMatchObject({name: 'AbortError'});
+    // 在本地动态导入期间取消仍应抛出 AbortError。
+    const lateAbort = new AbortController();
+    const pending = annotateVideoReading('Привет', 'ru', lateAbort.signal);
+    lateAbort.abort();
+    await expect(pending).rejects.toMatchObject({name: 'AbortError'});
+    expect(mocks.send).not.toHaveBeenCalled();
+  });
+
+  it('annotateVideoReadingBatch 本地分流零 IPC、混合批处理、分块、单条回退与错误隔离', async () => {
+    expect(await annotateVideoReadingBatch([], new AbortController().signal)).toEqual([]);
+    const stopped = new AbortController();
+    stopped.abort();
+    await expect(annotateVideoReadingBatch([{text: 'Привет', language: 'ru'}], stopped.signal)).rejects.toMatchObject({name: 'AbortError'});
+
+    // 全为本地语言或无需标注时零 IPC 往返。
+    expect(await annotateVideoReadingBatch([
+      {text: 'Hello', language: 'en'},
+      {text: 'Привет', language: 'ru'},
+      {text: 'Ευχαριστώ', language: 'el'},
+      {text: 'كتب', language: 'ar'},
+    ], new AbortController().signal)).toEqual([
+      {ok: true, result: null},
+      {ok: true, result: {text: 'Privet', language: 'ru', scheme: 'scientific-cyrillic-v1'}},
+      {ok: true, result: {text: 'Efcharistó', language: 'el', scheme: 'modern-greek-romanization-v1'}},
+      {ok: true, result: {text: 'ktb', language: 'ar', scheme: 'arabic-written-transliteration-v1'}},
+    ]);
+    expect(mocks.send).not.toHaveBeenCalled();
+
+    // 全为无需标注语言时即使非扩展版也返回 null 结果；出现支持语言则抛扩展版错误。
+    mocks.capabilities.extensionDom = false;
+    expect(await annotateVideoReadingBatch([{text: 'Hello', language: 'en'}], new AbortController().signal)).toEqual([{ok: true, result: null}]);
+    await expect(annotateVideoReadingBatch([{text: 'Привет', language: 'ru'}], new AbortController().signal)).rejects.toThrow('浏览器扩展版');
+    mocks.capabilities.extensionDom = true;
+
+    // 混合批处理：1 个远端条目走单条消息，本地条目直接填入。
+    mocks.send.mockResolvedValueOnce({success: true, result: reading});
+    expect(await annotateVideoReadingBatch([
+      {text: 'Привет', language: 'ru'},
+      {text: 'こんにちは', language: 'ja'},
+    ], new AbortController().signal)).toEqual([
+      {ok: true, result: {text: 'Privet', language: 'ru', scheme: 'scientific-cyrillic-v1'}},
+      {ok: true, result: reading},
+    ]);
+    expect(mocks.send).toHaveBeenCalledTimes(1);
+    expect(mocks.send.mock.calls[0][0]).toMatchObject({type: 'fluentReadAnnotateVideoReading', text: 'こんにちは', language: 'ja'});
+
+    // 单条远端失败隔离，不影响同批本地结果。
+    mocks.send.mockResolvedValueOnce({success: false, error: ''});
+    expect(await annotateVideoReadingBatch([
+      {text: 'Привет', language: 'ru'},
+      {text: 'こんにちは', language: 'ja'},
+    ], new AbortController().signal)).toEqual([
+      {ok: true, result: {text: 'Privet', language: 'ru', scheme: 'scientific-cyrillic-v1'}},
+      {ok: false, error: '读音暂不可用'},
+    ]);
+
+    // 多个远端条目合并为 1 次 fluentReadAnnotateVideoReadingBatch 请求。
+    mocks.send.mockResolvedValueOnce({
+      success: true,
+      results: [{ok: true, result: reading}, {ok: false, error: 'ko failed'}],
+    });
+    expect(await annotateVideoReadingBatch([
+      {text: 'こんにちは', language: 'ja'},
+      {text: '안녕하세요', language: 'ko'},
+    ], new AbortController().signal)).toEqual([
+      {ok: true, result: reading},
+      {ok: false, error: 'ko failed'},
+    ]);
+    expect(mocks.send.mock.calls.at(-1)![0]).toMatchObject({
+      type: 'fluentReadAnnotateVideoReadingBatch',
+      items: [{text: 'こんにちは', language: 'ja'}, {text: '안녕하세요', language: 'ko'}],
+    });
+
+    // 超过 16 条或总长度超 12000 字符自动分块。
+    const seventeen = Array.from({length: 17}, (_, i) => ({text: `日本語${i}`, language: 'ja'}));
+    mocks.send
+      .mockResolvedValueOnce({success: true, results: Array.from({length: 16}, () => ({ok: true, result: reading}))})
+      .mockResolvedValueOnce({success: true, result: reading});
+    const chunked = await annotateVideoReadingBatch(seventeen, new AbortController().signal);
+    expect(chunked).toHaveLength(17);
+    expect(mocks.send.mock.calls.at(-2)![0].type).toBe('fluentReadAnnotateVideoReadingBatch');
+    expect(mocks.send.mock.calls.at(-1)![0].type).toBe('fluentReadAnnotateVideoReading');
+
+    // 批量返回失败、数量不匹配及非 Error 异常均按分块隔离。
+    mocks.send.mockResolvedValueOnce({success: false, error: ''});
+    expect(await annotateVideoReadingBatch([
+      {text: 'こんにちは', language: 'ja'},
+      {text: 'さようなら', language: 'ja'},
+    ], new AbortController().signal)).toEqual([
+      {ok: false, error: '读音暂不可用'},
+      {ok: false, error: '读音暂不可用'},
+    ]);
+    mocks.send.mockResolvedValueOnce({success: true, results: [{ok: true, result: reading}]});
+    expect(await annotateVideoReadingBatch([
+      {text: 'こんにちは', language: 'ja'},
+      {text: 'さようなら', language: 'ja'},
+    ], new AbortController().signal)).toEqual([
+      {ok: false, error: '批量读音标注结果无效'},
+      {ok: false, error: '批量读音标注结果无效'},
+    ]);
+    mocks.send.mockRejectedValueOnce('raw failure');
+    expect(await annotateVideoReadingBatch([
+      {text: 'こんにちは', language: 'ja'},
+      {text: 'さようなら', language: 'ja'},
+    ], new AbortController().signal)).toEqual([
+      {ok: false, error: '读音暂不可用'},
+      {ok: false, error: '读音暂不可用'},
+    ]);
+
+    // 本地动态导入期间取消抛 AbortError。
+    const localAbort = new AbortController();
+    const localPending = annotateVideoReadingBatch([{text: 'Привет', language: 'ru'}], localAbort.signal);
+    localAbort.abort();
+    await expect(localPending).rejects.toMatchObject({name: 'AbortError'});
+
+    // 超过总字符数上限 12000 时也按字符预算分块。
+    const oversized = Array.from({length: 5}, (_, i) => ({text: `${i}${'あ'.repeat(2_999)}`, language: 'ja'}));
+    mocks.send
+      .mockResolvedValueOnce({success: true, results: Array.from({length: 4}, () => ({ok: true, result: reading}))})
+      .mockResolvedValueOnce({success: true, result: reading});
+    expect(await annotateVideoReadingBatch(oversized, new AbortController().signal)).toHaveLength(5);
+
+    // 远端批量请求期间取消抛 AbortError。
+    const remoteAbort = new AbortController();
+    mocks.send.mockImplementation(message => {
+      if ((message as {type: string}).type === 'fluentReadAnnotateVideoReadingBatch') remoteAbort.abort();
+      return Promise.resolve({success: true, results: [{ok: true, result: reading}, {ok: true, result: reading}]});
+    });
+    await expect(annotateVideoReadingBatch([
+      {text: 'こんにちは', language: 'ja'},
+      {text: 'さようなら', language: 'ja'},
+    ], remoteAbort.signal)).rejects.toMatchObject({name: 'AbortError'});
   });
 
   it('uuid不可用时仍生成符合协议的请求标识，传输拒绝后清理abort监听', async () => {
@@ -202,6 +357,32 @@ describe('读音Worker入口', () => {
     expect(mocks.annotate).toHaveBeenCalledWith('こんにちは', 'ja', 'chrome-extension://extension/reading-dictionary/ja/');
     expect(scope.postMessage).toHaveBeenCalledWith({id: 4, ok: true, result: reading});
   });
+  it('批量请求按顺序执行并隔离单条失败，仅发送一次回包', async () => {
+    const {scope, send} = setup();
+    mocks.annotate
+      .mockResolvedValueOnce(reading)
+      .mockResolvedValueOnce(null)
+      .mockRejectedValueOnce(new Error('private failure'));
+    send({id: 9, items: [
+      {text: 'こんにちは', language: 'ja'},
+      {text: 'さようなら', language: 'ja'},
+      {text: 'ありがとう', language: 'ja'},
+    ]});
+    await flush();
+    expect(mocks.annotate).toHaveBeenCalledTimes(3);
+    expect(mocks.annotate).toHaveBeenNthCalledWith(1, 'こんにちは', 'ja', 'chrome-extension://extension/reading-dictionary/ja/');
+    expect(scope.postMessage).toHaveBeenCalledTimes(1);
+    expect(scope.postMessage).toHaveBeenCalledWith({
+      id: 9,
+      ok: true,
+      results: [
+        {ok: true, result: reading},
+        {ok: true, result: null},
+        {ok: false, error: '读音暂不可用'},
+      ],
+    });
+  });
+
   it('空结果正常回复，失败只回通用错误且不终止后续消息', async () => {
     const {scope, send} = setup();
     mocks.annotate.mockRejectedValueOnce(new Error('private engine path')).mockResolvedValueOnce(null).mockResolvedValue(reading);

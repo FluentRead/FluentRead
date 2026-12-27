@@ -5,9 +5,9 @@
  * 模块边界：不访问 DOM、翻译服务、词典或浏览器；适配器负责当前原句与模式，onChange 只更新自有读音行及菜单。
  */
 import {getReadingAnnotationLanguage} from '@/src/core/readingAnnotation';
-import {VideoReadingAnnotationSession, type VideoReadingAnnotator, type VideoReadingAnnotation} from './readingAnnotationSession';
+import {VideoReadingAnnotationSession, type VideoReadingAnnotator, type VideoReadingAnnotation, type VideoReadingBatchAnnotator} from './readingAnnotationSession';
 export interface VideoReadingState {status: 'idle'|'loading'|'ready'|'no-reading'|'error'; result: VideoReadingAnnotation|null; source: string; language: string}
-export interface VideoReadingControllerOptions {session?: VideoReadingAnnotationSession}
+export interface VideoReadingControllerOptions {session?: VideoReadingAnnotationSession; batchAnnotate?: VideoReadingBatchAnnotator}
 const normalizeReadingSource = (text: string) => text.replace(/[\s\u3000]+/gu,' ').trim();
 export function createVideoReadingController(
   annotate: VideoReadingAnnotator,
@@ -15,7 +15,7 @@ export function createVideoReadingController(
   options: VideoReadingControllerOptions = {},
 ) {
   const ownsSession = !options.session;
-  const session = options.session ?? new VideoReadingAnnotationSession(annotate);
+  const session = options.session ?? new VideoReadingAnnotationSession(annotate, {batchAnnotate: options.batchAnnotate});
   let state: VideoReadingState = {status:'idle',result:null,source:'',language:''};
   let currentKey = '', generation = 0, disposed = false;
   const publish = (next: VideoReadingState) => {

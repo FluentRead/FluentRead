@@ -9,7 +9,7 @@ import {config, requestConfigPatch} from '@/src/services/config/store';
 import {browserCapabilities} from '@/src/platform/browser/capabilities';
 import {sendRuntimeMessage} from '@/src/platform/browser/runtimeMessages';
 import {createVideoReadingController} from './readingAnnotationController';
-import {annotateVideoReading} from './readingAnnotationClient';
+import {annotateVideoReading, annotateVideoReadingBatch} from './readingAnnotationClient';
 import type {VideoReadingAnnotationSession} from './readingAnnotationSession';
 import {isOriginalTimedTextUrl, isYouTubeVideoPage, normalizeVideoSubtitleDisplayMode, renderHumanVideoCaption, renderVideoReadingAnnotation, videoUi} from './ui';
 import {chooseYoutubeCaptionTrackForLocation, type VideoSubtitleCue} from './youtubeSubtitleData';
@@ -20,6 +20,7 @@ interface ReadingPlayerPorts {
   getPlayer(): HTMLElement | null;
   canRead(): boolean;
   getSourceContext(): ReadingSourceContext;
+  getCurrentTimeMs?(): number;
   nativeSync(): void;
   scheduleLayout(): void;
   updateMenu(): void;
@@ -30,26 +31,66 @@ interface ReadingPlayerPorts {
 
 const PREFETCH_COUNT = 3;
 const normalizeCaptionText = (text: string) => text.replace(/[\s\u3000]+/gu, ' ').trim();
-const cueTextIndexCache = new WeakMap<readonly VideoSubtitleCue[], {length: number; index: Map<string, number>}>();
+const cueTextIndexCache = new WeakMap<readonly VideoSubtitleCue[], {length: number; index: Map<string, number[]>}>();
 
-function findFirstCueIndex(cues: readonly VideoSubtitleCue[], normalized: string): number {
+function getCueOccurrenceIndex(cues: readonly VideoSubtitleCue[]): Map<string, number[]> {
   const length = cues.length;
   let cached = cueTextIndexCache.get(cues);
   if (!cached || cached.length !== length) {
-    const index = new Map<string, number>();
+    const index = new Map<string, number[]>();
     for (let i = 0; i < length; i += 1) {
       const key = normalizeCaptionText(cues[i]!.text);
-      if (!index.has(key)) index.set(key, i);
+      const list = index.get(key);
+      if (list) list.push(i);
+      else index.set(key, [i]);
     }
     cached = {length, index};
     cueTextIndexCache.set(cues, cached);
   }
-  return cached.index.get(normalized) ?? -1;
+  return cached.index;
+}
+
+function findCueIndex(cues: readonly VideoSubtitleCue[], normalized: string, hintMs: number | undefined, lastIndex: number): number {
+  const candidates = getCueOccurrenceIndex(cues).get(normalized);
+  if (!candidates || candidates.length === 0) return -1;
+  if (candidates.length === 1) return candidates[0]!;
+  if (hintMs !== undefined && Number.isFinite(hintMs)) {
+    let best = candidates[0]!;
+    let bestDist = Infinity;
+    let bestIndexDist = Infinity;
+    for (const candidate of candidates) {
+      const cue = cues[candidate]!;
+      const endMs = cue.startMs + Math.max(0, cue.durationMs);
+      const dist = hintMs < cue.startMs ? cue.startMs - hintMs : hintMs > endMs ? hintMs - endMs : 0;
+      const indexDist = lastIndex >= 0 ? Math.abs(candidate - lastIndex) : candidate;
+      if (dist < bestDist || (dist === bestDist && indexDist < bestIndexDist)) {
+        best = candidate;
+        bestDist = dist;
+        bestIndexDist = indexDist;
+      }
+    }
+    return best;
+  }
+  if (lastIndex >= 0) {
+    let best = candidates[0]!;
+    let bestDist = Infinity;
+    for (const candidate of candidates) {
+      const dist = Math.abs(candidate - lastIndex);
+      if (dist < bestDist || (dist === bestDist && candidate >= lastIndex && best < lastIndex)) {
+        best = candidate;
+        bestDist = dist;
+      }
+    }
+    return best;
+  }
+  return candidates[0]!;
 }
 
 export function createVideoReadingPlayer(ports: ReadingPlayerPorts) {
   let languageKey = '', sourceLanguage = '';
   let lastPrefetchedSource = '';
+  let lastCueIndex = -1;
+  let lastHintMs: number | undefined;
   let lastMenuStatus = 'idle';
   let displayMode = normalizeVideoSubtitleDisplayMode(config.videoSubtitleDisplayMode);
   const enabled = () => browserCapabilities.extensionDom && config.videoSubtitleAppearance.readingAnnotation === true;
@@ -61,7 +102,7 @@ export function createVideoReadingPlayer(ports: ReadingPlayerPorts) {
       lastMenuStatus = state.status;
       ports.updateMenu();
     }
-  }, {session: ports.session});
+  }, {session: ports.session, batchAnnotate: annotateVideoReadingBatch});
   // 播放器读音与完整句学习读取同一原轨元数据，不能把自动翻译轨当作原句学习材料。
   const getLearningCues = () => {
     const {captured, cues} = ports.getSourceContext();
@@ -92,13 +133,18 @@ export function createVideoReadingPlayer(ports: ReadingPlayerPorts) {
   };
   const prefetchUpcoming = (cues: readonly VideoSubtitleCue[], currentMs: number): void => {
     if (!canAnnotateNow() || !cues.length || !Number.isFinite(currentMs)) return;
+    lastHintMs = currentMs;
+    let activeCue = -1;
     const upcoming: string[] = [];
-    for (const cue of cues) {
-      if (cue.startMs > currentMs) {
+    for (let i = 0; i < cues.length; i += 1) {
+      const cue = cues[i]!;
+      if (cue.startMs <= currentMs) activeCue = i;
+      else {
         upcoming.push(cue.text);
         if (upcoming.length >= PREFETCH_COUNT) break;
       }
     }
+    if (activeCue >= 0) lastCueIndex = activeCue;
     scheduleUpcomingPrefetch(upcoming, getSourceLanguage());
   };
   const onVisibility = () => {
@@ -112,10 +158,10 @@ export function createVideoReadingPlayer(ports: ReadingPlayerPorts) {
     sourceContext: {getCues: getLearningCues, getLanguage: getSourceLanguage},
     get state() {return controller.state;},
     clear() {lastPrefetchedSource = ''; controller.clear();},
-    reset() {languageKey = ''; sourceLanguage = ''; lastPrefetchedSource = ''; controller.reset();},
+    reset() {languageKey = ''; sourceLanguage = ''; lastPrefetchedSource = ''; lastCueIndex = -1; lastHintMs = undefined; controller.reset();},
     destroy() {document.removeEventListener('visibilitychange', onVisibility); controller.destroy();},
     prefetchUpcoming,
-    renderCaption(player: HTMLElement, container: HTMLElement, source: string, translation: string): void {
+    renderCaption(player: HTMLElement, container: HTMLElement, source: string, translation: string, currentMs?: number): void {
       renderHumanVideoCaption(player, container, source, translation);
       if (!source || !canAnnotateNow()) {lastPrefetchedSource = ''; controller.clear(); return;}
       // DOM 回退可逐帧刷新；大型 YouTube 脚本中的语言元数据只在实际上下文变化后解析。
@@ -125,8 +171,10 @@ export function createVideoReadingPlayer(ports: ReadingPlayerPorts) {
       if (normalized && normalized !== lastPrefetchedSource) {
         lastPrefetchedSource = normalized;
         if (context.cues.length > 1) {
-          const activeIndex = findFirstCueIndex(context.cues, normalized);
+          const hintMs = currentMs ?? ports.getCurrentTimeMs?.() ?? lastHintMs;
+          const activeIndex = findCueIndex(context.cues, normalized, hintMs, lastCueIndex < context.cues.length ? lastCueIndex : -1);
           if (activeIndex >= 0) {
+            lastCueIndex = activeIndex;
             const upcoming = context.cues.slice(activeIndex + 1, activeIndex + 1 + PREFETCH_COUNT).map(cue => cue.text);
             scheduleUpcomingPrefetch(upcoming, language);
           }

@@ -30,7 +30,17 @@ vi.mock('@/src/services/translation/client', () => ({
   translateVideoTextBatch: (texts: string[], signal?: AbortSignal, sourceLanguage?: string, options?: unknown) =>
     Promise.all(texts.map(text => ports.translate(text, signal, sourceLanguage, options))),
 }));
-vi.mock('@/src/features/video-subtitle/content/readingAnnotationClient', () => ({annotateVideoReading: ports.annotate}));
+vi.mock('@/src/features/video-subtitle/content/readingAnnotationClient', () => ({
+  annotateVideoReading: ports.annotate,
+  annotateVideoReadingBatch: (items: ReadonlyArray<{text: string; language: string}>, signal: AbortSignal) =>
+    Promise.all(items.map(async item => {
+      try {
+        return {ok: true as const, result: await ports.annotate(item.text, item.language, signal)};
+      } catch (error) {
+        return {ok: false as const, error: error instanceof Error ? error.message : String(error)};
+      }
+    })),
+}));
 vi.mock('@/src/platform/browser/runtimeMessages', () => ({sendRuntimeMessage: ports.send}));
 vi.mock('webextension-polyfill', () => ({default: {runtime: {
   getURL: (path: string) => 'chrome-extension://fixture/' + path,
@@ -301,7 +311,16 @@ function fixture(nativeText?: string, platform: 'x' | 'youtube' | 'html-audio' |
   };
   return {document, window, player, video, tracks, native, makeTrack, start, emitResource, emitCue, emitVideo, changeTracks, changeConfig, displayed, callsFor, setCaption, setCaptionSegments, emitTimedText, observerRegistrations};
 }
+const realSetTimeout = globalThis.setTimeout;
+const realDateNow = Date.now;
 const settle = () => vi.advanceTimersByTimeAsync(0);
+const waitForLazy = async (ready: () => boolean) => {
+  const deadline = realDateNow() + 5000;
+  while (!ready() && realDateNow() < deadline) {
+    await new Promise<void>(resolve => realSetTimeout(resolve, 10));
+    await settle();
+  }
+};
 const nativeSource = 'The native caption remains visible.';
 
 describe('public mounted reading annotation integration', () => {
@@ -923,7 +942,7 @@ describe('public mounted player menu entry semantics', () => {
     defineBrowserPort(stylePrototype, 'setProperty', {configurable: true, value: function(this: object, key: string, value: string, priority = '') {if (!priorities.has(this)) priorities.set(this, new Map());priorities.get(this)!.set(key, priority);return set.call(this, key, value);}});
     defineBrowserPort(stylePrototype, 'removeProperty', {configurable: true, value: function(this: object, key: string) {priorities.get(this)?.delete(key);return remove.call(this, key);}});
     const caption = f.document.createElement('div');caption.setAttribute('data-caption-text', '');caption.textContent = 'A meeting caption to translate.';f.player.append(caption);
-    const dispose = f.start();await vi.advanceTimersByTimeAsync(30);
+    const dispose = f.start();await waitForLazy(() => Boolean(f.document.getElementById('fluent-read-platform-captions')));await vi.advanceTimersByTimeAsync(30);
     const host = f.document.getElementById('fluent-read-platform-captions')!, root = host.shadowRoot!;
     expect(root.querySelector('.source')?.textContent).toBe(caption.textContent);
     expect(root.querySelector('.translation')?.textContent).toBe(translation(caption.textContent!));
@@ -1123,7 +1142,7 @@ describe('public mounted X subtitle track priority and lifecycle', () => {
     vi.stubGlobal('AudioWorkletNode', class {constructor(context: ScanAudioContext) {return context.processor;}});
     ports.fetch.mockRejectedValue(new Error('MSE blob cannot be fetched'));
     f.start();await settle();f.document.getElementById(VIDEO_TRANSLATION_MENU_ID)!.hidden = false;
-    clickMenu(f, '[data-action="toggle-ai-subtitle"]');await settle();
+    clickMenu(f, '[data-action="toggle-ai-subtitle"]');await waitForLazy(() => scans.length > 0);await settle();
     expect(scans).toHaveLength(1);expect(contexts).toHaveLength(1);expect(scans[0].play).toHaveBeenCalledOnce();
     expect(scans[0].getAttribute('aria-hidden')).toBe('true');expect(contexts[0].gain.gain.value).toBe(0);
     expect(mainPlay).not.toHaveBeenCalled();expect(mainPause).not.toHaveBeenCalled();

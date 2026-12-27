@@ -32,7 +32,17 @@ vi.mock('@/src/services/translation/client', () => ({
   translateVideoText: runtimePorts.translate,
   translateVideoTextBatch: (texts: string[]) => Promise.all(texts.map(text => runtimePorts.translate(text))),
 }));
-vi.mock('@/src/features/video-subtitle/content/readingAnnotationClient', () => ({annotateVideoReading: runtimePorts.annotate}));
+vi.mock('@/src/features/video-subtitle/content/readingAnnotationClient', () => ({
+  annotateVideoReading: runtimePorts.annotate,
+  annotateVideoReadingBatch: (items: ReadonlyArray<{text: string; language: string}>, signal: AbortSignal) =>
+    Promise.all(items.map(async item => {
+      try {
+        return {ok: true as const, result: await runtimePorts.annotate(item.text, item.language, signal)};
+      } catch (error) {
+        return {ok: false as const, error: error instanceof Error ? error.message : String(error)};
+      }
+    })),
+}));
 vi.mock('@/src/platform/browser/runtimeMessages', () => ({sendRuntimeMessage: runtimePorts.send}));
 vi.mock('webextension-polyfill', () => ({default: {runtime: {getURL: (path: string) => 'chrome-extension://fixture/' + path}}}));
 vi.mock('@/src/platform/storage/downloadProgress', () => ({watchContentDownloadProgress: vi.fn(() => () => undefined)}));

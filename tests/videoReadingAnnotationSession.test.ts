@@ -1,5 +1,12 @@
 import {describe, expect, it, vi} from 'vitest';
-import {VideoReadingAnnotationSession, type VideoReadingAnnotation} from '@/src/features/video-subtitle/content/readingAnnotationSession';
+import {
+  DEFAULT_READING_CACHE_MAX_CHARACTERS,
+  DEFAULT_READING_CACHE_MAX_ENTRIES,
+  VideoReadingAnnotationSession,
+  type VideoReadingAnnotator,
+  type VideoReadingAnnotation,
+} from '@/src/features/video-subtitle/content/readingAnnotationSession';
+import type {ReadingAnnotationBatchItemOutcome, ReadingAnnotationInput} from '@/src/core/messaging/readingAnnotation';
 import {normalizeVideoSubtitleAppearance} from '@/src/core/config/videoSubtitleAppearance';
 
 const result = (text: string, language = 'ja'): VideoReadingAnnotation => ({text, language, scheme: 'hepburn'});
@@ -123,6 +130,127 @@ describe('视频读音标注会话', () => {
     await expect(session.request('same', 'ja')).rejects.toBeUndefined();
     expect(session.peek('same', 'ja')).toBeUndefined();
     await expect(session.request('same', 'ja')).resolves.toEqual(result('ok'));
+  });
+
+  it('默认 LRU 容量扩至 1000 条 / 256000 字符且达到上限后才淘汰最旧条目', async () => {
+    expect(DEFAULT_READING_CACHE_MAX_ENTRIES).toBe(1_000);
+    expect(DEFAULT_READING_CACHE_MAX_CHARACTERS).toBe(256_000);
+    const annotate = vi.fn(async (text: string) => result(text));
+    const session = new VideoReadingAnnotationSession(annotate);
+    for (let i = 0; i < 1_000; i += 1) {
+      await session.request(`s${i}`, 'ja');
+    }
+    expect(session.peek('s0', 'ja')).toEqual(result('s0'));
+    await session.request('s1000', 'ja');
+    expect(session.peek('s1', 'ja')).toBeUndefined();
+    expect(session.peek('s0', 'ja')).toEqual(result('s0'));
+    expect(session.peek('s1000', 'ja')).toEqual(result('s1000'));
+    session.destroy();
+  });
+
+  it('batchAnnotate 合并同轮预取、保留条目级错误隔离、单条退回 annotate 并尊重取消与当前句优先级', async () => {
+    const annotate = vi.fn<VideoReadingAnnotator>(async (text: string) => result(`S:${text}`));
+    const batchAnnotate = vi.fn(async (items: readonly ReadingAnnotationInput[], _signal: AbortSignal): Promise<ReadingAnnotationBatchItemOutcome[]> => [
+      {ok: true, result: result(`B:${items[0]!.text}`)},
+      {ok: true, result: null},
+      {ok: false, error: 'item failed'},
+      {ok: false, error: ''},
+    ]);
+    const session = new VideoReadingAnnotationSession(annotate, {batchAnnotate});
+
+    // 同轮 4 条预取合并为 1 次批量调用，各条独立成功/空/失败且失败不入缓存。
+    const batchPromises = [
+      session.request('p1', 'ja', true),
+      session.request('p2', 'ja', true),
+      session.request('p3', 'ja', true),
+      session.request('p4', 'ja', true),
+    ];
+    const [r1, r2, r3, r4] = await Promise.allSettled(batchPromises);
+    expect(batchAnnotate).toHaveBeenCalledTimes(1);
+    expect(annotate).not.toHaveBeenCalled();
+    expect(r1).toEqual({status: 'fulfilled', value: result('B:p1')});
+    expect(r2).toEqual({status: 'fulfilled', value: null});
+    expect(r3).toMatchObject({status: 'rejected', reason: {message: 'item failed'}});
+    expect(r4).toMatchObject({status: 'rejected', reason: {message: '读音暂不可用'}});
+    expect(session.peek('p3', 'ja')).toBeUndefined();
+
+    // 仅 1 条预取时走单条 annotate。
+    await expect(session.request('only', 'ja', true)).resolves.toEqual(result('S:only'));
+    expect(annotate).toHaveBeenCalledOnce();
+    expect(batchAnnotate).toHaveBeenCalledTimes(1);
+
+    // 同轮预取后立即来当前句时，当前句优先于预取批次执行；微任务看到 activeJobs 非空后退出，并在完成后派发剩余预取。
+    const curDeferred = deferred();
+    annotate.mockReturnValueOnce(curDeferred.promise);
+    batchAnnotate.mockResolvedValueOnce([{ok: true, result: result('B:x1')}, {ok: true, result: result('B:x2')}]);
+    const px1 = session.request('x1', 'ja', true);
+    const px2 = session.request('x2', 'ja', true);
+    const cur = session.request('cur', 'ja', false);
+    await flush();
+    expect(annotate).toHaveBeenCalledTimes(2);
+    expect(batchAnnotate).toHaveBeenCalledTimes(1);
+    curDeferred.resolve(result('S:cur'));
+    await expect(cur).resolves.toEqual(result('S:cur'));
+    await expect(Promise.all([px1, px2])).resolves.toEqual([result('B:x1'), result('B:x2')]);
+    expect(batchAnnotate).toHaveBeenCalledTimes(2);
+
+    // 在途批次中 retainPrefetches 剔除部分项不中止整批；提升在途项为当前句保留批次继续完成；剔除最后一项才中止。
+    let resolveBatch!: (value: ReadingAnnotationBatchItemOutcome[]) => void;
+    let activeBatchSignal!: AbortSignal;
+    batchAnnotate.mockImplementationOnce((_items, signal) => {
+      activeBatchSignal = signal;
+      return new Promise(resolve => { resolveBatch = resolve; });
+    });
+    const k1 = session.request('k1', 'ja', true);
+    const k1Rejected = expect(k1).rejects.toMatchObject({name: 'AbortError'});
+    const k2 = session.request('k2', 'ja', true);
+    await flush();
+    session.retainPrefetches([{text: 'k2', language: 'ja'}]);
+    await k1Rejected;
+    expect(activeBatchSignal.aborted).toBe(false);
+    expect(session.request('k2', 'ja', false)).toBe(k2);
+    expect(activeBatchSignal.aborted).toBe(false);
+    resolveBatch([{ok: true, result: result('B:k1')}, {ok: true, result: result('B:k2')}]);
+    await expect(k2).resolves.toEqual(result('B:k2'));
+
+    // 当前句不在在途批次时取消整批；retainPrefetches 清空在途批次时也中止信号。
+    let cancelSignal!: AbortSignal;
+    batchAnnotate.mockImplementationOnce((_items, signal) => {
+      cancelSignal = signal;
+      return new Promise(() => undefined);
+    });
+    const z1 = session.request('z1', 'ja', true);
+    const z2 = session.request('z2', 'ja', true);
+    const z1Rejected = expect(z1).rejects.toMatchObject({name: 'AbortError'});
+    const z2Rejected = expect(z2).rejects.toMatchObject({name: 'AbortError'});
+    await flush();
+    session.retainPrefetches([]);
+    await z1Rejected; await z2Rejected;
+    expect(cancelSignal.aborted).toBe(true);
+
+    // 批量返回数量不匹配或直接拒绝时，所有未结算项均失败。
+    batchAnnotate.mockResolvedValueOnce([{ok: true, result: result('only-one')}]);
+    const mm = await Promise.allSettled([session.request('m1', 'ja', true), session.request('m2', 'ja', true)]);
+    expect(mm.every(item => item.status === 'rejected')).toBe(true);
+    batchAnnotate.mockRejectedValueOnce(new Error('batch boom'));
+    const br = await Promise.allSettled([session.request('e1', 'ja', true), session.request('e2', 'ja', true)]);
+    expect(br).toMatchObject([
+      {status: 'rejected', reason: {message: 'batch boom'}},
+      {status: 'rejected', reason: {message: 'batch boom'}},
+    ]);
+
+    // 预取批次在微任务前被提升为当前句时，微任务改为走 dispatchSingle。
+    const promo = session.request('promo', 'ja', true);
+    const promoNow = session.request('promo', 'ja', false);
+    expect(promoNow).toBe(promo);
+    await expect(promoNow).resolves.toEqual(result('S:promo'));
+
+    // 预取微任务排队期间若触发 destroy，微任务安全跳过。
+    const d1 = session.request('d1', 'ja', true);
+    const d1Rejected = expect(d1).rejects.toMatchObject({name: 'AbortError'});
+    session.destroy();
+    await d1Rejected;
+    await flush();
   });
 
   it('LRU读取保留近期条目，条数和字符量独立有界，超预算结果不留存', async () => {

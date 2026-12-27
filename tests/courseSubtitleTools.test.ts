@@ -181,6 +181,7 @@ describe('Course subtitle study and export', () => {
         Object.assign(config, {on: true, videoTranslationEnabled: true, from: 'en', to: 'zh-Hans'});
         let enabled = true;
         const track = {cues, languageCode: 'en', sourceLanguage: 'en'};
+        const readingSession = {peek: vi.fn(), request: vi.fn()} as never;
         const tools = createCourseSubtitleTools({
             platform: 'bilibili', config, document: doc,
             location: new URL('https://www.bilibili.com/video/BV1xx411c7mD/') as unknown as Location,
@@ -193,9 +194,11 @@ describe('Course subtitle study and export', () => {
             translate: vi.fn(async s => `译文 ${s}`),
             save: vi.fn(),
             updateMenu: vi.fn(),
+            readingSession,
         });
         expect(tools.canOpen()).toBe(true);
         await tools.openLearning();
+        expect(viewPort.mount).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({readingSession}));
         const menu = createVideoPlayerMenu('zh-CN', true);
         doc.body.append(menu);
         const button = menu.querySelector<HTMLButtonElement>('[data-action="download-bilingual-subtitles"]')!;

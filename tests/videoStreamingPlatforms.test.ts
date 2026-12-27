@@ -20,6 +20,7 @@ registerAllUiLanguageBundles();
 
 vi.mock('@/src/features/video-subtitle/content/readingAnnotationClient', () => ({
     annotateVideoReading: vi.fn(async () => null),
+    annotateVideoReadingBatch: vi.fn(async (items: readonly unknown[]) => items.map(() => ({ok: true as const, result: null}))),
 }));
 vi.mock('@/src/platform/browser/capabilities', () => ({browserCapabilities: {extensionDom: true}}));
 vi.mock('@/src/services/config/store', () => ({config: {uiLanguage: 'zh-CN'}}));

@@ -81,6 +81,38 @@ describe('on-demand reading data store', () => {
         expect(new Uint8Array(await [...entries.values()][0].clone().arrayBuffer())).toEqual(data);
     });
 
+    it('skips SHA-256 on canonical cache hits while still rejecting corrupt headers, size mismatches and broken streams', async () => {
+        const item = file();
+        const canonicalKey = `https://fluentread.app/__optional_assets__/reading/reading-test-v1/${item.name}?sha256=${item.sha256}`;
+        const digestSpy = vi.spyOn(globalThis.crypto.subtle, 'digest');
+        entries.set(canonicalKey, new Response(data, {headers: {'Content-Length': String(item.size)}}));
+        const fetcher = vi.fn(async () => { throw new Error('should not fetch'); });
+        expect(new Uint8Array(await create(undefined, {fetch: fetcher}).get(item.name))).toEqual(data);
+        expect(digestSpy).not.toHaveBeenCalled();
+        expect(fetcher).not.toHaveBeenCalled();
+
+        // 规范缓存条目大小不匹配或响应无效时仍会删除并回退网络完整校验下载
+        for (const bad of [
+            new Response(new Uint8Array([1, 2])),
+            new Response(new Uint8Array([1, 2, 3, 4])),
+            new Response('err', {status: 500}),
+            new Response(null),
+            new Response(data, {headers: {'Content-Type': 'text/html'}}),
+            new Response(new ReadableStream({start(controller) {controller.error(new Error('corrupt stream'));}})),
+        ]) {
+            entries.clear();
+            cache.delete.mockClear();
+            digestSpy.mockClear();
+            entries.set(canonicalKey, bad);
+            const fallbackFetch = vi.fn(async () => new Response(data));
+            expect(new Uint8Array(await create(undefined, {fetch: fallbackFetch}).get(item.name))).toEqual(data);
+            expect(cache.delete).toHaveBeenCalledWith(canonicalKey);
+            expect(fallbackFetch).toHaveBeenCalledOnce();
+            expect(digestSpy).toHaveBeenCalledOnce();
+        }
+        digestSpy.mockRestore();
+    });
+
     it('deletes a same-length corrupt cached response and replaces it with verified data', async () => {
         const item = file(), key = `${item.urls[0]}?fluent-read-verified=${item.sha256}`;
         entries.set(key, new Response(new Uint8Array([3, 2, 1])));

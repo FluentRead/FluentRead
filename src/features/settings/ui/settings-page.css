@@ -420,7 +420,7 @@ h1 { margin-bottom: 6px; font-size: var(--fr-text-2xl, 24px); line-height: var(-
 
 /* 设置中心的层级：导航 / 页内分类 / 内容分组；表单保持适读宽度，工作台保留可用空间。 */
 .settings-app { --settings-content-width: 1080px; }
-.settings-app .sidebar { flex-basis: 224px; width: 224px; padding: 24px 16px 16px; border-right: 1px solid var(--fr-card-border, var(--fr-border-subtle, var(--line))); background: var(--fr-color-surface, var(--surface)); backdrop-filter: none; }
+.settings-app .sidebar { flex-basis: 224px; width: 224px; padding: 24px 16px 16px; background: var(--fr-color-surface, var(--surface)); backdrop-filter: none; }
 .settings-app .sidebar .brand { padding: 0 4px; gap: 9px; }
 .settings-app .sidebar .brand img { width: 34px; height: 34px; border-radius: var(--fr-control-radius, 8px); box-shadow: none; }
 .settings-app .brand strong { font-size: 16px; font-weight: 600; }

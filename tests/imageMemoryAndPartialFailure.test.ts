@@ -84,6 +84,20 @@ describe('imageMemoryCache 位图释放、离屏预算淘汰与自有 UI 变更�
         expect(isFluentReadUiMutationRecord({
             target: {nodeType: 1, dataset: {}, closest: () => { throw new Error('tampered'); }},
         } as unknown as MutationRecord)).toBe(false);
+
+        const uiEl = {nodeType: 1, dataset: {fluentReadUi: 'hybrid-image-compositor'}};
+        const hostEl = {nodeType: 1, dataset: {}};
+        const textNode = {nodeType: 3};
+        const tamperedChild = {nodeType: 1, get dataset() { throw new Error('tampered-child'); }};
+        const childTarget = {nodeType: 1, dataset: {}, closest: () => null};
+        expect(isFluentReadUiMutationRecord({type: 'childList', target: childTarget, addedNodes: [uiEl], removedNodes: []} as unknown as MutationRecord)).toBe(true);
+        expect(isFluentReadUiMutationRecord({type: 'childList', target: childTarget, addedNodes: [], removedNodes: [uiEl]} as unknown as MutationRecord)).toBe(true);
+        expect(isFluentReadUiMutationRecord({type: 'childList', target: childTarget, addedNodes: [uiEl, hostEl], removedNodes: []} as unknown as MutationRecord)).toBe(false);
+        expect(isFluentReadUiMutationRecord({type: 'childList', target: childTarget, addedNodes: [uiEl], removedNodes: [hostEl]} as unknown as MutationRecord)).toBe(false);
+        expect(isFluentReadUiMutationRecord({type: 'childList', target: childTarget, addedNodes: [], removedNodes: []} as unknown as MutationRecord)).toBe(false);
+        expect(isFluentReadUiMutationRecord({type: 'childList', target: childTarget, addedNodes: [textNode], removedNodes: []} as unknown as MutationRecord)).toBe(false);
+        expect(isFluentReadUiMutationRecord({type: 'childList', target: childTarget, addedNodes: [tamperedChild], removedNodes: []} as unknown as MutationRecord)).toBe(false);
+        expect(isFluentReadUiMutationRecord({type: 'childList', target: {nodeType: 3}} as unknown as MutationRecord)).toBe(false);
     });
 });
 

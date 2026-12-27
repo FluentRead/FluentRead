@@ -59,8 +59,9 @@ function findForegroundOccluder(
     readingHost: HTMLElement | null,
     ignoreForeground: ((element: Element) => boolean) | undefined,
     ownedForegrounds: Map<Element, boolean>,
+    compositorHost: HTMLElement | null = null,
 ): Element | null {
-    const foreground = hits.find(hit => hit !== overlayHost && !overlayHost?.contains(hit) && hit !== readingHost && !readingHost?.contains(hit) && !ignoreForeground?.(hit));
+    const foreground = hits.find(hit => hit !== overlayHost && !overlayHost?.contains(hit) && hit !== compositorHost && !compositorHost?.contains(hit) && hit !== readingHost && !readingHost?.contains(hit) && !ignoreForeground?.(hit));
     // 透明图片、pointer-events:none 图片和背景承载面可能命中其容器；自有控件不参与遮挡判定。
     if (!foreground || foreground === surface || surface.contains(foreground) || foreground.contains(surface)) return null;
     if (!ownedForegrounds.has(foreground)) {
@@ -76,7 +77,7 @@ function findForegroundOccluder(
 }
 
 /** 译层脱离宿主堆叠上下文，因此只在原图仍位于前景时交接显示权。 */
-export function isImagePresentationOccluded(surface: HTMLElement, visible: VisiblePresentationRect, overlayHost: HTMLElement | null, sourceImage?: HTMLImageElement, readingHost: HTMLElement | null = null, ignoreForeground?: (element: Element) => boolean, transformed = false): boolean {
+export function isImagePresentationOccluded(surface: HTMLElement, visible: VisiblePresentationRect, overlayHost: HTMLElement | null, sourceImage?: HTMLImageElement, readingHost: HTMLElement | null = null, ignoreForeground?: (element: Element) => boolean, transformed = false, compositorHost: HTMLElement | null = null): boolean {
     const document = surface.ownerDocument;
     if (typeof document.elementsFromPoint !== 'function') return false;
     // 使用裁切后的区域；中心与四角任一被其他内容盖住，就撤下整个译层，避免压住弹窗或菜单。
@@ -89,7 +90,7 @@ export function isImagePresentationOccluded(surface: HTMLElement, visible: Visib
     return samples.some((point, index) => {
         const hits = nativeHits ? nativeHits[index] : hit(point);
         if (hasSourceHit && !hits.includes(surface)) return false;
-        return findForegroundOccluder(surface, hits, overlayHost, sourceImage, readingHost, ignoreForeground, ownedForegrounds) !== null;
+        return findForegroundOccluder(surface, hits, overlayHost, sourceImage, readingHost, ignoreForeground, ownedForegrounds, compositorHost) !== null;
     });
 }
 
@@ -111,6 +112,7 @@ export function resolveMangaPresentationBounds(
     overlayHost: HTMLElement | null,
     sourceImage?: HTMLImageElement,
     readingHost: HTMLElement | null = null,
+    compositorHost: HTMLElement | null = null,
 ): VisiblePresentationRect | null {
     const document = surface.ownerDocument;
     if (typeof document.elementsFromPoint !== 'function') return visible;
@@ -119,13 +121,13 @@ export function resolveMangaPresentationBounds(
         visible.top + (visible.bottom - visible.top) * yRatio,
     );
     const ownedForegrounds = new Map<Element, boolean>();
-    if (findForegroundOccluder(surface, hit(0.5, 0.5), overlayHost, sourceImage, readingHost, undefined, ownedForegrounds)) {
+    if (findForegroundOccluder(surface, hit(0.5, 0.5), overlayHost, sourceImage, readingHost, undefined, ownedForegrounds, compositorHost)) {
         return null;
     }
     const corners: Array<[number, number]> = [[0.1, 0.1], [0.9, 0.1], [0.1, 0.9], [0.9, 0.9]];
     const blocked: Array<{yRatio: number; element: Element}> = [];
     for (const [xRatio, yRatio] of corners) {
-        const occluder = findForegroundOccluder(surface, hit(xRatio, yRatio), overlayHost, sourceImage, readingHost, undefined, ownedForegrounds);
+        const occluder = findForegroundOccluder(surface, hit(xRatio, yRatio), overlayHost, sourceImage, readingHost, undefined, ownedForegrounds, compositorHost);
         if (occluder) blocked.push({yRatio, element: occluder});
     }
     if (blocked.length >= 3) return null;

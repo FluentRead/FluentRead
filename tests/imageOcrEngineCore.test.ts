@@ -34,8 +34,8 @@ import {
     selectRecognitionModel,
     V5_EN_DICT_ASSET,
     V5_EN_INT8_REC_ASSET,
-    V6_ORT_DET_ASSET,
-    V6_ORT_REC_ASSET,
+    V6_ONNX_DET_ASSET,
+    V6_ONNX_REC_ASSET,
 } from '../src/features/image-translation/ocr/modelRouter';
 import {
     pruneEnhancedSpuriousSpaces,
@@ -119,21 +119,21 @@ describe('ocr/modelRouter', () => {
         expect(OCR_MODEL_ROOT).toBe(
             'https://huggingface.co/snowfluke/ppu-paddle-ocr-models/resolve/bf1d5edb0335d3262be7caf13f766ba274b4cadd/',
         );
-        expect(V6_ORT_DET_ASSET).toEqual({
+        expect(V6_ONNX_DET_ASSET).toEqual({
             key: 'detection',
-            path: 'detection/ort/PP-OCRv6_small_det.ort',
-            url: `${OCR_MODEL_ROOT}detection/ort/PP-OCRv6_small_det.ort`,
-            bytes: 9_982_352,
-            sha256: 'c21be8d8268f0f45e2693b1d52432a290a56d008f6c1ff28b4baa7c35bab250e',
-            format: 'ort',
+            path: 'detection/PP-OCRv6_small_det.onnx',
+            url: `${OCR_MODEL_ROOT}detection/PP-OCRv6_small_det.onnx`,
+            bytes: 9_880_512,
+            sha256: 'd73e0058b7a8086bbd57f3d10b8bcd4ff95363f67e06e2762b5e814fe9c9410e',
+            format: 'onnx',
         });
-        expect(V6_ORT_REC_ASSET).toEqual({
+        expect(V6_ONNX_REC_ASSET).toEqual({
             key: 'recognition',
-            path: 'recognition/ort/PP-OCRv6_small_rec.ort',
-            url: `${OCR_MODEL_ROOT}recognition/ort/PP-OCRv6_small_rec.ort`,
-            bytes: 21_290_816,
-            sha256: '40bccd9fa3ae2d14d724bf9d020c8f0edfc801489477b92f7449162a538366df',
-            format: 'ort',
+            path: 'recognition/PP-OCRv6_small_rec.onnx',
+            url: `${OCR_MODEL_ROOT}recognition/PP-OCRv6_small_rec.onnx`,
+            bytes: 21_159_378,
+            sha256: '5435fd747c9e0efe15a96d0b378d5bd157e9492ed8fd80edf08f30d02fa24634',
+            format: 'onnx',
             numClasses: 18_710,
             inputHeight: 48,
         });
@@ -171,19 +171,19 @@ describe('ocr/modelRouter', () => {
         expect(selectRecognitionModel({hasEnModelCached: true, detectedLatinOnly: true}).id).toBe('en-v5-int8');
 
         expect(selectRecognitionModel({sourceLanguage: 'en', hasEnModelCached: false})).toEqual({
-            id: 'cjk-v6-ort',
-            model: V6_ORT_REC_ASSET,
+            id: 'cjk-v6-onnx',
+            model: V6_ONNX_REC_ASSET,
             numClasses: 18_710,
             usedFallback: true,
         });
         expect(selectRecognitionModel({sourceLanguage: 'auto', hasEnModelCached: false, detectedLatinOnly: true}).usedFallback).toBe(true);
         expect(selectRecognitionModel({sourceLanguage: 'auto', hasEnModelCached: true, detectedLatinOnly: false})).toEqual({
-            id: 'cjk-v6-ort',
-            model: V6_ORT_REC_ASSET,
+            id: 'cjk-v6-onnx',
+            model: V6_ONNX_REC_ASSET,
             numClasses: 18_710,
             usedFallback: false,
         });
-        expect(selectRecognitionModel({sourceLanguage: 'zh-Hans', hasEnModelCached: true, detectedLatinOnly: true}).id).toBe('cjk-v6-ort');
+        expect(selectRecognitionModel({sourceLanguage: 'zh-Hans', hasEnModelCached: true, detectedLatinOnly: true}).id).toBe('cjk-v6-onnx');
         expect(selectRecognitionModel({sourceLanguage: 'ja', hasEnModelCached: true, detectedLatinOnly: true}).usedFallback).toBe(false);
     });
 
@@ -240,6 +240,13 @@ describe('ocr/modelRouter', () => {
         });
         expect(resolveWebGpuSessionOptions({adapterSupportsF16: false}).preferredPrecision).toBe('fp32');
         expect(resolveWebGpuSessionOptions({adapterSupportsF16: true, webGpuAvailable: false})).toEqual({
+            executionProviders: ['wasm'],
+            graphOptimizationLevel: 'all',
+            enableMemPattern: true,
+            preferredPrecision: 'fp32',
+            extra: {session: {set_denormal_as_zero: '1', flush_to_zero: '1'}},
+        });
+        expect(resolveWebGpuSessionOptions({adapterSupportsF16: true, webGpuAvailable: true, isOrtModel: true})).toEqual({
             executionProviders: ['wasm'],
             graphOptimizationLevel: 'all',
             enableMemPattern: true,

@@ -24,13 +24,16 @@ import {
 } from '@/src/services/translation/types';
 
 import {
+    attachSseErrorUsage,
+    getSseErrorUsage,
+    isSseErrorEvent,
     parseOpenAiChatSse as parseOpenAiChatSseImpl,
     readSseEvents,
     readSseJsonEvents,
     type AiSseResult,
 } from './aiSse';
 
-export {readSseEvents, readSseJsonEvents, type AiSseResult};
+export {attachSseErrorUsage, getSseErrorUsage, isSseErrorEvent, readSseEvents, readSseJsonEvents, type AiSseResult};
 
 export interface AiJsonRequestOptions<TResult = any> {
     readonly message: TranslationProviderRequest<string>;
@@ -137,8 +140,10 @@ export async function executeAiJsonRequest<TResult = any>(
     const abortContext = createRuntimeAbortContext(timeoutMs, message.abortSignal);
     const startedAt = Date.now();
     let attemptReported = false;
+    let responseStatus: number | undefined;
     try {
         const resp = await options.fetch(abortContext.signal);
+        responseStatus = resp.status;
         observeTranslationHttpResponse(message, resp);
         if (!resp.ok) {
             reportTranslationModelUsageFailure(message, undefined, startedAt, configuredModel, resp.status);
@@ -153,7 +158,26 @@ export async function executeAiJsonRequest<TResult = any>(
         const streamObserver = resolveTranslationStreamObserver(message, current);
         if (streamObserver && options.parseSse
             && resp.headers?.get('content-type')?.toLowerCase().includes('text/event-stream')) {
-            const streamed = await options.parseSse(resp, abortContext.signal, streamObserver);
+            let streamed: AiSseResult;
+            try {
+                streamed = await options.parseSse(resp, abortContext.signal, streamObserver);
+            } catch (error) {
+                const usage = getSseErrorUsage(error);
+                if (usage) {
+                    attemptReported = true;
+                    reportTranslationModelUsage(message, {
+                        ...usage,
+                        startedAt,
+                        durationMs: Math.max(0, Date.now() - startedAt),
+                        outcome: 'error',
+                        statusCode: resp.status,
+                    });
+                } else if (!abortContext.didTimeout()) {
+                    attemptReported = true;
+                    reportTranslationModelUsageFailure(message, error, startedAt, configuredModel, resp.status);
+                }
+                throw error;
+            }
             if (abortContext.signal.aborted) throw abortErrorFromSignal(abortContext.signal);
             attemptReported = true;
             reportTranslationModelUsage(message, {
@@ -207,7 +231,7 @@ export async function executeAiJsonRequest<TResult = any>(
             })
             : error;
         if (!attemptReported) {
-            reportTranslationModelUsageFailure(message, failure, startedAt, configuredModel);
+            reportTranslationModelUsageFailure(message, failure, startedAt, configuredModel, responseStatus);
         }
         throw failure;
     } finally {

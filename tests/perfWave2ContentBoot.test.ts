@@ -521,6 +521,36 @@ describe('Wave 2B–3: Lazy full-page-translation & wholePageBarPublic facades',
         barPub.unmountWholePageTranslateBar();
         expect(barMock.unmountWholePageTranslateBar).toHaveBeenCalled();
         controller.abort();
+
+        // Failed lazy chunk load resolves cleanly to false instead of causing an unhandled rejection
+        vi.resetModules();
+        vi.doMock('@/src/services/config/store', () => ({config: store, subscribeConfig: subscribeConfigMock}));
+        vi.doMock('@/src/features/full-page-translation/content/wholePageTranslateBar', () => {
+            throw new Error('chunk load failed');
+        });
+        const barPubFail = await import('@/src/features/full-page-translation/ui/wholePageBarPublic');
+        await expect(barPubFail.triggerWholePageReplaceTranslation()).resolves.toBe(false);
+
+        // Hotkey swallows async rejection returned by a loaded bar module
+        vi.resetModules();
+        const rejectBarMock = {
+            ...barMock,
+            triggerWholePageReplaceTranslation: vi.fn(() => Promise.reject(new Error('hotkey failed'))),
+        };
+        vi.doMock('@/src/services/config/store', () => ({config: store, subscribeConfig: subscribeConfigMock}));
+        vi.doMock('@/src/features/full-page-translation/content/wholePageTranslateBar', () => rejectBarMock);
+        const barPubReject = await import('@/src/features/full-page-translation/ui/wholePageBarPublic');
+        await expect(barPubReject.triggerWholePageReplaceTranslation()).resolves.toBe(false);
+        const rejectController = new AbortController();
+        barPubReject.installWholePageTranslateHotkey(rejectController.signal, {
+            isSiteDisabled: () => false,
+            shouldReserveSelectionShortcut: () => false,
+        });
+        fireKey({});
+        await Promise.resolve();
+        await Promise.resolve();
+        expect(rejectBarMock.triggerWholePageReplaceTranslation).toHaveBeenCalledTimes(2);
+        rejectController.abort();
     });
 
     it('handles async Promise return from autoTranslateEnglishPage in quickTranslationRuntime and contextMenuCommands', async () => {

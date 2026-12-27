@@ -72,6 +72,9 @@ export function projectPopupViewModel(
     for (const provider of config.customOpenAIProviders) {
         customProviderNames[provider.id] = provider.name;
     }
+    for (const provider of config.customScriptProviders) {
+        customProviderNames[provider.id] = provider.name;
+    }
     for (const provider of config.compositeTranslationProviders) {
         customProviderNames[provider.id] = provider.name;
     }
@@ -203,6 +206,7 @@ export function createPopupViewModelMirror(
     let disposed = false;
     let readySettled = false;
     let lastWrittenRev = -1;
+    let inFlightRev = -1;
     let pendingVm: PopupViewModelV1 | null = null;
     let activeWrite: Promise<void> | null = null;
 
@@ -218,11 +222,14 @@ export function createPopupViewModelMirror(
             while (!disposed && pendingVm) {
                 const candidate = pendingVm;
                 pendingVm = null;
+                inFlightRev = candidate.configRev;
                 try {
                     await session.set({[POPUP_VIEW_MODEL_STORAGE_KEY]: candidate});
-                    lastWrittenRev = candidate.configRev;
+                    if (candidate.configRev > lastWrittenRev) lastWrittenRev = candidate.configRev;
                 } catch (error) {
                     dependencies.warn?.('[FluentRead] 写入 Popup 视图模型 session 缓存失败', error);
+                } finally {
+                    inFlightRev = -1;
                 }
             }
         })().finally(() => {
@@ -234,7 +241,7 @@ export function createPopupViewModelMirror(
     const scheduleWrite = (vm: PopupViewModelV1): Promise<void> => {
         const session = dependencies.sessionStorage;
         if (disposed || !session) return Promise.resolve();
-        if (vm.configRev < lastWrittenRev) return Promise.resolve();
+        if (vm.configRev < Math.max(lastWrittenRev, inFlightRev)) return Promise.resolve();
         if (pendingVm && vm.configRev < pendingVm.configRev) return Promise.resolve();
         pendingVm = vm;
         return flush(session);

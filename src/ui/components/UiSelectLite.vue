@@ -219,7 +219,8 @@ const popperStyle = computed(() => {
 });
 
 function updatePosition(): void {
-  const rect = triggerRef.value!.getBoundingClientRect();
+  if (!triggerRef.value) return;
+  const rect = triggerRef.value.getBoundingClientRect();
   const viewportHeight = props.touchHeight ?? window.innerHeight;
   const viewportWidth = window.innerWidth;
   const spaceBelow = Math.max(0, viewportHeight - rect.bottom - 8);

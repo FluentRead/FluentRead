@@ -145,6 +145,14 @@ describe('Edge TTS pure policy', () => {
         // No natural boundary inside window keeps original chunk untouched.
         const unbroken = 'x'.repeat(200);
         expect(splitAdaptiveOnlineTtsText([unbroken], 8)).toEqual([unbroken]);
+
+        // Trailing whitespace after punctuation at maxChars - 1 must not emit an empty second chunk.
+        const trailingWs = `${'a'.repeat(139)}.   `;
+        expect(splitAdaptiveOnlineTtsText([trailingWs], 8)).toEqual([trailingWs]);
+
+        // Leading whitespace-only prefix before a newline boundary must not emit an empty first chunk.
+        const leadingWs = `${' '.repeat(40)}\n${'b'.repeat(120)}`;
+        expect(splitAdaptiveOnlineTtsText([leadingWs], 8)).toEqual([leadingWs]);
     });
 
     it('flushes ordered stream chunks strictly in index order only for multi-chunk synthesis', () => {

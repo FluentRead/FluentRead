@@ -12,7 +12,8 @@ import {installContentPageLifecycle, waitForContentDocument} from '@/src/app/con
 import {isRawXmlContentDocument} from '@/src/shared/dom/documentType';
 
 const mocks = vi.hoisted(() => ({
-    realComposition: false, createUi: vi.fn(),
+    realComposition: false,
+    triggerArbitrator: undefined as ReturnType<typeof import('@/src/app/content/triggerArbitration').createTriggerArbitrator> | undefined, createUi: vi.fn(),
     config: {
         on: true, autoTranslate: false, alwaysTranslateDomains: [] as string[], disabledExtensionDomains: [] as string[], excludedLanguages: [] as string[], bilingualSentenceHighlightEnabled: true,
         browserDefaultTranslationFont: false,
@@ -117,7 +118,7 @@ vi.mock('@/src/services/translation/client', () => ({cancelAllTranslations: vi.f
 vi.mock('@/src/services/translation/context', () => ({resetPageTranslationContextCache: vi.fn()}));
 vi.mock('@/src/services/translation/legacyPageCache', () => ({clearLegacyPageTranslationCache: vi.fn()}));
 vi.mock('@/src/app/content/hotkeyRuntime', () => ({
-    createContentHotkeyRuntime: () => ({installFloatingBallHotkey: () => vi.fn(), selectionShortcutPorts: {getConfiguredSelectionHotkey: () => 'none', getCustomSelectionHotkey: () => '', hasActiveSelectionTranslationCandidate: () => false, matchesSelectionTranslatorShortcut: () => false, shouldReserveSelectionShortcut: () => false}}),
+    createContentHotkeyRuntime: () => ({triggerArbitrator: mocks.triggerArbitrator, installFloatingBallHotkey: () => vi.fn(), selectionShortcutPorts: {getConfiguredSelectionHotkey: () => 'none', getCustomSelectionHotkey: () => '', hasActiveSelectionTranslationCandidate: () => false, matchesSelectionTranslatorShortcut: () => false, shouldReserveSelectionShortcut: () => false}}),
 }));
 vi.mock('@/src/app/content/quickTranslationRuntime', () => ({mountConfiguredQuickTranslation: vi.fn()}));
 vi.mock('@/src/app/content/pageStyles', () => ({installPageStyles: mocks.installPageStyles}));
@@ -1364,7 +1365,7 @@ describe('content composition root 的真实页面入口联动', () => {
         await startContentApp({isInvalid: false, onInvalidated(callback: () => void) {dispose = callback;}} as never);
         listener = mocks.addRuntimeListener.mock.calls[0][0];
     });
-    afterEach(() => {dispose(); mocks.realComposition = false; vi.useRealTimers(); vi.unstubAllGlobals();});
+    afterEach(() => {dispose(); mocks.realComposition = false; mocks.triggerArbitrator = undefined; vi.useRealTimers(); vi.unstubAllGlobals();});
 
     it('全局字体配置更新真实样式并发通知，站点停用清除样式后重新启用恢复偏好，旧单页写入无效', async () => {
         const changed = vi.fn(); doc.addEventListener('fluentread-page-translation-font-changed', changed);
@@ -1437,6 +1438,75 @@ describe('content composition root 的真实页面入口联动', () => {
         vi.advanceTimersByTime(180); await settle();
         expect(features.handleTranslation).toHaveBeenCalledOnce();
         expect(await message({type: 'SET_INFORMATION_HIGHLIGHT_ENABLED', enabled: true})).toMatchObject({success: false, error: 'INFORMATION_HIGHLIGHT_PAGE_DISABLED'});
+    });
+
+    it('聚焦输入框时悬停无关段落仍可触发翻译，直接悬停输入框或开放 ShadowRoot 内输入框则拦截', async () => {
+        const {createTriggerArbitrator} = await import('@/src/app/content/triggerArbitration');
+        const {startContentApp} = await import('@/src/app/content/runtime');
+        const features = await import('@/src/app/content/features');
+        dispose();
+        mocks.triggerArbitrator = createTriggerArbitrator({cooldownMs: 0});
+        await startContentApp({isInvalid: false, onInvalidated(callback: () => void) {dispose = callback;}} as never);
+        listener = mocks.addRuntimeListener.mock.calls.at(-1)![0];
+        vi.mocked(features.handleTranslation).mockClear();
+        const input = doc.createElement('input');
+        input.type = 'text';
+        const paragraph = doc.createElement('p');
+        paragraph.textContent = 'Hello hover';
+        const shadowHost = doc.createElement('div');
+        const shadow = shadowHost.attachShadow({mode: 'open'});
+        const shadowInput = doc.createElement('input');
+        shadow.append(shadowInput);
+        doc.body.append(input, paragraph, shadowHost);
+        Object.defineProperty(doc, 'activeElement', {configurable: true, value: input});
+
+        const origElementFromPoint = (doc as {elementFromPoint?: unknown}).elementFromPoint;
+        const origShadowEfp = (shadow as {elementFromPoint?: unknown}).elementFromPoint;
+        let hovered: Element | null = paragraph;
+        const efpSpy = vi.fn(() => hovered);
+        Object.defineProperty(doc, 'elementFromPoint', {configurable: true, value: efpSpy});
+        Object.defineProperty(shadow, 'elementFromPoint', {configurable: true, value: vi.fn(() => shadowInput)});
+        try {
+            // 1) 聚焦 <input> 但悬停 <p> -> 允许触发
+            key(paragraph, 'mouseover', {clientX: 10, clientY: 20});
+            key(page, 'keydown', {key: 'Alt', code: 'AltLeft', altKey: true});
+            key(page, 'keyup', {key: 'Alt', code: 'AltLeft'});
+            expect(features.handleTranslation).toHaveBeenCalledTimes(1);
+
+            // 2) 直接悬停 <input> -> 拦截
+            hovered = input;
+            key(input, 'mouseover', {clientX: 15, clientY: 25});
+            key(page, 'keydown', {key: 'Alt', code: 'AltLeft', altKey: true});
+            key(page, 'keyup', {key: 'Alt', code: 'AltLeft'});
+            expect(vi.mocked(features.handleTranslation).mock.calls).toEqual([[10, 20, {inputSource: 'mouse-shortcut'}]]);
+            expect(efpSpy).toHaveBeenCalledTimes(2);
+
+            // 3) 开放 ShadowRoot 穿透后命中内部 <input> -> 拦截
+            hovered = shadowHost;
+            key(shadowHost, 'mouseover', {clientX: 25, clientY: 35});
+            key(page, 'keydown', {key: 'Alt', code: 'AltLeft', altKey: true});
+            key(page, 'keyup', {key: 'Alt', code: 'AltLeft'});
+            expect(features.handleTranslation).toHaveBeenCalledTimes(1);
+
+            // 4) elementFromPoint 返回自身或 null 时安全停止
+            Object.defineProperty(shadow, 'elementFromPoint', {configurable: true, value: vi.fn(() => shadowHost)});
+            hovered = shadowHost;
+            key(shadowHost, 'mouseover', {clientX: 30, clientY: 40});
+            key(page, 'keydown', {key: 'Alt', code: 'AltLeft', altKey: true});
+            key(page, 'keyup', {key: 'Alt', code: 'AltLeft'});
+            expect(features.handleTranslation).toHaveBeenCalledTimes(2);
+
+            hovered = null;
+            key(doc.body, 'mouseover', {clientX: 35, clientY: 45});
+            key(page, 'keydown', {key: 'Alt', code: 'AltLeft', altKey: true});
+            key(page, 'keyup', {key: 'Alt', code: 'AltLeft'});
+            expect(features.handleTranslation).toHaveBeenCalledTimes(3);
+        } finally {
+            if (origElementFromPoint === undefined) Reflect.deleteProperty(doc, 'elementFromPoint');
+            else Object.defineProperty(doc, 'elementFromPoint', {configurable: true, value: origElementFromPoint});
+            if (origShadowEfp === undefined) Reflect.deleteProperty(shadow, 'elementFromPoint');
+            else Object.defineProperty(shadow, 'elementFromPoint', {configurable: true, value: origShadowEfp});
+        }
     });
 
     it('点击高亮词在划词翻译尚未挂载时按需挂载并翻译，划词禁用时保持静默', async () => {

@@ -364,6 +364,29 @@ it('Chrome 批量翻译通过 CHROME_TRANSLATE_BATCH 单次往返并覆盖分块
         await expect(fresh.translateChromeTextBatch(
             freshSnapshot({origin: ['hello'], sourceLanguage: 'en', targetLanguage: 'ja'}, mocks.config),
         )).rejects.toThrow('failed-item');
+        // resolveBatchTimeoutMs takes Math.max across finite numeric timeouts instead of last item
+        const timeoutSpy = mocks.send.mockImplementationOnce(async (msg: any) => ({
+            success: true,
+            requestId: msg.requestId,
+            results: msg.items.map(() => ({success: true, result: 'ok'})),
+        }));
+        await batchTranslator([
+            makeMsg('a', {requestTimeoutMs: 5_000}),
+            makeMsg('b', {requestTimeoutMs: 1_000}),
+            makeMsg('c', {requestTimeoutMs: Number.NaN}),
+            makeMsg('d', {requestTimeoutMs: Number.POSITIVE_INFINITY}),
+        ]);
+        expect(timeoutSpy.mock.calls.at(-1)?.[1]?.timeoutMs).toBe(5_000);
+        // Non-positive finite timeout clamps to 1
+        timeoutSpy.mockImplementationOnce(async (msg: any) => ({
+            success: true,
+            requestId: msg.requestId,
+            results: msg.items.map(() => ({success: true, result: 'ok'})),
+        }));
+        await batchTranslator([
+            makeMsg('zero', {requestTimeoutMs: 0}),
+        ]);
+        expect(timeoutSpy.mock.calls.at(-1)?.[1]?.timeoutMs).toBe(1);
         freshSpy.mockRestore();
     } finally {
         vi.doUnmock('@/src/platform/browser/capabilities');

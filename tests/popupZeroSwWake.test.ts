@@ -110,7 +110,14 @@ describe('PopupViewModelV1 security & pure contract (zero secrets)', () => {
             strategy: 'smart',
             services: ['google', 'microsoft'],
         } as never];
+        cfg.customScriptProviders = [{
+            id: 'custom-script:my-js',
+            name: 'My Script Provider',
+            endpoint: 'https://script.example/translate',
+            script: 'return text;',
+        } as never];
         cfg.hoverTranslationService = 'composite:team';
+        cfg.selectionTranslationService = 'custom-script:my-js';
         cfg.quickTranslationProfiles = [{
             id: 'p-hover',
             enabled: true,
@@ -150,6 +157,8 @@ describe('PopupViewModelV1 security & pure contract (zero secrets)', () => {
         expect(vm.providerSummaryModel).toBe('gpt-4o-mini');
         expect(vm.customProviderNames['custom:private']).toBe('Private OpenAI');
         expect(vm.customProviderNames['composite:team']).toBe('Team Router');
+        expect(vm.customProviderNames['custom-script:my-js']).toBe('My Script Provider');
+        expect(vm.serviceLabels['custom-script:my-js']).toBe('My Script Provider');
         expect(vm.styleLabel).toBe('默认样式');
         expect(vm.selectionTriggerLabel).toBe('显示图标');
 
@@ -344,11 +353,32 @@ describe('Background PopupViewModelMirror & popupBootstrap handler', () => {
         expect(warn).toHaveBeenCalledOnce();
         expect(mirror.projectCurrent().configRev).toBe(4);
 
-        // Disposed mirror stops writing
-        mirror.dispose();
+        // Concurrent scheduleWrite(olderRev) while a newer write (rev 6) is in flight MUST NOT overwrite rev 6 after it resolves
+        let releaseRev6!: () => void;
+        const rev6Gate = new Promise<void>(resolve => {releaseRev6 = resolve;});
+        const raceRevs: number[] = [];
+        sessionStorage.set.mockImplementation(async (items: Record<string, unknown>) => {
+            const vm = items[POPUP_VIEW_MODEL_STORAGE_KEY] as PopupViewModelV1;
+            if (vm.configRev === 6 && raceRevs.length === 0) await rev6Gate;
+            raceRevs.push(vm.configRev);
+        });
+        currentRev = 6;
+        subscriber?.(currentCfg);
+        await vi.waitFor(() => expect(sessionStorage.set).toHaveBeenCalled());
         currentRev = 5;
         subscriber?.(currentCfg);
-        expect(sessionStorage.set).toHaveBeenCalledTimes(3);
+        releaseRev6();
+        await vi.waitFor(() => expect(raceRevs).toEqual([6]));
+        // Same-rev update (rev 6 again) writes cleanly without regressing lastWrittenRev
+        currentRev = 6;
+        await mirror.syncNow();
+        expect(raceRevs).toEqual([6, 6]);
+
+        // Disposed mirror stops writing
+        mirror.dispose();
+        currentRev = 7;
+        subscriber?.(currentCfg);
+        expect(raceRevs).toEqual([6, 6]);
 
         // Ready rejection & pre-disposed ready settle cleanly without unhandled rejection
         const disposedEarly = createPopupViewModelMirror({
@@ -497,14 +527,38 @@ describe('PopupVmClient & PopupPatchClient (zero-SW-wake hit, Safari fallback, C
         });
         await p1;
         await expect(p2).rejects.toThrow('CAS mismatch');
+        // After p2 rejects, optimistic autoTranslate=true rolls back to committed false and notifies subscribers
+        expect(client.vm.autoTranslate).toBe(false);
+        expect(observed.at(-1)?.autoTranslate).toBe(false);
 
-        // Also cover rejection when response has no error message, sender throws Error, and sender throws non-Error
+        // Rollback preserves still-queued patches when an in-flight patch fails
+        let failFirst!: (value: unknown) => void;
+        sendMessage.mockImplementationOnce(() => new Promise(resolve => {failFirst = resolve;}));
+        sendMessage.mockImplementationOnce(async () => ({success: true, revision: 13}));
+        const q1 = client.requestPatch({to: 'es'});
+        const q2 = client.requestPatch({autoTranslate: true});
+        expect(client.vm.to).toBe('es');
+        expect(client.vm.autoTranslate).toBe(true);
+        failFirst({success: false, error: 'rejected'});
+        await expect(q1).rejects.toThrow('rejected');
+        await q2;
+        expect(client.vm.to).toBe('en');
+        expect(client.vm.autoTranslate).toBe(true);
+
+        // Also cover rejection when response has no error message, sender throws Error, and sender throws non-Error;
+        // retrying the same draft afterwards still sends the patch instead of being dropped as "already synced"
         sendMessage.mockImplementationOnce(async () => ({success: false}));
         await expect(client.requestPatch({to: 'fr'})).rejects.toThrow('Popup configuration save failed');
+        expect(client.vm.to).toBe('en');
+        sendMessage.mockImplementationOnce(async () => ({success: true, revision: 14}));
+        await client.requestPatch({to: 'fr'});
+        expect(client.vm.to).toBe('fr');
         sendMessage.mockImplementationOnce(async () => {throw new Error('explicit error');});
         await expect(client.requestPatch({to: 'de'})).rejects.toThrow('explicit error');
+        expect(client.vm.to).toBe('fr');
         sendMessage.mockImplementationOnce(() => Promise.reject('transport closed'));
         await expect(client.requestPatch({to: 'ja'})).rejects.toThrow('Popup configuration save failed');
+        expect(client.vm.to).toBe('fr');
 
         // Cover raw VM (unkeyed) from prestarted session read & non-advancing revision ack
         const rawClient = createPopupVmClient({

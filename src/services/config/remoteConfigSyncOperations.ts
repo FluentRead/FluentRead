@@ -717,6 +717,9 @@ export async function rotateRemoteEnvelopePassphrase<Session extends DriveSessio
             now: () => ports.now(),
             readCurrent: async () => {
                 latestRemote = await ports.api.read(session);
+                if (latestRemote?.file.readOnly) {
+                    throw new CloudSyncError('云端备份缺少安全覆盖所需的版本信息；仍可恢复，请重新读取后重试。');
+                }
                 return latestRemote ? parseSyncEnvelopeRecord(latestRemote.content) : null;
             },
             writeRotated: async (next) => {

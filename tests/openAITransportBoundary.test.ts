@@ -549,15 +549,14 @@ it('releases a large discarded chunk before an uncooperative stream reaches EOF'
   expect(stdout.trim()).toBe('released-before-eof');
 }, 15_000);
 
-it('bounds non-streaming 200 OK JSON reads and falls back cleanly on oversized or body-less clones', async () => {
+it('bounds non-streaming 200 OK JSON reads and rejects oversized responses while keeping body-less clones readable', async () => {
   const oversizedText = JSON.stringify({choices: [{message: {content: 'a'.repeat(4 * 1024 * 1024 + 32)}}]});
   const oversized = new Response(oversizedText, {status: 200, headers: {'content-type': 'application/json'}});
   setRuntimeFetch(async () => oversized);
-  await translateOpenAICompatible(request(), execution(async call => {
-    const response = await call.fetch('https://fixture.invalid/v1/chat/completions', {signal: call.signal});
-    expect(response).toBe(oversized);
-    return 'ok';
-  }));
+  await expect(translateOpenAICompatible(request(), execution(async call => {
+    await call.fetch('https://fixture.invalid/v1/chat/completions', {signal: call.signal});
+    return 'unreachable';
+  }))).rejects.toMatchObject({name: 'LlmTransportError', kind: 'response', retryable: false, statusCode: 200});
 
   const bodyless = {
     ok: true,

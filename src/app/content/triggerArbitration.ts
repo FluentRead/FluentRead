@@ -1,10 +1,10 @@
 /**
  * @file src/app/content/triggerArbitration.ts
  * 文件职责：为内容页的全文快捷键、指针手势、悬停翻译、划词、快捷方案与局部翻译提供统一的防误触护栏与跨通道触发仲裁器，杜绝编辑区误触、拖拽选区冲突与扩展自身浮层回流触发。
- * 主要内容：导出 isFluentReadUiNode、isFluentReadUiEvent、isEditableContext 与 createTriggerArbitrator；集中判定可编辑上下文（含开放 ShadowRoot 焦点）、扩展自身 UI 宿主或弹窗交互以及主按键拖拽选区状态，维护跨触发通道的互斥锁与短冷却窗口，并在失焦、页面隐藏、路由变化或信号中止时完整重置状态。
+ * 主要内容：导出 isFluentReadUiNode、isFluentReadUiEvent、isEditableContext、resolveHoverTargetEvent 与 createTriggerArbitrator；集中判定可编辑上下文（含开放 ShadowRoot 焦点）、扩展自身 UI 宿主或弹窗交互以及主按键拖拽选区状态，维护跨触发通道的互斥锁与短冷却窗口，并在失焦、页面隐藏、路由变化或信号中止时完整重置状态。
  * 模块边界：本模块只负责纯状态判定、事件路径审查与触发通道仲裁，不读取配置存储、不解析具体快捷键组合，也不直接发起任何翻译请求或 DOM 写入。
  */
-import {deepActiveElement, isEditingInPage, isTypingKeystroke} from '@/src/shared/dom/editingTarget';
+import {deepActiveElement, isEditablePointerTarget, isEditingInPage, isTypingKeystroke} from '@/src/shared/dom/editingTarget';
 
 export type TriggerChannel =
     | 'full-page'
@@ -145,9 +145,29 @@ export function isEditableContext(
 ): boolean {
     const doc = pageDocument ?? (typeof document !== 'undefined' ? document : null);
     if (!doc) return false;
-    if (event) return isEditingInPage(event, doc);
+    if (event) {
+        if (isPointerLikeEvent(event)) return isEditablePointerTarget(event);
+        return isEditingInPage(event, doc);
+    }
     if (!deepActiveElement(doc)) return false;
     return isEditingInPage({} as Event, doc);
+}
+
+/** 根据悬停坐标沿开放 ShadowRoot 逐层解析事件路径，供触发仲裁器识别扩展自身 UI。 */
+export function resolveHoverTargetEvent(pageDocument: Document, x: number, y: number): Event | undefined {
+    if (typeof pageDocument.elementFromPoint !== 'function') return undefined;
+    const path: EventTarget[] = [];
+    let current = pageDocument.elementFromPoint(x, y);
+    while (current) {
+        path.unshift(current);
+        const nested = current.shadowRoot && typeof current.shadowRoot.elementFromPoint === 'function'
+            ? current.shadowRoot.elementFromPoint(x, y)
+            : null;
+        if (!nested || nested === current || path.includes(nested)) break;
+        path.unshift(current.shadowRoot!);
+        current = nested;
+    }
+    return {type: 'pointermove', target: path[0] ?? null, composedPath: () => path} as unknown as Event;
 }
 
 /** 创建单文档隔离的统一触发仲裁器，防止编辑区误触、选区拖拽干扰与跨通道重复触发。 */

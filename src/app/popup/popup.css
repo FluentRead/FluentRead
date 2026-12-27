@@ -903,7 +903,7 @@ footer > button { justify-self: end; }
     min-height: 46px;
     height: auto;
   }
-  :root .popup-shell[data-interface-skin] :is(.header-actions > button, .site-rule-button, footer > button, .opensource-link, .provider-summary) {
+  :root .popup-shell[data-interface-skin] :is(.header-actions button, .site-rule-button, footer > button, .opensource-link, .provider-summary) {
     min-width: 46px;
     min-height: 46px;
     height: auto;
@@ -940,7 +940,7 @@ footer > button { justify-self: end; }
   min-height: 46px;
   height: auto;
 }
-:root[data-fluentread-android-popup] .popup-shell[data-interface-skin] :is(.header-actions > button, .site-rule-button, footer > button, .opensource-link, .provider-summary) {
+:root[data-fluentread-android-popup] .popup-shell[data-interface-skin] :is(.header-actions button, .site-rule-button, footer > button, .opensource-link, .provider-summary) {
   min-width: 46px;
   min-height: 46px;
   height: auto;

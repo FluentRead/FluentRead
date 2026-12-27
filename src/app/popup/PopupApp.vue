@@ -773,7 +773,10 @@ let vmHydrated = false;
 const persistConfigPatch = (value: Partial<PopupViewModelV1>) => {
   const diff = diffPopupPatch(lastSyncedVm, value);
   if (diff) lastSyncedVm = applyPopupPatchToViewModel(lastSyncedVm, diff.changes);
-  return requestPopupPatch(value, sendConfigMessage);
+  return requestPopupPatch(value, sendConfigMessage).catch((error) => {
+    lastSyncedVm = clonePopupViewModel(getPopupVm());
+    throw error;
+  });
 };
 
 function syncVmIfSessionUnavailable(): void {

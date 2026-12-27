@@ -1787,4 +1787,160 @@ describe('fluentReadCloudSync end-to-end multi-device workflows', () => {
         expect((await invalidatingSync.updatePreferences({autoSyncEnabled: false})).preferences.autoSyncEnabled).toBe(false);
         storage.setItem = origSetItem;
     });
+
+    it('guards syncNow catch and onTokensRefreshed against logout/session switch races', async () => {
+        const storage = createMemoryStorage();
+        const keyStore = createVaultKeyStore({indexedDB: undefined});
+        let rejectMeta!: (err: unknown) => void;
+        let resolveRefresh!: (resp: Response) => void;
+        let metaStarted!: () => void;
+        let refreshStarted!: () => void;
+        let failQuotaUnauthorized = false;
+        let captureMeta = false;
+        const metaReady = new Promise<void>(resolve => { metaStarted = resolve; });
+        const refreshReady = new Promise<void>(resolve => { refreshStarted = resolve; });
+        const metaPromise = new Promise<Response>((_resolve, reject) => { rejectMeta = reject; });
+        const refreshPromise = new Promise<Response>(resolve => { resolveRefresh = resolve; });
+
+        const service = createFluentReadCloudSync({
+            storage,
+            keyStore,
+            fetch: async (input) => {
+                const url = new URL(String(input));
+                if (url.pathname === '/v1/auth/otp/verify') {
+                    return new Response(JSON.stringify({
+                        user: {id: 'u-race', email: 'race@example.com'},
+                        access_token: 'acc-old',
+                        access_expires_in: 600,
+                        refresh_token: 'ref-old',
+                        refresh_expires_in: 86_400,
+                        session_id: 'sess-old',
+                        has_vault: false,
+                    }), {status: 200});
+                }
+                if (url.pathname === '/v1/auth/logout') {
+                    return new Response(JSON.stringify({ok: true}), {status: 200});
+                }
+                if (url.pathname === '/v1/auth/refresh') {
+                    if (failQuotaUnauthorized) {
+                        return new Response(JSON.stringify({error: {code: 'UNAUTHORIZED', message: 'revoked'}}), {status: 401});
+                    }
+                    refreshStarted();
+                    return refreshPromise;
+                }
+                if (url.pathname === '/v1/vault/quota' && failQuotaUnauthorized) {
+                    return new Response(JSON.stringify({error: {code: 'UNAUTHORIZED', message: 'expired'}}), {status: 401});
+                }
+                if (url.pathname === '/v1/vault/meta' && captureMeta) {
+                    metaStarted();
+                    return metaPromise;
+                }
+                return new Response('{}', {status: 200});
+            },
+            snapshotConfig: async () => makeConfig(),
+            applyConfig: async () => undefined,
+        });
+
+        await service.verifyOtp('race@example.com', '123456');
+
+        // 1. syncNow catch race: auth invalidation while /v1/vault/meta is in flight -> stale error must NOT clobber new state
+        captureMeta = true;
+        const syncPromise = service.syncNow();
+        await metaReady;
+        failQuotaUnauthorized = true;
+        await service.refreshQuota();
+        rejectMeta(new Error('stale meta failure'));
+        await expect(syncPromise).rejects.toMatchObject({code: 'NETWORK_ERROR'});
+        const statusAfterStaleCatch = await service.getStatus();
+        expect(statusAfterStaleCatch.authState).toBe('logged-out');
+        expect(statusAfterStaleCatch.lastError?.code).toBe('UNAUTHORIZED');
+
+        // 2. onTokensRefreshed race: FIFO stateWriteMutex interleaving WITHOUT holding syncMutex -> hits line 431-432
+        failQuotaUnauthorized = false;
+        await service.verifyOtp('race@example.com', '123456');
+        const origSetItem = storage.setItem.bind(storage);
+        let releaseHoldWrite!: () => void;
+        let holdWriteBlocked!: () => void;
+        const holdBlockedReady = new Promise<void>(resolve => { holdWriteBlocked = resolve; });
+        const holdGate = new Promise<void>(resolve => { releaseHoldWrite = resolve; });
+        let blockNextWrite = false;
+        let quotaCalls = 0;
+        storage.setItem = async <T>(key: string, value: T) => {
+            if (blockNextWrite) {
+                blockNextWrite = false;
+                holdWriteBlocked();
+                await holdGate;
+            }
+            return origSetItem(key, value);
+        };
+        const refreshService = createFluentReadCloudSync({
+            storage,
+            keyStore,
+            fetch: async (input) => {
+                const url = new URL(String(input));
+                if (url.pathname === '/v1/vault/quota') {
+                    quotaCalls += 1;
+                    if (quotaCalls === 1) {
+                        return new Response(JSON.stringify({
+                            active_bytes: 123,
+                            snapshot_bytes: 0,
+                            total_bytes: 123,
+                            max_storage_bytes: 1_048_576,
+                            max_payload_bytes: 1_048_576,
+                            slot_count: 1,
+                            max_slots: 4,
+                            snapshot_count: 0,
+                            max_snapshots_per_slot: 5,
+                        }), {status: 200});
+                    }
+                    return new Response(JSON.stringify({error: {code: 'UNAUTHORIZED', message: 'expired'}}), {status: 401});
+                }
+                if (url.pathname === '/v1/auth/refresh') {
+                    refreshStarted();
+                    return refreshPromise;
+                }
+                if (url.pathname === '/v1/auth/otp/verify') {
+                    return new Response(JSON.stringify({
+                        user: {id: 'u-new', email: 'new@example.com'},
+                        access_token: 'acc-new',
+                        access_expires_in: 600,
+                        refresh_token: 'ref-new',
+                        refresh_expires_in: 86_400,
+                        session_id: 'sess-new',
+                        has_vault: false,
+                    }), {status: 200});
+                }
+                return new Response('{}', {status: 200});
+            },
+            snapshotConfig: async () => makeConfig(),
+            applyConfig: async () => undefined,
+        });
+        // T0: hold stateWriteMutex via refreshQuota (does NOT hold syncMutex!)
+        blockNextWrite = true;
+        const holdCall = refreshService.refreshQuota();
+        await holdBlockedReady;
+        // T1: verifyOtp runs immediately (syncMutex is free) and queues saveState(sess-new) onto stateWriteMutex
+        const switchCall = refreshService.verifyOtp('new@example.com', '654321');
+        await new Promise(resolve => setTimeout(resolve, 10));
+        // T2: second refreshQuota gets 401 -> calls /v1/auth/refresh (expectedSessionId = 'sess-old')
+        const quotaCall = refreshService.refreshQuota();
+        await refreshReady;
+        // T3: resolve refresh -> passes client.ts:333 (state.tokens.sessionId is still 'sess-old') -> queues onTokensRefreshed behind verifyOtp!
+        resolveRefresh(new Response(JSON.stringify({
+            access_token: 'acc-stale-refreshed',
+            access_expires_in: 900,
+            refresh_token: 'ref-stale-refreshed',
+            refresh_expires_in: 86_400,
+            session_id: 'sess-old',
+        }), {status: 200}));
+        await new Promise(resolve => setTimeout(resolve, 10));
+        // T4: release gate -> holdCall finishes, verifyOtp sets sess-new, onTokensRefreshed sees mismatch and returns null (line 432)
+        releaseHoldWrite();
+        await Promise.all([holdCall, switchCall, quotaCall]);
+        storage.setItem = origSetItem;
+        const postRefreshState = await storage.getItem<{user: {id: string}; tokens: {sessionId: string; accessToken: string}}>(FLUENTREAD_CLOUD_STATE_KEY);
+        expect(postRefreshState?.user.id).toBe('u-new');
+        expect(postRefreshState?.tokens.sessionId).toBe('sess-new');
+        expect(postRefreshState?.tokens.accessToken).toBe('acc-new');
+    });
 });

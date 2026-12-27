@@ -97,7 +97,31 @@ export async function readSseEvents(
     }
 }
 
-/** 读取并安全解析 SSE JSON 数据事件，静默跳过格式损坏的单个分片。 */
+const SSE_USAGE_ERROR_MAP = new WeakMap<Error, TranslationModelUsageObservation>();
+
+/** 读取挂接在 SSE 异常上的已解析用量元数据（如有）。 */
+export function getSseErrorUsage(error: unknown): TranslationModelUsageObservation | undefined {
+    return error instanceof Error ? SSE_USAGE_ERROR_MAP.get(error) : undefined;
+}
+
+/** 将已解析的用量元数据挂接在 SSE 异常上，供上层上报 outcome: 'error' 与 statusCode。 */
+export function attachSseErrorUsage<T extends Error>(
+    error: T,
+    usage: TranslationModelUsageObservation | undefined,
+): T {
+    if (usage) SSE_USAGE_ERROR_MAP.set(error, usage);
+    return error;
+}
+
+/** 识别 SSE 中途错误事件（event: error、type: error 或携带 error 字段），不回显第三方正文。 */
+export function isSseErrorEvent(parsed: unknown, eventName: string): boolean {
+    if (eventName.toLowerCase() === 'error') return true;
+    if (!parsed || typeof parsed !== 'object') return false;
+    const record = parsed as {type?: unknown; error?: unknown};
+    return record.type === 'error' || record.error != null;
+}
+
+/** 读取并安全解析 SSE JSON 数据事件，静默跳过格式损坏的单个分片（error 事件仍转发）。 */
 export async function readSseJsonEvents(
     response: Response,
     signal: AbortSignal,
@@ -105,7 +129,10 @@ export async function readSseJsonEvents(
 ): Promise<void> {
     await readSseEvents(response, signal, (payload, eventName) => {
         let parsed: any;
-        try { parsed = JSON.parse(payload); } catch { return; }
+        try { parsed = JSON.parse(payload); } catch {
+            if (eventName.toLowerCase() === 'error') onEvent(undefined, eventName);
+            return;
+        }
         onEvent(parsed, eventName);
     });
 }
@@ -125,20 +152,34 @@ export async function parseOpenAiChatSse(
     let usageRaw: unknown;
     let finishReason: unknown;
     let sawEvent = false;
-    await readSseJsonEvents(response, signal, (parsed) => {
-        sawEvent = true;
-        if (typeof parsed?.model === 'string' && parsed.model.trim()) actualModel = parsed.model;
-        if (parsed?.usage != null) usageRaw = parsed.usage;
-        const choice = parsed?.choices?.[0];
-        if (!choice) return;
-        if (choice.finish_reason != null) finishReason = choice.finish_reason;
-        if (typeof choice.delta?.content === 'string' && choice.delta.content) {
-            contentParts.push(choice.delta.content);
-            onTextDelta(choice.delta.content);
+    try {
+        await readSseJsonEvents(response, signal, (parsed, eventName) => {
+            sawEvent = true;
+            if (typeof parsed?.model === 'string' && parsed.model.trim()) actualModel = parsed.model;
+            if (parsed?.usage != null) usageRaw = parsed.usage;
+            if (isSseErrorEvent(parsed, eventName)) {
+                throw Object.assign(new Error('流式翻译响应返回错误'), {
+                    kind: 'response',
+                    retryable: false,
+                    statusCode: response.status,
+                });
+            }
+            const choice = parsed?.choices?.[0];
+            if (!choice) return;
+            if (choice.finish_reason != null) finishReason = choice.finish_reason;
+            if (typeof choice.delta?.content === 'string' && choice.delta.content) {
+                contentParts.push(choice.delta.content);
+                onTextDelta(choice.delta.content);
+            }
+        });
+        if (finishReason === 'length') throw createTruncatedError(response.status, 'length');
+        const text = contentParts.join('');
+        if (!sawEvent || !text.trim()) throw new Error(emptyErrorMessage);
+        return {text, usage: resolveUsage(usageRaw, actualModel)};
+    } catch (error) {
+        if (error instanceof Error && (usageRaw != null || actualModel !== configuredModel)) {
+            attachSseErrorUsage(error, resolveUsage(usageRaw, actualModel));
         }
-    });
-    if (finishReason === 'length') throw createTruncatedError(response.status, 'length');
-    const text = contentParts.join('');
-    if (!sawEvent || !text.trim()) throw new Error(emptyErrorMessage);
-    return {text, usage: resolveUsage(usageRaw, actualModel)};
+        throw error;
+    }
 }

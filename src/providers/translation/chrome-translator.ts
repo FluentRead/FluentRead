@@ -144,13 +144,14 @@ function deriveChunkSignal(
 }
 
 function resolveBatchTimeoutMs(messages: readonly ChromeTranslatorMessage[]): number {
-    let timeoutMs = DEFAULT_CHROME_TRANSLATION_TIMEOUT_MS;
+    let maxTimeoutMs: number | undefined;
     for (const item of messages) {
-        if (typeof item.requestTimeoutMs === 'number') {
-            timeoutMs = Math.max(1, item.requestTimeoutMs);
+        if (typeof item.requestTimeoutMs === 'number' && Number.isFinite(item.requestTimeoutMs)) {
+            const normalized = Math.max(1, item.requestTimeoutMs);
+            maxTimeoutMs = maxTimeoutMs === undefined ? normalized : Math.max(maxTimeoutMs, normalized);
         }
     }
-    return timeoutMs;
+    return maxTimeoutMs ?? DEFAULT_CHROME_TRANSLATION_TIMEOUT_MS;
 }
 
 /** 原生翻译 provider，沿用已有服务 ID 和离屏消息协议。 */

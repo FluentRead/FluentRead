@@ -34,6 +34,7 @@ export async function encodeVisionUploadInBackground(
     options: {readonly maxSide: number; readonly quality: number; readonly mimeType: 'image/jpeg'},
     signal?: AbortSignal,
 ): Promise<{readonly dataUrl: string; readonly width?: number; readonly height?: number; readonly sourceWidth?: number; readonly sourceHeight?: number}> {
+    if (signal?.aborted) throw createVisionAbortError();
     if (typeof globalThis.createImageBitmap !== 'function' || typeof globalThis.OffscreenCanvas === 'undefined') {
         return {dataUrl: image};
     }

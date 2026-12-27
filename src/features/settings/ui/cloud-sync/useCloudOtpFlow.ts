@@ -98,6 +98,7 @@ export function useCloudOtpFlow(options: UseCloudOtpFlowOptions) {
   }
 
   async function submitRequestOtp() {
+    if (options.busy.value) return;
     if (!emailValid.value) {
       otpError.value = options.tc('otp.invalidEmail');
       return;

@@ -1446,6 +1446,46 @@ describe('4. 免费翻译同图批次单线路一致性与整组换线', () => {
             expect(salvagedOnTier2Timeout.slice(0, 8)).toEqual(nine.slice(0, 8).map(t => `微:${t}`));
             expect(salvagedOnTier2Timeout.slice(8)).toEqual(nine.slice(8));
             expect(tier2TimeoutFailedSlots).toEqual([{index: 8, error: expect.any(String)}]);
+
+            // 非 Error 异常 reason（如租约抛出字符串）也应安全格式化后上报，避免 (reason as Error).message 返回 undefined
+            vi.advanceTimersByTime(3_600_000);
+            await mod.resetFreeTranslationStrategy();
+            let holdCalls = 0;
+            msMock.mockReset().mockImplementation(async (texts: string[]) => {
+                if (texts.length === 8) return texts.map(t => `微:${t}`);
+                throw Object.assign(new Error('ms tail fail'), {statusCode: 503});
+            });
+            biliMock.mockReset().mockResolvedValue('不应该到达');
+            const nonErrorFailedSlots: Array<{index: number; error: string}> = [];
+            const fakeScheduler = {
+                acquire: async () => ({
+                    isCurrent: () => true,
+                    finish: () => undefined,
+                    holdUntil: () => undefined,
+                }),
+            };
+            const lease = {
+                holdUntil: () => {
+                    holdCalls += 1;
+                    if (holdCalls >= 2) throw 'raw non-error tail failure';
+                },
+            };
+            const nonErrorReq = snap.attachTranslationRequestScheduler(
+                snap.attachTranslationBatchFailedSlotObserver(
+                    makeReq(ten, ['microsoft', 'bilibiliFree'], {requestTimeoutMs: 40_000}),
+                    slot => nonErrorFailedSlots.push(slot),
+                ),
+                fakeScheduler as never,
+                {quotaScope: 'test-non-error-reason'},
+                lease as never,
+            );
+            const salvagedNonError = await runWithClock(mod.default(nonErrorReq), 2_000);
+            expect(salvagedNonError.slice(0, 8)).toEqual(ten.slice(0, 8).map(t => `微:${t}`));
+            expect(salvagedNonError.slice(8)).toEqual(ten.slice(8));
+            expect(nonErrorFailedSlots).toEqual([
+                {index: 8, error: 'raw non-error tail failure'},
+                {index: 9, error: 'raw non-error tail failure'},
+            ]);
         } finally {
             vi.unstubAllEnvs();
             vi.useRealTimers();

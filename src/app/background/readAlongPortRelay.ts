@@ -119,14 +119,14 @@ export function createReadAlongPortRelay(dependencies: ReadAlongPortRelayDepende
         try {
             target.postMessage(event);
         } catch {
-            detachByPort.get(target)!(event.sessionId);
+            detachByPort.get(target)?.(event.sessionId);
         }
     };
 
     const handleConnect = (port: RelayPortLike) => {
         if (disposed || port.name !== READ_ALONG_PORT_NAME) return;
-        if (dependencies.allowedSenderOrigin && port.sender?.url
-            && !port.sender.url.startsWith(dependencies.allowedSenderOrigin)) {
+        if (dependencies.allowedSenderOrigin
+            && !port.sender?.url?.startsWith(dependencies.allowedSenderOrigin)) {
             return;
         }
 

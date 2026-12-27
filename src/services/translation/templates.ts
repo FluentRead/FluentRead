@@ -110,19 +110,38 @@ function fillPromptTemplate(template: string, origin: string, targetLanguage: st
     ));
 }
 
-const DYNAMIC_CONTEXT_BLOCK_RE = /<(discourse_evidence|subtitle_context)>[\s\S]*?<\/\1>/gu;
+const DYNAMIC_CONTEXT_TAGS = ['discourse_evidence', 'subtitle_context'] as const;
+const DYNAMIC_CONTEXT_TAG_RE = /<\/?(?:discourse_evidence|subtitle_context)\b[^<>]*>/giu;
+const DYNAMIC_CONTEXT_TAG_TEST_RE = /<\/?(?:discourse_evidence|subtitle_context)\b[^<>]*>/iu;
+
+/** 转义不可信参考正文中的动态语境保留标签，防止提前闭合或伪造区块。 */
+export function escapeDynamicContextTags(value: string): string {
+    return value.replace(DYNAMIC_CONTEXT_TAG_RE, tag => `&lt;${tag.slice(1, -1)}&gt;`);
+}
 
 function splitPageContextBlocks(context: string): {stableContext: string; dynamicContext: string} {
     const dynamicParts: string[] = [];
-    const stable = context
-        .replace(DYNAMIC_CONTEXT_BLOCK_RE, (block) => {
-            dynamicParts.push(block);
-            return '';
-        })
-        .replace(/\n{3,}/gu, '\n\n')
-        .trim();
+    let remaining = context.trim();
+    while (remaining) {
+        let matched = false;
+        for (const tag of DYNAMIC_CONTEXT_TAGS) {
+            const closeTag = `</${tag}>`;
+            if (!remaining.endsWith(closeTag)) continue;
+            const openTag = `<${tag}>`;
+            const openIdx = remaining.lastIndexOf(openTag);
+            if (openIdx === -1) continue;
+            const inner = remaining.slice(openIdx + openTag.length, remaining.length - closeTag.length);
+            if (DYNAMIC_CONTEXT_TAG_TEST_RE.test(inner)) continue;
+            if (openIdx > 0 && remaining[openIdx - 1] !== '\n') continue;
+            dynamicParts.unshift(`${openTag}${inner}${closeTag}`);
+            remaining = remaining.slice(0, openIdx).trimEnd();
+            matched = true;
+            break;
+        }
+        if (!matched) break;
+    }
     return {
-        stableContext: stable,
+        stableContext: remaining.replace(/\n{3,}/gu, '\n\n').trim(),
         dynamicContext: dynamicParts.join('\n').trim(),
     };
 }
@@ -193,12 +212,10 @@ function buildUserPromptBlocks(
             : null,
     ];
     const pageContextBlock = stableContext
-        ? `<webpage_context>\n${escapePageContextDelimiters(stableContext)}\n</webpage_context>`
+        ? `<webpage_context>\n${escapeDynamicContextTags(escapePageContextDelimiters(stableContext))}\n</webpage_context>`
         : null;
     const dynamicContextBlock = dynamicContext
-        ? (stableContext
-            ? escapePageContextDelimiters(dynamicContext)
-            : `<webpage_context>\n${escapePageContextDelimiters(dynamicContext)}\n</webpage_context>`)
+        ? `<webpage_context>\n${escapePageContextDelimiters(dynamicContext)}\n</webpage_context>`
         : null;
     const dynamicRules: Array<string | null> = [
         usesSegmentProtocol

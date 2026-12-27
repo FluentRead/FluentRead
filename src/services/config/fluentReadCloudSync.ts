@@ -64,12 +64,7 @@ import type {LearningCloudSyncService} from './learningCloudSync';
 export const FLUENTREAD_CLOUD_STATE_KEY = 'local:fluentReadCloudSyncState' as const;
 
 function vocabularyScopeFor(preferences: CloudSyncPreferences): LearningSyncScope {
-    return {
-        includeVocabulary: true,
-        includeVocabularyContext: preferences.includeVocabularyContext,
-        includePersonalCorrections: false,
-        includeReadingMaterials: false,
-    };
+    return {includeVocabulary: true, includeVocabularyContext: preferences.includeVocabularyContext, includePersonalCorrections: false, includeReadingMaterials: false};
 }
 
 interface PersistedSlotState {
@@ -157,33 +152,15 @@ export interface FluentReadCloudSyncPorts {
 }
 
 function defaultPreferences(): CloudSyncPreferences {
-    return {
-        autoSyncEnabled: false,
-        autoSyncIntervalMinutes: FLUENTREAD_CLOUD_DEFAULT_AUTO_SYNC_MINUTES,
-        includeCredentials: false,
-        syncVocabulary: false,
-        includeVocabularyContext: false,
-    };
+    return {autoSyncEnabled: false, autoSyncIntervalMinutes: FLUENTREAD_CLOUD_DEFAULT_AUTO_SYNC_MINUTES, includeCredentials: false, syncVocabulary: false, includeVocabularyContext: false};
 }
 
 function defaultState(): PersistedCloudState {
     return {
-        version: 1,
-        apiBaseUrl: FLUENTREAD_CLOUD_DEFAULT_API_URL,
-        user: null,
-        tokens: null,
-        hasVault: false,
-        vaultId: null,
-        vaultVersion: null,
-        keyWrapVersion: null,
-        metaEtag: null,
-        retentionMode: 'device',
-        preferences: defaultPreferences(),
-        lastSyncedAt: null,
-        lastError: null,
-        quota: null,
-        slots: {},
-        maxSeenVaultVersions: {},
+        version: 1, apiBaseUrl: FLUENTREAD_CLOUD_DEFAULT_API_URL, user: null, tokens: null,
+        hasVault: false, vaultId: null, vaultVersion: null, keyWrapVersion: null, metaEtag: null,
+        retentionMode: 'device', preferences: defaultPreferences(), lastSyncedAt: null, lastError: null,
+        quota: null, slots: {}, maxSeenVaultVersions: {},
     };
 }
 
@@ -1115,8 +1092,13 @@ export function createFluentReadCloudSync(ports: FluentReadCloudSyncPorts): Flue
                 return handleVaultVersionMismatch(await ensureState());
             }
             const statusErr = toStatusError(error);
-            syncPhase = statusErr.code === 'QUOTA_EXCEEDED' ? 'quota-exceeded' : 'error';
-            await updateState(latest => ({...latest, lastError: statusErr}));
+            let isCurrentSession = false;
+            await updateState(latest => {
+                if (authSessionGeneration !== sessionGen || !latest.user || !latest.tokens) return null;
+                isCurrentSession = true;
+                return {...latest, lastError: statusErr};
+            });
+            if (isCurrentSession) syncPhase = statusErr.code === 'QUOTA_EXCEEDED' ? 'quota-exceeded' : 'error';
             throw error;
         }
     }

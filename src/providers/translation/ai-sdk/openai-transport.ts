@@ -21,7 +21,7 @@ import {
 import {LlmTransportError} from './transport-errors';
 import {createImageInputHttpError, readBoundedStreamText} from '@/src/platform/http/errors';
 import {cancelUnreadResponseBody, runtimeFetch} from '@/src/platform/http/runtime';
-import {readSseEvents} from '../aiSse';
+import {isSseErrorEvent, readSseEvents} from '../aiSse';
 import {boundErrorResponse, OPENAI_ERROR_BODY_LIMIT} from './boundedErrorResponse';
 import {TranslationRequestCooldownError, type TranslationRequestLease} from '@/src/services/translation/requestScheduler';
 import {TRANSLATION_COMPACT_BATCH, TRANSLATION_STREAM_OBSERVER} from '@/src/services/translation/types';
@@ -101,6 +101,8 @@ const PRE_NORMALIZED_TEXT_RESPONSES = new WeakMap<Response, string>();
 const NORMALIZED_RESPONSE_ENCODER = new TextEncoder();
 
 interface OpenAISseChunk {
+  type?: unknown;
+  error?: unknown;
   model?: unknown;
   usage?: unknown;
   choices?: Array<{
@@ -158,12 +160,20 @@ async function readOpenAISseStream(
   let model: unknown;
   let sawEvent = false;
   const effectiveSignal = signal ?? new AbortController().signal;
-  await readSseEvents(response, effectiveSignal, (payload) => {
+  await readSseEvents(response, effectiveSignal, (payload, eventName) => {
     let parsed: OpenAISseChunk;
-    try { parsed = JSON.parse(payload) as OpenAISseChunk; } catch { return; }
+    try { parsed = JSON.parse(payload) as OpenAISseChunk; } catch {
+      if (eventName.toLowerCase() === 'error') {
+        throw new LlmTransportError('流式翻译响应返回错误。', {kind: 'response', retryable: false, statusCode: response.status});
+      }
+      return;
+    }
     sawEvent = true;
     if (typeof parsed.model === 'string' && parsed.model.trim()) model = parsed.model;
     if (parsed.usage != null) usage = parsed.usage;
+    if (isSseErrorEvent(parsed, eventName)) {
+      throw new LlmTransportError('流式翻译响应返回错误。', {kind: 'response', retryable: false, statusCode: response.status});
+    }
     const choice = parsed.choices?.[0];
     if (!choice) return;
     if (choice.finish_reason != null) finishReason = choice.finish_reason;
@@ -256,14 +266,30 @@ async function normalizeSuccessfulTextResponse(
   try {
     if (response.body) {
       // 非 SSE 响应保留有界正文等待（4 MiB / 30s），不因 deadline 提前取消尚未 EOF 的物理流。
+      const readStartedAt = Date.now();
       const text = await readBoundedStreamText(response.body, MAX_OPENAI_TEXT_RESPONSE_BYTES, OPENAI_TEXT_READ_TIMEOUT_MS);
-      if (text === undefined) return {response};
+      if (text === undefined) {
+        const timedOut = Date.now() - readStartedAt >= OPENAI_TEXT_READ_TIMEOUT_MS;
+        throw new LlmTransportError(
+          timedOut ? '翻译服务响应体读取超时，请稍后重试。' : '翻译服务响应体超过大小限制。',
+          {
+            kind: timedOut ? 'timeout' : 'response',
+            retryable: timedOut,
+            statusCode: response.status,
+          },
+        );
+      }
       rawText = text;
     } else {
       rawText = await response.text();
     }
-  } catch {
-    return {response};
+  } catch (error) {
+    if (error instanceof LlmTransportError) throw error;
+    throw new LlmTransportError('读取翻译服务响应体失败。', {
+      kind: 'response',
+      retryable: true,
+      statusCode: response.status,
+    });
   }
   try {
     const body = JSON.parse(rawText) as OpenAICompatibleResponseBody;

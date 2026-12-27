@@ -175,6 +175,18 @@ describe('vadPackedStreaming', () => {
             });
             expect(staleSession.dispose).toHaveBeenCalledTimes(1);
 
+            // 4b. createSession 完成后 transform 已被 dispose（signal 未 abort）：释放会话且抛 AbortError
+            let resolveLateSession!: (s: SileroVadSession) => void;
+            const disposedSession = makeFakeSession();
+            const disposeWhileCreating = createVadWindowTransform({
+                createSession: () => new Promise<SileroVadSession>((resolve) => { resolveLateSession = resolve; }),
+            });
+            const pendingTransform = disposeWhileCreating.transform(win);
+            await disposeWhileCreating.dispose();
+            resolveLateSession(disposedSession);
+            await expect(pendingTransform).rejects.toMatchObject({name: 'AbortError'});
+            expect(disposedSession.dispose).toHaveBeenCalledTimes(1);
+
             // 5. 默认 createSession 分支（无注入）不传 signal 直接走 createSileroVadSession 路径 -> 失败安全回退
             const defaultTransform = createVadWindowTransform();
             const defaultRes = await defaultTransform.transform(win);

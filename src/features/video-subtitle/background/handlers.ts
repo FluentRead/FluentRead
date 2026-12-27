@@ -14,7 +14,7 @@ import {VIDEO_LOCAL_TRANSCRIPTION_MODELS, VIDEO_LOCAL_TRANSCRIPTION_STATE_KEY, V
 import {VideoAiCanceledGenerationRegistry} from '@/src/features/video-subtitle/content/video-ai/generationRegistry';
 import {readCachedVideoAiModelState} from '@/src/features/video-subtitle/offscreen/modelCache';
 import {cancelUnreadResponseBody} from '@/src/platform/http/runtime';
-import {canUseBilibiliAudioReferrer, isEligibleBilibiliAudioUrl, withBilibiliAudioReferrer} from './bilibiliReferrer';
+import {canUseBilibiliAudioReferrer, isEligibleBilibiliAudioUrl, withBilibiliAudioReferrer, withBilibiliAudioReferrerLease} from './bilibiliReferrer';
 import type {BackgroundMessageHandler} from '@/src/services/messaging/backgroundRouter';
 
 type Owner = {tabId: number; streamId: string; generation: number};
@@ -429,6 +429,7 @@ export function createVideoSubtitleBackgroundHandlers(dependencies: VideoSubtitl
     const MAX_BILIBILI_CHUNK_BYTES = 4 * 1024 * 1024;
     const isDnrAvailable = () => (dependencies.hasBilibiliReferrerSupport ? dependencies.hasBilibiliReferrerSupport() : canUseBilibiliAudioReferrer());
     const runWithBilibiliReferrer = dependencies.bilibiliReferrer ?? withBilibiliAudioReferrer;
+    const runWithBilibiliStreamReferrer = dependencies.bilibiliReferrer ?? withBilibiliAudioReferrerLease;
     const fetchImpl = dependencies.fetch ?? fetch;
     const encodeBase64 = (bytes: Uint8Array): string => {
         let binary = '';
@@ -618,7 +619,7 @@ export function createVideoSubtitleBackgroundHandlers(dependencies: VideoSubtitl
                     };
                     for (const candidateUrl of validated.candidateUrls) {
                         assertCurrentOwner(requestOwner);
-                        const response = await runWithBilibiliReferrer(candidateUrl, () => offscreen.send<Record<string, unknown>>(
+                        const response = await runWithBilibiliStreamReferrer(candidateUrl, () => offscreen.send<Record<string, unknown>>(
                             {
                                 ...sharedFields,
                                 kind: 'bilibili-dash',

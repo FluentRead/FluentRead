@@ -31,6 +31,7 @@ function formatWrittenAnnotation(reading: string, text: string, language: Writte
 }
 
 async function sendWithAbort(message: Record<string, unknown>, requestId: string, signal: AbortSignal): Promise<unknown> {
+  if (signal.aborted) throw abortError();
   let rejectAbort!: (reason: unknown) => void;
   const aborted = new Promise<never>((_, reject) => { rejectAbort = reject; });
   const cancel = () => {
@@ -106,6 +107,7 @@ export async function annotateVideoReadingBatch(
   }
   chunks.push(current);
   for (const chunk of chunks) {
+    if (signal.aborted) throw abortError();
     const requestId = createRequestId();
     try {
       if (chunk.length === 1) {

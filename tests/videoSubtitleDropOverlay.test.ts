@@ -183,6 +183,22 @@ describe('subtitleDropOverlay parsers', () => {
         expect(parseDroppedSubtitleText(assFallbackFormat, 'fallback.ass')).toEqual([
             {startMs: 1000, durationMs: 1000, text: 'Fallback works'},
         ]);
+
+        // Non-standard Format where Text appears before Start/End preserves commas inside Text
+        const assTextBeforeTiming = [
+            '[Events]',
+            'Format: Layer, Text, Start, End',
+            'Dialogue: 0,Hello, world,0:00:01.00,0:00:02.50',
+            'Dialogue: 0,0:00:03.00',
+            'Dialogue: 0,',
+            'Dialogue: 0,MissingEnd',
+            'Format: Text, Start, End',
+            'Dialogue: Only, two,0:00:04.00,0:00:05.00',
+        ].join('\n');
+        expect(parseDroppedSubtitleText(assTextBeforeTiming, 'reordered.ass')).toEqual([
+            {startMs: 1000, durationMs: 1500, text: 'Hello, world'},
+            {startMs: 4000, durationMs: 1000, text: 'Only, two'},
+        ]);
     });
 });
 
@@ -322,6 +338,17 @@ describe('SubtitleDropOverlay DOM lifecycle & security guard', () => {
         fixture.document.dispatchEvent(makeDragEvent('dragenter', {types: ['Files']}));
         fixture.document.dispatchEvent(makeDragEvent('drop', {isTrusted: true, files: [{name: 'a.pdf', text: async () => ''}]}));
         expect(onError).toHaveBeenCalledWith('unsupported-subtitle-file');
+
+        // Drop with oversized file is rejected before calling file.text()
+        const oversizedTextSpy = vi.fn(async () => '1\n00:00:01,000 --> 00:00:02,000\nToo big');
+        fixture.document.dispatchEvent(makeDragEvent('dragenter', {types: ['Files']}));
+        fixture.document.dispatchEvent(makeDragEvent('drop', {
+            isTrusted: true,
+            files: [{name: 'huge.srt', size: 10 * 1024 * 1024 + 1, text: oversizedTextSpy} as unknown as {name: string; text: () => Promise<string>}],
+        }));
+        await Promise.resolve();
+        expect(oversizedTextSpy).not.toHaveBeenCalled();
+        expect(onError).toHaveBeenCalledWith('subtitle-file-too-large');
 
         // Drop with empty subtitle file
         fixture.document.dispatchEvent(makeDragEvent('dragenter', {types: ['Files']}));

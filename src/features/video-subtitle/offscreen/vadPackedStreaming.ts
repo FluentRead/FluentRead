@@ -110,6 +110,7 @@ export function createVadWindowTransform(options: VadWindowTransformOptions = {}
         if (disposed || signal?.aborted) {
             await created.dispose();
             throwIfSignalAborted(signal);
+            throw new DOMException('Silero VAD transform disposed', 'AbortError');
         }
         session = created;
         return created;

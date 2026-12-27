@@ -16,6 +16,7 @@ const DECOMPRESSED_CACHE_STORE = 'files';
 export interface DecompressedDictionaryCache {
     get(key: string): Promise<ArrayBuffer | null>;
     put(key: string, bytes: ArrayBuffer): Promise<void>;
+    delete?(key: string): Promise<void>;
     close?(): void;
 }
 
@@ -94,6 +95,10 @@ export function createIdbDecompressedDictionaryCache(dbName: string = DECOMPRESS
                     dbPromise = null;
                     resolve(null);
                 };
+                request.onblocked = () => {
+                    dbPromise = null;
+                    resolve(null);
+                };
             } catch {
                 failedSync = true;
                 resolve(null);
@@ -112,7 +117,7 @@ export function createIdbDecompressedDictionaryCache(dbName: string = DECOMPRESS
                 return await new Promise<ArrayBuffer | null>((resolve) => {
                     try {
                         const req = db.transaction(DECOMPRESSED_CACHE_STORE, 'readonly').objectStore(DECOMPRESSED_CACHE_STORE).get(key);
-                        req.onsuccess = () => resolve(req.result instanceof ArrayBuffer ? req.result : null);
+                        req.onsuccess = () => resolve(req.result instanceof ArrayBuffer && req.result.byteLength > 0 ? req.result : null);
                         req.onerror = () => resolve(null);
                     } catch {
                         resolve(null);
@@ -140,6 +145,24 @@ export function createIdbDecompressedDictionaryCache(dbName: string = DECOMPRESS
                 finishOp();
             }
         },
+        async delete(key: string): Promise<void> {
+            pendingOps += 1;
+            try {
+                const db = await openDb();
+                if (!db) return;
+                await new Promise<void>((resolve) => {
+                    try {
+                        const req = db.transaction(DECOMPRESSED_CACHE_STORE, 'readwrite').objectStore(DECOMPRESSED_CACHE_STORE).delete(key);
+                        req.onsuccess = () => resolve();
+                        req.onerror = () => resolve();
+                    } catch {
+                        resolve();
+                    }
+                });
+            } finally {
+                finishOp();
+            }
+        },
         close(): void {
             if (pendingOps > 0) {
                 closeRequested = true;
@@ -155,26 +178,56 @@ export function createCachedJapaneseBuilder(
     decompress = decompressDictionary,
     decompressedCache: DecompressedDictionaryCache = createIdbDecompressedDictionaryCache(),
 ): BuildTokenizer {
-    const loadEntry = async (url: string): Promise<ArrayBuffer> => {
-        const key = normalizeDictionaryKey(url);
-        const cached = await decompressedCache.get(key).catch(() => null);
-        if (cached) return cached;
-        const compressed = await read(url);
-        const raw = await decompress(compressed);
-        void decompressedCache.put(key, raw).catch(() => undefined);
-        return raw;
-    };
     return ({dicPath}) => ({build(callback) {
-        const loader = new DictionaryLoader(dicPath);
-        loader.loadArrayBuffer = (url, done) => {
-            void loadEntry(url).then(bytes => done(null, bytes), error => done(error));
+        let retriedFromCache = false;
+        const runBuild = (bypassCache: boolean) => {
+            const usedCachedKeys = new Set<string>();
+            let fetchFailed = false;
+            const loadEntry = async (url: string): Promise<ArrayBuffer> => {
+                const key = normalizeDictionaryKey(url);
+                if (!bypassCache) {
+                    const cached = await decompressedCache.get(key).catch(() => null);
+                    if (cached && cached.byteLength > 0) {
+                        usedCachedKeys.add(key);
+                        return cached;
+                    }
+                }
+                try {
+                    const compressed = await read(url);
+                    const raw = await decompress(compressed);
+                    void decompressedCache.put(key, raw).catch(() => undefined);
+                    return raw;
+                } catch (error) {
+                    fetchFailed = true;
+                    throw error;
+                }
+            };
+            const finishFailure = (err: Error) => {
+                if (!fetchFailed && !retriedFromCache && usedCachedKeys.size > 0) {
+                    retriedFromCache = true;
+                    void Promise.allSettled([...usedCachedKeys].map(key => decompressedCache.delete?.(key)))
+                        .then(() => runBuild(true));
+                    return;
+                }
+                decompressedCache.close?.();
+                callback(err);
+            };
+            const loader = new DictionaryLoader(dicPath);
+            loader.loadArrayBuffer = (url, done) => {
+                void loadEntry(url).then(bytes => done(null, bytes), error => done(error));
+            };
+            loader.load((error, dictionary) => {
+                if (error) {finishFailure(error); return;}
+                try {
+                    const tokenizer = new Tokenizer(dictionary);
+                    decompressedCache.close?.();
+                    callback(null, tokenizer);
+                } catch (failure) {
+                    finishFailure(failure instanceof Error ? failure : new Error('Japanese tokenizer failed to initialize'));
+                }
+            });
         };
-        loader.load((error, dictionary) => {
-            decompressedCache.close?.();
-            if (error) {callback(error); return;}
-            try {callback(null, new Tokenizer(dictionary));}
-            catch (failure) {callback(failure instanceof Error ? failure : new Error('Japanese tokenizer failed to initialize'));}
-        });
+        runBuild(false);
     }});
 }
 

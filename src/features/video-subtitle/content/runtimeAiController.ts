@@ -324,8 +324,13 @@ export function createVideoRuntimeAiController(ports: RuntimeAiControllerPorts):
         pendingStart = true;
         onChange();
         void ensureToolkit().then(loaded => {
-            if (token !== startToken || dead() || !isCurMedia()) return;
+            if (token !== startToken || dead()) return;
             pendingStart = false;
+            if (!isCurMedia()) {
+                clrAi();
+                setIdleState();
+                return;
+            }
             if (!loaded.controller.start()) { clrAi(); setIdleState(); }
         }).catch(error => {
             if (token !== startToken || dead()) return;

@@ -442,6 +442,23 @@ describe('runtimeAiController', () => {
         await flush();
         expect(cCancel.ctrl.act()).toBe(false);
 
+        // Media changes before lazy load resolves -> clears pendingStart and resets state to idle
+        let activeVideo = document.createElement('video');
+        activeVideo.src = 'https://x.com/video-1.mp4';
+        let resolveStaleMedia!: (v: {createVideoAiCaptureToolkit: typeof createVideoAiCaptureToolkit}) => void;
+        const cStaleMedia = makeController({
+            video: () => activeVideo,
+            load: () => new Promise(r => { resolveStaleMedia = r; }),
+        });
+        expect(cStaleMedia.ctrl.start()).toBe(true);
+        activeVideo = document.createElement('video');
+        activeVideo.src = 'https://x.com/video-2.mp4';
+        resolveStaleMedia({createVideoAiCaptureToolkit});
+        await flush();
+        expect(cStaleMedia.ctrl.ph()).toBe('idle');
+        expect(cStaleMedia.ctrl.act()).toBe(false);
+        cStaleMedia.ctrl.destroy();
+
         let rejectKit!: (e: unknown) => void;
         const cCancelRej = makeController({
             load: () => new Promise((_r, j) => { rejectKit = j; }),

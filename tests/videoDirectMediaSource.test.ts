@@ -12,6 +12,7 @@ import {
     canUseBilibiliAudioReferrer,
     isEligibleBilibiliAudioUrl,
     withBilibiliAudioReferrer,
+    withBilibiliAudioReferrerLease,
 } from '@/src/features/video-subtitle/background/bilibiliReferrer';
 import {
     attachDirectMediaMessagePort,
@@ -116,6 +117,74 @@ describe('B 站 DASH 音轨临时 DNR Referer 规则', () => {
         vi.stubGlobal('browser', undefined);
         expect(canUseBilibiliAudioReferrer()).toBe(false);
         await expect(withBilibiliAudioReferrer(url, async () => 'safari')).resolves.toBe('safari');
+    });
+
+    it('withBilibiliAudioReferrerLease 支持并发引用计数租约且不阻塞 withBilibiliAudioReferrer 分片请求', async () => {
+        const calls: Array<{removeRuleIds?: number[]; addRules?: Array<{id: number}>}> = [];
+        const updateSessionRules = vi.fn(async (update: {removeRuleIds?: number[]; addRules?: Array<{id: number}>}) => {
+            calls.push(update);
+        });
+        const api = {updateSessionRules};
+        const urlA = 'https://audio.bilivideo.com/stream-a.m4s';
+        const urlB = 'https://audio.bilivideo.com/stream-b.m4s';
+        vi.stubGlobal('browser', {
+            declarativeNetRequest: api,
+            runtime: {getURL: () => 'chrome-extension://ext-id/'},
+        });
+
+        let releaseA1!: () => void;
+        let releaseA2!: () => void;
+        let releaseB!: () => void;
+        const gateA1 = new Promise<void>(r => { releaseA1 = r; });
+        const gateA2 = new Promise<void>(r => { releaseA2 = r; });
+        const gateB = new Promise<void>(r => { releaseB = r; });
+
+        // 长时租约 A1 持有期间，同 URL 的 A2 复用同一规则 ID、异 URL 的 B 分配新 ID、且普通分片请求不被阻塞
+        const leaseA1 = withBilibiliAudioReferrerLease(urlA, () => gateA1, api, 'ext-id');
+        await vi.waitFor(() => expect(calls).toHaveLength(1));
+        const ruleIdA = calls[0]!.addRules![0]!.id;
+        expect(ruleIdA).toBeGreaterThan(BILIBILI_AUDIO_REFERRER_RULE_ID);
+
+        const leaseA2 = withBilibiliAudioReferrerLease(urlA, () => gateA2, api, 'ext-id');
+        const leaseB = withBilibiliAudioReferrerLease(urlB, () => gateB, api, 'ext-id');
+        await vi.waitFor(() => expect(calls).toHaveLength(2));
+        const ruleIdB = calls[1]!.addRules![0]!.id;
+        expect(ruleIdB).not.toBe(ruleIdA);
+
+        const chunkResult = await withBilibiliAudioReferrer(urlA, async () => 'chunk-ok', api, 'ext-id');
+        expect(chunkResult).toBe('chunk-ok');
+
+        // 先释放 A1 不移除 A 的规则；释放 A2 后才移除并回收 ruleIdA
+        releaseA1();
+        await leaseA1;
+        expect(calls.some(c => !c.addRules && c.removeRuleIds?.includes(ruleIdA))).toBe(false);
+
+        releaseA2();
+        await leaseA2;
+        expect(calls.some(c => !c.addRules && c.removeRuleIds?.includes(ruleIdA))).toBe(true);
+
+        // 释放 B 后回收 ruleIdB；再次申请会复用回收的 ID
+        releaseB();
+        await leaseB;
+        expect(calls.some(c => !c.addRules && c.removeRuleIds?.includes(ruleIdB))).toBe(true);
+
+        const reused = await withBilibiliAudioReferrerLease(urlA, async () => 'reused');
+        expect(reused).toBe('reused');
+
+        // 非官方域名与无 DNR 支持直接透传
+        updateSessionRules.mockClear();
+        await expect(withBilibiliAudioReferrerLease('https://evil.example/a.m4s', async () => 1, api, 'ext-id')).resolves.toBe(1);
+        await expect(withBilibiliAudioReferrerLease(urlA, async () => 2, {} as typeof api, 'ext-id')).resolves.toBe(2);
+        expect(updateSessionRules).not.toHaveBeenCalled();
+
+        // DNR 规则安装失败时 leaseTail 不被毒化，后续租约仍可正常运行
+        const flakyApi = {
+            updateSessionRules: vi.fn()
+                .mockRejectedValueOnce(new Error('dnr busy'))
+                .mockResolvedValue(undefined),
+        };
+        await expect(withBilibiliAudioReferrerLease(urlA, async () => 'never', flakyApi, 'ext-id')).rejects.toThrow('dnr busy');
+        await expect(withBilibiliAudioReferrerLease(urlA, async () => 'recovered', flakyApi, 'ext-id')).resolves.toBe('recovered');
     });
 });
 
@@ -1015,5 +1084,119 @@ describe('Offscreen directMediaSource 协调器', () => {
         expect(sent.some(m => m.kind === 'stream-blob-result' && m.requestId === 'asr-cancel-dispose')).toBe(false);
 
         detach();
+    });
+
+    it('端点保护关闭后 InvalidStateError 的 postMessage 并在重复 requestId 到达时中止旧请求', async () => {
+        const file = new Blob([new Uint8Array([1, 2, 3])]);
+        const sent: Array<Record<string, unknown>> = [];
+        const probeSubtitles = vi.fn(async () => null);
+        let postError: unknown = null;
+        const port = {
+            onmessage: null as ((event: MessageEvent<unknown>) => void) | null,
+            postMessage: (data: unknown) => {
+                if (postError) throw postError;
+                sent.push(data as Record<string, unknown>);
+            },
+            close: vi.fn(),
+        };
+        const signals: AbortSignal[] = [];
+        const streamAudio = vi.fn(async (_source: StreamingAudioSource, opts: {signal?: AbortSignal; onWindow: (w: {startMs: number; endMs: number; pcm: Float32Array; sequence: number}) => Promise<void> | void}) => {
+            const seq = signals.length;
+            if (opts.signal) signals.push(opts.signal);
+            if (seq === 0) {
+                await opts.onWindow({startMs: 0, endMs: 1_000, pcm: new Float32Array([0.1]), sequence: 0});
+                await new Promise<void>((resolve) => { opts.signal?.addEventListener('abort', () => resolve(), {once: true}); });
+                throw new Error('superseded-blob');
+            }
+            if (seq === 1) {
+                await new Promise<void>((resolve) => { setTimeout(resolve, 5); });
+                return streamedOk({durationMs: 2_000});
+            }
+            if (seq === 2) {
+                await new Promise<void>((resolve) => { opts.signal?.addEventListener('abort', () => resolve(), {once: true}); });
+                return streamedOk({durationMs: 1_000});
+            }
+            return streamedOk({durationMs: 3_000});
+        });
+        const transcribeWindow = vi.fn(async () => ({text: 'ok'}));
+        const detach = attachDirectMediaMessagePort(port as unknown as MessagePort, {
+            probeSubtitles,
+            streamAudio,
+            transcribeWindow,
+        });
+
+        // 1. 重复 stream-blob requestId：先中止旧请求并释放其 pending ack，再让新请求正常完成
+        port.onmessage?.({data: {kind: 'stream-blob', requestId: 'dup-blob', file, backpressure: true}} as MessageEvent<unknown>);
+        await vi.waitFor(() => expect(sent.some(m => m.kind === 'stream-blob-window' && m.requestId === 'dup-blob')).toBe(true));
+        port.onmessage?.({data: {kind: 'stream-blob', requestId: 'dup-blob', file}} as MessageEvent<unknown>);
+        expect(signals[0]?.aborted).toBe(true);
+        await vi.waitFor(() => expect(sent.filter(m => m.kind === 'stream-blob-result' && m.requestId === 'dup-blob')).toHaveLength(1));
+        expect(sent.find(m => m.kind === 'stream-blob-result' && m.requestId === 'dup-blob')?.result).toEqual({handled: true, durationMs: 2_000});
+
+        // 2. 重复 stream-blob-asr requestId：先中止旧请求，新请求正常完成
+        port.onmessage?.({data: {kind: 'stream-blob-asr', requestId: 'dup-asr', file}} as MessageEvent<unknown>);
+        await vi.waitFor(() => expect(signals).toHaveLength(3));
+        port.onmessage?.({data: {kind: 'stream-blob-asr', requestId: 'dup-asr', file}} as MessageEvent<unknown>);
+        expect(signals[2]?.aborted).toBe(true);
+        await vi.waitFor(() => expect(sent.filter(m => m.kind === 'stream-blob-result' && m.requestId === 'dup-asr')).toHaveLength(1));
+        expect(sent.find(m => m.kind === 'stream-blob-result' && m.requestId === 'dup-asr')?.result).toMatchObject({handled: true, durationMs: 3_000});
+
+        // 3. InvalidStateError 被安全吞掉；非 InvalidStateError 正常抛出
+        postError = new DOMException('Port closed', 'InvalidStateError');
+        expect(() => port.onmessage?.({data: {kind: 'stream-blob-ping', requestId: 'closed-ping'}} as MessageEvent<unknown>)).not.toThrow();
+        postError = new Error('unexpected serialization error');
+        expect(() => port.onmessage?.({data: {kind: 'stream-blob-ping', requestId: 'boom-ping'}} as MessageEvent<unknown>)).toThrow('unexpected serialization error');
+        postError = null;
+
+        // 4. detach() 之后迟到的异步完成不会调用 postMessage
+        const savedOnMessage = port.onmessage!;
+        let resolveLate!: (value: StreamingAudioDecodeResult) => void;
+        streamAudio.mockImplementationOnce(() => new Promise<StreamingAudioDecodeResult>((resolve) => { resolveLate = resolve; }));
+        port.onmessage?.({data: {kind: 'stream-blob', requestId: 'late-after-close', file}} as MessageEvent<unknown>);
+        await vi.waitFor(() => expect(typeof resolveLate).toBe('function'));
+        const sentBeforeClose = sent.length;
+        detach();
+        savedOnMessage({data: {kind: 'stream-blob-ping', requestId: 'ping-after-close'}} as MessageEvent<unknown>);
+        resolveLate(streamedOk({durationMs: 1_000}));
+        await new Promise(resolve => setTimeout(resolve, 10));
+        expect(sent).toHaveLength(sentBeforeClose);
+
+        // 5. stream-blob 在已取消且 dispose 抛错时走 onRejected 的 aborted 分支，不发送错误 result
+        const sentCancelDispose: Array<Record<string, unknown>> = [];
+        const cancelPort = {
+            onmessage: null as ((event: MessageEvent<unknown>) => void) | null,
+            postMessage: (data: unknown) => sentCancelDispose.push(data as Record<string, unknown>),
+            close: vi.fn(),
+        };
+        let abortStream!: () => void;
+        const detachCancel = attachDirectMediaMessagePort(cancelPort as unknown as MessagePort, {
+            probeSubtitles,
+            streamAudio: async (_src, opts) => {
+                await new Promise<void>((resolve) => {
+                    abortStream = resolve;
+                    opts.signal?.addEventListener('abort', () => resolve(), {once: true});
+                });
+                return streamedOk();
+            },
+            createVadTransform: () => ({
+                transform: async (w) => ({items: [{...w, strippedSilenceMs: 0, spliceMap: {pieces: [], packedDurationMs: 0, sourceStartMs: 0, sourceEndMs: 0}}], strippedMs: 0}),
+                getStats: () => ({inputWindows: 0, outputWindows: 0, droppedSilenceWindows: 0, strippedSilenceMs: 0, fallbackActive: false}),
+                dispose: async () => { throw new Error('dispose boom on cancel'); },
+            }),
+        });
+        cancelPort.onmessage?.({data: {kind: 'stream-blob', requestId: 'cancel-dispose-blob', file, enableVad: true}} as MessageEvent<unknown>);
+        await vi.waitFor(() => expect(typeof abortStream).toBe('function'));
+        cancelPort.onmessage?.({data: {kind: 'stream-blob-cancel', requestId: 'cancel-dispose-blob'}} as MessageEvent<unknown>);
+        await new Promise(resolve => setTimeout(resolve, 10));
+        expect(sentCancelDispose.some(m => m.kind === 'stream-blob-result')).toBe(false);
+        detachCancel();
+
+        // 6. streamDirectMediaPipelined 透传 userAgent、onTelemetry、onController
+        const resOpts = await streamDirectMediaPipelined(
+            {kind: 'blob', file},
+            {userAgent: 'TestUA/1', onTelemetry: () => undefined, onController: () => undefined, consume: () => undefined},
+            {probeSubtitles, streamAudio: async () => streamedOk({durationMs: 100})},
+        );
+        expect(resOpts.media.status).toBe('streamed');
     });
 });

@@ -3200,4 +3200,224 @@ describe('本地音视频离线转写与导出会话', () => {
         });
         expect(await qwenSession.transcribe(file, false)).toBe(true);
     });
+
+    it('close() 发送 active stream-blob-cancel、onCueDelta/onWindow 抛错中止流、解码完成时若已取消立即返回 false', async () => {
+        const {createBlobStreamClient} = await import('@/src/features/video-subtitle/local-media/transcriptionService');
+        // 1. close() posts stream-blob-cancel for active non-ping requestIds and NOT for blob-ping:*
+        const posted: Array<{kind: string; requestId?: string}> = [];
+        const endpoint = {
+            onmessage: null as ((event: MessageEvent<unknown>) => void) | null,
+            postMessage: vi.fn((data: {kind: string; requestId?: string}) => {
+                posted.push(data);
+                if (data.kind === 'stream-blob-ping') {
+                    queueMicrotask(() => endpoint.onmessage?.({
+                        data: {kind: 'stream-blob-pong', requestId: data.requestId, supportsStreamBlobAsr: true},
+                    } as MessageEvent<unknown>));
+                }
+            }),
+            close: vi.fn(),
+        };
+        const client = createBlobStreamClient(endpoint, 50, 500);
+        const activeBlobPromise = client.streamBlobAsr({
+            streamId: 's-close',
+            file: new Blob([new Uint8Array([1, 2])], {type: 'video/mp4'}),
+            model: 'base',
+            sourceLanguage: 'en',
+            signal: new AbortController().signal,
+        });
+        await vi.waitFor(() => expect(posted.some(m => m.kind === 'stream-blob-asr')).toBe(true));
+        const activeRequestId = posted.find(m => m.kind === 'stream-blob-asr')!.requestId!;
+        client.close();
+        expect(await activeBlobPromise).toBeNull();
+        expect(posted).toContainEqual({kind: 'stream-blob-cancel', requestId: activeRequestId});
+        expect(endpoint.close).toHaveBeenCalledTimes(1);
+
+        // Close while handshake ping is pending must NOT send stream-blob-cancel for blob-ping:*
+        const pingPosted: Array<{kind: string; requestId?: string}> = [];
+        const pingClient = createBlobStreamClient({
+            onmessage: null,
+            postMessage: (d: {kind: string; requestId?: string}) => { pingPosted.push(d); },
+            close: vi.fn(),
+        }, 50, 500);
+        const pingPromise = pingClient.streamBlobAsr({
+            streamId: 's-ping',
+            file: new Blob([new Uint8Array([1])], {type: 'video/mp4'}),
+            model: 'base',
+            sourceLanguage: 'en',
+            signal: new AbortController().signal,
+        });
+        pingClient.close();
+        expect(await pingPromise).toBeNull();
+        expect(pingPosted.some(m => m.kind === 'stream-blob-cancel')).toBe(false);
+
+        const readySend = async (raw: unknown) => {
+            const msg = raw as {type: string};
+            if (msg.type === 'fluentReadGetLocalVideoModelState') {
+                return {success: true, models: ['base'], available: {base: true}};
+            }
+            return {success: true};
+        };
+
+        // 2. onCueDelta throw aborts the per-stream AbortSignal
+        const asrAbortEvents: boolean[] = [];
+        const deltaThrowSession = new LocalMediaTranscriptionSession({
+            send: readySend,
+            translate: async text => text,
+            getModel: () => 'base',
+            getSourceLanguage: () => 'en',
+            getTargetLanguage: () => 'zh-Hans',
+            getProvider: () => 'browser',
+            getNativeBaseUrl: () => '',
+            checkpoints: null,
+            directBinary: {
+                transcribePcm16: async () => null,
+                streamBlobAsr: async (req) => {
+                    req.signal.addEventListener('abort', () => asrAbortEvents.push(true));
+                    await req.onCueDelta?.({
+                        sequence: 0,
+                        windowStartMs: 0,
+                        windowEndMs: 1000,
+                        cues: null as unknown as Array<{startMs: number; endMs: number; text: string}>,
+                    });
+                    return {handled: false, fallback: 'whole-file'};
+                },
+                close: vi.fn(),
+            },
+            onUpdate: () => undefined,
+        });
+        expect(await deltaThrowSession.transcribe(new Blob([new Uint8Array([1])], {type: 'video/mp4'}), false)).toBe(false);
+        expect(asrAbortEvents.length).toBeGreaterThanOrEqual(1);
+
+        // 3. onWindow throw aborts the per-stream AbortSignal
+        let windowAborted = false;
+        const winThrowSession = new LocalMediaTranscriptionSession({
+            send: async (raw) => {
+                const msg = raw as {type: string};
+                if (msg.type === 'fluentReadGetLocalVideoModelState') {
+                    return {success: true, models: ['base'], available: {base: true}};
+                }
+                throw new Error('window transcribe boom');
+            },
+            translate: async text => text,
+            getModel: () => 'base',
+            getSourceLanguage: () => 'en',
+            getTargetLanguage: () => 'zh-Hans',
+            getProvider: () => 'browser',
+            getNativeBaseUrl: () => '',
+            checkpoints: null,
+            directBinary: {
+                transcribePcm16: async () => { throw new Error('window transcribe boom'); },
+                streamBlob: async (req) => {
+                    req.signal.addEventListener('abort', () => { windowAborted = true; });
+                    await req.onWindow?.({startMs: 0, endMs: 1000, pcm: new Float32Array(1600), sequence: 0});
+                    return {handled: true, durationMs: 1000};
+                },
+                close: vi.fn(),
+            },
+            onUpdate: () => undefined,
+        });
+        expect(await winThrowSession.transcribe(new Blob([new Uint8Array([1])], {type: 'video/mp4'}), false)).toBe(false);
+        expect(windowAborted).toBe(true);
+
+        // 4. Parent cancel during streamBlobAsr & decodeLocalMediaToPcm16k returns false immediately
+        let parentAbortForwarded = false;
+        const cancelDuringAsr = new LocalMediaTranscriptionSession({
+            send: readySend,
+            translate: async text => text,
+            getModel: () => 'base',
+            getSourceLanguage: () => 'en',
+            getTargetLanguage: () => 'zh-Hans',
+            getProvider: () => 'browser',
+            getNativeBaseUrl: () => '',
+            checkpoints: null,
+            directBinary: {
+                transcribePcm16: async () => null,
+                streamBlobAsr: async (req) => {
+                    req.signal.addEventListener('abort', () => { parentAbortForwarded = true; });
+                    cancelDuringAsr.cancel();
+                    return {handled: false};
+                },
+                close: vi.fn(),
+            },
+            onUpdate: () => undefined,
+        });
+        expect(await cancelDuringAsr.transcribe(new Blob([new Uint8Array([1])], {type: 'video/mp4'}), false)).toBe(false);
+        expect(parentAbortForwarded).toBe(true);
+
+        let parentAbortLegacy = false;
+        const cancelDuringLegacy = new LocalMediaTranscriptionSession({
+            send: readySend,
+            translate: async text => text,
+            getModel: () => 'base',
+            getSourceLanguage: () => 'en',
+            getTargetLanguage: () => 'zh-Hans',
+            getProvider: () => 'browser',
+            getNativeBaseUrl: () => '',
+            checkpoints: null,
+            directBinary: {
+                transcribePcm16: async () => null,
+                streamBlob: async (req) => {
+                    req.signal.addEventListener('abort', () => { parentAbortLegacy = true; });
+                    cancelDuringLegacy.cancel();
+                    return {handled: false};
+                },
+                close: vi.fn(),
+            },
+            onUpdate: () => undefined,
+        });
+        expect(await cancelDuringLegacy.transcribe(new Blob([new Uint8Array([1])], {type: 'video/mp4'}), false)).toBe(false);
+        expect(parentAbortLegacy).toBe(true);
+
+        const cancelAfterDecode = new LocalMediaTranscriptionSession({
+            send: readySend,
+            translate: async text => text,
+            getModel: () => 'base',
+            getSourceLanguage: () => 'en',
+            getTargetLanguage: () => 'zh-Hans',
+            getProvider: () => 'browser',
+            getNativeBaseUrl: () => '',
+            checkpoints: null,
+            decode: {
+                decodeAudioData: async () => {
+                    cancelAfterDecode.cancel();
+                    return makeAudioBuffer(new Float32Array(16_000).fill(0.2));
+                },
+            },
+            onUpdate: () => undefined,
+        });
+        expect(await cancelAfterDecode.transcribe(new Blob([new Uint8Array([1])], {type: 'video/mp4'}), false)).toBe(false);
+
+        // Stale revision returned normally from decodeLocalMediaToPcm16k hits post-decode isCurrent() guard
+        vi.resetModules();
+        let onDecoded!: () => void;
+        vi.doMock('@/src/features/video-subtitle/local-media/audioDecoder', async (importOriginal) => {
+            const actual = await importOriginal<typeof import('@/src/features/video-subtitle/local-media/audioDecoder')>();
+            return {
+                ...actual,
+                decodeLocalMediaToPcm16k: async () => {
+                    onDecoded();
+                    return {pcm: new Float32Array(16_000).fill(0.2), durationMs: 1_000};
+                },
+            };
+        });
+        try {
+            const {LocalMediaTranscriptionSession: MockedSession} = await import('@/src/features/video-subtitle/local-media/transcriptionService');
+            const staleSession = new MockedSession({
+                send: readySend,
+                translate: async text => text,
+                getModel: () => 'base',
+                getSourceLanguage: () => 'en',
+                getTargetLanguage: () => 'zh-Hans',
+                getProvider: () => 'browser',
+                getNativeBaseUrl: () => '',
+                checkpoints: null,
+                onUpdate: () => undefined,
+            });
+            onDecoded = () => staleSession.cancel();
+            expect(await staleSession.transcribe(new Blob([new Uint8Array([1])], {type: 'video/mp4'}), false)).toBe(false);
+        } finally {
+            vi.doUnmock('@/src/features/video-subtitle/local-media/audioDecoder');
+            vi.resetModules();
+        }
+    });
 });

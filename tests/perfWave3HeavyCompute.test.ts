@@ -1262,6 +1262,43 @@ describe('Wave 2B-3 Heavy Compute: Video local-media Direct Binary Channel & Kur
         slowTransport.close();
         disposeLocalMediaBinaryChannel();
 
+        // Post-dispose late response skips postMessage; InvalidStateError ignored; other errors rethrown
+        const closedCh = 'test-closed-binary-ch';
+        let finishLate!: (value: {text: string; segments: []; model: string}) => void;
+        installLocalMediaBinaryChannel(closedCh, () => new Promise((resolve) => { finishLate = resolve; }));
+        const closedPeer = new MockChannel(closedCh);
+        const closedPeerPost = vi.spyOn(MockChannel.prototype, 'postMessage');
+        closedPeer.onmessage = () => undefined;
+        closedPeer.postMessage({kind: 'transcribe-pcm16', requestId: 'late-1', pcm16});
+        await vi.waitFor(() => expect(typeof finishLate).toBe('function'));
+        closedPeerPost.mockClear();
+        disposeLocalMediaBinaryChannel();
+        finishLate({text: 'too late', segments: [], model: 'tiny'});
+        await new Promise((r) => setTimeout(r, 10));
+        expect(closedPeerPost).not.toHaveBeenCalled();
+
+        closedPeerPost.mockRestore();
+        let serverPostError: unknown = new DOMException('Channel closed', 'InvalidStateError');
+        const originalPost = MockChannel.prototype.postMessage;
+        MockChannel.prototype.postMessage = function (this: MockChannel, data: unknown) {
+            if (this.name === 'test-err-binary-ch' && (data as {kind?: string})?.kind === 'pong') {
+                throw serverPostError;
+            }
+            return originalPost.call(this, data);
+        };
+        try {
+            installLocalMediaBinaryChannel('test-err-binary-ch');
+            const errPeer = new MockChannel('test-err-binary-ch');
+            const serverChannel = [...peers.get('test-err-binary-ch')!].find((c) => c !== errPeer)!;
+            expect(() => serverChannel.onmessage?.({data: {kind: 'ping', requestId: 'p-closed'}} as MessageEvent<unknown>)).not.toThrow();
+            serverPostError = new Error('post boom');
+            expect(() => serverChannel.onmessage?.({data: {kind: 'ping', requestId: 'p-boom'}} as MessageEvent<unknown>)).toThrow('post boom');
+            errPeer.close();
+            disposeLocalMediaBinaryChannel();
+        } finally {
+            MockChannel.prototype.postMessage = originalPost;
+        }
+
         // Direct audioPcm16 fast path inside transcribeLocalVideoAudio (empty Int16Array short-circuits cleanly)
         const emptyDirect = await transcribeLocalVideoAudio({
             streamId: 'direct-pcm-empty',
@@ -1344,6 +1381,16 @@ describe('Wave 2B-3 Heavy Compute: Video local-media Direct Binary Channel & Kur
         });
         expect(await createIdbDecompressedDictionaryCache('err-idb').get('k')).toBeNull();
 
+        vi.stubGlobal('indexedDB', {
+            open: vi.fn(() => {
+                const req: Record<string, unknown> = {};
+                queueMicrotask(() => (req.onblocked as (() => void) | undefined)?.());
+                return req;
+            }),
+        });
+        expect(await createIdbDecompressedDictionaryCache('blocked-idb').get('k')).toBeNull();
+        await createIdbDecompressedDictionaryCache('blocked-delete-idb').delete?.('k');
+
         vi.stubGlobal('indexedDB', {open: vi.fn(() => { throw new Error('blocked'); })});
         expect(await createIdbDecompressedDictionaryCache('throw-idb').get('k')).toBeNull();
 
@@ -1354,6 +1401,7 @@ describe('Wave 2B-3 Heavy Compute: Video local-media Direct Binary Channel & Kur
                 objectStore: () => ({
                     get: () => { const r: Record<string, unknown> = {}; queueMicrotask(() => (r.onerror as (() => void) | undefined)?.()); return r; },
                     put: () => { const r: Record<string, unknown> = {}; queueMicrotask(() => (r.onerror as (() => void) | undefined)?.()); return r; },
+                    delete: () => { const r: Record<string, unknown> = {}; queueMicrotask(() => (r.onerror as (() => void) | undefined)?.()); return r; },
                 }),
             })),
         };
@@ -1370,10 +1418,32 @@ describe('Wave 2B-3 Heavy Compute: Video local-media Direct Binary Channel & Kur
         const errTxCache = createIdbDecompressedDictionaryCache('err-tx-idb');
         expect(await errTxCache.get('k')).toBeNull();
         await errTxCache.put('k', sample);
+        await errTxCache.delete?.('k');
+
+        // Empty 0-byte ArrayBuffer in IDB cache is treated as a miss
+        badTxDb.transaction.mockReturnValueOnce({
+            objectStore: () => ({
+                get: () => { const r: Record<string, unknown> = {result: new ArrayBuffer(0)}; queueMicrotask(() => (r.onsuccess as (() => void) | undefined)?.()); return r; },
+                put: () => { const r: Record<string, unknown> = {}; queueMicrotask(() => (r.onsuccess as (() => void) | undefined)?.()); return r; },
+                delete: () => { const r: Record<string, unknown> = {}; queueMicrotask(() => (r.onsuccess as (() => void) | undefined)?.()); return r; },
+            }),
+        });
+        expect(await errTxCache.get('empty')).toBeNull();
+
+        // Successful delete()
+        badTxDb.transaction.mockReturnValueOnce({
+            objectStore: () => ({
+                get: () => { const r: Record<string, unknown> = {}; queueMicrotask(() => (r.onsuccess as (() => void) | undefined)?.()); return r; },
+                put: () => { const r: Record<string, unknown> = {}; queueMicrotask(() => (r.onsuccess as (() => void) | undefined)?.()); return r; },
+                delete: () => { const r: Record<string, unknown> = {}; queueMicrotask(() => (r.onsuccess as (() => void) | undefined)?.()); return r; },
+            }),
+        });
+        await errTxCache.delete?.('ok');
 
         badTxDb.transaction.mockImplementation(() => { throw new Error('tx-throw'); });
         expect(await errTxCache.get('k')).toBeNull();
         await errTxCache.put('k', sample);
+        await errTxCache.delete?.('k');
 
         // Verify builder uses cache on 2nd load (skips read + decompress for cached files!)
         const readForCache = vi.fn(async (url: string) => {

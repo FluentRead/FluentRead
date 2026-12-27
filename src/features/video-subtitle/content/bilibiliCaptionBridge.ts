@@ -120,7 +120,10 @@ function saveCapturedPayload(page: Window, payload: BilibiliCapturedWbiSubtitleP
 
 async function readBoundedFetchText(response: Response): Promise<string | null> {
     const contentLength = Number(response.headers?.get('content-length'));
-    if (Number.isFinite(contentLength) && contentLength > MAX_WBI_BYTES) return null;
+    if (Number.isFinite(contentLength) && contentLength > MAX_WBI_BYTES) {
+        void response.body?.cancel().catch(() => undefined);
+        return null;
+    }
     if (!response.body) {
         const text = await response.text();
         return text.length <= MAX_WBI_BYTES ? text : null;

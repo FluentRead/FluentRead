@@ -2272,4 +2272,210 @@ describe('edge cases and malformed container guards', () => {
       },
     )).toBeNull();
   });
+
+  it('enforces WAV blockAlign/channels limits, routes configure/flush errors to Tier 2, and bounds MP4/MKV parsers', async () => {
+    const u32le = (v: number) => {
+      const b = new Uint8Array(4);
+      new DataView(b.buffer).setUint32(0, v, true);
+      return b;
+    };
+    const u16le = (v: number) => {
+      const b = new Uint8Array(2);
+      new DataView(b.buffer).setUint16(0, v, true);
+      return b;
+    };
+    const u16be = (v: number) => {
+      const b = new Uint8Array(2);
+      new DataView(b.buffer).setUint16(0, v, false);
+      return b;
+    };
+    // 1. WAV channels > 32 and blockAlign < channels * (bitsPerSample / 8)
+    const badWav = (channels: number, blockAlign: number) => concatBytes(
+      ascii('RIFF'), u32le(36), ascii('WAVE'),
+      ascii('fmt '), u32le(16), u16le(1), u16le(channels), u32le(16_000), u32le(16_000 * blockAlign), u16le(blockAlign), u16le(16),
+      ascii('data'), u32le(0),
+    );
+    expect(parseWavHeader(badWav(33, 66))).toBeNull();
+    expect(parseWavHeader(badWav(2, 2))).toBeNull();
+
+    // 2. WebCodecs configure() sync throw and flush() async rejection fall back to Tier 2
+    (globalThis as { EncodedAudioChunk?: unknown }).EncodedAudioChunk = FakeEncodedAudioChunk;
+    const mp4Audio = buildMp4AudioFile({
+      codecBox: 'mp4a',
+      sampleRate: 16_000,
+      packetCount: 1,
+      sampleDescriptionExtra: buildAacEsdsBox(),
+    });
+    const configThrowCtor = class {
+      state = 'configured';
+      static async isConfigSupported() { return { supported: true }; }
+      configure() { throw new Error('configure boom'); }
+      decode() {}
+      async flush() {}
+      close() { this.state = 'closed'; }
+    } as unknown as AudioDecoderLikeCtor;
+    const cfgErrRes = await streamDecodedAudioWindows(
+      { kind: 'bytes', bytes: mp4Audio },
+      { audioDecoderCtor: configThrowCtor, onWindow: () => {} },
+    );
+    expect(cfgErrRes.tier).toBe('fallback-whole-file');
+    expect(cfgErrRes.fallbackReason).toBe('decoder-error');
+
+    let flushCalled = false;
+    const flushThrowCtor = createFakeDecoderCtor({
+      onFlush: () => {
+        flushCalled = true;
+        throw new Error('flush boom');
+      },
+    });
+    const flushErrRes = await streamDecodedAudioWindows(
+      { kind: 'bytes', bytes: mp4Audio },
+      { audioDecoderCtor: flushThrowCtor, onWindow: () => {} },
+    );
+    expect(flushCalled).toBe(true);
+    expect(flushErrRes.tier).toBe('fallback-whole-file');
+    expect(flushErrRes.fallbackReason).toBe('decoder-error');
+
+    // 3. readBoxHeader rejects size === 1 on < 16 bytes even when limit > byteLength
+    const ftyp = mp4Box('ftyp', ascii('isom'), u32be(0x200), ascii('isom'));
+    expect(await probeEmbeddedSubtitleTracks(
+      { kind: 'url', url: 'https://cdn.example/short64.mp4' },
+      {
+        totalSize: 1024,
+        readRange: async (s, e) => (s === 0 ? ftyp.subarray(0, Math.min(ftyp.byteLength, e)) : concatBytes(u32be(1), ascii('moov'), new Uint8Array(4))),
+      },
+    )).toBeNull();
+
+    // 4. parseMp4SubtitleTrack bounds checks (mdhd v1, movieTimescale <= 0, stts/stsz/stsc/stco truncation & caps)
+    const makeFullBox = (type: string, version: number, payload: Uint8Array) =>
+      mp4Box(type, new Uint8Array([version, 0, 0, 0]), payload);
+    const makeTrak = (mvhdTs: number | null, mdhd: Uint8Array, stblChildren: Uint8Array[], elst?: Uint8Array) => {
+      const mvhd = mvhdTs === null ? new Uint8Array(0) : makeFullBox('mvhd', 0, concatBytes(new Uint8Array(8), u32be(mvhdTs), new Uint8Array(8)));
+      const edts = elst ? mp4Box('edts', elst) : new Uint8Array(0);
+      const stsd = makeFullBox('stsd', 0, concatBytes(u32be(1), mp4Box('tx3g', new Uint8Array(8))));
+      const mdia = mp4Box(
+        'mdia',
+        mdhd,
+        makeFullBox('hdlr', 0, concatBytes(new Uint8Array(4), ascii('sbtl'), new Uint8Array(8))),
+        mp4Box('minf', mp4Box('stbl', stsd, ...stblChildren)),
+      );
+      return mp4Box('moov', mvhd, mp4Box('trak', edts, mdia));
+    };
+    const validMdhd = makeFullBox('mdhd', 0, concatBytes(new Uint8Array(8), u32be(1000), new Uint8Array(4), u16be(0x55c4), new Uint8Array(2)));
+    const validStts = makeFullBox('stts', 0, concatBytes(u32be(1), u32be(1), u32be(1000)));
+    const validStsz = makeFullBox('stsz', 0, concatBytes(u32be(4), u32be(1)));
+    const validStsc = makeFullBox('stsc', 0, concatBytes(u32be(1), u32be(1), u32be(1), u32be(1)));
+    const validStco = makeFullBox('stco', 0, concatBytes(u32be(1), u32be(0)));
+
+    const badMp4Cases = [
+      // Truncated mdhd v1
+      makeTrak(1000, makeFullBox('mdhd', 1, new Uint8Array(12)), [validStts, validStsz, validStsc, validStco]),
+      // movieTimescale === 0 in elst
+      makeTrak(0, validMdhd, [validStts, validStsz, validStsc, validStco], makeFullBox('elst', 0, concatBytes(u32be(1), u32be(100), u32be(0), u32be(0)))),
+      // Truncated stts box header
+      makeTrak(1000, validMdhd, [mp4Box('stts', new Uint8Array(4)), validStsz, validStsc, validStco]),
+      // Truncated stts entry
+      makeTrak(1000, validMdhd, [makeFullBox('stts', 0, u32be(2)), validStsz, validStsc, validStco]),
+      // Oversized stts entryCount
+      makeTrak(1000, validMdhd, [makeFullBox('stts', 0, concatBytes(u32be(1), u32be(60_000), u32be(10))), validStsz, validStsc, validStco]),
+      // Oversized stsz sampleCount
+      makeTrak(1000, validMdhd, [validStts, makeFullBox('stsz', 0, concatBytes(u32be(4), u32be(60_000))), validStsc, validStco]),
+      // Truncated stsz variable entry
+      makeTrak(1000, validMdhd, [validStts, makeFullBox('stsz', 0, concatBytes(u32be(0), u32be(2))), validStsc, validStco]),
+      // Oversized stsc count
+      makeTrak(1000, validMdhd, [validStts, validStsz, makeFullBox('stsc', 0, u32be(60_000)), validStco]),
+      // Truncated stsc entry
+      makeTrak(1000, validMdhd, [validStts, validStsz, makeFullBox('stsc', 0, u32be(2)), validStco]),
+      // Truncated stco box header
+      makeTrak(1000, validMdhd, [validStts, validStsz, validStsc, mp4Box('stco', new Uint8Array(4))]),
+      // Oversized stco count
+      makeTrak(1000, validMdhd, [validStts, validStsz, validStsc, makeFullBox('stco', 0, u32be(60_000))]),
+      // Truncated stco entry
+      makeTrak(1000, validMdhd, [validStts, validStsz, validStsc, makeFullBox('stco', 0, u32be(2))]),
+    ];
+    for (const moov of badMp4Cases) {
+      expect(await probeEmbeddedSubtitleTracks({ kind: 'bytes', bytes: concatBytes(ftyp, moov) })).toBeNull();
+    }
+
+    // 5. MKV oversized Info (0x1549a966 > 8 MiB) returns null
+    const hugeInfoPrefix = concatBytes(
+      ebmlEl(0x1a45dfa3, ebmlEl(0x4282, ascii('matroska'))),
+      ebmlIdBytes(0x18538067), new Uint8Array([0xff]),
+      ebmlIdBytes(0x1549a966), u32be(0x1090_0000),
+    );
+    expect(await probeEmbeddedSubtitleTracks(
+      { kind: 'url', url: 'https://cdn.example/hugeinfo.mkv' },
+      {
+        totalSize: 20 * 1024 * 1024,
+        readRange: async (s, e) => hugeInfoPrefix.subarray(s, Math.min(hugeInfoPrefix.byteLength, e)),
+      },
+    )).toBeNull();
+
+    // 6. MKV skips 0xa0 BlockGroup for non-tracked IDs without reading full BlockGroup payload
+    const tracks = ebmlEl(0x1654ae6b, ebmlEl(0xae, ebmlEl(0xd7, new Uint8Array([2])), ebmlEl(0x83, new Uint8Array([17])), ebmlEl(0x86, ascii('S_TEXT/UTF8'))));
+    const nonTrackedBlockGroup = ebmlEl(0xa0, ebmlEl(0xa1, new Uint8Array([0x81, 0x00, 0x00, 0x80, ...ascii('ignored-video-data')])));
+    const durFirstNonTrackedGroup = ebmlEl(
+      0xa0,
+      ebmlEl(0x9b, new Uint8Array([0x64])),
+      ebmlEl(0xa1, new Uint8Array([0x81, 0x00, 0x00, 0x80, ...ascii('ignored')])),
+    );
+    const mkvSkipGroup = concatBytes(
+      ebmlEl(0x1a45dfa3, ebmlEl(0x4282, ascii('matroska'))),
+      ebmlEl(0x18538067, tracks, ebmlEl(0x1f43b675, nonTrackedBlockGroup, durFirstNonTrackedGroup)),
+    );
+    const readSpans: Array<[number, number]> = [];
+    expect(await probeEmbeddedSubtitleTracks(
+      { kind: 'url', url: 'https://cdn.example/skipgrp.mkv' },
+      {
+        totalSize: mkvSkipGroup.byteLength,
+        readRange: async (s, e) => {
+          readSpans.push([s, e]);
+          return mkvSkipGroup.subarray(s, Math.min(mkvSkipGroup.byteLength, e));
+        },
+      },
+    )).toBeNull();
+    // Should only peek the BlockGroup header, never issue a second full read for its payload
+    const grpPayloadReads = readSpans.filter(([s, e]) => e - s > 32 && s > tracks.byteLength);
+    expect(grpPayloadReads).toEqual([]);
+
+    // 7. MKV cluster byte budget caps reads cleanly when a cluster contains many large tracked SimpleBlocks
+    const blockPayloadSize = 1_500_000; // < 2 MiB MAX_SUBTITLE_PAYLOAD_BYTES
+    const bigBlockHeader = concatBytes(
+      ebmlIdBytes(0xa3),
+      u32be(0x1000_0000 | (blockPayloadSize + 4)),
+      new Uint8Array([0x82, 0x00, 0x00, 0x80]), // track 2, relTs 0, flags
+    );
+    const bigBlockLen = bigBlockHeader.byteLength + blockPayloadSize;
+    const mkvTracks2 = ebmlEl(0x1654ae6b, ebmlEl(0xae, ebmlEl(0xd7, new Uint8Array([2])), ebmlEl(0x83, new Uint8Array([17])), ebmlEl(0x86, ascii('S_TEXT/UTF8'))));
+    const ebmlHdr = ebmlEl(0x1a45dfa3, ebmlEl(0x4282, ascii('matroska')));
+    const blockCount = 46; // 46 * 1.5 MB = 69 MB > 64 MB MAX_MKV_CLUSTER_SCAN_BYTES
+    const clusterHeader = concatBytes(ebmlIdBytes(0x1f43b675), u32be(0x1000_0000 | (blockCount * bigBlockLen)));
+    const segPrefix = concatBytes(ebmlHdr, ebmlIdBytes(0x18538067), new Uint8Array([0xff]), mkvTracks2, clusterHeader);
+    const clusterBodyStart = segPrefix.byteLength;
+    let payloadReads = 0;
+    const budgetRes = await probeEmbeddedSubtitleTracks(
+      { kind: 'url', url: 'https://cdn.example/hugebudget.mkv' },
+      {
+        totalSize: clusterBodyStart + blockCount * bigBlockLen,
+        readRange: async (s, e) => {
+          if (s >= clusterBodyStart && e - s > 32) payloadReads += 1;
+          if (s < clusterBodyStart) {
+            return segPrefix.subarray(s, Math.min(clusterBodyStart, e));
+          }
+          const out = new Uint8Array(Math.max(0, e - s)).fill(0x20);
+          const relStart = s - clusterBodyStart;
+          const posInBlock = relStart % bigBlockLen;
+          if (posInBlock < bigBlockHeader.byteLength) {
+            const copy = bigBlockHeader.subarray(posInBlock, Math.min(bigBlockHeader.byteLength, posInBlock + out.byteLength));
+            out.set(copy, 0);
+          }
+          return out;
+        },
+      },
+    );
+    expect(budgetRes).toBeNull();
+    // Should stop at ~44 blocks (64 MB budget) instead of reading all 46 blocks
+    expect(payloadReads).toBeGreaterThan(40);
+    expect(payloadReads).toBeLessThan(blockCount);
+  });
 });

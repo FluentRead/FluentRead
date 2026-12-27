@@ -1894,6 +1894,13 @@ describe('cross-surface integrations: document gateway, controller promotion, an
         const incogList = vi.fn(async () => ({entries: []}));
         await translateVideoSubtitlesBatchWithMemory(['Incog A', 'Incog B'], undefined, 'en', {...batchPorts, listCorrections: incogList});
         expect(incogList).not.toHaveBeenCalled();
+        // Chrome MV3 fallback when browser.extension.inIncognitoContext is absent
+        vi.stubGlobal('browser', undefined);
+        vi.stubGlobal('chrome', {extension: {inIncognitoContext: true}});
+        const chromeIncogList = vi.fn(async () => ({entries: []}));
+        await translateVideoSubtitlesBatchWithMemory(['Incog C', 'Incog D'], undefined, 'en', {...batchPorts, listCorrections: chromeIncogList});
+        expect(chromeIncogList).not.toHaveBeenCalled();
+        vi.stubGlobal('chrome', undefined);
         vi.stubGlobal('browser', browserMock);
 
         // Production default path (no injected lookup/list) invokes lookupBatch with exactOnly: true and list()

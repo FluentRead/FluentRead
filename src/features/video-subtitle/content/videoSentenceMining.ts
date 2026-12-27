@@ -295,12 +295,19 @@ export async function captureVideoAudioClip(
         return {blob: null, mimeType: null, durationMs: 0, unavailableReason: 'drm-or-capture-blocked'};
     }
 
+    const stopTracks = (tracks: readonly {stop?: () => void}[]) => {
+        for (const track of tracks) track.stop?.();
+    };
+    const stopAllRawTracks = () => stopTracks(rawStream.getTracks?.() ?? rawStream.getAudioTracks());
+
     const audioTracks = rawStream.getAudioTracks();
     if (audioTracks.length === 0) {
+        stopAllRawTracks();
         return {blob: null, mimeType: null, durationMs: 0, unavailableReason: 'no-audio-track'};
     }
 
     const audioStream = typeof MediaStream === 'function' ? new MediaStream(audioTracks) : rawStream;
+    stopTracks(rawStream.getVideoTracks?.() ?? []);
     const maxDurationMs = Math.max(100, options.maxDurationMs ?? DEFAULT_MAX_AUDIO_CLIP_MS);
     const clipDurationMs = Math.min(Math.round(durationMs), maxDurationMs);
     const scheduleTimeout = options.setTimeout ?? ((cb, ms) => setTimeout(cb, ms));
@@ -310,6 +317,7 @@ export async function captureVideoAudioClip(
     try {
         recorder = createRecorder(audioStream, options.mimeType ? {mimeType: options.mimeType} : undefined);
     } catch {
+        stopAllRawTracks();
         return {blob: null, mimeType: null, durationMs: 0, unavailableReason: 'recorder-init-failed'};
     }
 
@@ -326,6 +334,10 @@ export async function captureVideoAudioClip(
                 timerId = null;
             }
             options.signal?.removeEventListener('abort', handleAbort);
+            recorder.ondataavailable = null;
+            recorder.onerror = null;
+            recorder.onstop = null;
+            stopAllRawTracks();
             resolve(result);
         };
 

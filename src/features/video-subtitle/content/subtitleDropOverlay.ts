@@ -26,6 +26,7 @@ export interface SubtitleDropOverlayPorts {
 }
 
 const SUPPORTED_EXTENSIONS = new Set(['srt', 'vtt', 'ass', 'ssa']);
+const MAX_SUBTITLE_FILE_BYTES = 10 * 1024 * 1024;
 
 const DEFAULT_DROP_PILL_LABEL = 'SRT · VTT · ASS';
 
@@ -170,6 +171,7 @@ function parseAss(normalized: string): VideoSubtitleCue[] {
     let startIdx = 1;
     let endIdx = 2;
     let textIdx = 9;
+    let fieldCount = 10;
 
     for (const rawLine of lines) {
         const line = rawLine.trim();
@@ -187,24 +189,41 @@ function parseAss(normalized: string): VideoSubtitleCue[] {
                 startIdx = foundStart;
                 endIdx = foundEnd;
                 textIdx = foundText;
+                fieldCount = fields.length;
             }
             continue;
         }
         if (!/^Dialogue\s*:/i.test(line)) continue;
         const payload = line.replace(/^Dialogue\s*:/i, '').trimStart();
-        const parts: string[] = [];
+        const parts = new Array<string>(fieldCount);
         let cursor = 0;
+        let valid = true;
         for (let field = 0; field < textIdx; field += 1) {
             const comma = payload.indexOf(',', cursor);
             if (comma < 0) {
-                parts.length = 0;
+                valid = false;
                 break;
             }
-            parts.push(payload.slice(cursor, comma).trim());
+            parts[field] = payload.slice(cursor, comma).trim();
             cursor = comma + 1;
         }
-        if (parts.length < textIdx) continue;
-        parts.push(payload.slice(cursor));
+        if (!valid) continue;
+        let endCursor = payload.length;
+        for (let field = fieldCount - 1; field > textIdx; field -= 1) {
+            if (endCursor <= cursor) {
+                valid = false;
+                break;
+            }
+            const comma = payload.lastIndexOf(',', endCursor - 1);
+            if (comma < cursor) {
+                valid = false;
+                break;
+            }
+            parts[field] = payload.slice(comma + 1, endCursor).trim();
+            endCursor = comma;
+        }
+        if (!valid) continue;
+        parts[textIdx] = payload.slice(cursor, endCursor);
 
         const startMs = parseAssTimestampMs(parts[startIdx]);
         const endMs = parseAssTimestampMs(parts[endIdx]);
@@ -448,6 +467,10 @@ export class SubtitleDropOverlay {
     };
 
     private async readAndLoadFile(file: File): Promise<void> {
+        if (typeof file.size === 'number' && file.size > MAX_SUBTITLE_FILE_BYTES) {
+            this.ports.onError?.('subtitle-file-too-large');
+            return;
+        }
         try {
             const text = await file.text();
             if (this.disposed) return;

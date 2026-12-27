@@ -170,8 +170,17 @@ function invalidateVideoReadingMemoryMissCache(): void {
     inFlightPresenceChecks.clear();
 }
 
+interface RuntimeExtensionGlobal {
+    browser?: {extension?: {inIncognitoContext?: boolean}};
+    chrome?: {extension?: {inIncognitoContext?: boolean}};
+}
+
 function isPrivateContext(): boolean {
-    return Boolean((globalThis as {browser?: {extension?: {inIncognitoContext?: boolean}}}).browser?.extension?.inIncognitoContext);
+    const globals = globalThis as RuntimeExtensionGlobal;
+    return Boolean(
+        globals.browser?.extension?.inIncognitoContext
+        ?? globals.chrome?.extension?.inIncognitoContext,
+    );
 }
 
 function createAbortError(): DOMException {

@@ -13,21 +13,21 @@ import {
     selectRecognitionModel,
     V5_EN_DICT_ASSET,
     V5_EN_INT8_REC_ASSET,
-    V6_ORT_DET_ASSET,
-    V6_ORT_REC_ASSET,
+    V6_ONNX_DET_ASSET,
+    V6_ONNX_REC_ASSET,
     type SelectedRecognitionModel,
 } from '../../ocr/modelRouter';
 import {optimizeVerifiedMangaRecognition} from '../../ocr/mangaRecognitionShapes';
 
-export {V5_EN_DICT_ASSET, V5_EN_INT8_REC_ASSET, V6_ORT_DET_ASSET, V6_ORT_REC_ASSET};
+export {V5_EN_DICT_ASSET, V5_EN_INT8_REC_ASSET, V6_ONNX_DET_ASSET, V6_ONNX_REC_ASSET};
 
 const ROOT = 'https://huggingface.co/snowfluke/ppu-paddle-ocr-models/resolve/bf1d5edb0335d3262be7caf13f766ba274b4cadd/';
 export const MANGA_OCR_CACHE = 'fluent-read-manga-ocr-v1';
 export const MANGA_OCR_ASSETS = [
-    {key: 'detection', path: 'detection/ort/PP-OCRv6_small_det.ort', bytes: 9982352,
-        sha256: 'c21be8d8268f0f45e2693b1d52432a290a56d008f6c1ff28b4baa7c35bab250e'},
-    {key: 'recognition', path: 'recognition/ort/PP-OCRv6_small_rec.ort', bytes: 21290816,
-        sha256: '40bccd9fa3ae2d14d724bf9d020c8f0edfc801489477b92f7449162a538366df'},
+    {key: 'detection', path: 'detection/PP-OCRv6_small_det.onnx', bytes: 9880512,
+        sha256: 'd73e0058b7a8086bbd57f3d10b8bcd4ff95363f67e06e2762b5e814fe9c9410e'},
+    {key: 'recognition', path: 'recognition/PP-OCRv6_small_rec.onnx', bytes: 21159378,
+        sha256: '5435fd747c9e0efe15a96d0b378d5bd157e9492ed8fd80edf08f30d02fa24634'},
     {key: 'charactersDictionary', path: 'recognition/ppocrv6_dict.txt', bytes: 74948,
         sha256: '41557512862dfe31970cf22407742b629725461dd84c0d8771bde9c87c2202c8'},
 ] as const;

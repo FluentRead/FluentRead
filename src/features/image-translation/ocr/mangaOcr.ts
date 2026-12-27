@@ -30,7 +30,7 @@ import {bindMangaBubblePlacements} from './mangaBubblePlacement';
 import {createMangaDetectionCore} from './mangaDetectionCore';
 import {isMangaRotatedLabelParent} from './mangaRotatedLabel';
 import type {HorizontalSplitPixels} from './mangaDetectionHorizontalSplit';
-import {computeSafeRecBatchSize, estimateRecognitionTimesteps, resolveWebGpuSessionOptions, selectRecognitionModel, V6_ORT_REC_ASSET} from './modelRouter';
+import {computeSafeRecBatchSize, estimateRecognitionTimesteps, isOrtFlatBufferModel, resolveWebGpuSessionOptions, selectRecognitionModel, V6_ONNX_REC_ASSET} from './modelRouter';
 import {alignCtcDictionary, decodeFusedCtcRow} from './fusedCtcDecoder';
 import {pruneEnhancedSpuriousSpaces, stitchSplitLineTexts} from './wideLineSplit';
 import {
@@ -157,7 +157,7 @@ export function createMangaOcrRuntime(create: (signal?: AbortSignal, progress?: 
 
 export async function createBrowserMangaOcr(signal?: AbortSignal, progress?: Progress, onBroken?: () => void, sourceLanguage?: string): Promise<MangaOcrPort> {
     assertOnnxWasmRuntimeSupported();
-    let primaryModelId: 'en-v5-int8' | 'cjk-v6-ort' = 'cjk-v6-ort';
+    let primaryModelId: 'en-v5-int8' | 'cjk-v6-onnx' = 'cjk-v6-onnx';
     let model: {detection: ArrayBuffer; recognition: ArrayBuffer; charactersDictionary: ArrayBuffer};
     if (sourceLanguage) {
         const loaded = await loadMangaOcrAssetsForLanguage(sourceLanguage, {signal, onProgress: percent => progress?.('preparing', percent)});
@@ -175,7 +175,9 @@ export async function createBrowserMangaOcr(signal?: AbortSignal, progress?: Pro
     configureOnnxWasmBackend(ort.env.wasm, resolveOnnxWasmAssetPaths(mangaExtensionUrl, {leadingSlash: true}));
     const {PaddleOcrService, DetectionService, RecognitionService} = await import('ppu-paddle-ocr/web');
     const gpu = await probeWebGpuAdapter();
+    const initialIsOrt = isOrtFlatBufferModel(model.detection) || isOrtFlatBufferModel(model.recognition);
     const resolvedSession = resolveWebGpuSessionOptions({adapterSupportsF16: Boolean(gpu.f16), webGpuAvailable: gpu.available});
+    const initialSession = initialIsOrt ? resolveWebGpuSessionOptions({adapterSupportsF16: Boolean(gpu.f16), webGpuAvailable: gpu.available, isOrtModel: true}) : resolvedSession;
     const cpuSessionExtra = resolvedSession.extra;
     let activeSignal = signal;
     const whitespace = createMangaRecognitionWhitespace();
@@ -241,7 +243,7 @@ export async function createBrowserMangaOcr(signal?: AbortSignal, progress?: Pro
                 if (!Number.isFinite(box.width) || !Number.isFinite(box.height)) finiteBoxes = false;
             }
             const dictionary = args[2] ?? this.options.charactersDictionary ?? [];
-            const vocabSize = dictionary.length > 0 ? dictionary.length : V6_ORT_REC_ASSET.numClasses;
+            const vocabSize = dictionary.length > 0 ? dictionary.length : V6_ONNX_REC_ASSET.numClasses;
             const safeMaxBatch = computeSafeRecBatchSize({maxTimesteps: estimateRecognitionTimesteps(maxEstimatedWidth), vocabSize, maxBatchSize: Math.max(1, requestedBatch)});
             const batchSize = typeof batchDimension === 'number' && !(batchDimension < 0) ? 1 : safeMaxBatch;
             const enabled = (args[3] ?? 'per-line') === 'per-box' && !this.debugging.debug && (this.options.imageHeight ?? 48) === 48 && finiteBoxes;
@@ -417,8 +419,8 @@ export async function createBrowserMangaOcr(signal?: AbortSignal, progress?: Pro
     class MangaService extends PaddleOcrService {
         private checks: Array<() => void> = [];
         private inferenceFailure: {error: unknown} | undefined;
-        private activeModelId: 'en-v5-int8' | 'cjk-v6-ort' = primaryModelId;
-        private recSlots = new Map<'en-v5-int8' | 'cjk-v6-ort', {recognitor: MangaRecognition; session: NonNullable<MangaService['recognitionSession']>; dict: string[]; primary?: boolean}>();
+        private activeModelId: 'en-v5-int8' | 'cjk-v6-onnx' = primaryModelId;
+        private recSlots = new Map<'en-v5-int8' | 'cjk-v6-onnx', {recognitor: MangaRecognition; session: NonNullable<MangaService['recognitionSession']>; dict: string[]; primary?: boolean}>();
         readonly budget = createMangaPageBudget();
         get remainingRetries() { return this.budget.remainingRetries; }
         set remainingRetries(value: number) { this.budget.remainingRetries = value; }
@@ -521,9 +523,9 @@ export async function createBrowserMangaOcr(signal?: AbortSignal, progress?: Pro
                 this.checkInferenceFailure();
             }
         }
-        private attachSession(key: 'detection' | 'recognition' | 'enRecognition', session: NonNullable<typeof this.recognitionSession>, loadBytes: () => Promise<ArrayBuffer>) {
+        private attachSession(key: 'detection' | 'recognition' | 'enRecognition', session: NonNullable<typeof this.recognitionSession>, loadBytes: () => Promise<ArrayBuffer>, useGpu: boolean) {
             const isRec = key !== 'detection';
-            if (gpu.available) this.checks.push(protectMangaSession(session, async () => {
+            if (useGpu) this.checks.push(protectMangaSession(session, async () => {
                 assertMangaOcrActive(activeSignal);
                 const bytes = await loadBytes();
                 assertMangaOcrActive(activeSignal);
@@ -552,11 +554,11 @@ export async function createBrowserMangaOcr(signal?: AbortSignal, progress?: Pro
                         }
                         return output;
                     };
-                    return (activeProfile === 'image' || (gpu.available && !cpuFallbackActive)) ? await step() : await paceLocalInference(step, localCooperativePacerOptions(false));
+                    return (activeProfile === 'image' || (useGpu && !cpuFallbackActive)) ? await step() : await paceLocalInference(step, localCooperativePacerOptions(false));
                 } catch (error) { this.inferenceFailure ??= {error}; if (isRec) recognitionInput.fail(error); throw error; }
             }) as typeof session.run;
         }
-        private async loadRecBytes(target: 'en-v5-int8' | 'cjk-v6-ort', required = false) {
+        private async loadRecBytes(target: 'en-v5-int8' | 'cjk-v6-onnx', required = false) {
             if (target === 'en-v5-int8') { const en = await loadOptionalEnInt8Assets(activeSignal); if (!en && required) throw new Error('英文识别模型不可用'); return en; }
             return await loadMangaOcrAssets(activeSignal);
         }
@@ -569,9 +571,10 @@ export async function createBrowserMangaOcr(signal?: AbortSignal, progress?: Pro
                 const assets = await this.loadRecBytes(target);
                 if (!assets) return;
                 assertMangaOcrActive(activeSignal);
-                const session = await ort.InferenceSession.create(assets.recognition, cpuFallbackActive ? {executionProviders: ['wasm'], graphOptimizationLevel: 'all', extra: cpuSessionExtra} : resolvedSession);
+                const useGpuForRec = gpu.available && !cpuFallbackActive && !isOrtFlatBufferModel(assets.recognition);
+                const session = await ort.InferenceSession.create(assets.recognition, useGpuForRec ? resolvedSession : {executionProviders: ['wasm'], graphOptimizationLevel: 'all', extra: cpuSessionExtra});
                 try { assertMangaOcrActive(activeSignal); } catch (error) { await Promise.resolve().then(() => session.release()).catch(() => undefined); throw error; }
-                this.attachSession(target === 'en-v5-int8' ? 'enRecognition' : 'recognition', session, async () => (await this.loadRecBytes(target, true))!.recognition);
+                this.attachSession(target === 'en-v5-int8' ? 'enRecognition' : 'recognition', session, async () => (await this.loadRecBytes(target, true))!.recognition, useGpuForRec);
                 const dict = new TextDecoder('utf-8').decode(assets.charactersDictionary).split(/\r?\n/);
                 slot = {recognitor: new MangaRecognition(session, {...this.options.recognition, charactersDictionary: dict}, this.options.debugging), session, dict};
                 this.recSlots.set(target, slot);
@@ -587,15 +590,16 @@ export async function createBrowserMangaOcr(signal?: AbortSignal, progress?: Pro
         }
         async initialize() {
             await super.initialize();
+            const initialUseGpu = gpu.available && !initialIsOrt;
             if (this.detectionSession) {
                 this.detector = new MangaDetection(this.detectionSession, this.options.detection);
-                this.attachSession('detection', this.detectionSession, async () => (await (this.activeModelId === 'en-v5-int8' && !this.recSlots.has('cjk-v6-ort') ? loadMangaOcrAssetsForLanguage('en', {signal: activeSignal}) : loadMangaOcrAssets(activeSignal))).detection as ArrayBuffer);
+                this.attachSession('detection', this.detectionSession, async () => (await (this.activeModelId === 'en-v5-int8' && !this.recSlots.has('cjk-v6-onnx') ? loadMangaOcrAssetsForLanguage('en', {signal: activeSignal}) : loadMangaOcrAssets(activeSignal))).detection as ArrayBuffer, initialUseGpu);
             }
             if (this.recognitionSession) {
                 const rec = new MangaRecognition(this.recognitionSession, this.options.recognition, this.options.debugging);
                 this.recognitor = rec;
                 this.recSlots.set(primaryModelId, {recognitor: rec, session: this.recognitionSession, dict: this.options.recognition?.charactersDictionary ?? [], primary: true});
-                this.attachSession(primaryModelId === 'en-v5-int8' ? 'enRecognition' : 'recognition', this.recognitionSession, async () => (await this.loadRecBytes(primaryModelId, true))!.recognition);
+                this.attachSession(primaryModelId === 'en-v5-int8' ? 'enRecognition' : 'recognition', this.recognitionSession, async () => (await this.loadRecBytes(primaryModelId, true))!.recognition, initialUseGpu);
             }
         }
     }
@@ -604,7 +608,7 @@ export async function createBrowserMangaOcr(signal?: AbortSignal, progress?: Pro
         model,
         detection: {maxSideLength: SINGLE_TILE_MAX_SIDE, paddingVertical: 0.1, paddingHorizontal: 0.2},
         recognition: {charactersDictionary: [], imageHeight: 48, recBatchSize: 16, minimumConfidence: 0.65, strategy: 'per-box', spaceRecovery: true, mainThreadYieldMs: typeof document === 'undefined' ? 0 : 1, maxCropSourceSideLength: 8192},
-        session: resolvedSession,
+        session: initialSession,
     });
     try {
         await service.initialize();

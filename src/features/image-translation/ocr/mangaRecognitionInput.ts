@@ -5,7 +5,7 @@
  * 模块边界：纯输入适配，不导入 SDK 私有函数、不访问模型或全局 Tensor，不新增画布、读回、会话或重试；BGR 为依据上游配置的候选，导出模型的语义和实际质量须独立验证。
  */
 import {createMangaOcrColorAdapter, createMangaOcrColorAdmission, type MangaOcrColorAdapter, type MangaOcrColorImage} from './mangaOcrColor';
-import {computeSafeRecBatchSize, estimateRecognitionTimesteps, V6_ORT_REC_ASSET} from './modelRouter';
+import {computeSafeRecBatchSize, estimateRecognitionTimesteps, V6_ONNX_REC_ASSET} from './modelRouter';
 import {splitWideRecognitionLine, WIDE_LINE_MAX_SCALED_WIDTH} from './wideLineSplit';
 
 export const MANGA_RECOGNITION_INPUT_RECORDS = 8192;
@@ -246,7 +246,7 @@ export function buildDirectRecognitionBatches(
     const widthBucket = options.widthBucket ?? RECOGNITION_BATCH_WIDTH_BUCKET;
     const maxAllowedWidth = options.maxWidth ?? RECOGNITION_DEFAULT_MAX_WIDTH;
     const maxWidthRatio = Math.max(1, options.maxWidthRatio ?? RECOGNITION_DEFAULT_MAX_WIDTH_RATIO);
-    const vocabSize = options.vocabSize ?? V6_ORT_REC_ASSET.numClasses;
+    const vocabSize = options.vocabSize ?? V6_ONNX_REC_ASSET.numClasses;
     const maxOutputBytes = options.maxOutputBytes;
     const order = options.order ?? 'bgr';
     const rotateVerticalCrops = options.rotateVerticalCrops ?? true;

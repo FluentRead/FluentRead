@@ -164,11 +164,11 @@ describe('漫画模型固定版本和完整性',()=>{
     it('离线导入只接受指定文件名、容量和完整哈希，原字典与修补模型均可导入',async()=>{
         const file=(name:string,bytes:number)=>({name,size:bytes,arrayBuffer:async()=>buffer(bytes)}) as File;
         await expect(importMangaModel(file('wrong.onnx',1))).rejects.toThrow('配套');
-        await expect(importMangaModel(file('PP-OCRv6_small_det.ort',1))).rejects.toThrow('配套');
+        await expect(importMangaModel(file('PP-OCRv6_small_det.onnx',1))).rejects.toThrow('配套');
         await importMangaModel(file('ppocrv6_dict.txt',MANGA_OCR_ASSETS[2].bytes));
         await importMangaModel(file('lama-manga-dynamic.onnx',MANGA_INPAINT_ASSET.bytes));expect(cache.put).toHaveBeenCalledTimes(2);expect(fetch).not.toHaveBeenCalled();
         vi.mocked(crypto.subtle.digest).mockResolvedValueOnce(new ArrayBuffer(32));
-        await expect(importMangaModel(file('PP-OCRv6_small_det.ort',MANGA_OCR_ASSETS[0].bytes))).rejects.toThrow('校验失败');expect(cache.put).toHaveBeenCalledTimes(2);
+        await expect(importMangaModel(file('PP-OCRv6_small_det.onnx',MANGA_OCR_ASSETS[0].bytes))).rejects.toThrow('校验失败');expect(cache.put).toHaveBeenCalledTimes(2);
     });
     it('下载固定来源、校验哈希和尺寸、按文件报告进度，不上传图像',async()=>{
         const progress=vi.fn(),abort=new AbortController();const model=await loadMangaOcrAssets(abort.signal,progress);
@@ -211,7 +211,7 @@ describe('漫画模型固定版本和完整性',()=>{
         vi.mocked(fetch).mockRejectedValue('network');await expect(loadMangaInpaintAsset()).rejects.toThrow('未完成');
         vi.mocked(fetch).mockResolvedValueOnce({ok:true,body:{getReader:()=>({read:async()=>({done:true}),cancel:async()=>{throw new Error('already closed')},releaseLock(){}})}} as never)
             .mockResolvedValueOnce(response(MANGA_INPAINT_ASSET.bytes));await loadMangaInpaintAsset();
-        const file={name:'PP-OCRv6_small_det.ort',size:MANGA_OCR_ASSETS[0].bytes,arrayBuffer:async()=>buffer(MANGA_OCR_ASSETS[0].bytes)} as File;
+        const file={name:'PP-OCRv6_small_det.onnx',size:MANGA_OCR_ASSETS[0].bytes,arrayBuffer:async()=>buffer(MANGA_OCR_ASSETS[0].bytes)} as File;
         await importMangaModel(file);expect(cache.put).toHaveBeenCalled();
     });
     it('下载完成但取消的结果不会入库，预取消不接触缓存',async()=>{
@@ -389,19 +389,19 @@ describe('可选离线 CTD 模型',()=>{
         expect(crypto.subtle.digest).toHaveBeenCalled();
     });
 
-    it('导出 v6 ORT 与可选英文 INT8 资产描述符，并严格校验缓存与语言路由回退', async () => {
+    it('导出 v6 ONNX 与可选英文 INT8 资产描述符，并严格校验缓存与语言路由回退', async () => {
         const mod = await import('@/src/features/image-translation/runtime/offscreen/mangaOcrAssets');
         const {
             V5_EN_DICT_ASSET,
             V5_EN_INT8_REC_ASSET,
-            V6_ORT_DET_ASSET,
-            V6_ORT_REC_ASSET,
+            V6_ONNX_DET_ASSET,
+            V6_ONNX_REC_ASSET,
             hasCachedEnInt8Model,
             loadOptionalEnInt8Assets,
             loadMangaOcrAssetsForLanguage,
         } = mod;
-        expect(V6_ORT_DET_ASSET.bytes).toBe(9_982_352);
-        expect(V6_ORT_REC_ASSET.numClasses).toBe(18_710);
+        expect(V6_ONNX_DET_ASSET.bytes).toBe(9_880_512);
+        expect(V6_ONNX_REC_ASSET.numClasses).toBe(18_710);
         expect(V5_EN_INT8_REC_ASSET.numClasses).toBe(438);
         expect(V5_EN_DICT_ASSET.numClasses).toBe(438);
 
@@ -452,10 +452,10 @@ describe('可选离线 CTD 模型',()=>{
         shapes.optimize.mockClear();
         const enLoaded = await loadMangaOcrAssetsForLanguage('en');
         expect(enLoaded.selectedModel.id).toBe('en-v5-int8');
-        expect(enLoaded.detection.byteLength).toBe(V6_ORT_DET_ASSET.bytes);
+        expect(enLoaded.detection.byteLength).toBe(V6_ONNX_DET_ASSET.bytes);
         expect(enLoaded.recognition.byteLength).toBe(V5_EN_INT8_REC_ASSET.bytes);
         expect(enLoaded.charactersDictionary.byteLength).toBe(V5_EN_DICT_ASSET.bytes);
-        expect(cache.match.mock.calls.some(([url]) => String(url).endsWith(V6_ORT_REC_ASSET.path))).toBe(false);
+        expect(cache.match.mock.calls.some(([url]) => String(url).endsWith(V6_ONNX_REC_ASSET.path))).toBe(false);
         expect(shapes.optimize).not.toHaveBeenCalled();
 
         // pre-aborted signal rejects before touching cache
@@ -467,7 +467,7 @@ describe('可选离线 CTD 模型',()=>{
 
         // non-EN stays on CJK+Latin v6
         const zhLoaded = await loadMangaOcrAssetsForLanguage('zh-CN');
-        expect(zhLoaded.selectedModel.id).toBe('cjk-v6-ort');
+        expect(zhLoaded.selectedModel.id).toBe('cjk-v6-onnx');
         expect(zhLoaded.selectedModel.usedFallback).toBe(false);
 
         // corrupt optional EN cache deletes both and falls back to CJK+Latin v6
@@ -478,7 +478,7 @@ describe('可选离线 CTD 模型',()=>{
             return base ? response(base.bytes) : undefined;
         });
         const fallback = await loadMangaOcrAssetsForLanguage('auto', {detectedLatinOnly: true});
-        expect(fallback.selectedModel.id).toBe('cjk-v6-ort');
+        expect(fallback.selectedModel.id).toBe('cjk-v6-onnx');
         expect(fallback.selectedModel.usedFallback).toBe(true);
         expect(cache.delete).toHaveBeenCalledWith(V5_EN_INT8_REC_ASSET.url);
         expect(cache.delete).toHaveBeenCalledWith(V5_EN_DICT_ASSET.url);

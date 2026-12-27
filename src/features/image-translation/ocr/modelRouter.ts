@@ -1,7 +1,7 @@
 /**
  * @file src/features/image-translation/ocr/modelRouter.ts
- * 文件职责：维护已校验的 PP-OCRv6 小型 `.ort` 模型与 PP-OCRv5 英文 INT8（438 类）识别模型的固定清单，并提供纯函数式模型路由、安全批大小计算与 WebGPU 会话选项解析。
- * 主要内容：固定 HuggingFace 提交哈希与字节数、SHA-256 摘要，定义检测与双识别模型资产描述符；实现 `selectRecognitionModel` 在纯英文或自动检测纯拉丁文本且已缓存英文模型时切换至 438 类 INT8 识别模型并在缺失时回退至 18,710 类 CJK+Latin 模型；实现 `computeSafeRecBatchSize` 与 `estimateRecognitionTimesteps` 按 64 MiB 输出预算约束动态批次防 WebGPU 缓冲溢出；实现 `resolveWebGpuSessionOptions` 生成合法 ONNX Runtime Web 会话配置并反映 shader-f16 支持状态。
+ * 文件职责：维护已校验的 PP-OCRv6 小型 `.onnx` 主模型与 PP-OCRv5 英文 INT8（438 类）可选识别 `.ort` 模型的固定清单，并提供纯函数式模型路由、安全批大小计算与 WebGPU 会话选项解析。
+ * 主要内容：固定 HuggingFace 提交哈希与字节数、SHA-256 摘要，定义检测与双识别模型资产描述符；实现 `selectRecognitionModel` 在纯英文或自动检测纯拉丁文本且已缓存英文模型时切换至 438 类 INT8 识别模型并在缺失时回退至 18,710 类 CJK+Latin 模型；实现 `computeSafeRecBatchSize` 与 `estimateRecognitionTimesteps` 按 64 MiB 输出预算约束动态批次防 WebGPU 缓冲溢出；实现 `resolveWebGpuSessionOptions` 生成合法 ONNX Runtime Web 会话配置并在 `.ort` FlatBuffer 模型上强制走 WASM EP 以避免 WebGPU 崩溃。
  * 模块边界：纯配置与计算模块，不发起网络下载、不访问 CacheStorage 或 DOM、不导入 ONNX Runtime 或 `services/` 模块；所有资产哈希均来自固定上游提交实测结果，缓存读取与会话生命周期由上层运行时负责。
  */
 
@@ -17,11 +17,11 @@ export interface OcrVerifiedAsset {
     readonly url: string;
     readonly bytes: number;
     readonly sha256: string;
-    readonly format: 'ort' | 'dict';
+    readonly format: 'onnx' | 'ort' | 'dict';
 }
 
 export interface OcrRecognitionModelAsset extends OcrVerifiedAsset {
-    readonly format: 'ort';
+    readonly format: 'onnx' | 'ort';
     readonly numClasses: number;
     readonly inputHeight: 48;
 }
@@ -31,24 +31,24 @@ export interface OcrDictionaryAsset extends OcrVerifiedAsset {
     readonly numClasses: number;
 }
 
-/** 固定上游提交校验后的 PP-OCRv6 小型检测 `.ort` 模型。 */
-export const V6_ORT_DET_ASSET: OcrVerifiedAsset = Object.freeze({
+/** 固定上游提交校验后的 PP-OCRv6 小型检测 `.onnx` 模型（兼容 WebGPU EP 与 WASM）。 */
+export const V6_ONNX_DET_ASSET: OcrVerifiedAsset = Object.freeze({
     key: 'detection',
-    path: 'detection/ort/PP-OCRv6_small_det.ort',
-    url: `${OCR_MODEL_ROOT}detection/ort/PP-OCRv6_small_det.ort`,
-    bytes: 9_982_352,
-    sha256: 'c21be8d8268f0f45e2693b1d52432a290a56d008f6c1ff28b4baa7c35bab250e',
-    format: 'ort',
+    path: 'detection/PP-OCRv6_small_det.onnx',
+    url: `${OCR_MODEL_ROOT}detection/PP-OCRv6_small_det.onnx`,
+    bytes: 9_880_512,
+    sha256: 'd73e0058b7a8086bbd57f3d10b8bcd4ff95363f67e06e2762b5e814fe9c9410e',
+    format: 'onnx',
 });
 
-/** 固定上游提交校验后的 PP-OCRv6 小型多语（CJK+Latin，18,710 类）识别 `.ort` 模型。 */
-export const V6_ORT_REC_ASSET: OcrRecognitionModelAsset = Object.freeze({
+/** 固定上游提交校验后的 PP-OCRv6 小型多语（CJK+Latin，18,710 类）识别 `.onnx` 模型（兼容 WebGPU EP 与 WASM）。 */
+export const V6_ONNX_REC_ASSET: OcrRecognitionModelAsset = Object.freeze({
     key: 'recognition',
-    path: 'recognition/ort/PP-OCRv6_small_rec.ort',
-    url: `${OCR_MODEL_ROOT}recognition/ort/PP-OCRv6_small_rec.ort`,
-    bytes: 21_290_816,
-    sha256: '40bccd9fa3ae2d14d724bf9d020c8f0edfc801489477b92f7449162a538366df',
-    format: 'ort',
+    path: 'recognition/PP-OCRv6_small_rec.onnx',
+    url: `${OCR_MODEL_ROOT}recognition/PP-OCRv6_small_rec.onnx`,
+    bytes: 21_159_378,
+    sha256: '5435fd747c9e0efe15a96d0b378d5bd157e9492ed8fd80edf08f30d02fa24634',
+    format: 'onnx',
     numClasses: 18_710,
     inputHeight: 48,
 });
@@ -83,7 +83,7 @@ export interface RecognitionModelSelectionInput {
 }
 
 export interface SelectedRecognitionModel {
-    readonly id: 'en-v5-int8' | 'cjk-v6-ort';
+    readonly id: 'en-v5-int8' | 'cjk-v6-onnx';
     readonly model: OcrRecognitionModelAsset;
     readonly dictionary?: OcrDictionaryAsset;
     readonly numClasses: number;
@@ -104,9 +104,9 @@ export function selectRecognitionModel(input: RecognitionModelSelectionInput): S
         };
     }
     return {
-        id: 'cjk-v6-ort',
-        model: V6_ORT_REC_ASSET,
-        numClasses: V6_ORT_REC_ASSET.numClasses,
+        id: 'cjk-v6-onnx',
+        model: V6_ONNX_REC_ASSET,
+        numClasses: V6_ONNX_REC_ASSET.numClasses,
         usedFallback: wantsEn,
     };
 }
@@ -155,6 +155,7 @@ export interface WebGpuProviderOption {
 export interface WebGpuSessionOptionsInput {
     readonly adapterSupportsF16: boolean;
     readonly webGpuAvailable?: boolean;
+    readonly isOrtModel?: boolean;
 }
 
 export interface ResolvedWebGpuSessionOptions {
@@ -170,9 +171,9 @@ export interface ResolvedWebGpuSessionOptions {
     };
 }
 
-/** 解析符合 ONNX Runtime Web 1.24 契约的会话选项，并记录适配器是否支持 shader-f16。 */
+/** 解析符合 ONNX Runtime Web 契约的会话选项，`.ort` FlatBuffer 模型强制走 WASM EP 以避免 WebGPU 崩溃。 */
 export function resolveWebGpuSessionOptions(input: WebGpuSessionOptionsInput): ResolvedWebGpuSessionOptions {
-    const useWebGpu = input.webGpuAvailable ?? true;
+    const useWebGpu = (input.webGpuAvailable ?? true) && input.isOrtModel !== true;
     const extra = {session: {set_denormal_as_zero: '1' as const, flush_to_zero: '1' as const}};
     if (!useWebGpu) {
         return {

@@ -254,8 +254,10 @@ export function getHybridCompositor(state: ImageTranslationState): HybridComposi
 export function setHybridCompositor(state: ImageTranslationState, handle: HybridCompositorHandle | undefined): void {
     const previous = hybridCompositors.get(state);
     if (previous && previous !== handle) previous.destroy();
-    if (handle) hybridCompositors.set(state, handle);
+    const active = Boolean(handle && !handle.isDestroyed());
+    if (active) hybridCompositors.set(state, handle!);
     else hybridCompositors.delete(state);
+    state.hasHybridCompositor = active;
 }
 
 export function clearWarmTasks(): void {

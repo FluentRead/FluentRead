@@ -79,6 +79,7 @@ export interface ImageTranslationState {
     waitingForImage: boolean;
     lines: ImageTranslationLine[];
     translatedImage: TranslatedSurface | null;
+    hasHybridCompositor?: boolean;
     localBitmapHost?: HTMLDivElement | null;
     localBitmapFailure?: {parent: HTMLElement | null; offsetParent: Element | null; geometry: string};
     localBitmapGeometry?: string;
@@ -311,7 +312,7 @@ export function syncImageOverlayTranslatedAttribute(): void {
     if (!host) return;
     let hasTranslated = false;
     for (const state of runtimeStore.activeStates) {
-        if (state.phase === 'translated' && state.translatedImage && state.image.isConnected) {
+        if (state.phase === 'translated' && (state.translatedImage || state.hasHybridCompositor) && state.image.isConnected) {
             hasTranslated = true;
             break;
         }

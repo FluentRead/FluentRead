@@ -33,7 +33,7 @@ import {chooseTargetHumanCaptionTrack, getCaptionPlatform, isMeetingCaptionPlatf
 import {findPlatformControlMount, findPlatformPlayerRoot, hasStreamingControlBar, readPlatformTranscriptCue} from './platformProfiles';
 import {VideoReadingAnnotationSession} from './readingAnnotationSession';
 import {annotateVideoReading} from './readingAnnotationClient';
-import {createVideoPlayerMenu, renderVideoMenuMode, renderVideoMenuModeShortcut, renderVideoSubtitleOrder, renderVideoSubtitleTiming, handleVideoMenuNavigation, handleVideoMenuDisclosure, closeVideoMenuDisclosure, resetVideoMenuDisclosures, setVideoMenuToolsOpen} from './playerMenu';
+import {createVideoPlayerMenu, createVideoSubtitleButtonIcon, renderVideoMenuMode, renderVideoMenuModeShortcut, renderVideoSubtitleOrder, renderVideoSubtitleTiming, handleVideoMenuNavigation, handleVideoMenuDisclosure, closeVideoMenuDisclosure, resetVideoMenuDisclosures, setVideoMenuToolsOpen} from './playerMenu';
 import {createVideoSubtitleStyle, normalizeVideoSubtitleDisplayMode, refreshVideoUiText, VIDEO_TRANSLATION_BUTTON_ID, VIDEO_TRANSLATION_MENU_ID, VIDEO_TRANSLATION_ACTIVE_CLASS} from './ui';
 import {getVideoPretranslationWindowMs, getVideoServiceLabel} from './serviceProfile';
 import {createCourseSubtitleTools} from './courseSubtitleTools';
@@ -270,15 +270,15 @@ export function mountPlatformCaptions(ports: PlatformCaptionPorts): () => void {
                 #${VIDEO_TRANSLATION_MENU_ID} .fluent-read-video-menu-switch::after{content:'';position:absolute;width:12px;height:12px;top:3px;left:3px;border-radius:50%;background:var(--fr-video-menu-text)}
                 #${VIDEO_TRANSLATION_MENU_ID} .fluent-read-video-menu-switch[aria-checked="true"]{background:var(--fr-video-menu-brand)!important}
                 #${VIDEO_TRANSLATION_MENU_ID} .fluent-read-video-menu-switch[aria-checked="true"]::after{left:15px}
-                #${VIDEO_TRANSLATION_MENU_ID} [hidden]{display:none!important}`;
+                #${VIDEO_TRANSLATION_MENU_ID} [hidden]{display:none!important}
+                #${VIDEO_TRANSLATION_BUTTON_ID} .fluent-read-video-subtitle-button-icon{width:min(22px,78%)!important;height:min(22px,78%)!important}
+                #${VIDEO_TRANSLATION_BUTTON_ID}::before{bottom:min(3px,8%)!important}`;
             courseButton = document.createElement('button'); courseButton.type = 'button';
             courseButton.id = VIDEO_TRANSLATION_BUTTON_ID;
             courseButton.className = 'fluent-read-video-subtitle-button fluent-read-video-ui notranslate';
             courseButton.setAttribute('aria-haspopup', 'menu'); courseButton.setAttribute('aria-expanded', 'false');
             courseButton.setAttribute('aria-controls', VIDEO_TRANSLATION_MENU_ID);
-            const icon = document.createElement('img'); icon.className = 'fluent-read-video-subtitle-button-icon'; icon.alt = ''; icon.setAttribute('aria-hidden', 'true');
-            if (ports.iconUrl) icon.src = ports.iconUrl;
-            courseButton.appendChild(icon);
+            courseButton.appendChild(createVideoSubtitleButtonIcon(document));
             courseMenu = createVideoPlayerMenu(config.uiLanguage, true);
             courseMenu.dataset.course = course || platform;
             courseMenu.toggleAttribute('data-original-download-only', !courseTools);

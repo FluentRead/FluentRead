@@ -214,65 +214,108 @@ visibility: hidden !important;
 visibility: hidden !important;
 }
 #${translationButtonId} {
+position: relative !important;
 display: inline-flex !important;
 align-items: center !important;
 justify-content: center !important;
 align-self: center !important;
 flex: 0 0 auto !important;
-width: 32px !important;
-height: 32px !important;
+width: 38px !important;
+height: 38px !important;
 margin: 0 !important;
 padding: 0 !important;
 border: 0 !important;
+border-radius: 9999px !important;
 background: transparent !important;
 color: #fff !important;
 cursor: pointer !important;
 font: inherit !important;
 line-height: 1 !important;
 vertical-align: middle !important;
-opacity: .52 !important;
-transition: opacity 160ms cubic-bezier(0.23, 1, 0.32, 1) !important;
+opacity: .85 !important;
+transition: opacity 150ms cubic-bezier(0.23, 1, 0.32, 1), background-color 150ms cubic-bezier(0.23, 1, 0.32, 1), color 150ms cubic-bezier(0.23, 1, 0.32, 1) !important;
+}
+#${translationButtonId}::before {
+content: '' !important;
+position: absolute !important;
+left: 50% !important;
+bottom: 4px !important;
+width: 14px !important;
+height: 2px !important;
+border-radius: 9999px !important;
+background: #ef4776 !important;
+opacity: 0 !important;
+transform: translateX(-50%) scaleX(0) !important;
+pointer-events: none !important;
+transition: transform 160ms cubic-bezier(0.23, 1, 0.32, 1), opacity 140ms cubic-bezier(0.23, 1, 0.32, 1), background-color 150ms cubic-bezier(0.23, 1, 0.32, 1) !important;
 }
 #${translationButtonId}[${playerProgressAttribute}] {
 width: auto !important;
-min-width: 32px !important;
-gap: 4px !important;
+min-width: 38px !important;
+padding: 0 8px !important;
+gap: 5px !important;
 white-space: nowrap !important;
 }
 #${translationButtonId}[${playerProgressAttribute}]::after {
 content: attr(${playerProgressAttribute}) !important;
 display: inline-block !important;
-color: rgba(255, 255, 255, .82) !important;
+color: #fff !important;
 font-size: 11px !important;
 font-weight: 600 !important;
 font-variant-numeric: tabular-nums !important;
 line-height: 1 !important;
 white-space: nowrap !important;
+text-shadow: 0 1px 2px rgba(0, 0, 0, .52) !important;
 }
 #${translationButtonId}.${translationActiveClass} {
-opacity: .72 !important;
+opacity: 1 !important;
+}
+#${translationButtonId}.${translationActiveClass}::before {
+opacity: 1 !important;
+transform: translateX(-50%) scaleX(1) !important;
 }
 #${translationButtonId}:is(:hover, :focus-visible, [aria-expanded="true"]),
 #${translationButtonId}.${translationActiveClass}:is(:hover, :focus-visible, [aria-expanded="true"]) {
-opacity: .94 !important;
+opacity: 1 !important;
+background: rgba(255, 255, 255, .16) !important;
 }
 #${translationButtonId}:focus-visible {
-outline: 2px solid rgba(255, 255, 255, .86) !important;
+outline: 2px solid rgba(255, 255, 255, .9) !important;
 outline-offset: -2px !important;
-border-radius: 6px !important;
 }
 #${translationButtonId} .fluent-read-video-subtitle-button-icon {
 display: block !important;
-width: 16px !important;
-height: 16px !important;
-border-radius: 4px !important;
+flex: 0 0 auto !important;
+width: 22px !important;
+height: 22px !important;
+max-width: 100% !important;
+max-height: 100% !important;
+margin: 0 !important;
+padding: 0 !important;
+border: 0 !important;
+border-radius: 0 !important;
 background: transparent !important;
 box-shadow: none !important;
-object-fit: cover !important;
-overflow: hidden !important;
+overflow: visible !important;
+fill: none !important;
+stroke: currentColor !important;
+stroke-linecap: round !important;
+stroke-linejoin: round !important;
 transform: translateY(0) !important;
-filter: grayscale(1) brightness(1.02) drop-shadow(0 1px 2px rgba(0, 0, 0, .24)) !important;
-transition: filter 160ms cubic-bezier(0.23, 1, 0.32, 1), transform 120ms cubic-bezier(0.23, 1, 0.32, 1) !important;
+filter: drop-shadow(0 1px 2px rgba(0, 0, 0, .44)) !important;
+transition: transform 110ms cubic-bezier(0.23, 1, 0.32, 1) !important;
+}
+#${translationButtonId} .fluent-read-video-subtitle-button-icon :is(g, path, rect) {
+fill: none !important;
+stroke: currentColor !important;
+stroke-linecap: round !important;
+stroke-linejoin: round !important;
+}
+#${translationButtonId} .fluent-read-video-subtitle-button-icon-arcs path {
+stroke-width: 1.65 !important;
+}
+#${translationButtonId} .fluent-read-video-subtitle-button-icon-glyphs :is(path, rect) {
+stroke-width: 1.75 !important;
 }
 #${translationButtonId}.fluent-read-video-subtitle-x-button {
 width: 28px !important;
@@ -280,32 +323,37 @@ height: 28px !important;
 }
 #${translationButtonId}.fluent-read-video-subtitle-x-button[${playerProgressAttribute}] {
 width: auto !important;
+min-width: 28px !important;
+padding: 0 6px !important;
 }
-#${translationButtonId}.${translationActiveClass} .fluent-read-video-subtitle-button-icon {
-background: transparent !important;
-box-shadow: 0 0 0 1px rgba(255, 255, 255, .24) !important;
-filter: grayscale(1) brightness(1.16) contrast(1.04) drop-shadow(0 1px 2px rgba(0, 0, 0, .28)) !important;
+#${translationButtonId}.fluent-read-video-subtitle-x-button .fluent-read-video-subtitle-button-icon {
+width: 18px !important;
+height: 18px !important;
 }
-#${translationButtonId}:not(.${translationActiveClass}) .fluent-read-video-subtitle-button-icon {
-background: transparent !important;
-box-shadow: none !important;
-filter: grayscale(1) brightness(1.02) drop-shadow(0 1px 2px rgba(0, 0, 0, .24)) !important;
-}
-#${translationButtonId}:is(:hover, :focus-visible, [aria-expanded="true"]) .fluent-read-video-subtitle-button-icon {
-filter: grayscale(.72) brightness(1.08) drop-shadow(0 1px 2px rgba(0, 0, 0, .28)) !important;
-}
-#${translationButtonId}.${translationActiveClass}:is(:hover, :focus-visible, [aria-expanded="true"]) .fluent-read-video-subtitle-button-icon {
-box-shadow: 0 0 0 1px rgba(255, 255, 255, .3) !important;
-filter: grayscale(.32) brightness(1.04) drop-shadow(0 1px 2px rgba(0, 0, 0, .3)) !important;
+#${translationButtonId}.fluent-read-video-subtitle-x-button::before {
+bottom: 2px !important;
+width: 12px !important;
 }
 #${translationButtonId}:active .fluent-read-video-subtitle-button-icon {
-transform: scale(.94) !important;
+transform: scale(.92) !important;
 }
-#${translationButtonId}#${translationButtonId}[${playerStatusAttribute}="error"] .fluent-read-video-subtitle-button-icon {
-box-shadow: 0 0 0 1.5px rgba(235, 202, 132, .88) !important;
+#${translationButtonId}#${translationButtonId}[${playerStatusAttribute}="error"] {
+opacity: 1 !important;
+color: #ebca84 !important;
 }
-#${translationButtonId}#${translationButtonId}[${playerStatusAttribute}="retrying"] .fluent-read-video-subtitle-button-icon {
-box-shadow: 0 0 0 1.5px rgba(235, 202, 132, .62) !important;
+#${translationButtonId}#${translationButtonId}[${playerStatusAttribute}="error"]::before {
+opacity: 1 !important;
+background: #ebca84 !important;
+transform: translateX(-50%) scaleX(1) !important;
+}
+#${translationButtonId}#${translationButtonId}[${playerStatusAttribute}="retrying"] {
+opacity: 1 !important;
+color: rgba(235, 202, 132, .9) !important;
+}
+#${translationButtonId}#${translationButtonId}[${playerStatusAttribute}="retrying"]::before {
+opacity: 1 !important;
+background: rgba(235, 202, 132, .72) !important;
+transform: translateX(-50%) scaleX(1) !important;
 }
 .${fallbackControlsClass} {
 position: absolute !important;

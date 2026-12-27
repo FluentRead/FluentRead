@@ -515,7 +515,13 @@ describe('完整课程字幕公共挂载', () => {
         const f = courseFixture('bilibili'); const dispose = f.start();
         expect(f.fetch).not.toHaveBeenCalled(); expect(f.manifest).not.toHaveBeenCalled();
         const button = f.menu().querySelector<HTMLButtonElement>('[aria-haspopup="menu"]')!; expect(button.classList.contains('fluent-read-video-subtitle-active')).toBe(false);
-        expect(button.querySelector('img')?.getAttribute('src')).toBe('chrome-extension://fixture/icon/128.png');
+        expect(button.querySelector('img')).toBeNull();
+        const icon = button.querySelector('svg.fluent-read-video-subtitle-button-icon');
+        expect(icon?.getAttribute('viewBox')).toBe('0 0 24 24');
+        expect(icon?.getAttribute('aria-hidden')).toBe('true');
+        expect(icon?.querySelectorAll('.fluent-read-video-subtitle-button-icon-arcs path')).toHaveLength(4);
+        expect(icon?.querySelectorAll('.fluent-read-video-subtitle-button-icon-glyphs path')).toHaveLength(3);
+        expect(icon?.querySelector('.fluent-read-video-subtitle-button-icon-glyphs rect')).not.toBeNull();
         expect(button.textContent).toBe('');
         expect(f.menu().querySelector('[data-subtitle-format]')).not.toBeNull();
         expect(f.menu().querySelector<HTMLButtonElement>('[data-action="open-sentence-learning"]')!.disabled).toBe(true);

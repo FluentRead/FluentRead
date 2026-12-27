@@ -970,15 +970,17 @@ footer > button { justify-self: end; }
 :root[data-fluentread-android-popup] .popup-shell .fluentread-diagnostic { flex-basis: 46px; width: 46px; height: 46px; }
 :root[data-fluentread-android-popup] .popup-shell .fluentread-diagnostic .diagnostic-close { flex-basis: 46px; }
 
-/* 语言列表 teleport 到 body；专属类只约束 Popup，不改变 Options 和其他 UiSelect。 */
+/* 语言列表 teleport 到 body；专属类只约束 Popup，不改变 Options 和其他 UiSelectLite。 */
 @media (any-pointer: coarse) {
-  :root .popup-shell[data-interface-skin] .language-pair .popup-language-select .el-select__wrapper { min-width: 46px; min-height: 46px; }
-  :root .popup-shell .popup-language-select :is(.el-select__input, .el-select__selected-item) { font-size: 16px; }
-  :root .fluentread-popup-language-popper .el-select-dropdown__item { min-height: 46px; font-size: 16px; }
+  :root .popup-shell[data-interface-skin] .language-pair .popup-language-select.fr-select-lite__trigger { min-width: 46px; min-height: 46px; }
+  :root .popup-shell .popup-language-select .fr-select-lite__label { font-size: 16px; }
+  :root .fluentread-popup-language-popper .fr-select-lite__search { font-size: 16px; }
+  :root .fluentread-popup-language-popper .fr-select-lite__option { min-height: 46px; font-size: 16px; }
 }
-:root[data-fluentread-android-popup] .popup-shell[data-interface-skin] .language-pair .popup-language-select .el-select__wrapper { min-width: 46px; min-height: 46px; }
-:root[data-fluentread-android-popup] .popup-shell .popup-language-select :is(.el-select__input, .el-select__selected-item) { font-size: 16px; }
-:root[data-fluentread-android-popup] .fluentread-popup-language-popper .el-select-dropdown__item { min-height: 46px; font-size: 16px; }
+:root[data-fluentread-android-popup] .popup-shell[data-interface-skin] .language-pair .popup-language-select.fr-select-lite__trigger { min-width: 46px; min-height: 46px; }
+:root[data-fluentread-android-popup] .popup-shell .popup-language-select .fr-select-lite__label { font-size: 16px; }
+:root[data-fluentread-android-popup] .fluentread-popup-language-popper .fr-select-lite__search { font-size: 16px; }
+:root[data-fluentread-android-popup] .fluentread-popup-language-popper .fr-select-lite__option { min-height: 46px; font-size: 16px; }
 /* 变量只在触屏菜单打开时存在；极矮视口优先保留关闭，选项仍由自己的 scrollbar 滚动。 */
 .fluentread-popup-language-popper[style*="--fluentread-popup-language-height"] .el-select-dropdown {
   display: flex; flex-direction: column; max-height: max(0px, calc(var(--fluentread-popup-language-height) - 10px)); overflow: hidden;

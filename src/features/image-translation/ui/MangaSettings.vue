@@ -183,7 +183,7 @@ function addSite() {
 <style scoped>
 .manga-settings { display: grid; width: min(100%, 1080px); margin-inline: auto; gap: 20px; }
 .manga-settings :deep(.settings-group), .manga-settings :deep(.settings-disclosure) { margin-bottom: 0; }
-.manga-engine-control { display: grid; justify-items: end; gap: 6px; min-width: 0; }
+.manga-engine-control { display: grid; grid-template-columns: minmax(0, 1fr); justify-items: stretch; width: 100%; gap: 6px; min-width: 0; }
 .manga-engine-error { margin: 0; font-size: var(--fr-text-xs, 11px); line-height: 1.5; }
 .manga-resource-body { padding: 16px 20px 20px; border-top: 1px solid var(--fr-color-line, var(--line)); }
 .manga-sites { padding: 16px 20px 20px; }

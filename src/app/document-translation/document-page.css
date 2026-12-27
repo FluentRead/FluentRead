@@ -52,7 +52,7 @@ input{accent-color:var(--brand);}
 .batch-toolbar > .batch-start{border-color:transparent;color:var(--fr-on-brand);background:var(--fr-color-brand-action-gradient);}
 .batch-toolbar > label{display:flex;width:100%;min-width:0;align-items:center;justify-content:space-between;gap:6px;color:var(--muted);font-size:var(--fr-text-sm);}
 .batch-status.idle{display:none;}
-.batch-output{width:108px;}
+.batch-output{width:100%;min-width:108px;}
 .batch-files{display:flex;flex-direction:column;gap:8px;margin:0;padding:0;list-style:none;}
 .batch-files li{display:grid;grid-template-columns:minmax(0, 1fr) auto;align-items:center;gap:8px;padding:10px 10px 10px 12px;border:1px solid var(--fr-border-subtle);border-radius:var(--fr-radius-lg);background:var(--fr-color-surface);box-shadow:var(--fr-shadow-xs);}
 .batch-files li:hover{border-color:var(--fr-color-line-strong);background:var(--fr-color-surface-hover);}
@@ -165,7 +165,7 @@ input{accent-color:var(--brand);}
 .docx-document-reader.bilingual .docx-source, .docx-document-reader.bilingual .docx-translation{margin:0;}
 .docx-document-reader.bilingual .docx-role-paragraph .docx-translation,
 .docx-document-reader.bilingual .docx-role-list-item .docx-translation{font-weight:500;}}
-.delimited-column-picker{flex:none;width:min(128px, 32vw);}
+.delimited-column-picker{flex:none;width:min(160px, 100%);}
 .delimited-column-count{flex:none;white-space:nowrap;color:var(--ink);font-size:var(--fr-text-sm);font-variant-numeric:tabular-nums;}
 .delimited-table-scroll{width:100%;max-width:100%;overflow-x:auto;-webkit-overflow-scrolling:touch;}
 .delimited-spreadsheet{width:max-content;min-width:100%;border-collapse:separate;border-spacing:0;table-layout:auto;}

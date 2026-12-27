@@ -95,7 +95,7 @@
   align-items: center;
   gap: var(--fr-space-2);
   box-sizing: border-box;
-  width: clamp(176px, 18vw, 216px);
+  width: clamp(188px, 19vw, 232px);
   max-width: 100%;
   height: var(--fr-stats-control-height, 36px);
   min-height: var(--fr-stats-control-height, 36px);
@@ -1288,7 +1288,9 @@ figure.fr-stats-card {
   display: flex;
   flex-direction: column;
   gap: 6px;
-  width: 148px;
+  min-width: 148px;
+  width: auto;
+  max-width: 100%;
 }
 
 .fr-stats-dashboard .fr-stats-log-filter .fluentread-select .el-select__wrapper {

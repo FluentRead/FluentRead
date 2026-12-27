@@ -473,6 +473,71 @@ describe('UiSelectLite (zero-Element-Plus combobox/listbox)', () => {
     expect(trigger.getAttribute('aria-expanded')).toBe('false');
   });
 
+  it('anchors popper to the edge with room to expand across both viewport halves and narrow viewports', async () => {
+    vi.stubGlobal('innerWidth', 320);
+    vi.stubGlobal('innerHeight', 600);
+    activeContainer = doc.createElement('div');
+    doc.body.appendChild(activeContainer);
+    activeApp = createApp({
+      setup: () => () => h(UiSelectLite, {
+        modelValue: 'en',
+        filterable: true,
+        options: [{value: 'en', label: 'English / 英语'}],
+      }),
+    });
+    activeApp.mount(activeContainer);
+    await settle();
+
+    const trigger = activeContainer.querySelector<HTMLButtonElement>('[role="combobox"]')!;
+    const setRect = (left: number, right: number) => {
+      Object.defineProperty(trigger, 'getBoundingClientRect', {
+        configurable: true,
+        value: () => ({top: 80, bottom: 118, left, right, width: right - left, height: 38}),
+      });
+    };
+
+    // Right half with ample leftward space (Popup target language case: 185..305 in 320px)
+    setRect(185, 305);
+    trigger.click();
+    await settle();
+    let popper = doc.querySelector<HTMLElement>('.fr-select-lite-popper')!;
+    expect(popper.style.right).toBe('15px');
+    expect(popper.style.left).toBe('');
+    expect(popper.style.maxWidth).toBe('297px');
+    trigger.dispatchEvent(keyEvent('Escape'));
+    await settle();
+
+    // Right half too close to left edge for 220px min-width -> clamps right: 8px
+    setRect(160, 210);
+    trigger.click();
+    await settle();
+    popper = doc.querySelector<HTMLElement>('.fr-select-lite-popper')!;
+    expect(popper.style.right).toBe('8px');
+    expect(popper.style.maxWidth).toBe('304px');
+    trigger.dispatchEvent(keyEvent('Escape'));
+    await settle();
+
+    // Left half with ample rightward space (Popup source language case: 15..135 in 320px)
+    setRect(15, 135);
+    trigger.click();
+    await settle();
+    popper = doc.querySelector<HTMLElement>('.fr-select-lite-popper')!;
+    expect(popper.style.left).toBe('15px');
+    expect(popper.style.right).toBe('');
+    expect(popper.style.maxWidth).toBe('297px');
+    trigger.dispatchEvent(keyEvent('Escape'));
+    await settle();
+
+    // Left half too close to right edge for 220px min-width -> clamps left: 8px
+    setRect(110, 180);
+    trigger.click();
+    await settle();
+    popper = doc.querySelector<HTMLElement>('.fr-select-lite-popper')!;
+    expect(popper.style.left).toBe('8px');
+    expect(popper.style.maxWidth).toBe('304px');
+    vi.unstubAllGlobals();
+  });
+
   it('ignores updatePosition safely when unmounted synchronously on visibleChange before nextTick', async () => {
     const shown = ref(true);
     activeContainer = doc.createElement('div');

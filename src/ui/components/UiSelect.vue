@@ -8,7 +8,7 @@
   <ElSelect
     ref="select"
     class="fluentread-select"
-    :class="{'fluentread-select--wrap-label': wrapLabel && !multiple && !menuOpen, 'fluentread-select--menu-open': menuOpen}"
+    :class="{'fluentread-select--wrap-label': wrapLabel && !multiple && (!menuOpen || !filterable), 'fluentread-select--menu-open': menuOpen}"
     :show-arrow="false"
     :offset="6"
     :fit-input-width="true"
@@ -152,7 +152,8 @@ defineExpose({
   white-space: normal;
   text-overflow: clip;
   line-height: var(--fr-leading-ui, 1.45);
-  overflow-wrap: anywhere;
+  overflow-wrap: break-word;
+  word-break: normal;
 }
 .fluentread-select--wrap-label .el-select__placeholder > span { white-space: normal; }
 .fluentread-select-search-icon { width: 15px; height: 15px; flex: none; fill: none; stroke: var(--muted, var(--fr-color-muted)); stroke-width: 1.5; stroke-linecap: round; }
@@ -174,8 +175,10 @@ defineExpose({
 }
 /* 退场菜单及时让出鼠标命中，避免切换选择器时截走松开事件。 */
 .fluentread-select-popper.el-zoom-in-top-leave-active { pointer-events: none; }
-.fluentread-select-popper .el-select-dropdown { max-width: calc(100vw - 26px); border-radius: inherit; }
+.fluentread-select-popper .el-select-dropdown { min-width: min(160px, calc(100vw - 26px)); max-width: calc(100vw - 26px); border-radius: inherit; }
+.fluentread-select-popper--compact .el-select-dropdown { min-width: 0; }
 .fluentread-select-popper--searchable .el-select-dropdown { min-width: min(220px, calc(100vw - 26px)); }
+.fluentread-select-popper--language .el-select-dropdown { min-width: min(360px, calc(100vw - 26px)); }
 .fluentread-select-popper .el-select-dropdown__wrap { max-height: min(320px, 50vh); overscroll-behavior: contain; }
 .fluentread-select-popper .el-select-dropdown__list { padding: var(--fr-space-1, 4px); }
 .fluentread-select-popper .el-select-dropdown__item {
@@ -193,7 +196,8 @@ defineExpose({
   font-size: var(--fr-text-base, 13px);
   line-height: var(--fr-leading-ui, 1.45);
   white-space: normal;
-  overflow-wrap: anywhere;
+  overflow-wrap: break-word;
+  word-break: normal;
 }
 .fluentread-select-popper .el-select-dropdown__item.is-hovering:not(.is-disabled) { background: var(--surface-soft, var(--fr-color-surface-soft)); }
 .fluentread-select-popper .el-select-dropdown__item.is-selected {

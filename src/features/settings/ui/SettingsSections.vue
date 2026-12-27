@@ -54,7 +54,7 @@
         data-testid="translation-language-setting"
         :label="t('settings.general.defaultTargetLanguage')"
       >
-        <el-select v-model="config.to" data-config-field="to" :aria-label="t('settings.general.defaultTargetLanguage')" :placeholder="t('settings.general.targetLanguagePlaceholder')" filterable>
+        <el-select v-model="config.to" popper-class="fluentread-select-popper--language" data-config-field="to" :aria-label="t('settings.general.defaultTargetLanguage')" :placeholder="t('settings.general.targetLanguagePlaceholder')" filterable>
           <el-option v-for="item in options.to" :key="item.value" data-i18n-ignore class="select-left" :label="getMultilingualTargetLanguageLabel(item.value, item.label, language)" :value="item.value" />
         </el-select>
       </SettingsItem>

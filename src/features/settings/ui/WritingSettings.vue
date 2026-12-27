@@ -34,10 +34,10 @@
           <el-select
             v-model="config.writing.language"
             class="writing-default-language"
+            popper-class="fluentread-select-popper--language"
             data-testid="writing-language"
             data-i18n-ignore
             :aria-label="t('inputWriting.writing.outputLanguage')"
-            :wrap-label="false"
             filterable
           >
             <el-option

@@ -109,8 +109,11 @@ const props = withDefaults(defineProps<{
 .settings-item-control :deep(.el-select),
 .settings-item-control :deep(.el-input),
 .settings-item-control :deep(.el-input-number),
-.settings-item-control :deep(.hotkey-config) {
+.settings-item-control :deep(.hotkey-config),
+.settings-item-control > :deep(div:has(> .el-select:only-child)),
+.settings-item-control > :deep(div:has(> .el-select + :is(p, small, [role="alert"], [role="status"]):last-child)) {
   width: 100%;
+  min-width: 0;
   max-width: 360px;
 }
 
@@ -149,7 +152,9 @@ const props = withDefaults(defineProps<{
   .settings-item-control :deep(.el-select),
   .settings-item-control :deep(.el-input),
   .settings-item-control :deep(.el-input-number),
-  .settings-item-control :deep(.hotkey-config) { max-width: none; }
+  .settings-item-control :deep(.hotkey-config),
+  .settings-item-control > :deep(div:has(> .el-select:only-child)),
+  .settings-item-control > :deep(div:has(> .el-select + :is(p, small, [role="alert"], [role="status"]):last-child)) { max-width: none; }
 
   .settings-item:not(.stacked):has(> .settings-item-control > .el-switch) {
     grid-template-columns: minmax(0, 1fr) auto;

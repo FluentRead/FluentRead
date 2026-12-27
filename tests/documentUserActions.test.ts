@@ -766,7 +766,7 @@ describe('document user actions: real editor events and parent consumers', () =>
         await fire(active, 'blur');
         expect(textOf(editor())).toContain('所有片段都已有译文。');
         expect(walk(editor()).filter(node => node.tag === 'textarea')).toHaveLength(0);
-        expect(textOf(taskbar())).toContain('翻译完成');
+        expect(textOf(taskbar())).toContain('已完成');
         await fire(button('阅读'), 'click');
         const download = await downloadReady();
         await requestDownloadVersion('translated', download);
@@ -856,13 +856,13 @@ describe('document user actions: real editor events and parent consumers', () =>
         // 片段很少时不下这个判断。
         await importFiles(file('short.txt', lines.slice(0, 2).join('\n\n')));
         await fire(translateButton(), 'click');
-        await vi.waitFor(() => expect(textOf(taskbar())).toContain('翻译完成'));
+        await vi.waitFor(() => expect(textOf(taskbar())).toContain('已完成'));
         expect(textOf(taskbar())).not.toContain('译文与原文相同');
         // 大部分片段有了不同的译文时照常显示完成。
         ports.batch.mockImplementation(async (sources: string[]) => sources.map(source => `T:${source}`));
         await importFiles(file('real.txt', lines.join('\n\n')));
         await fire(translateButton(), 'click');
-        await vi.waitFor(() => expect(textOf(taskbar())).toContain('翻译完成'));
+        await vi.waitFor(() => expect(textOf(taskbar())).toContain('已完成'));
         expect(textOf(taskbar())).not.toContain('译文与原文相同');
     });
 
@@ -1205,7 +1205,7 @@ describe('document user actions: confirmation and task consumers', () => {
         expect(textarea(0).value).toBe('keep until confirmed');
         await fire(find(node => node.props['data-testid'] === 'workspace-back-button'), 'click');
         await fire(button('打开新文件', confirmation), 'click');
-        expect(textOf(root)).toContain('document.landing.dropTitle');
+        expect(textOf(root)).toContain('document.landing.title');
         expect(walk(root).some(node => node.tag === 'textarea')).toBe(false);
         await importFiles(file('new.txt'));
         await openProofreadEditor();
@@ -1225,7 +1225,7 @@ describe('document user actions: confirmation and task consumers', () => {
         await fire(button('重新翻译', confirmation), 'click');
         expect(ports.batch).toHaveBeenCalledWith(['Original text.'], 'restart.txt', expect.objectContaining({targetLanguage: 'fr'}));
         expect(textarea(0).value).toBe('T:Original text.');
-        expect(textOf(taskbar())).toContain('翻译完成');
+        expect(textOf(taskbar())).toContain('已完成');
     });
 
     it('pauses a single document after one real batch, rejects late completion and resumes only unfinished segments', async () => {
@@ -1259,7 +1259,7 @@ describe('document user actions: confirmation and task consumers', () => {
         expect(await activityText()).toContain('第 1 段文档翻译失败：provider offline');
         expect(textOf(translateButton())).toBe('document.translationRecovery.retry');
         await fire(translateButton(), 'click');
-        expect(textOf(taskbar())).toContain('翻译完成');
+        expect(textOf(taskbar())).toContain('已完成');
         expect(await activityText()).not.toContain('provider offline');
         expect(ports.batch).toHaveBeenCalledTimes(2);
     });
@@ -1275,7 +1275,7 @@ describe('document user actions: confirmation and task consumers', () => {
         const waitingText = await activityText();
         expect(waitingText).toContain('翻译服务暂时没有响应，将自动重试'); expect(waitingText).toContain('2s'); expect(waitingText).toContain('document.translationProgress.waitingRetry');
         expect(waits).toEqual([2000]); expect(ports.batch).toHaveBeenCalledTimes(1);
-        release!(); await vi.waitFor(() => expect(textOf(taskbar())).toContain('翻译完成'));
+        release!(); await vi.waitFor(() => expect(textOf(taskbar())).toContain('已完成'));
         expect(ports.batch).toHaveBeenCalledTimes(2); expect(await activityText()).not.toContain('429 rate limited');
         // 预算用尽后停下，并给出最后一次失败的原因。
         Object.assign(documentRetryBackoff, {maxWaitMs: 6000, sleep: async (milliseconds: number) => {waits.push(milliseconds);}});
@@ -1304,7 +1304,7 @@ describe('document user actions: confirmation and task consumers', () => {
         expect(pauseButton().props.disabled).not.toBe(true);
         expect(ports.batch).toHaveBeenCalledOnce();
         pendingWait.resolve();
-        await vi.waitFor(() => expect(textOf(taskbar())).toContain('翻译完成'));
+        await vi.waitFor(() => expect(textOf(taskbar())).toContain('已完成'));
         expect(ports.batch).toHaveBeenCalledTimes(2);
         expect(ports.batch.mock.calls[1][0]).toEqual(['First batched passage.', 'Second batched passage.']);
         await openProofreadEditor();
@@ -1380,7 +1380,7 @@ describe('document user actions: confirmation and task consumers', () => {
         await fire(button('document.batch.start'), 'click');
         await vi.waitFor(() => expect(textOf(root)).toContain('document.batch.completed {"count":2}'));
         await selectFile('queue-first.txt');
-        expect(textOf(taskbar())).toContain('翻译完成');
+        expect(textOf(taskbar())).toContain('已完成');
         await openProofreadEditor();
         expect(textarea(0).value).toBe('T:Original text.');
         expect(ports.batch).toHaveBeenCalledTimes(3);
@@ -1398,7 +1398,8 @@ describe('document user actions: confirmation and task consumers', () => {
         await openProofreadEditor();
         expect(textarea(0).value).toBe('first snapshot');
         await selectFile('snapshot-second.txt');
-        expect(textOf(taskbar())).toContain('准备就绪');
+        expect(textOf(taskbar())).not.toContain('已完成');
+        expect(textOf(translateButton())).toBe('开始翻译');
         await fire(translateButton(), 'click');
         expect(ports.batch.mock.calls.at(-1)![2].targetLanguage).toBe('fr');
     });
@@ -1496,12 +1497,13 @@ describe('document user actions: confirmation and task consumers', () => {
         expect(translatedContent).toContain('T:First paragraph.');
         expect(translatedContent).not.toContain('\nFirst paragraph.');
 
-        // 6. More menu "retranslate all" clears old translations and starts fresh translation.
+        // 6. Dedicated translate split button stays visible on completed docs; its caret menu runs full retranslation.
         ports.batch.mockImplementationOnce(async (sources: string[]) => sources.map(source => `R:${source}`));
-        await openMoreMenu();
-        await fire(find(node => node.tag === 'button' && textOf(node).includes('重新翻译'), find(node => node.props['data-testid'] === 'workspace-more-menu')), 'click');
+        expect(textOf(find(node => node.props['data-testid'] === 'translate-split-primary', taskbar()))).toBe('重新翻译');
+        await fire(find(node => node.props['data-testid'] === 'translate-split-caret', taskbar()), 'click');
+        await fire(find(node => node.props['data-testid'] === 'translate-menu-retranslate-all', taskbar()), 'click');
         await vi.waitFor(() => expect(ports.batch).toHaveBeenCalledTimes(2));
-        await vi.waitFor(() => expect(textOf(taskbar())).toContain('翻译完成'));
+        await vi.waitFor(() => expect(textOf(taskbar())).toContain('已完成'));
         await openProofreadEditor();
         expect(textarea(0).value).toBe('R:First paragraph.');
         expect(textarea(1).value).toBe('R:Second paragraph.');

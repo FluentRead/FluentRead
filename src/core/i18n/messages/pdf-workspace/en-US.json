@@ -91,7 +91,7 @@
   "workspace.status.translating": "Translating",
   "workspace.status.paused": "Paused",
   "workspace.status.failed": "Interrupted",
-  "workspace.status.complete": "Complete",
+  "workspace.status.complete": "Done",
   "workspace.status.partial": "Partial",
   "workspace.status.sameAsSource": "Translation matches source; try another target language",
   "workspace.status.saveMaterial": "Save to learning",
@@ -99,5 +99,10 @@
   "workspace.status.savingMaterial": "Saving…",
   "workspace.status.focusMode": "Focus mode",
   "workspace.status.exitFocus": "Exit focus",
-  "workspace.topbar.viewSourceUrl": "View original webpage"
+  "workspace.topbar.viewSourceUrl": "View original webpage",
+  "workspace.status.segments": "{total} segments",
+  "workspace.cta.start": "Translate",
+  "workspace.cta.retranslate": "Retranslate",
+  "workspace.cta.retranslateWithSettings": "Apply & translate",
+  "workspace.cta.exportShort": "Export"
 }

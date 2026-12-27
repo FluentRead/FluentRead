@@ -753,9 +753,6 @@ describe('documentbinaryAudit actual DocumentApp SFC ownership', () => {
             return walkHost(root).find(entry => entry.props['data-testid'] === 'download-split-primary')
                 ?? ({props: {disabled: !state.parsedDocument, onClick: () => state.openDownload()}} as any);
         }
-        if (label === '重新翻译') {
-            return {props: {disabled: false, onClick: async () => { state.requestTranslation(); await flush(); }}} as any;
-        }
         if (label === '暂停翻译') {
             const pauseBtn = walkHost(root).find(entry => entry.props['data-testid'] === 'translate-split-primary' && hostText(entry).startsWith('暂停'));
             if (pauseBtn) return pauseBtn;
@@ -766,7 +763,8 @@ describe('documentbinaryAudit actual DocumentApp SFC ownership', () => {
     const restartConfirmation = () => walkHost(root).find(entry => entry.type === 'dialog' && entry.props['aria-labelledby'] === 'confirm-document-heading')!;
     const confirmButton = (label: string) => walkHost(restartConfirmation()).find(entry => entry.type === 'button' && hostText(entry) === label)!;
     const primaryTaskAction = () => {
-        if (walkHost(root).some(entry => entry.props['data-testid'] === 'download-split-button')) return 'download';
+        const downloadSplit = walkHost(root).find(entry => entry.props['data-testid'] === 'download-split-button');
+        if (downloadSplit?.props['data-emphasis'] === 'primary') return 'download';
         if (walkHost(root).some(entry => entry.props['data-testid'] === 'translate-split-button')) return 'translate';
         return walkHost(root).find(entry => entry.props.class === 'toolbar-primary-actions')?.props['data-primary-action'];
     };
@@ -3265,7 +3263,7 @@ it('glossary gate document settings buttons open the modal and translate back to
     expect(state.parsedDocument.segments[0].source).toBe('The agent uses FluentRead.');
     expect(state.pendingAction).toBeNull();
     const status = walk(root).find(entry => entry.props['data-testid'] === 'workspace-topbar' || entry.props.class === 'document-status')!;
-    expect(text(status)).toContain('翻译完成');
+    expect(text(status)).toContain('已完成');
     expect(ports.i18n).toHaveBeenCalledWith('document.translationProgress.count', {completed: 1, total: 1, percent: 100});
     expect(walk(root).find(entry => entry.props['data-testid'] === 'document-translation-progress')!.props['aria-valuenow']).toBe(100);
 });

@@ -99,5 +99,10 @@
   "workspace.status.savingMaterial": "저장 중…",
   "workspace.status.focusMode": "집중 모드",
   "workspace.status.exitFocus": "집중 모드 종료",
-  "workspace.topbar.viewSourceUrl": "원래 웹페이지 보기"
+  "workspace.topbar.viewSourceUrl": "원래 웹페이지 보기",
+  "workspace.status.segments": "{total}개 문단",
+  "workspace.cta.start": "번역 시작",
+  "workspace.cta.retranslate": "다시 번역",
+  "workspace.cta.retranslateWithSettings": "새 설정으로 번역",
+  "workspace.cta.exportShort": "내보내기"
 }

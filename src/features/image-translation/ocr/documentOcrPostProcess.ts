@@ -113,9 +113,11 @@ export function collectDocumentOcrLines(
         };
         if (bbox.x1 <= bbox.x0 || bbox.y1 <= bbox.y0) continue;
 
-        const vertical = !item.quarterTurn && !english && (bbox.y1 - bbox.y0) > (bbox.x1 - bbox.x0) * 1.8
-            && CJK_SCRIPT_PATTERN.test(text);
-        const metrics = estimateDocumentLineMetrics(text, bbox, vertical);
+        const compactLen = text.replace(/\s+/gu, '').length;
+        const tallVertical = (bbox.y1 - bbox.y0) > (bbox.x1 - bbox.x0) * 1.8 && compactLen >= 3;
+        const vertical = !item.quarterTurn && !english && tallVertical && CJK_SCRIPT_PATTERN.test(text);
+        const verticalMetrics = vertical || (tallVertical && (Boolean(item.quarterTurn) || (bbox.y1 - bbox.y0) > (bbox.x1 - bbox.x0) * 2.2));
+        const metrics = estimateDocumentLineMetrics(text, bbox, verticalMetrics);
         const needsReview = (isNumeric && item.confidence < REVIEW_NUMERIC_CONFIDENCE)
             || (!isNumeric && item.confidence < REVIEW_TEXT_CONFIDENCE);
 

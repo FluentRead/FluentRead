@@ -88,10 +88,10 @@
   "workspace.mode.bilingual": "雙語",
   "workspace.mode.translated": "譯文",
   "workspace.status.ready": "準備就緒",
-  "workspace.status.translating": "正在翻譯",
+  "workspace.status.translating": "翻譯中",
   "workspace.status.paused": "已暫停",
   "workspace.status.failed": "翻譯中斷",
-  "workspace.status.complete": "翻譯完成",
+  "workspace.status.complete": "已完成",
   "workspace.status.partial": "部分完成",
   "workspace.status.sameAsSource": "譯文與原文相同，可換目標語言",
   "workspace.status.saveMaterial": "加入學習材料",
@@ -99,5 +99,10 @@
   "workspace.status.savingMaterial": "儲存中…",
   "workspace.status.focusMode": "專注閱讀",
   "workspace.status.exitFocus": "離開專注閱讀",
-  "workspace.topbar.viewSourceUrl": "檢視原網頁"
+  "workspace.topbar.viewSourceUrl": "檢視原網頁",
+  "workspace.status.segments": "{total} 段",
+  "workspace.cta.start": "開始翻譯",
+  "workspace.cta.retranslate": "重新翻譯",
+  "workspace.cta.retranslateWithSettings": "按新設定翻譯",
+  "workspace.cta.exportShort": "匯出"
 }

@@ -14,10 +14,12 @@
     <WorkspaceTopbar
       v-if="!focusMode"
       :title="documentHeading"
-      :status-text="statusLabel"
+      :status-text="compactStatusText"
       :progress="progress"
       :show-progress="showTranslationProgress"
       :progress-label="translationProgressLabel"
+      :compact-progress-text="compactProgressText"
+      :status-tooltip="statusMetaTooltip"
       :translated-meta-label="translatedMetaLabel"
       :translated-meta-tooltip="translatedMetaTooltip"
       :article-source-url="articleSourceUrl"
@@ -33,6 +35,7 @@
       :preset-languages="presetLanguageDisplay"
       :preset-tooltip="presetTooltip"
       :cta-state="ctaState"
+      :has-translation="hasTranslation"
       :jit-active="jitModeActive"
       :show-primary-cta="Boolean(translating || jitModeActive || activeSegments.length || needsOcr)"
       :translate-label="translationActionLabel"
@@ -1371,14 +1374,28 @@ const statusLabel = computed(() => translating.value
                   ? wsText('workspace.status.partial')
                   : wsText('workspace.status.ready'));
 
-const translationActionLabel = computed(() => settingsChanged.value ? '按新设置翻译' : translationComplete.value ? '重新翻译' : runState.value === 'failed' ? t('document.translationRecovery.retry') : hasTranslation.value || runState.value === 'paused' ? wsText('split.translate.resume') : '开始翻译');
+const compactStatusText = computed(() => {
+  if (!translating.value && !jitModeActive.value && !pdfFigureProgress.value && runState.value === 'ready' && !needsOcr.value && !hasTranslation.value && activeSegments.value.length > 0) {
+    return '';
+  }
+  return statusLabel.value;
+});
+const compactProgressText = computed(() => {
+  const total = activeSegments.value.length;
+  if (!showTranslationProgress.value || !total) return '';
+  if (translating.value || jitModeActive.value) return `${completedSegments.value}/${total} (${progress.value}%)`;
+  if (translationComplete.value) return wsText('workspace.status.segments', {total});
+  if (hasTranslation.value || runState.value === 'paused' || runState.value === 'failed') return `${completedSegments.value}/${total}`;
+  return wsText('workspace.status.segments', {total});
+});
+const translationActionLabel = computed(() => settingsChanged.value ? wsText('workspace.cta.retranslateWithSettings') : translationComplete.value ? wsText('workspace.cta.retranslate') : runState.value === 'failed' ? t('document.translationRecovery.retry') : hasTranslation.value || runState.value === 'paused' ? wsText('split.translate.resume') : wsText('workspace.cta.start'));
 const previousTranslatedServiceLabel = computed(() => {
   const serviceId = readTranslatedServiceFromFingerprint(taskFingerprint.value);
   if (!serviceId) return '';
   return serviceOptions.value.find(item => item.value === serviceId)?.label || serviceId;
 });
 const translatedMetaTime = computed(() => (hasTranslation.value && !translating.value ? formatDocumentTranslatedTime(activeTask.value?.translatedAt, language.value) : ''));
-const translatedMetaLabel = computed(() => (translatedMetaTime.value ? t('document.landing.translatedAt', {time: translatedMetaTime.value}) : ''));
+const translatedMetaLabel = computed(() => translatedMetaTime.value);
 const translatedMetaTooltip = computed(() => {
   const timestamp = activeTask.value?.translatedAt;
   if (!translatedMetaTime.value || !timestamp) return '';
@@ -1387,6 +1404,7 @@ const translatedMetaTooltip = computed(() => {
     ? t('document.landing.translatedWithServiceAt', {service: previousTranslatedServiceLabel.value, time: exactTime})
     : t('document.landing.translatedAt', {time: exactTime});
 });
+const statusMetaTooltip = computed(() => [translationProgressLabel.value, translatedMetaTooltip.value].filter(Boolean).join(' · '));
 
 const originalDownloadSource = computed<OriginalDocumentDownloadSource | null>(() => {
   const item = activeTask.value;
@@ -1583,6 +1601,7 @@ const topbarLabels = computed<WorkspaceTopbarLabels>(() => ({
   pause: t('document.batch.pause'),
   pausePercent: wsText('workspace.cta.pause', {percent: progress.value}),
   exportBilingual: wsText('workspace.cta.exportBilingual'),
+  exportShort: wsText('workspace.cta.exportShort'),
   exporting: wsText('split.download.exporting'),
   moreTranslateActions: wsText('split.translate.moreActions'),
   moreExportActions: wsText('split.download.moreActions'),

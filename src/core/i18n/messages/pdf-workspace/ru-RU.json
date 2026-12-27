@@ -99,5 +99,10 @@
   "workspace.status.savingMaterial": "Сохранение…",
   "workspace.status.focusMode": "Режим фокуса",
   "workspace.status.exitFocus": "Выйти",
-  "workspace.topbar.viewSourceUrl": "Открыть исходную страницу"
+  "workspace.topbar.viewSourceUrl": "Открыть исходную страницу",
+  "workspace.status.segments": "{total} сегм.",
+  "workspace.cta.start": "Перевести",
+  "workspace.cta.retranslate": "Перевести заново",
+  "workspace.cta.retranslateWithSettings": "Перевести с новыми настройками",
+  "workspace.cta.exportShort": "Экспорт"
 }

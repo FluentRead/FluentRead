@@ -523,15 +523,15 @@ async function main() {
         }
         await selectSentence(page, 'fr');
         let snapshot = await shadowSnapshot(page);
-        assert(snapshot.text.includes('免费 AI 讲解') && !snapshot.text.includes('配置 AI 讲解'), '默认卡片没有显示免费入口');
-        const entry = find(snapshot.host, n => n.nodeName === 'BUTTON' && text(n).trim() === '免费 AI 讲解');
-        assert(attr(entry, 'title').includes('无需 API Key'), '免费入口没有免密钥说明');
+        assert(snapshot.text.includes('AI 讲解') && !snapshot.text.includes('免费 AI 讲解') && !snapshot.text.includes('配置 AI 讲解'), '默认卡片没有显示 AI 讲解入口');
+        const entry = find(snapshot.host, n => n.nodeName === 'BUTTON' && text(n).trim() === 'AI 讲解');
+        assert(attr(entry, 'title').includes('无需 API Key'), 'AI 讲解入口没有免密钥说明');
         await waitUntil(async () => !(await shadowSnapshot(page)).text.includes('正在查询…'), '真实翻译未完成', 60000);
-        if (args.basicOnly) assert(result.requests.length === 1 && JSON.parse(result.requests[0].body).stream === false, '默认免费入口已触发了未经点击的 AI 讲解请求');
+        if (args.basicOnly) assert(result.requests.length === 1 && JSON.parse(result.requests[0].body).stream === false, '默认 AI 讲解入口已触发了未经点击的 AI 讲解请求');
         if (args.basicOnly) await verifyCompactBrandNavigation(page, 'default-brand-icon-left-of-translation-no-language-header');
         await capture(page, 'default-free-entry'); await captureCard(page, 'default-free-entry'); record('default-card-free-entry-no-ai-request', {totalRequests: result.requests.length});
         const start = Date.now(); const beforeEnable = result.requests.length;
-        await clickButton(page, '免费 AI 讲解');
+        await clickButton(page, 'AI 讲解');
         await waitUntil(() => result.requests.length > beforeEnable, '显式启用后没有真实讲解请求', 15000);
         const meaning = await completeAnswer(page, 'french-meaning', start, sentences.fr);
         const enabled = await readConfig(configPage);

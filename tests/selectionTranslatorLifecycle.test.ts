@@ -672,7 +672,7 @@ describe('explicit free selection explanation', () => {
         expect(fixture.state.freeReadingPending).toBe(false);
         expect(fixture.state.readingMode).toBe(false);
         expect(fixture.captureReading).not.toHaveBeenCalled();
-        expect(fixture.state.noticeMessage).toContain('失败');
+        expect(fixture.state.noticeMessage).toBe('启用 AI 讲解失败，请重试或从设置配置');
         expect(fixture.translateText).not.toHaveBeenCalled();
     });
 
@@ -5995,6 +5995,24 @@ describe('selection settings link response ownership through the rendered toolba
         else {fixture.state.snapshot = {...fixture.state.snapshot,text:'Replacement source'};fixture.state.selectedText='Replacement source';await Vue.nextTick();}
         const timers = vi.getTimerCount();response.resolve({success:false});await opening;await Vue.nextTick();
         expect(fixture.state.noticeMessage).toBe('');expect(vi.getTimerCount()).toBe(timers);
+    });
+    it('renders neutral AI 讲解 CTA tab without commercial wording when built-in reading can be enabled', async () => {
+        const fixture = mountSelection(false, {acceptsRange: () => true}, {}, true);
+        fixture.config.service = services.microsoft;
+        fixture.config.harness.enabled = false;
+        fixture.config.harness.service = '';
+        fixture.config.harness.model = '';
+        fixture.state.selectionConfigVersion += 1;
+        fixture.notifyConfig();
+        await Vue.nextTick(); await Promise.resolve(); await Vue.nextTick();
+        const text = 'Read this complete source.';
+        Object.assign(fixture.state, {snapshot: {text, parts: [{kind: 'text', text}], range: {}}, selectedText: text, translationResult: '完整译文', showTooltip: true});
+        await Vue.nextTick();
+        const buttons = [...fixture.renderPort!.root.querySelectorAll('button')];
+        const entry = buttons.find(button => button.textContent?.trim() === 'AI 讲解');
+        expect(entry, fixture.renderPort!.root.innerHTML).toBeDefined();
+        expect(fixture.renderPort!.root.textContent).not.toContain('免费 AI 讲解');
+        expect(entry?.getAttribute('title')).toBe('内置基础读懂/用法，无需 API Key；完整语法、练习和追问可切换其他 AI 服务');
     });
 });
 

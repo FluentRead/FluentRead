@@ -16,7 +16,7 @@ Before troubleshooting, confirm the master switch under **Settings â†’ Basics â†
 ## Selection & sites
 
 - **Selection not firing on DeepSeek:** Confirm **Selection translation** is on, update FluentRead, refresh DeepSeek, and highlight regular response text.
-- **No AI explanation on the selection card:** Selection cards show translation and dictionary by default so they do not spend AI tokens. Enable **AI deep explanation** in [Selection translation](/en/guide/deepseek-harness), or click **Free AI explanation** to try without a key.
+- **No AI explanation on the selection card:** Selection cards show translation and dictionary by default so they do not spend AI tokens. Enable **AI deep explanation** in [Selection translation](/en/guide/deepseek-harness), or click **AI explanations** on the card to enable built-in basic explanations without an API key.
 
 ## Media & local models
 

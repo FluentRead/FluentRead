@@ -309,12 +309,67 @@ describe('wxt.config extracted helpers', () => {
             plugins: [
                 {name: 'vite:vue'},
                 {name: 'fluentread-shared-onnx'},
+                {name: 'fluentread-kokoro-transformers'},
+                {name: 'fluentread-transformers-v3-slim'},
+                {name: 'fluentread-kokoro-phonemizer'},
+                {name: 'fluentread-fontkit-slim'},
+                {name: 'fluentread-pdfjs-modern'},
+                {name: 'fluentread-pdflib-standard-fonts-slim'},
+                {name: 'wllama-static-extension-worker'},
+                {name: 'fluentread-pinned-pdfjs-bidi'},
+                {name: 'fluentread-entities-slim'},
                 {name: 'fluentread-defuddle-entity-decoder', transform: () => null},
+                {name: 'fluentread-dictionary-script-wasm'},
+                {name: 'fluentread-deeplx-runtime-fetch'},
+                {name: 'fluentread-pdflib-pako-dedup'},
+                {name: 'fluentread-deferred-franc-models'},
+                {name: 'fluentread-non-firefox-thunderbird-stub'},
+                {name: 'fluentread-disabled-fluentread-cloud-runtime-stub'},
+                {name: 'fluentread-extension-csp-vendor'},
+                {name: 'fluentread-tldts-no-inline'},
                 {name: 'keep-me'},
             ],
         };
         viteHelpers.pruneEntrypointVitePlugins([{type: 'background', name: 'background'}], pluginList);
-        expect(pluginList.plugins.map(p => (p as {name: string}).name)).toEqual(['fluentread-shared-onnx', 'keep-me']);
+        expect(pluginList.plugins.map(p => (p as {name: string}).name)).toEqual([
+            'fluentread-dictionary-script-wasm',
+            'fluentread-deeplx-runtime-fetch',
+            'fluentread-pdflib-pako-dedup',
+            'fluentread-deferred-franc-models',
+            'fluentread-non-firefox-thunderbird-stub',
+            'fluentread-disabled-fluentread-cloud-runtime-stub',
+            'fluentread-extension-csp-vendor',
+            'fluentread-tldts-no-inline',
+            'keep-me',
+        ]);
+
+        const youtubeEmbedPlugins = {
+            plugins: [
+                {name: 'vite:vue'},
+                {name: 'fluentread-deferred-franc-models'},
+                {name: 'escape-extension-noncharacters'},
+                {name: 'fluentread-extension-csp-vendor'},
+                {name: 'fluentread-entities-slim'},
+                {name: 'fluentread-tldts-no-inline'},
+                {name: 'fluentread-subframe-site-rules'},
+                {name: 'fluentread-subframe-page-context'},
+                {name: 'fluentread-scoped-chinese-catalog'},
+                {name: 'fluentread-remote-config-storage'},
+                {name: 'fluentread-defuddle-entity-decoder'},
+            ],
+        };
+        viteHelpers.pruneEntrypointVitePlugins([{type: 'content-script', name: 'youtubeEmbed'}], youtubeEmbedPlugins);
+        expect(youtubeEmbedPlugins.plugins.map(p => (p as {name: string}).name)).toEqual([
+            'vite:vue',
+            'fluentread-deferred-franc-models',
+            'escape-extension-noncharacters',
+        ]);
+
+        const contentTldtsPlugins = {
+            plugins: [{name: 'fluentread-tldts-no-inline'}, {name: 'keep-me'}],
+        };
+        viteHelpers.pruneEntrypointVitePlugins([{type: 'content-script', name: 'content'}], contentTldtsPlugins);
+        expect(contentTldtsPlugins.plugins.map(p => (p as {name: string}).name)).toEqual(['keep-me']);
 
         const bridgePlugins = {
             plugins: [
@@ -338,6 +393,10 @@ describe('wxt.config extracted helpers', () => {
                 {name: 'fluentread-shared-onnx', resolveId: () => null},
                 {name: 'fluentread-popup-craft-skin-split', resolveId: () => null, load: () => null},
                 {name: 'fluentread-shared-content-scripts', resolveId: {order: 'pre', handler: () => null}, load: {order: 'pre', handler: () => null}, transform: {order: 'pre', handler: () => null}},
+                {name: 'fluentread-non-firefox-thunderbird-stub', resolveId: () => null, load: () => null},
+                {name: 'fluentread-transformers-v3-slim', resolveId: () => null, load: () => null},
+                {name: 'fluentread-subframe-site-catalog', resolveId: () => null, load: () => null},
+                {name: 'fluentread-extension-shared-content-bridge', resolveId: () => null},
             ],
         };
         viteHelpers.attachRolldownTransformFilters(filterTarget);
@@ -378,6 +437,71 @@ describe('wxt.config extracted helpers', () => {
         expect(transformedSharedCs.load.filter.id.test('\0vite/preload-helper.js')).toBe(true);
         expect(transformedSharedCs.transform.filter.id.test('/repo/node_modules/wxt/dist/utils/content-script-ui/shadow-root.mjs')).toBe(true);
         expect(transformedSharedCs.transform.filter.id.test('/repo/src/app/popup/main.ts')).toBe(false);
+
+        const transformedTb = filterTarget.plugins[7] as unknown as {resolveId: {filter: {id: RegExp}}};
+        expect(transformedTb.resolveId.filter.id.test('./thunderbirdMessageRuntime')).toBe(true);
+        expect(transformedTb.resolveId.filter.id.test('../i18n/messages/thunderbirdPopup.ts?v=1')).toBe(true);
+        expect(transformedTb.resolveId.filter.id.test('/repo/src/app/background/thunderbirdMessageRuntime.ts')).toBe(true);
+        expect(transformedTb.resolveId.filter.id.test('./other')).toBe(false);
+        expect(transformedTb.resolveId.filter.id.test('./config.ts')).toBe(false);
+
+        const transformedTf = filterTarget.plugins[8] as unknown as {resolveId: {filter: {id: RegExp}}};
+        for (const matchSpec of [
+            '@huggingface/transformers',
+            'node:fs',
+            'node:stream/promises',
+            '@huggingface/jinja',
+            '../../pipelines/index.js',
+            '../../utils/image.js',
+            '../models.js',
+            './models/models.js',
+            '../registry.js',
+            '../tokenizers.js',
+            '../processors.js',
+            '../image_processors.js',
+            '../feature_extractors.js',
+            './image.js',
+            '/repo/node_modules/@huggingface/transformers-kokoro/src/models/models.js',
+        ]) {
+            expect(transformedTf.resolveId.filter.id.test(matchSpec), matchSpec).toBe(true);
+        }
+        for (const skipSpec of ['./other.js', '../config.js', './utils.js', './index.js', './styles.css']) {
+            expect(transformedTf.resolveId.filter.id.test(skipSpec), skipSpec).toBe(false);
+        }
+
+        const transformedCatalog = filterTarget.plugins[9] as unknown as {resolveId: {filter: {id: RegExp}}};
+        expect(transformedCatalog.resolveId.filter.id.test('./established.json')).toBe(true);
+        expect(transformedCatalog.resolveId.filter.id.test('./websites.json')).toBe(true);
+        expect(transformedCatalog.resolveId.filter.id.test('./profiles.json')).toBe(true);
+        expect(transformedCatalog.resolveId.filter.id.test('./package.json')).toBe(false);
+        expect(transformedCatalog.resolveId.filter.id.test('./other.json')).toBe(false);
+
+        const transformedBridge = filterTarget.plugins[10] as unknown as {resolveId: {filter: {id: RegExp}}};
+        for (const matchBridge of [
+            'vue',
+            'defuddle',
+            'entities',
+            'entities/lib/decode.js',
+            'entities/lib/esm/escape.js',
+            'franc-min',
+            '@ctrl/tinycolor',
+            '@wxt-dev/storage',
+            '@/src/core/config/validation',
+            './validation.ts?v=1',
+            String.raw`C:\repo\src\shared\text\htmlEntities.ts`,
+        ]) {
+            expect(transformedBridge.resolveId.filter.id.test(matchBridge), matchBridge).toBe(true);
+        }
+        for (const skipBridge of [
+            './styles.css',
+            './App.vue',
+            './data.json',
+            './icon.png',
+            'node_modules/vue/dist/vue.runtime.esm-bundler.js',
+            './notInSharedBridge',
+        ]) {
+            expect(transformedBridge.resolveId.filter.id.test(skipBridge), skipBridge).toBe(false);
+        }
 
         const originalVuePlugin = {name: 'vite:vue', api: {options: {template: undefined}}};
         const contentVueCfg: {plugins?: unknown[]} = {plugins: [{name: 'keep'}, originalVuePlugin]};
@@ -452,6 +576,9 @@ describe('wxt.config extracted helpers', () => {
         expect(choose('/app/src/core/i18n/index.ts')).toBeUndefined();
         expect(choose('/app/node_modules/@pdf-lib/fontkit/dist/fontkit.es.js')).toBe('pdf-export');
         expect(choose('\0fluentread-kokoro-stub:empty')).toBe('vendor-ai');
+        expect(choose('\0fluentread-transformers-v3-slim:entry')).toBe('vendor-ai');
+        expect(choose('\0fluentread-transformers-v4-slim:entry')).toBe('vendor-ai');
+        expect(choose('\0fluentread-transformers-v4-slim:models')).toBe('vendor-ai');
         expect(choose('/app/node_modules/@ctrl/tinycolor/dist/module/index.js')).toBe('vendor-utils');
         expect(choose('/app/src/features/settings/ui/InterfaceSettings.vue')).toBeUndefined();
         expect(choose('/app/src/features/image-translation/runtime/content/client.ts')).toBeUndefined();

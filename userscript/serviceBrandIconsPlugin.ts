@@ -42,7 +42,7 @@ export function createUserscriptServiceBrandIconsCompressionPlugin(root: string,
         name: 'compress-standalone-service-brand-icons',
         enforce: 'pre',
         load(id) {
-            if (!enabled || normalizePath(id) !== sourcePath) return null;
+            if (!enabled || !id.includes('serviceBrandIcons.ts') || normalizePath(id) !== sourcePath) return null;
             const dataPath = resolve(root, 'src/ui/assets/serviceBrandPaths.json');
             this.addWatchFile(dataPath);
             const source = readFileSync(dataPath);

@@ -11,6 +11,22 @@
 import {createHash} from 'node:crypto';
 import fs from 'node:fs';
 import {basename, resolve} from 'node:path';
+import {fileURLToPath} from 'node:url';
+
+const RACY_CLEAN_WINDOW_NS = 1_000_000_000n;
+let cachedStripperCodeHash: string | undefined;
+
+function getStripperCodeHash(): string {
+    if (cachedStripperCodeHash === undefined) {
+        const selfBytes = fs.readFileSync(fileURLToPath(import.meta.url));
+        cachedStripperCodeHash = createHash('sha256').update(selfBytes).digest('hex').slice(0, 16);
+    }
+    return cachedStripperCodeHash;
+}
+
+function isEnoentError(error: unknown): boolean {
+    return typeof error === 'object' && error !== null && (error as {code?: unknown}).code === 'ENOENT';
+}
 
 const WASM_HEADER = new Uint8Array([0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00]);
 const UTF8_DECODER = new TextDecoder('utf-8', {fatal: true});
@@ -264,8 +280,103 @@ export function stripWasmCustomSections(
     return result;
 }
 
+interface StrippedWasmSidecarMeta {
+    readonly srcPath: string;
+    readonly size: string;
+    readonly mtimeNs: string;
+    readonly ctimeNs: string;
+    readonly ino: string;
+    readonly sectionsKey: string;
+    readonly codeHash: string;
+    readonly outputFile: string;
+}
+
+function writeAtomicFile(targetPath: string, data: Uint8Array | string): void {
+    const tempPath = `${targetPath}.${process.pid}.${Date.now()}.${Math.random().toString(16).slice(2)}.tmp`;
+    try {
+        fs.writeFileSync(tempPath, data);
+        fs.renameSync(tempPath, targetPath);
+    } catch (error) {
+        fs.rmSync(tempPath, {force: true});
+        throw error;
+    }
+}
+
+function isRacyCleanStat(srcStat: fs.BigIntStats): boolean {
+    const nowNs = BigInt(Date.now()) * 1_000_000n;
+    return nowNs - srcStat.mtimeNs >= RACY_CLEAN_WINDOW_NS
+        && nowNs - srcStat.ctimeNs >= RACY_CLEAN_WINDOW_NS;
+}
+
+function readMatchingSidecarOutput(
+    cacheDir: string,
+    sidecarPath: string,
+    resolvedSrcPath: string,
+    srcStat: fs.BigIntStats,
+    sectionsKey: string,
+    codeHash: string,
+    cacheName: string,
+): string | null {
+    if (!isRacyCleanStat(srcStat)) return null;
+    let rawMeta: string;
+    try {
+        rawMeta = fs.readFileSync(sidecarPath, 'utf8');
+    } catch (error) {
+        if (isEnoentError(error)) return null;
+        throw error;
+    }
+    let parsed: Partial<StrippedWasmSidecarMeta>;
+    try {
+        parsed = JSON.parse(rawMeta) as Partial<StrippedWasmSidecarMeta>;
+    } catch {
+        return null;
+    }
+    if (parsed.srcPath !== resolvedSrcPath
+        || parsed.size !== srcStat.size.toString()
+        || parsed.mtimeNs !== srcStat.mtimeNs.toString()
+        || parsed.ctimeNs !== srcStat.ctimeNs.toString()
+        || parsed.ino !== srcStat.ino.toString()
+        || parsed.sectionsKey !== sectionsKey
+        || parsed.codeHash !== codeHash
+        || typeof parsed.outputFile !== 'string'
+        || !parsed.outputFile
+        || basename(parsed.outputFile) !== parsed.outputFile
+        || !parsed.outputFile.endsWith(`-${cacheName}`)) {
+        return null;
+    }
+    const outputPath = resolve(cacheDir, parsed.outputFile);
+    try {
+        return fs.statSync(outputPath).isFile() ? outputPath : null;
+    } catch (error) {
+        if (isEnoentError(error)) return null;
+        throw error;
+    }
+}
+
+function writeSidecarMeta(
+    sidecarPath: string,
+    resolvedSrcPath: string,
+    srcStat: fs.BigIntStats,
+    sectionsKey: string,
+    codeHash: string,
+    outputFile: string,
+): void {
+    const meta: StrippedWasmSidecarMeta = {
+        srcPath: resolvedSrcPath,
+        size: srcStat.size.toString(),
+        mtimeNs: srcStat.mtimeNs.toString(),
+        ctimeNs: srcStat.ctimeNs.toString(),
+        ino: srcStat.ino.toString(),
+        sectionsKey,
+        codeHash,
+        outputFile,
+    };
+    writeAtomicFile(sidecarPath, JSON.stringify(meta));
+}
+
 /**
- * 剥离指定 `.wasm` 文件的非语义自定义段，经 `WebAssembly.validate` 复验后按内容 SHA-256 缓存于 `.wxt/wasm-stripped/` 并返回缓存路径。
+ * 剥离指定 `.wasm` 文件的非语义自定义段，经 `WebAssembly.validate` 复验后按内容 SHA-256 与插件源码摘要缓存于 `.wxt/wasm-stripped/` 并返回缓存路径。
+ * 使用 `(srcPath, size, mtimeNs, ctimeNs, ino, sectionsKey, codeHash)` sidecar 元数据及 1s racy-clean 保护跳过热构建的全量读取与哈希计算；sidecar 缺失、过期或损坏时回退至完整 SHA-256 校验。
  */
 export function prepareStrippedWasmFile(
     root: string,
@@ -276,17 +387,41 @@ export function prepareStrippedWasmFile(
     if (!cacheName || basename(cacheName) !== cacheName || !cacheName.endsWith('.wasm')) {
         throw new Error(`Invalid stripped WASM cache filename: ${cacheName}`);
     }
-    const raw = fs.readFileSync(srcPath);
+    const resolvedSrcPath = resolve(srcPath);
+    const sectionsKey = [...sectionsToStrip].sort().join('\0');
+    const codeHash = getStripperCodeHash();
+    const cacheDir = resolve(root, '.wxt/wasm-stripped');
+    const metaHash = createHash('sha256')
+        .update(resolvedSrcPath)
+        .update('\0')
+        .update(sectionsKey)
+        .update('\0')
+        .update(codeHash)
+        .update('\0')
+        .update(cacheName)
+        .digest('hex')
+        .slice(0, 16);
+    const sidecarPath = resolve(cacheDir, `${metaHash}-${cacheName}.meta.json`);
+    const srcStat = fs.statSync(resolvedSrcPath, {bigint: true});
+    const sidecarHit = readMatchingSidecarOutput(cacheDir, sidecarPath, resolvedSrcPath, srcStat, sectionsKey, codeHash, cacheName);
+    if (sidecarHit) {
+        return sidecarHit;
+    }
+
+    const raw = fs.readFileSync(resolvedSrcPath);
     const hash = createHash('sha256')
         .update(raw)
         .update('\0')
-        .update([...sectionsToStrip].sort().join('\0'))
+        .update(sectionsKey)
+        .update('\0')
+        .update(codeHash)
         .digest('hex')
         .slice(0, 16);
 
-    const cacheDir = resolve(root, '.wxt/wasm-stripped');
-    const outputPath = resolve(cacheDir, `${hash}-${cacheName}`);
+    const outputFile = `${hash}-${cacheName}`;
+    const outputPath = resolve(cacheDir, outputFile);
     if (fs.existsSync(outputPath)) {
+        writeSidecarMeta(sidecarPath, resolvedSrcPath, srcStat, sectionsKey, codeHash, outputFile);
         return outputPath;
     }
 
@@ -295,8 +430,7 @@ export function prepareStrippedWasmFile(
         throw new Error(`Stripped WebAssembly binary failed WebAssembly.validate: ${cacheName}`);
     }
     fs.mkdirSync(cacheDir, {recursive: true});
-    const tempPath = `${outputPath}.${process.pid}.${Date.now()}.tmp`;
-    fs.writeFileSync(tempPath, stripped);
-    fs.renameSync(tempPath, outputPath);
+    writeAtomicFile(outputPath, stripped);
+    writeSidecarMeta(sidecarPath, resolvedSrcPath, srcStat, sectionsKey, codeHash, outputFile);
     return outputPath;
 }

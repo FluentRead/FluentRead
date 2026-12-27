@@ -8,7 +8,7 @@ import {createHash} from 'node:crypto';
 import {readFileSync, realpathSync} from 'node:fs';
 import {createRequire} from 'node:module';
 import {dirname, resolve} from 'node:path';
-import {gzipLargeStandaloneUserscriptData, gzipUserscriptBuildData} from './buildGzip';
+import {gzipLargeStandaloneUserscriptData, gzipStandaloneUserscriptDataBest, gzipUserscriptBuildData} from './buildGzip';
 import {encodeUserscriptDataCompact} from './buildDataEncoding';
 import ts from 'typescript';
 import {normalizePath, type Plugin} from 'vite-userscript';
@@ -33,16 +33,10 @@ export function createUserscriptFrancDataCompressionPlugin(root: string, enabled
         enforce: 'pre',
         transform(code, id) {
             // 不去掉 query 或虚拟模块前缀，防止 raw/proxy 与其它入口误入此纯数据转换。
-            if (!enabled || normalizePath(id) !== sourcePath) return null;
+            if (!enabled || !id.endsWith('data.js') || normalizePath(id) !== sourcePath) return null;
             const unsupported = () => new Error('Standalone franc data must be one exported const data object of model strings');
-            const diagnostics = ts.transpileModule(code, {
-                fileName: id,
-                reportDiagnostics: true,
-                compilerOptions: {target: ts.ScriptTarget.ESNext, module: ts.ModuleKind.ESNext},
-            }).diagnostics!;
-            // 锁定 TypeScript 5.7.3 的 transpileWorker 总是返回 diagnostics 数组，类型定义仍标为可选。
-            if (diagnostics.some(diagnostic => diagnostic.category === ts.DiagnosticCategory.Error)) throw unsupported();
             const source = ts.createSourceFile(id, code, ts.ScriptTarget.Latest, true, ts.ScriptKind.JS);
+            if ((source as ts.SourceFile & {parseDiagnostics: readonly ts.Diagnostic[]}).parseDiagnostics.length) throw unsupported();
             if (source.statements.length !== 1) throw unsupported();
             const statement = source.statements[0];
             if (!ts.isVariableStatement(statement)
@@ -102,6 +96,12 @@ export function createUserscriptFrancDataCompressionPlugin(root: string, enabled
                 };
             };
             const input = Buffer.from(JSON.stringify(data));
+            if (standalone && compact) {
+                return gzipStandaloneUserscriptDataBest(input, root, {
+                    minimumSize: 65_536,
+                    variant: 'standalone-pako-vs-zopfli-v1',
+                }).then(emit);
+            }
             return standalone ? gzipLargeStandaloneUserscriptData(input, root).then(emit)
                 : emit(gzipUserscriptBuildData(input));
         },

@@ -613,20 +613,31 @@ describe('Wave 2B–3: Lazy full-page-translation & wholePageBarPublic facades',
         vi.doMock('@/src/platform/i18n/uiLanguageBundles', () => ({ensureUiLanguageBundle: ensureBundle}));
 
         const {showPageNotice, dismissPageNotice} = await import('@/src/features/page-notice/content/notice');
-        const notice = showPageNotice('Test notice', 'success', {key: 'lazy-i18n'});
-        expect(ensureBundle).toHaveBeenCalledWith('en-US');
-        bundleLoaded = true;
-        resolveLoad(true);
-        await vi.waitFor(() => expect(notice.textContent).toContain('EN:common.brand'));
-        dismissPageNotice('lazy-i18n');
+        const scheduledTimers: number[] = [];
+        const nativeSetTimeout = window.setTimeout.bind(window);
+        vi.spyOn(window, 'setTimeout').mockImplementation(((handler: TimerHandler, timeout?: number, ...args: unknown[]) => {
+            const handle = nativeSetTimeout(handler, timeout, ...args);
+            scheduledTimers.push(handle);
+            return handle;
+        }) as typeof window.setTimeout);
+        try {
+            const notice = showPageNotice('Test notice', 'success', {key: 'lazy-i18n'});
+            expect(ensureBundle).toHaveBeenCalledWith('en-US');
+            bundleLoaded = true;
+            resolveLoad(true);
+            await vi.waitFor(() => expect(notice.textContent).toContain('EN:common.brand'));
+            dismissPageNotice('lazy-i18n');
 
-        // Also cover loaded=false branch and dismissed-before-resolve branch
-        bundleLoaded = false;
-        const notice2 = showPageNotice('Second', 'success', {key: 'lazy-i18n-2'});
-        dismissPageNotice('lazy-i18n-2');
-        resolveLoad(false);
-        await Promise.resolve();
-        expect(notice2).toBeDefined();
+            // Also cover loaded=false branch and dismissed-before-resolve branch
+            bundleLoaded = false;
+            const notice2 = showPageNotice('Second', 'success', {key: 'lazy-i18n-2'});
+            dismissPageNotice('lazy-i18n-2');
+            resolveLoad(false);
+            await Promise.resolve();
+            expect(notice2).toBeDefined();
+        } finally {
+            for (const handle of scheduledTimers) window.clearTimeout(handle);
+        }
     });
 
     it('lazyImageTranslation captures cold-start contextmenu target and mounts before toggleContextMenuImage', async () => {

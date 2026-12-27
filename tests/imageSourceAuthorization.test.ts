@@ -259,4 +259,36 @@ describe('后台跨域图片来源复核', () => {
         }, {sender: {tab: {id: 7}, frameId: 0, url: pixivPage}});
         expect(fetchImage).toHaveBeenCalledTimes(1);
     });
+
+    it('清理失效扩展上下文时不覆盖原始错误，断连重试旋转 requestId 仍按 sourceAuth 复核来源', async () => {
+        const env = pageFixture();
+        env.removeListener.mockImplementationOnce(() => {throw new Error('Extension context invalidated.');});
+        const ac = new AbortController();
+        await expect(withImageSourceAuthorization(env.image, url, ac.signal, async () => {
+            throw new Error('original transport error');
+        })).rejects.toThrow('original transport error');
+        expect(() => ac.abort()).not.toThrow();
+
+        const verify = vi.fn(async () => {});
+        const handlers = createImageTranslationBackgroundHandlers({
+            translateImage: async () => ({image: 'data:image/png;base64,ok', lines: []}),
+            fetchImage: async () => 'data:image/png;base64,src',
+            assertImageSource: verify,
+            getImageOcrEngine: () => 'paddle',
+            getTranslationService: () => 'google',
+            supportsBatchTranslation: () => false,
+            translateTexts: async () => '',
+            downloadLanguages: async () => {},
+            markLanguagesDownloaded: async () => [],
+        });
+        await handlers.find(item => item.type === IMAGE_TRANSLATE_MESSAGE_TYPE)!.handle({
+            type: IMAGE_TRANSLATE_MESSAGE_TYPE,
+            image: '',
+            srcUrl: url,
+            sourceAuth: 'image-source-original',
+            sourceLanguage: 'en',
+            requestId: 'image-retry-rotated',
+        }, owner);
+        expect(verify).toHaveBeenCalledWith(url, expect.objectContaining({requestId: 'image-source-original'}), owner);
+    });
 });

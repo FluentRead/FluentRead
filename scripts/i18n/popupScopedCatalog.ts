@@ -12,6 +12,7 @@ import type {UiLanguageBundle} from '../../src/core/i18n/types';
 import {zhCNMessages as fullZhCNMessages} from '../../src/core/i18n/messages/zh-CN';
 import {
     extractBundleLookupIndex,
+    groupStemPrefixesBySegment,
     type BundleLookupIndex,
 } from './scopedChineseCatalogPlugin';
 
@@ -37,34 +38,50 @@ export interface PopupScopeCatalog {
     readonly zhValues: ReadonlySet<string>;
 }
 
+interface DerivedScopeFilterData {
+    readonly exactReachable: ReadonlySet<string>;
+    readonly patternCorpus: string;
+}
+
 const scopeCache = new Map<string, PopupScopeCatalog>();
+const derivedFilterDataCache = new WeakMap<PopupScopeCatalog, DerivedScopeFilterData>();
 
 function normalizeRel(root: string, absPath: string): string {
     return path.relative(root, absPath).replaceAll(path.sep, '/');
 }
 
-function resolveLocalSourceFile(root: string, fromFile: string, specifier: string): string | null {
-    let targetAbs: string;
-    if (specifier.startsWith('@/')) {
-        targetAbs = path.join(root, specifier.slice(2));
-    } else if (specifier.startsWith('.')) {
-        targetAbs = path.resolve(path.dirname(path.join(root, fromFile)), specifier);
-    } else {
-        return null;
+function resolveLocalSourceFile(
+    root: string,
+    fromFile: string,
+    specifier: string,
+    cache: Map<string, string | null>,
+): string | null {
+    const isAlias = specifier.startsWith('@/');
+    if (!isAlias && !specifier.startsWith('.')) return null;
+    const cacheKey = isAlias ? `@\0${specifier}` : `.\0${path.dirname(fromFile)}\0${specifier}`;
+    if (cache.has(cacheKey)) {
+        return cache.get(cacheKey)!;
     }
-    const cleanRel = normalizeRel(root, targetAbs).split('?', 1)[0] ?? '';
-    if (!cleanRel || cleanRel.startsWith('..') || cleanRel.includes('node_modules')) return null;
-    if (SKIPPED_NON_UI_PATHS.some(pattern => pattern.test(cleanRel))) return null;
 
-    const candidates = [cleanRel, `${cleanRel}.ts`, `${cleanRel}.vue`, `${cleanRel}/index.ts`];
-    for (const candidate of candidates) {
-        if (!/\.(?:ts|vue)$/u.test(candidate)) continue;
-        const abs = path.join(root, candidate);
-        if (fs.existsSync(abs) && fs.statSync(abs).isFile()) {
-            return candidate;
+    const targetAbs = isAlias
+        ? path.join(root, specifier.slice(2))
+        : path.resolve(path.dirname(path.join(root, fromFile)), specifier);
+    const cleanRel = normalizeRel(root, targetAbs).split('?', 1)[0] ?? '';
+    let resolved: string | null = null;
+    if (cleanRel && !cleanRel.startsWith('..') && !cleanRel.includes('node_modules')
+        && !SKIPPED_NON_UI_PATHS.some(pattern => pattern.test(cleanRel))) {
+        const candidates = [cleanRel, `${cleanRel}.ts`, `${cleanRel}.vue`, `${cleanRel}/index.ts`];
+        for (const candidate of candidates) {
+            if (!/\.(?:ts|vue)$/u.test(candidate)) continue;
+            const abs = path.join(root, candidate);
+            if (fs.statSync(abs, {throwIfNoEntry: false})?.isFile()) {
+                resolved = candidate;
+                break;
+            }
         }
     }
-    return null;
+    cache.set(cacheKey, resolved);
+    return resolved;
 }
 
 /** 从 Vue SFC 中提取所有脚本与模板中的 JS 表达式、字面量及中文文案，确保词法扫描器可见全部 t()/translateLegacy()/模板字面量键。 */
@@ -127,9 +144,12 @@ export function getPopupScopeCatalog(root: string, options: {forceRefresh?: bool
     const visited = new Set<string>();
     const queue = collectSeedFiles(normalizedRoot);
     const fileContents = new Map<string, string>();
+    const resolvedImportCache = new Map<string, string | null>();
 
-    while (queue.length > 0) {
-        const current = queue.shift()!;
+    let head = 0;
+    while (head < queue.length) {
+        const current = queue[head]!;
+        head += 1;
         if (visited.has(current)) continue;
         visited.add(current);
         const abs = path.join(normalizedRoot, current);
@@ -137,7 +157,7 @@ export function getPopupScopeCatalog(root: string, options: {forceRefresh?: bool
         fileContents.set(current, raw);
         IMPORT_SPECIFIER_PATTERN.lastIndex = 0;
         for (const match of raw.matchAll(IMPORT_SPECIFIER_PATTERN)) {
-            const resolved = resolveLocalSourceFile(normalizedRoot, current, match[1]!);
+            const resolved = resolveLocalSourceFile(normalizedRoot, current, match[1]!, resolvedImportCache);
             if (resolved && !visited.has(resolved)) {
                 queue.push(resolved);
             }
@@ -156,9 +176,10 @@ export function getPopupScopeCatalog(root: string, options: {forceRefresh?: bool
     const combinedCode = codeParts.join('\n;\n');
     const lookup = extractBundleLookupIndex(combinedCode);
     const exactReachable = buildExactStringsFromLookup(lookup);
+    const stemPrefixesBySegment = groupStemPrefixesBySegment(lookup.stemPrefixes);
     const zhCNMessages: Record<string, string> = {};
     for (const [key, value] of Object.entries(fullZhCNMessages)) {
-        if (isPopupChineseKeyReachable(key, value, lookup, exactReachable)) {
+        if (isPopupChineseKeyReachable(key, value, lookup, exactReachable, stemPrefixesBySegment)) {
             zhCNMessages[key] = value;
         }
     }
@@ -171,6 +192,9 @@ export function getPopupScopeCatalog(root: string, options: {forceRefresh?: bool
         lookup,
         zhValues,
     };
+    for (const value of zhValues) exactReachable.add(value);
+    const patternCorpus = `${lookup.hanCorpus}\n${[...zhValues].join('\n')}`;
+    derivedFilterDataCache.set(result, {exactReachable, patternCorpus});
     scopeCache.set(normalizedRoot, result);
     return result;
 }
@@ -199,6 +223,7 @@ function isPopupChineseKeyReachable(
     value: string,
     lookup: BundleLookupIndex,
     exactReachable: ReadonlySet<string>,
+    stemPrefixesBySegment: Map<string, string[]> | null,
 ): boolean {
     if (lookup.exactStrings.has(key) || lookup.keyTokens.has(key)) return true;
     const pluralIndex = key.indexOf('.plural.');
@@ -211,16 +236,27 @@ function isPopupChineseKeyReachable(
         if (lookup.dotPrefixes.has(key.slice(0, dot + 1))) return true;
         dot = key.indexOf('.', dot + 1);
     }
-    for (const stem of lookup.stemPrefixes) {
-        if (key.startsWith(stem)) return true;
+    if (stemPrefixesBySegment !== null) {
+        const firstDot = key.indexOf('.');
+        const bucket = stemPrefixesBySegment.get(firstDot > 0 ? key.slice(0, firstDot) : key);
+        if (bucket !== undefined) {
+            for (const stem of bucket) {
+                if (key.startsWith(stem)) return true;
+            }
+        }
     }
     return value.length > 0 && exactReachable.has(value);
 }
 
-function buildExactReachableStrings(scope: PopupScopeCatalog): Set<string> {
-    const exact = buildExactStringsFromLookup(scope.lookup);
-    for (const value of scope.zhValues) exact.add(value);
-    return exact;
+function getDerivedScopeFilterData(scope: PopupScopeCatalog): DerivedScopeFilterData {
+    const cached = derivedFilterDataCache.get(scope);
+    if (cached) return cached;
+    const exactReachable = buildExactStringsFromLookup(scope.lookup);
+    for (const value of scope.zhValues) exactReachable.add(value);
+    const patternCorpus = `${scope.lookup.hanCorpus}\n${[...scope.zhValues].join('\n')}`;
+    const derived: DerivedScopeFilterData = {exactReachable, patternCorpus};
+    derivedFilterDataCache.set(scope, derived);
+    return derived;
 }
 
 function isLegacyPatternReachable(regexSource: string, hanCorpus: string): boolean {
@@ -242,14 +278,13 @@ export function filterPopupUiLanguageBundle(full: UiLanguageBundle, scope: Popup
             messages[key] = value;
         }
     }
-    const exactReachable = buildExactReachableStrings(scope);
+    const {exactReachable, patternCorpus} = getDerivedScopeFilterData(scope);
     const legacyText: Record<string, string> = {};
     for (const [source, target] of Object.entries(full.legacyText)) {
         if (exactReachable.has(source)) {
             legacyText[source] = target;
         }
     }
-    const patternCorpus = `${scope.lookup.hanCorpus}\n${[...scope.zhValues].join('\n')}`;
     return {
         messages,
         legacyText,

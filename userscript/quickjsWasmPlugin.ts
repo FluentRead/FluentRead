@@ -9,9 +9,8 @@ import fs from 'node:fs';
 import {dirname, resolve} from 'node:path';
 import {gunzipSync} from 'node:zlib';
 import {normalizePath, type Plugin} from 'vite-userscript';
-import {cacheUserscriptBuildGzip} from './buildCompressionCache';
 import {encodeUserscriptData, encodeUserscriptDataCompact} from './buildDataEncoding';
-import {gzipLargeStandaloneUserscriptData, gzipUserscriptBuildData} from './buildGzip';
+import {gzipLargeStandaloneUserscriptData, gzipStandaloneUserscriptDataBest, gzipUserscriptBuildData} from './buildGzip';
 
 const QUICKJS_BROWSER_LOADER_PATTERN = /@jitl[+/]quickjs-wasmfile-release-sync(?:@[^/]+)?(?:\/node_modules\/@jitl\/quickjs-wasmfile-release-sync)?\/dist\/emscripten-module\.browser\.mjs$/u;
 const WASM_BINARY_ASSIGN_MARKER = 'c.wasmBinary&&(A=c.wasmBinary);';
@@ -28,7 +27,7 @@ export function createUserscriptQuickJsWasmCompressionPlugin(
         name: 'compress-userscript-quickjs-wasm',
         enforce: 'pre',
         async transform(code, id) {
-            if (!enabled) return null;
+            if (!enabled || !id.includes('emscripten-module.browser.mjs')) return null;
             const cleanId = normalizePath(id.split('?')[0] ?? id);
             if (!QUICKJS_BROWSER_LOADER_PATTERN.test(cleanId)) return null;
             if (!code.includes(WASM_BINARY_ASSIGN_MARKER) || !code.includes(WASM_URL_EXPRESSION)) {
@@ -39,14 +38,16 @@ export function createUserscriptQuickJsWasmCompressionPlugin(
             const sha256 = createHash('sha256').update(rawWasm).digest('hex');
             let compressedBytes: Uint8Array;
             if (useStandaloneZopfli) {
-                const pickSmallest = async (data: Uint8Array): Promise<Buffer> => {
-                    const baseline = gzipUserscriptBuildData(data, undefined, true);
-                    const candidate = await compressStandalone(data, root, 0);
-                    return candidate.byteLength < baseline.byteLength ? candidate : baseline;
-                };
-                compressedBytes = compressStandalone === gzipLargeStandaloneUserscriptData
-                    ? await cacheUserscriptBuildGzip(rawWasm, root, pickSmallest, 'standalone-quickjs-wasm-pako-vs-zopfli-v1')
-                    : await pickSmallest(rawWasm);
+                if (compressStandalone === gzipLargeStandaloneUserscriptData) {
+                    compressedBytes = await gzipStandaloneUserscriptDataBest(rawWasm, root, {
+                        minimumSize: 0,
+                        variant: 'standalone-quickjs-wasm-pako-vs-zopfli-v1',
+                    });
+                } else {
+                    const baseline = gzipUserscriptBuildData(rawWasm, undefined, true);
+                    const candidate = await compressStandalone(rawWasm, root, 0);
+                    compressedBytes = candidate.byteLength < baseline.byteLength ? candidate : baseline;
+                }
             } else {
                 compressedBytes = gzipUserscriptBuildData(rawWasm, undefined, compact);
             }

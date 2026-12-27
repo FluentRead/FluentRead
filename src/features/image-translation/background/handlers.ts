@@ -331,7 +331,10 @@ export function createImageTranslationBackgroundHandlers(
                             options.signal.addEventListener('abort', clearProgressOwner, {once: true});
                             try {
                                 if (srcUrl && dependencies.assertImageSource) {
-                                    await dependencies.assertImageSource(message.srcUrl as string, options, context);
+                                    const authOptions = typeof message.sourceAuth === 'string' && message.sourceAuth.trim()
+                                        ? {...options, requestId: message.sourceAuth}
+                                        : options;
+                                    await dependencies.assertImageSource(message.srcUrl as string, authOptions, context);
                                     if (options.signal.aborted) throw Object.assign(new Error('图片读取已取消'), {name: 'AbortError'});
                                 }
                                 const requestedEngine = message.ocrEngine === 'paddle'

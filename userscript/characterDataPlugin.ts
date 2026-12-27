@@ -21,8 +21,9 @@ export function createUserscriptCharacterDataCompressionPlugin(root: string, ena
         name: 'compress-userscript-character-data',
         enforce: 'pre',
         transform(code, id) {
+            if (!enabled || (!id.includes('chineseVariants.ts') && !id.includes('functionWordData.ts'))) return null;
             const sourcePath = normalizePath(id.split('?')[0]);
-            if (!enabled || !sourcePaths.has(sourcePath)) return null;
+            if (!sourcePaths.has(sourcePath)) return null;
             const source = ts.createSourceFile(sourcePath, code, ts.ScriptTarget.Latest, true);
             const names: string[] = [];
             const tables: string[] = [];

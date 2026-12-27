@@ -218,11 +218,132 @@ describe('wasm custom-section stripper', () => {
         expect(WebAssembly.validate(cachedBytes)).toBe(true);
         expect(cachedBytes.byteLength).toBeLessThan(original.byteLength);
 
-        // Second call hits cache directly
+        // Within the 1s racy-clean window, sidecar is bypassed and source is still hashed
+        const racySpy = vi.spyOn(fs, 'readFileSync');
+        try {
+            expect(prepareStrippedWasmFile(root, src, 'valid.wasm', DEFAULT_STRIPPABLE_CUSTOM_SECTIONS)).toBe(cachedPath1);
+            expect(racySpy.mock.calls.some(([target]) => String(target) === src)).toBe(true);
+        } finally {
+            racySpy.mockRestore();
+        }
+
+        // Past the 1s racy-clean window, second call hits sidecar fast-path without re-reading the .wasm binary
         const statBefore = fs.statSync(cachedPath1).mtimeMs;
-        const cachedPath2 = prepareStrippedWasmFile(root, src, 'valid.wasm', DEFAULT_STRIPPABLE_CUSTOM_SECTIONS);
+        const futureNow = Date.now() + 2_000;
+        const nowSpy = vi.spyOn(Date, 'now').mockReturnValue(futureNow);
+        const readFileSyncSpy = vi.spyOn(fs, 'readFileSync');
+        let cachedPath2: string;
+        try {
+            cachedPath2 = prepareStrippedWasmFile(root, src, 'valid.wasm', DEFAULT_STRIPPABLE_CUSTOM_SECTIONS);
+            expect(readFileSyncSpy.mock.calls.some(([target]) => String(target) === src)).toBe(false);
+        } finally {
+            readFileSyncSpy.mockRestore();
+            nowSpy.mockRestore();
+        }
         expect(cachedPath2).toBe(cachedPath1);
         expect(fs.statSync(cachedPath2).mtimeMs).toBe(statBefore);
+
+        // Sidecar includes codeHash and mismatches invalidate cleanly
+        const cacheDir = resolve(root, '.wxt/wasm-stripped');
+        const sidecarFile = fs.readdirSync(cacheDir).find((name) => name.endsWith('-valid.wasm.meta.json'))!;
+        const sidecarPath = resolve(cacheDir, sidecarFile);
+        const validSidecar = JSON.parse(fs.readFileSync(sidecarPath, 'utf8')) as Record<string, string>;
+        expect(validSidecar.codeHash).toMatch(/^[0-9a-f]{16}$/u);
+        fs.writeFileSync(sidecarPath, JSON.stringify({...validSidecar, codeHash: '0'.repeat(16)}));
+        const staleHashNowSpy = vi.spyOn(Date, 'now').mockReturnValue(futureNow);
+        const staleHashReadSpy = vi.spyOn(fs, 'readFileSync');
+        try {
+            expect(prepareStrippedWasmFile(root, src, 'valid.wasm')).toBe(cachedPath1);
+            expect(staleHashReadSpy.mock.calls.some(([target]) => String(target) === src)).toBe(true);
+        } finally {
+            staleHashReadSpy.mockRestore();
+            staleHashNowSpy.mockRestore();
+        }
+        expect((JSON.parse(fs.readFileSync(sidecarPath, 'utf8')) as {codeHash: string}).codeHash).toBe(validSidecar.codeHash);
+
+        // Corrupt sidecar JSON, non-ENOENT sidecar read error, missing sidecar ENOENT, and outputPath stat errors (all past racy-clean window)
+        const sidecarErrorNowSpy = vi.spyOn(Date, 'now').mockReturnValue(futureNow);
+        try {
+            // Corrupt sidecar JSON falls back cleanly to SHA-256 and refreshes sidecar
+            fs.writeFileSync(sidecarPath, '{not-json');
+            expect(prepareStrippedWasmFile(root, src, 'valid.wasm')).toBe(cachedPath1);
+            expect(() => JSON.parse(fs.readFileSync(sidecarPath, 'utf8'))).not.toThrow();
+
+            // Path traversal outputFile in sidecar is ignored and rewritten safely
+            const tampered = JSON.parse(fs.readFileSync(sidecarPath, 'utf8')) as Record<string, string>;
+            fs.writeFileSync(sidecarPath, JSON.stringify({...tampered, outputFile: '../escape-valid.wasm'}));
+            expect(prepareStrippedWasmFile(root, src, 'valid.wasm')).toBe(cachedPath1);
+            expect((JSON.parse(fs.readFileSync(sidecarPath, 'utf8')) as {outputFile: string}).outputFile).not.toContain('..');
+
+            // Non-ENOENT error reading sidecar is rethrown
+            const readErrSpy = vi.spyOn(fs, 'readFileSync').mockImplementationOnce(() => {
+                throw Object.assign(new Error('permission denied'), {code: 'EACCES'});
+            });
+            try {
+                expect(() => prepareStrippedWasmFile(root, src, 'valid.wasm')).toThrow(/permission denied/u);
+            } finally {
+                readErrSpy.mockRestore();
+            }
+
+            // Missing sidecar (ENOENT) past racy-clean window falls back and recreates sidecar
+            fs.rmSync(sidecarPath);
+            expect(prepareStrippedWasmFile(root, src, 'valid.wasm')).toBe(cachedPath1);
+            expect(fs.existsSync(sidecarPath)).toBe(true);
+
+            // Missing cached output file (ENOENT) triggers regeneration despite intact sidecar
+            fs.rmSync(cachedPath1);
+            expect(prepareStrippedWasmFile(root, src, 'valid.wasm')).toBe(cachedPath1);
+            expect(fs.existsSync(cachedPath1)).toBe(true);
+
+            // Non-ENOENT error stating outputPath is rethrown
+            const origStatSync = fs.statSync;
+            const statErrSpy = vi.spyOn(fs, 'statSync').mockImplementation(((target, options) => {
+                if (String(target) === cachedPath1) {
+                    throw Object.assign(new Error('stat denied'), {code: 'EACCES'});
+                }
+                return origStatSync(target as fs.PathLike, options as never);
+            }) as typeof fs.statSync);
+            try {
+                expect(() => prepareStrippedWasmFile(root, src, 'valid.wasm')).toThrow(/stat denied/u);
+            } finally {
+                statErrSpy.mockRestore();
+            }
+
+            // Non-file outputPath is rejected by sidecar isFile() check and falls back to SHA-256 path
+            fs.rmSync(cachedPath1);
+            fs.mkdirSync(cachedPath1);
+            const dirFallbackReadSpy = vi.spyOn(fs, 'readFileSync');
+            try {
+                expect(prepareStrippedWasmFile(root, src, 'valid.wasm')).toBe(cachedPath1);
+                expect(dirFallbackReadSpy.mock.calls.some(([target]) => String(target) === src)).toBe(true);
+            } finally {
+                dirFallbackReadSpy.mockRestore();
+                fs.rmSync(cachedPath1, {recursive: true, force: true});
+            }
+            expect(prepareStrippedWasmFile(root, src, 'valid.wasm')).toBe(cachedPath1);
+        } finally {
+            sidecarErrorNowSpy.mockRestore();
+        }
+
+        // Replacing source file invalidates sidecar and produces new stripped cache entry
+        const updated = makeValidMinimalWasm([makeCustomSection('sourceMappingURL', [0x01, 0x02, 0x03, 0x04])]);
+        fs.writeFileSync(src, updated);
+        const cachedPath3 = prepareStrippedWasmFile(root, src, 'valid.wasm');
+        expect(cachedPath3).not.toBe(cachedPath1);
+        expect(WebAssembly.validate(fs.readFileSync(cachedPath3))).toBe(true);
+
+        // Atomic write cleans up temporary file when rename fails
+        const failSrc = resolve(root, 'rename-fail.wasm');
+        fs.writeFileSync(failSrc, makeValidMinimalWasm([makeCustomSection('sourceMappingURL', [0xaa])]));
+        const renameSpy = vi.spyOn(fs, 'renameSync').mockImplementationOnce(() => {
+            throw new Error('simulated rename failure');
+        });
+        try {
+            expect(() => prepareStrippedWasmFile(root, failSrc, 'rename-fail.wasm')).toThrow(/simulated rename failure/u);
+        } finally {
+            renameSpy.mockRestore();
+        }
+        expect(fs.readdirSync(cacheDir).filter((name) => name.endsWith('.tmp'))).toEqual([]);
 
         // If a validator unexpectedly rejects stripped output for a previously-valid binary, fail loudly
         const validateSpy = vi.spyOn(WebAssembly, 'validate')

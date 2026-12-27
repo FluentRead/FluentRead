@@ -20,8 +20,9 @@ export function createUserscriptInlineCssCompressionPlugin(root: string, enabled
         transform: {
             order: 'post',
             handler(code, id) {
+                if (!enabled || !id.includes('.css?') || !id.includes('inline')) return null;
                 const [path, query] = id.split('?', 2);
-                if (!enabled || !normalizePath(path).startsWith(sourceRoot) || !path.endsWith('.css')
+                if (!normalizePath(path).startsWith(sourceRoot) || !path.endsWith('.css')
                     || !new URLSearchParams(query).has('inline')) return null;
                 const source = ts.createSourceFile(id, code, ts.ScriptTarget.Latest, false, ts.ScriptKind.JS);
                 if (source.statements.length !== 1) return null;

@@ -187,14 +187,22 @@ export function createUserscriptNoticeToolkit(root: string, metadata: string) {
         // 完整版本，仅允许换行/空白差异；每个版权、来源和前后附加条款保留在原位置。
         if (!mitTerms) throw new Error('Canonical bundled MIT permission terms are missing');
         const variants = [
-            {terms: mitTerms, marker: sharedMitMarker, title: sharedMitTitle},
+            {terms: mitTerms, marker: sharedMitMarker, title: sharedMitTitle, requireQuote: ''},
             {
                 terms: mitTerms.replace(/"/gu, "'"),
                 marker: '[Shared single-quoted MIT terms below]',
                 title: 'Shared single-quoted MIT permission and warranty terms for the references above:',
+                requireQuote: "'",
             },
         ];
         for (const variant of variants) {
+            if (variant.requireQuote && !notices.includes(variant.requireQuote)) continue;
+            const anchor = (variant.terms.match(/[A-Za-z0-9]{8,}/gu) ?? [])
+                .sort((a, b) => b.length - a.length)[0];
+            if (anchor) {
+                const first = notices.indexOf(anchor);
+                if (first < 0 || notices.indexOf(anchor, first + anchor.length) < 0) continue;
+            }
             const escapedWords = variant.terms.split(/\s+/u).map(word => word.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&'));
             const repeatedTerms = new RegExp(escapedWords.join('\\s+'), 'gu');
             if ([...notices.matchAll(repeatedTerms)].length < 2) continue;

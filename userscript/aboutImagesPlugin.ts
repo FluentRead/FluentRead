@@ -57,12 +57,13 @@ export function createUserscriptAboutImagesCompressionPlugin(root: string, enabl
         enforce: 'pre',
         load(id) {
             // 不去掉 query、虚拟前缀或其它路由修饰，避免 raw/proxy 进入替换。
-            if (!enabled || normalizePath(id) !== sourcePath) return null;
+            if (!enabled || !id.includes('aboutImages.ts') || normalizePath(id) !== sourcePath) return null;
             const support = imageInput('public/misc/approve.jpg');
             const contact = imageInput('src/app/options/assets/wechat-contact.jpg');
             if (!standalone) return emit(encodeImage(support), encodeImage(contact));
-            // 依次压缩，避免同一插件同时创建多个隔离 worker；运行时 getter 仍同步惰性还原。
-            return (async () => emit(await compressStandaloneImage(support), await compressStandaloneImage(contact)))();
+            // 两张离线图片彼此独立且缓存键不同，并行压缩保持结果完全确定性。
+            return Promise.all([compressStandaloneImage(support), compressStandaloneImage(contact)])
+                .then(([encodedSupport, encodedContact]) => emit(encodedSupport, encodedContact));
         },
     };
 }

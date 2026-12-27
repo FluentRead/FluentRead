@@ -1,8 +1,12 @@
 import {resolveLocalTranslationLanguageCode} from '@/src/core/language/localTranslation';
 import {afterEach, describe, expect, it, vi} from 'vitest';
 import {supportsHunyuanTranslation, supportsOpusTranslation} from '@/src/platform/browser/localTranslationSupport';
-import {readFileSync} from 'node:fs';
-import {prepareWllamaExtensionModule} from '../scripts/testing/wllama-extension-build';
+import {createHash} from 'node:crypto';
+import fs, {mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {version as esbuildVersion} from 'esbuild';
+import {prepareWllamaExtensionModule, wllamaExtensionWorker} from '../scripts/testing/wllama-extension-build';
 import * as messages from '@/src/core/i18n/messages/localTranslation';
 import {assertLocalTranslationOutput, decodeHunyuanPhrase, hunyuanTranslationPrompt, splitLocalTranslationText} from '@/src/core/translation/localInference';
 import {LOCAL_TRANSLATION_MODEL_IDS as ids, localTranslationErrorKey, resolveOpusTranslationRepository} from '@/src/core/config/localTranslation';
@@ -21,6 +25,82 @@ describe('local model language routes and bounded generation', () => {
     for (const catalog of Object.values(messages)) {
       expect(Object.keys(catalog).sort()).toEqual(Object.keys(messages.localTranslationEnglishMessages).sort());
       expect(Object.values(catalog).every((value) => value.trim().length > 0)).toBe(true);
+    }
+  });
+  it('caches transformed wllama module and minified worker on disk and recovers from corruption', () => {
+    const cacheDir = mkdtempSync(join(tmpdir(), 'fr-wllama-cache-'));
+    try {
+      const code = readFileSync(new URL('../node_modules/@wllama/wllama/esm/index.js', import.meta.url), 'utf8');
+      const id = '/repo/node_modules/@wllama/wllama/esm/index.js';
+      const emit1 = vi.fn();
+      const plugin1 = wllamaExtensionWorker('chrome137', {cacheDir});
+      type WllamaTransformFn = (
+        this: {emitFile: (file: {type: 'asset'; fileName: string; source: string}) => void},
+        source: string,
+        moduleId: string,
+      ) => {code: string; map: null} | undefined;
+      const unwrapTransform = (plugin: ReturnType<typeof wllamaExtensionWorker>): WllamaTransformFn => {
+        const hook = plugin.transform;
+        const fn = typeof hook === 'function' ? hook : hook?.handler;
+        if (typeof fn !== 'function') throw new Error('Expected wllama transform hook function');
+        return fn as unknown as WllamaTransformFn;
+      };
+      const transform1 = unwrapTransform(plugin1);
+      expect(transform1.call({emitFile: emit1}, code, '/repo/src/other.js')).toBeUndefined();
+      const res1 = transform1.call({emitFile: emit1}, code, id);
+      expect(res1?.code).toBeTruthy();
+      expect(emit1).toHaveBeenCalledTimes(1);
+      const emitted1 = emit1.mock.calls[0]![0] as {fileName: string; source: string};
+      expect(emitted1.fileName).toBe('fluent-read-ai/wllama.worker.js');
+
+      const emit2 = vi.fn();
+      const plugin2 = wllamaExtensionWorker('chrome137', {cacheDir});
+      const transform2 = unwrapTransform(plugin2);
+      const res2 = transform2.call({emitFile: emit2}, code, id);
+      expect(res2?.code).toBe(res1?.code);
+      expect(emit2).toHaveBeenCalledWith(emitted1);
+
+      const workerCacheFile = readdirSync(cacheDir).find((name) => name.endsWith('.worker.js'))!;
+      const cacheKey = workerCacheFile.slice(0, -'.worker.js'.length);
+      const pluginBytes = readFileSync(new URL('../scripts/testing/wllama-extension-build.ts', import.meta.url));
+      const expectedKey = createHash('sha256')
+        .update(createHash('sha256').update(code).digest('hex'))
+        .update('\0')
+        .update(JSON.stringify('chrome137'))
+        .update('\0')
+        .update(esbuildVersion)
+        .update('\0')
+        .update(createHash('sha256').update(pluginBytes).digest('hex').slice(0, 16))
+        .digest('hex')
+        .slice(0, 24);
+      expect(cacheKey).toBe(expectedKey);
+
+      writeFileSync(join(cacheDir, workerCacheFile), 'corrupted');
+      const emit3 = vi.fn();
+      const res3 = transform2.call({emitFile: emit3}, code, id);
+      expect(res3?.code).toBe(res1?.code);
+      expect(emit3).toHaveBeenCalledWith(emitted1);
+      expect(readFileSync(join(cacheDir, workerCacheFile), 'utf8')).toBe(emitted1.source);
+
+      // Missing cache file (ENOENT) rebuilds cleanly and failed rename removes temp file
+      const failDir = mkdtempSync(join(tmpdir(), 'fr-wllama-fail-'));
+      try {
+        const failPlugin = wllamaExtensionWorker('chrome137', {cacheDir: failDir});
+        const failTransform = unwrapTransform(failPlugin);
+        const renameSpy = vi.spyOn(fs, 'renameSync').mockImplementationOnce(() => {
+          throw new Error('simulated rename failure');
+        });
+        try {
+          expect(() => failTransform.call({emitFile: vi.fn()}, code, id)).toThrow(/simulated rename failure/u);
+        } finally {
+          renameSpy.mockRestore();
+        }
+        expect(readdirSync(failDir).filter((name) => name.endsWith('.tmp'))).toEqual([]);
+      } finally {
+        rmSync(failDir, {recursive: true, force: true});
+      }
+    } finally {
+      rmSync(cacheDir, {recursive: true, force: true});
     }
   });
   afterEach(() => vi.unstubAllGlobals());

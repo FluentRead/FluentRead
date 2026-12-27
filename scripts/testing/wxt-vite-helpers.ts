@@ -66,6 +66,30 @@ const NON_CONTENT_SCRIPT_PLUGIN_NAMES = new Set([
     'fluentread-dictionary-script-wasm',
     'fluentread-deeplx-runtime-fetch',
     'fluentread-non-firefox-thunderbird-stub',
+    'fluentread-tldts-no-inline',
+]);
+
+const BACKGROUND_UNUSED_PLUGIN_NAMES = new Set([
+    'fluentread-shared-onnx',
+    'fluentread-kokoro-transformers',
+    'fluentread-transformers-v3-slim',
+    'fluentread-kokoro-phonemizer',
+    'fluentread-fontkit-slim',
+    'fluentread-pdfjs-modern',
+    'fluentread-pdflib-standard-fonts-slim',
+    'wllama-static-extension-worker',
+    'fluentread-pinned-pdfjs-bidi',
+    'fluentread-entities-slim',
+]);
+
+const YOUTUBE_EMBED_UNUSED_PLUGIN_NAMES = new Set([
+    'fluentread-extension-csp-vendor',
+    'fluentread-entities-slim',
+    'fluentread-tldts-no-inline',
+    'fluentread-subframe-site-rules',
+    'fluentread-subframe-page-context',
+    'fluentread-scoped-chinese-catalog',
+    'fluentread-remote-config-storage',
 ]);
 
 type RolldownIdFilter = {
@@ -109,9 +133,6 @@ const ROLLDOWN_HOOK_FILTERS: Readonly<Record<string, RolldownHookFilters>> = {
         resolveId: {id: /^(?:\0)?vite\/preload-helper\.js$/},
         load: {id: /^(?:\0)?vite\/preload-helper\.js$/},
     },
-    'fluentread-extension-shared-content-bridge': {
-        resolveId: {id: /^(?:vue|defuddle|entities|@ctrl\/tinycolor|@wxt-dev\/storage|franc-min|@\/|\.|\/|[A-Za-z]:[\\/])/},
-    },
     'fluentread-deeplx-runtime-fetch': {
         resolveId: {id: /^(?:x-fetch|\.\/random\.js|node-fetch-native\/proxy)$/},
     },
@@ -143,7 +164,8 @@ const ROLLDOWN_HOOK_FILTERS: Readonly<Record<string, RolldownHookFilters>> = {
         load: {id: /^\0fluentread-kokoro-(?:transformers-runtime|stub:)/},
     },
     'fluentread-transformers-v3-slim': {
-        resolveId: {id: /(?:^(?:@huggingface\/transformers|node:(?:fs|path|url|stream(?:\/promises)?)|onnxruntime-node|sharp|@huggingface\/jinja|\.)|[\\/](?:models[\\/](?:models|registry|tokenizers)|pipelines[\\/]index)\.js$)/},
+        // Note: any future relative `./index.js` import inside `@huggingface/transformers-kokoro/src/pipelines/` would require extending this filter.
+        resolveId: {id: /(?:^(?:@huggingface\/transformers|node:(?:fs|path|url|stream(?:\/promises)?)|onnxruntime-node|sharp|@huggingface\/jinja)|(?:^|[\\/])(?:(?:models[\\/])?(?:models|registry|tokenizers|processors|image_processors|feature_extractors)|pipelines[\\/]index|(?:utils[\\/])?image)\.js(?:\?.*)?$)/},
         load: {id: /(?:^\0fluentread-transformers-v[34]-slim:|[\\/]backends[\\/]onnx\.js$)/},
     },
     'fluentread-kokoro-phonemizer': {
@@ -162,7 +184,7 @@ const ROLLDOWN_HOOK_FILTERS: Readonly<Record<string, RolldownHookFilters>> = {
         resolveId: {id: /^(?:tldts|dexie|saxes)$/},
     },
     'fluentread-non-firefox-thunderbird-stub': {
-        resolveId: {id: /(?:[\\/]src[\\/](?:app[\\/]background[\\/]thunderbirdMessageRuntime|core[\\/]i18n[\\/]messages[\\/]thunderbirdPopup)(?:\.ts)?$|^\.)/},
+        resolveId: {id: /(?:thunderbirdMessageRuntime|thunderbirdPopup)(?:\.ts)?(?:\?.*)?$/},
         load: {id: /^\0fluentread-thunderbird-(?:runtime|popup-messages)-stub$/},
     },
     'fluentread-popup-craft-skin-split': {
@@ -192,7 +214,7 @@ const ROLLDOWN_HOOK_FILTERS: Readonly<Record<string, RolldownHookFilters>> = {
         resolveId: {id: /(?:[\\/]src[\\/]services[\\/]translation[\\/]context[\\/]readableExtractor(?:\.ts)?$|^\.\/readableExtractor(?:\.ts)?$)/},
     },
     'fluentread-subframe-site-catalog': {
-        resolveId: {id: /\.json$/},
+        resolveId: {id: /(?:established|websites|profiles)\.json$/},
         load: {id: /^\0fluentread-subframe-site-catalog:/},
     },
     'fluentread-shared-content-scripts': {
@@ -670,18 +692,26 @@ export function pruneEntrypointVitePlugins(
     const allNonUiScripts = entrypoints.every((entrypoint) =>
         entrypoint.type === 'background' || entrypoint.type === 'unlisted-script'
         || (typeof entrypoint.name === 'string' && BRIDGE_OR_WORKLET_NAMES.has(entrypoint.name)));
+    const allBackground = entrypoints.every((entrypoint) => entrypoint.type === 'background');
     const allContentScripts = entrypoints.every((entrypoint) => entrypoint.type === 'content-script');
     const allSubframeContentScripts = allContentScripts && entrypoints.every((entrypoint) =>
         typeof entrypoint.name === 'string' && SUBFRAME_CONTENT_SCRIPT_NAMES.has(entrypoint.name));
+    const allYoutubeEmbed = allContentScripts && entrypoints.every((entrypoint) => entrypoint.name === 'youtubeEmbed');
     if (allNonUiScripts) {
         removed.add('vite:vue');
         removed.add('fluentread-defuddle-entity-decoder');
+    }
+    if (allBackground) {
+        for (const name of BACKGROUND_UNUSED_PLUGIN_NAMES) removed.add(name);
     }
     if (allContentScripts || allBridgesOrWorklet) {
         for (const name of NON_CONTENT_SCRIPT_PLUGIN_NAMES) removed.add(name);
     }
     if (allSubframeContentScripts || allBridgesOrWorklet) {
         removed.add('fluentread-defuddle-entity-decoder');
+    }
+    if (allYoutubeEmbed) {
+        for (const name of YOUTUBE_EMBED_UNUSED_PLUGIN_NAMES) removed.add(name);
     }
     if (allBridgesOrWorklet) {
         removed.add('fluentread-deferred-franc-models');
@@ -757,7 +787,9 @@ export function attachRolldownTransformFilters(viteConfig: {plugins?: unknown[]}
         if (!entry || typeof entry !== 'object') return entry;
         const plugin = entry as {name?: unknown; resolveId?: unknown; load?: unknown; transform?: unknown};
         if (typeof plugin.name !== 'string') return entry;
-        const filters = ROLLDOWN_HOOK_FILTERS[plugin.name];
+        const filters: RolldownHookFilters | undefined = plugin.name === 'fluentread-extension-shared-content-bridge'
+            ? {resolveId: {id: getSharedContentBridgeResolveIdFilter()}}
+            : ROLLDOWN_HOOK_FILTERS[plugin.name];
         if (!filters) return entry;
         let next: Record<string, unknown> | undefined;
         for (const hookName of ['resolveId', 'load', 'transform'] as const) {
@@ -1311,6 +1343,38 @@ const SHARED_CORE_CHUNK_PATTERN = new RegExp(
 const SHARED_CONTENT_BRIDGE_BY_VIRTUAL_ID = new Map(
     SHARED_CONTENT_BRIDGE_TARGETS.map((target) => [target.virtualId, target]),
 );
+
+function escapeRegExpLiteral(value: string): string {
+    return value.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&');
+}
+
+/** 按共享桥接清单动态构造精确的 Rolldown resolveId 过滤器，避免跨边界拦截无关相对路径与 node_modules 资源。 */
+export function buildSharedContentBridgeResolveIdFilter(
+    targets: readonly SharedContentBridgeTarget[] = SHARED_CONTENT_BRIDGE_TARGETS,
+): RegExp {
+    const bareSpecifiers = new Set<string>();
+    const localBasenames = new Set<string>();
+    for (const target of targets) {
+        for (const specifier of [...(target.bareSpecifiers ?? []), ...(target.aliasBareSpecifiers ?? [])]) {
+            bareSpecifiers.add(specifier);
+        }
+        for (const localFile of [...(target.localFiles ?? []), ...(target.aliasLocalFiles ?? [])]) {
+            const name = basename(localFile).replace(/\.ts$/u, '');
+            localBasenames.add(name);
+        }
+    }
+    const bareAlt = [...bareSpecifiers].sort().map(escapeRegExpLiteral).join('|');
+    const localAlt = [...localBasenames].sort().map(escapeRegExpLiteral).join('|');
+    const branches: string[] = [];
+    if (bareAlt) branches.push(`^(?:${bareAlt})$`);
+    if (localAlt) branches.push(`[\\\\/](?:${localAlt})(?:\\.ts)?(?:\\?.*)?$`);
+    return new RegExp(`(?:${branches.join('|')})`);
+}
+
+let cachedSharedContentBridgeResolveIdFilter: RegExp | undefined;
+function getSharedContentBridgeResolveIdFilter(): RegExp {
+    return (cachedSharedContentBridgeResolveIdFilter ??= buildSharedContentBridgeResolveIdFilter());
+}
 
 /**
  * 在扩展 UI 页面、模块 Worker 与 MV3 ESM background 构建组中，将已随内容脚本产出的纯共享 ESM 模块改为同源外部引用，
@@ -2102,7 +2166,7 @@ export function configureExtensionUiChunks(
                 {name: 'zh-cn-catalog', priority: 30, test: /(?:[\\/]src[\\/]core[\\/]i18n[\\/]messages[\\/](?!(?:pdfWorkspace|siteRulesWorkspace|glossaryWorkspace|fluentreadCloud|learningCenter|settingsUxPolish|thunderbirdPopup|onboarding)(?:\.[jt]s)?$|(?:pdf-workspace|site-rules-workspace|glossary-workspace|fluentread-cloud|learning-center|settings-ux-polish|image-ocr|thunderbird-popup)[\\/])|fluentread-compact-zh-cn)/u},
                 {name: 'pdf-export', priority: 30, test: /[\\/]node_modules[\\/](?:pdf-lib|@pdf-lib[\\/][^\\/]+)[\\/]/u},
                 {name: 'pdf-reader', priority: 30, test: /[\\/]node_modules[\\/]pdfjs-dist[\\/](?!.*\?url$)(?!build[\\/]pdf\.worker\.min\.mjs$)/u},
-                {name: 'vendor-ai', priority: 30, test: /(?:[\\/]node_modules[\\/](?:@huggingface[\\/][^\\/]+|onnxruntime-web|onnxruntime-common)[\\/]|fluentread-(?:shared-onnx|kokoro-|transformers-v3-slim))/u},
+                {name: 'vendor-ai', priority: 30, test: /(?:[\\/]node_modules[\\/](?:@huggingface[\\/][^\\/]+|onnxruntime-web|onnxruntime-common)[\\/]|fluentread-(?:shared-onnx|kokoro-|transformers-v[34]-slim))/u},
                 {name: 'vendor-utils', priority: 30, test: /[\\/]node_modules[\\/](?:@ctrl[\\/]tinycolor|lodash-es)[\\/]/u},
             ],
         };

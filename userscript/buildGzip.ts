@@ -36,11 +36,38 @@ export function gzipUserscriptBuildData(data: Uint8Array, filteredLevel?: 8 | 9,
 /** 构建期按大小门槛选择 Zopfli；结果仍是可由现有 pako 解压的标准 gzip。 */
 export async function gzipLargeStandaloneUserscriptData(data: Uint8Array, root: string, minimumSize = 65_536): Promise<Buffer> {
     if (data.byteLength < minimumSize) return gzipUserscriptBuildData(data);
-    return cacheUserscriptBuildGzip(data, root, input => compressLargeStandaloneData(input, root));
+    return cacheUserscriptBuildGzip(
+        data,
+        root,
+        input => gzipLargeStandaloneUserscriptDataRaw(input, root, gzipUserscriptBuildData(input)),
+    );
 }
 
-async function compressLargeStandaloneData(data: Uint8Array, root: string): Promise<Buffer> {
-    const baseline = gzipUserscriptBuildData(data);
+/**
+ * 构建期单层缓存的最佳压缩辅助函数：直接将 standalone=true 过滤策略基准与 Zopfli 比较，
+ * 避免调用方在外层再嵌套一层 cacheUserscriptBuildGzip（消除重复 pako L9、重复解压校验与双重缓存文件）。
+ */
+export async function gzipStandaloneUserscriptDataBest(
+    data: Uint8Array,
+    root: string,
+    options: {minimumSize?: number; variant?: string; filteredLevel?: 8 | 9} = {},
+): Promise<Buffer> {
+    const {minimumSize = 65_536, variant = 'standalone-pako-vs-zopfli-v1', filteredLevel} = options;
+    if (data.byteLength < minimumSize) return gzipUserscriptBuildData(data, filteredLevel, true);
+    return cacheUserscriptBuildGzip(
+        data,
+        root,
+        input => gzipLargeStandaloneUserscriptDataRaw(input, root, gzipUserscriptBuildData(input, filteredLevel, true)),
+        variant,
+    );
+}
+
+/** 直接在隔离 worker 中运行 Zopfli 并与调用方传入的基准比较，不附加额外缓存层。 */
+export async function gzipLargeStandaloneUserscriptDataRaw(
+    data: Uint8Array,
+    root: string,
+    baseline: Buffer,
+): Promise<Buffer> {
     // Zopfli 的 Emscripten 绑定会安装进程级异常监听；只在独立 worker 中载入，
     // 退出时清理整个上下文，避免影响 Vite、测试框架或其它构建插件的错误处理。
     const compact = await new Promise<Buffer>((resolveResult, reject) => {
@@ -69,6 +96,8 @@ async function compressLargeStandaloneData(data: Uint8Array, root: string): Prom
         worker.once('exit', code => fail(new Error(`构建压缩器提前退出: ${code}`)));
     });
     if (compact.byteLength >= baseline.byteLength) return baseline;
-    if (!gunzipSync(compact).equals(Buffer.from(data))) throw new Error('构建压缩器校验失败');
+    if (!gunzipSync(compact, {maxOutputLength: Math.max(1, data.byteLength)}).equals(Buffer.from(data))) {
+        throw new Error('构建压缩器校验失败');
+    }
     return compact;
 }

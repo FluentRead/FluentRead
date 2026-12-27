@@ -20,6 +20,7 @@ const FULL_UI_PAGE_ENTRY_PATTERN = /[\\/]entrypoints[\\/](?:options|sidepanel|do
 const SENTINEL = '__FLUENTREAD_SCOPED_ZH_CN_CATALOG__';
 const INDICES_SENTINEL = '__FLUENTREAD_SCOPED_ZH_CN_INDICES__';
 const FULL_ZH_KEY_INDEX = new Map(Object.keys(zhCNMessages).map((key, index) => [key, index]));
+const PURE_VENDOR_CHUNK_PATTERN = /(?:^|[/\\])(?:vue-runtime|cs-html-entities|cs-service-brand-icons|cs-mathml|cs-markdown|cs-defuddle)-/u;
 
 interface IndexedChineseEntry {
     readonly key: string;
@@ -28,6 +29,7 @@ interface IndexedChineseEntry {
     readonly firstCode: number;
     readonly firstBigram: number;
     readonly lastBigram: number;
+    readonly firstSegment: string;
     readonly pluralBase: string | null;
     readonly dotPrefixes: readonly string[];
     readonly hasHan: boolean;
@@ -216,6 +218,7 @@ const indexedEntries: readonly IndexedChineseEntry[] = Object.entries(zhCNMessag
         dot = key.indexOf('.', dot + 1);
     }
     const valueLength = value.length;
+    const firstDot = key.indexOf('.');
     return {
         key,
         value,
@@ -223,6 +226,7 @@ const indexedEntries: readonly IndexedChineseEntry[] = Object.entries(zhCNMessag
         firstCode: valueLength > 0 ? value.charCodeAt(0) : 0,
         firstBigram: valueLength >= 2 ? ((value.charCodeAt(0) << 16) | value.charCodeAt(1)) : 0,
         lastBigram: valueLength >= 3 ? ((value.charCodeAt(valueLength - 2) << 16) | value.charCodeAt(valueLength - 1)) : 0,
+        firstSegment: firstDot > 0 ? key.slice(0, firstDot) : key,
         pluralBase,
         dotPrefixes,
         hasHan: HAN_PATTERN.test(value),
@@ -443,6 +447,26 @@ export function extractBundleLookupIndex(code: string): BundleLookupIndex {
     };
 }
 
+/**
+ * 按首段（首个 `.` 之前）对动态前缀分桶，将前缀匹配从 O(N×M) 降为均摊 O(1)。
+ * 前置条件：传入的 stem 须满足 STEM_PREFIX_PATTERN（在索引 > 0 处包含 `.`），否则跨首段无点键不会被匹配。
+ */
+export function groupStemPrefixesBySegment(stemPrefixes: readonly string[]): Map<string, string[]> | null {
+    if (stemPrefixes.length === 0) return null;
+    const buckets = new Map<string, string[]>();
+    for (const stem of stemPrefixes) {
+        const dot = stem.indexOf('.');
+        const segment = dot > 0 ? stem.slice(0, dot) : stem;
+        let bucket = buckets.get(segment);
+        if (!bucket) {
+            bucket = [];
+            buckets.set(segment, bucket);
+        }
+        bucket.push(stem);
+    }
+    return buckets;
+}
+
 /** 根据当前构建组的非 i18n 代码筛选所有可能被 translate() 或 translateLegacyText() 命中的中文条目。 */
 export function selectReachableChineseMessages(bundleCode: string): Record<string, string> {
     const {
@@ -456,6 +480,7 @@ export function selectReachableChineseMessages(bundleCode: string): Record<strin
         hanBigrams,
         asciiLiterals,
     } = extractBundleLookupIndex(bundleCode);
+    const stemPrefixesBySegment = groupStemPrefixesBySegment(stemPrefixes);
     const result: Record<string, string> = {};
 
     for (const entry of indexedEntries) {
@@ -472,11 +497,14 @@ export function selectReachableChineseMessages(bundleCode: string): Record<strin
                 break;
             }
         }
-        if (!matchedPrefix && stemPrefixes.length > 0) {
-            for (const stem of stemPrefixes) {
-                if (entry.key.startsWith(stem)) {
-                    matchedPrefix = true;
-                    break;
+        if (!matchedPrefix && stemPrefixesBySegment !== null) {
+            const bucket = stemPrefixesBySegment.get(entry.firstSegment);
+            if (bucket !== undefined) {
+                for (const stem of bucket) {
+                    if (entry.key.startsWith(stem)) {
+                        matchedPrefix = true;
+                        break;
+                    }
                 }
             }
         }
@@ -643,6 +671,7 @@ export function scopedChineseCatalogBuildPlugin(): Plugin {
             if (targetChunks.length === 0) return;
 
             const combinedCode = chunks
+                .filter(chunk => chunk.code.includes(SENTINEL) || !PURE_VENDOR_CHUNK_PATTERN.test(chunk.fileName))
                 .map(chunk => chunk.code.replaceAll(SENTINEL, '').replaceAll(INDICES_SENTINEL, ''))
                 .join('\n');
             const pruned = selectReachableChineseMessages(combinedCode);

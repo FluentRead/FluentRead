@@ -643,6 +643,51 @@ describe('standalone settings compression compatibility', () => {
         expect(before).toHaveLength(1); expect(after).toHaveLength(3);
         expect(Buffer.from(after[2])).toEqual(Buffer.from(before[0]));
     });
+
+    it('keeps grouped settings fast-path safe on comment-only edits and invalid appearance exports', () => {
+        const root = process.cwd();
+        const groupedPlugin = createUserscriptSettingsDataPlugin(root, true, true, true);
+        const transformGrouped = groupedPlugin.transform as (code: string, id: string) => {code: string};
+        const promptPath = resolve(root, 'src/core/harness/promptLocales.ts');
+        const commentEdited = `/* comment-only edit */\n${readFileSync(promptPath, 'utf8')}`;
+        expect(transformGrouped(commentEdited, promptPath).code).toContain('__fluentreadGetSettingsData');
+
+        const fixture = mkdtempSync(resolve(tmpdir(), 'fluentread-grouped-appearance-'));
+        try {
+            const groupedPaths = [
+                'src/core/config/translationAppearance.ts',
+                'src/core/config/interfaceAppearance.ts',
+                'src/core/harness/promptLocales.ts',
+                'src/core/config/catalog/targetLanguageLabels.ts',
+                'src/core/config/catalog/models.ts',
+                'src/core/config/catalog/services.ts',
+                'src/core/config/featureServices.ts',
+                'src/core/glossary/builtins.ts',
+                'src/core/config/videoSubtitleAppearance.ts',
+                'src/features/settings/model/navigation.ts',
+                'src/core/config/translationLoadingStyle.ts',
+                'src/core/config/freeTranslation.ts',
+                'src/core/language/catalog.ts',
+                'src/core/language/partOfSpeech.ts',
+                'src/core/config/sentenceHighlight.ts',
+                'src/core/config/selectionTts.ts',
+                'src/core/config/localTts.ts',
+            ];
+            for (const rel of groupedPaths) {
+                const dest = resolve(fixture, rel);
+                mkdirSync(resolve(dest, '..'), {recursive: true});
+                writeFileSync(dest, readFileSync(resolve(root, rel)));
+            }
+            const appearancePath = resolve(fixture, 'src/core/config/interfaceAppearance.ts');
+            const invalidAppearance = 'const interfaceSkinOptions = []; export const interfaceFontOptions = []; export const popupModuleOptions = []; export const popupQuickFeatureOptions = [];';
+            writeFileSync(appearancePath, invalidAppearance);
+            const plugin = createUserscriptSettingsDataPlugin(fixture, true, true, true);
+            expect(() => (plugin.transform as (code: string, id: string) => unknown)(invalidAppearance, appearancePath))
+                .toThrow('unique exported const literal arrays');
+        } finally {
+            rmSync(fixture, {recursive: true, force: true});
+        }
+    });
 });
 
 describe('userscript inline CSS compression', () => {
@@ -1420,6 +1465,104 @@ describe('userscript browser shim injection', () => {
             bundleId,
         )).toEqual(['browser', 'chrome']);
     });
+
+    it('handles lexical scoping edge cases for findFreeBrowserGlobals without TypeChecker', () => {
+        const id = resolve(process.cwd(), 'src/lexical-scope-fixture.ts');
+        const check = (code: string) => findFreeBrowserGlobals(code, id);
+
+        // Hoisting vs block scoping (var vs let/const/function/class)
+        expect(check('if (true) { var browser = 1; } browser.runtime;')).toEqual([]);
+        expect(check('for (var browser = 0; browser < 1; browser++) {} void browser;')).toEqual([]);
+        expect(check('for (let browser = 0; browser < 1; browser++) { void browser; } void browser;')).toEqual(['browser']);
+        expect(check('for (const chrome of []) { void chrome; } void chrome;')).toEqual(['chrome']);
+        expect(check('for (const browser in {}) { void browser; } void chrome;')).toEqual(['chrome']);
+        expect(check('if (true) { const browser = 1; void browser; } void browser;')).toEqual(['browser']);
+        expect(check('if (true) { function browser() {} browser(); } browser();')).toEqual(['browser']);
+        expect(check('switch (1) { case 1: let browser = 1; break; case 2: void browser; }')).toEqual([]);
+        expect(check('switch (1) { case 1: let browser = 1; break; } void browser;')).toEqual(['browser']);
+        expect(check('function f() { var browser = 1; return browser; } void browser;')).toEqual(['browser']);
+        expect(check('void browser; const browser = 1;')).toEqual([]);
+        expect(check('const f = () => browser; const browser = 1; void f;')).toEqual([]);
+
+        // Parameters, defaults, and destructuring
+        expect(check('function f(browser, chrome = browser) { return chrome; }')).toEqual([]);
+        expect(check('for (const browser in {}) { void browser; } void browser;')).toEqual(['browser']);
+        expect(check('function f(a = browser) { const browser = 1; return a + browser; }')).toEqual(['browser']);
+        expect(check('function f(a = browser) { var browser = 1; return a + browser; }')).toEqual(['browser']);
+        expect(check('function f(a = browser, browser = 1) { return a; }')).toEqual([]);
+        expect(check('const f = ({browser, a: chrome = 1}) => [browser, chrome];')).toEqual([]);
+        expect(check('const f = ({[browser]: x}) => x;')).toEqual(['browser']);
+        expect(check('const f = ({browser: x}) => x;')).toEqual([]);
+        expect(check('const [browser, ...chrome] = []; void browser; void chrome;')).toEqual([]);
+        expect(check('const {browser: x = chrome} = {}; void x;')).toEqual(['chrome']);
+        expect(check('const {[browser]: x} = {}; void x;')).toEqual(['browser']);
+        expect(check('const {a, ...browser} = {}; void browser;')).toEqual([]);
+
+        // Catch clause
+        expect(check('try {} catch (browser) { void browser; } void browser;')).toEqual(['browser']);
+        expect(check('try {} catch ({browser = chrome}) { void browser; }')).toEqual(['chrome']);
+
+        // Object literals, shorthand properties, destructuring assignments, computed keys
+        expect(check('const o = {browser: 1, chrome() { return 2; }}; void o;')).toEqual([]);
+        expect(check('const o = {browser}; void o;')).toEqual(['browser']);
+        expect(check('const browser = 1; const o = {browser}; void o;')).toEqual([]);
+        expect(check('const o = {[browser]: 1}; void o;')).toEqual(['browser']);
+        expect(check('let x; ({browser: x} = {}); void x;')).toEqual([]);
+        expect(check('({browser} = {});')).toEqual(['browser']);
+        expect(check('({browser = chrome} = {});')).toEqual(['browser', 'chrome']);
+        expect(check('({a: browser} = {});')).toEqual(['browser']);
+        expect(check('({[chrome]: browser} = {});')).toEqual(['browser', 'chrome']);
+
+        // Function expression & class expression names, class members, static blocks, heritage
+        expect(check('const f = function browser(n) { return n ? browser(n - 1) : 0; }; void f;')).toEqual([]);
+        expect(check('const f = function browser() { return browser; }; browser();')).toEqual(['browser']);
+        expect(check('const C = class browser { static self() { return browser; } }; void C;')).toEqual([]);
+        expect(check('const C = class browser {}; new browser();')).toEqual(['browser']);
+        expect(check('class C { browser = 1; foo() { return browser; } }')).toEqual(['browser']);
+        expect(check('class C { [browser] = 1; }')).toEqual(['browser']);
+        expect(check('class C extends browser {}')).toEqual(['browser']);
+        expect(check('class C implements browser {}')).toEqual([]);
+        expect(check('class C { static { var browser = 1; void browser; } } void browser;')).toEqual(['browser']);
+        expect(check('class browser { static self() { return browser; } } void browser;')).toEqual([]);
+
+        // Imports, exports, type-only positions, labels, member access, Unicode escapes
+        expect(check('import browser, {a as chrome} from "x"; void browser; void chrome;')).toEqual([]);
+        expect(check('import * as browser from "x"; void browser;')).toEqual([]);
+        expect(check('import {chrome as browser} from "x"; void browser; void chrome;')).toEqual(['chrome']);
+        expect(check('import type {browser} from "x"; browser.runtime;')).toEqual(['browser']);
+        expect(check('import {type chrome} from "x"; chrome.runtime;')).toEqual(['chrome']);
+        expect(check('export {browser};')).toEqual(['browser']);
+        expect(check('export {browser} from "./other";')).toEqual([]);
+        expect(check('export {browser as chrome};')).toEqual(['browser']);
+        expect(check('type T = typeof browser; interface I { browser: chrome; } const f = (x: browser.Foo): chrome.Bar => x as chrome.Bar;')).toEqual([]);
+        expect(check('browser: while (true) { break browser; }')).toEqual([]);
+        expect(check('const obj: any = {}; void obj.browser; void obj?.chrome; void obj[browser];')).toEqual(['browser']);
+        expect(check('br\\u006fwser.runtime; const chr\\u006fme = 1; void chr\\u006fme;')).toEqual(['browser']);
+        expect(check('const x = `${browser}`;')).toEqual(['browser']);
+        expect(check('const x = "browser chrome"; // browser chrome')).toEqual([]);
+
+        // Minified single-line bundle snippet & shadowing
+        expect(check('(()=>{var browser={a:1},e=function(chrome){return chrome.a};return browser.a+e({a:2})})()')).toEqual([]);
+        expect(check('(()=>{var e={browser:1};return e.browser+(()=>{var browser=2;return browser})()+chrome.id})()')).toEqual(['chrome']);
+        expect(check('const browser = 1; (() => { const f = (a) => a + browser; return f(chrome); })();')).toEqual(['chrome']);
+
+        // Enum member self-reference & scope boundary
+        expect(check('enum E { browser = 1, x = browser }')).toEqual([]);
+        expect(check('enum E { browser = 1, x = browser } void browser;')).toEqual(['browser']);
+        expect(check('enum E { [browser] = 1, x = chrome }')).toEqual(['browser', 'chrome']);
+
+        // JSX namespaced tag and attribute names (not JS variable references)
+        const tsxId = resolve(process.cwd(), 'src/lexical-scope-fixture.tsx');
+        expect(findFreeBrowserGlobals('const el = <foo:browser />; void el;', tsxId)).toEqual([]);
+        expect(findFreeBrowserGlobals('const el = <browser:foo chrome:bar="1" />; void el;', tsxId)).toEqual([]);
+        expect(findFreeBrowserGlobals('const el = <foo:browser>{chrome}</foo:browser>; void el;', tsxId)).toEqual(['chrome']);
+    });
+
+    it('keeps static languageBundles out of userscript/vite.config.ts and avoids duplicate icon reads', () => {
+        const configSource = readFileSync(resolve(process.cwd(), 'userscript/vite.config.ts'), 'utf8');
+        expect(configSource).not.toMatch(/^\s*import\s+(?!type\s)[^;]*from\s+['"]\.\/languageBundles['"]/mu);
+        expect(configSource.match(/readFileSync\(resolve\(root,\s*'public\/icon\/64\.png'\)\)/gu)).toHaveLength(1);
+    });
 });
 
 
@@ -1576,6 +1719,16 @@ describe('userscript locked franc pure-data encoding', () => {
         expect(gunzipSync(bytes)).toEqual(Buffer.from(JSON.stringify(lockedFrancData)));
         expect(restoreData(transformed.code)).toEqual(lockedFrancData);
         expect(Object.values(restoreData(transformed.code)).reduce((sum, models) => sum + Object.keys(models).length, 0)).toBe(66);
+    });
+
+    it('supports standalone non-compact Base64 franc compression path losslessly', async () => {
+        const plugin = createUserscriptFrancDataCompressionPlugin(process.cwd(), true, false, true) as unknown as {
+            transform: (code: string, id: string) => Promise<{code: string; map: null}>;
+        };
+        const transformed = await plugin.transform(original, dataPath);
+        const base64 = JSON.parse(transformed.code.match(/atob\(("[^"]+")\)/u)![1]) as string;
+        expect(gunzipSync(Buffer.from(base64, 'base64'))).toEqual(Buffer.from(JSON.stringify(lockedFrancData)));
+        expect(restoreData(transformed.code)).toEqual(lockedFrancData);
     });
 
     it('restores every locked model string and its iteration order before the unchanged franc algorithm consumes it', () => {
@@ -2862,6 +3015,32 @@ describe('userscript 2-tier CSS split and compression', () => {
         expect(restoredOptions).toContain('--opt:1');
         expect(restoredOptions).not.toContain('--dead:1');
         expect(bundle).not.toHaveProperty('fixture.css');
+    }, 30_000);
+
+    it('emits byte-identical optionsCss in deterministic entry.moduleIds order regardless of transform completion order', async () => {
+        const root = process.cwd();
+        const plugins = (userscriptConfig as {plugins: Array<{name:string;buildStart?:Function;transform?:Function;generateBundle?:{handler:Function}}>}).plugins;
+        const splitPlugin = plugins.find(item => item.name === 'split-userscript-css')!;
+        const bundlePlugin = plugins.find(item => item.name === 'bundle-userscript-css')!;
+        const firstId = resolve(root, 'src/features/settings/ui/alpha.css');
+        const secondId = resolve(root, 'src/features/settings/ui/beta.css');
+        const runBuild = async (insertOrder: ReadonlyArray<readonly [string, string]>) => {
+            splitPlugin.buildStart!();
+            for (const [id, css] of insertOrder) {
+                expect(splitPlugin.transform!(css, id)).toEqual({code: '', map: null});
+            }
+            const entry = {type:'chunk', isEntry:true, code:'var fixture = 1;', moduleIds:[firstId, secondId, firstId]};
+            const bundle = {'entry.js':entry, 'fixture.css':{type:'asset', fileName:'fixture.css', source:':root{--p:1}'}};
+            await Reflect.apply(bundlePlugin.generateBundle!.handler, {}, [{}, bundle]);
+            return JSON.parse(entry.code.match(/globalThis\.__fluentReadUserscriptOptionsCssCompressed=("[^"\n]*")/)![1]) as string;
+        };
+        const forward = await runBuild([[firstId, '.opt{--first:1}'], [secondId, '.opt{--second:2}']]);
+        const reversed = await runBuild([[secondId, '.opt{--second:2}'], [firstId, '.opt{--first:1}']]);
+        expect(reversed).toBe(forward);
+        const restored = gunzipSync(decodeUserscriptData(forward)).toString('utf8');
+        expect(restored.indexOf('--first:1')).toBeGreaterThan(-1);
+        expect(restored.indexOf('--second:2')).toBeGreaterThan(restored.indexOf('--first:1'));
+        expect(restored.match(/--first:1/gu)).toHaveLength(1);
     }, 30_000);
 
     it('imports Vite APIs exclusively from vite-userscript and disables Vue Options API in Zotero Vite config', () => {

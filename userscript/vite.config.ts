@@ -6,7 +6,8 @@
  */
 import fs from 'node:fs';
 import {createHash} from 'node:crypto';
-import {resolve} from 'node:path';
+import {createRequire} from 'node:module';
+import {basename, resolve} from 'node:path';
 import vue from '@vitejs/plugin-vue';
 import {defineConfig, type Plugin} from 'vite-userscript';
 import {
@@ -25,10 +26,10 @@ import {createUserscriptQuickJsWasmCompressionPlugin} from './quickjsWasmPlugin'
 import {createUserscriptSettingsDataPlugin} from './settingsDataPlugin';
 import {createUserscriptTranslationCenterPlugin} from './translationCenterPlugin';
 import {packLanguageUpdates, packMessageCatalog, packUiLanguageBundle} from './languageData';
-import {gzipLargeStandaloneUserscriptData} from './buildGzip';
+import {gzipLargeStandaloneUserscriptData, gzipStandaloneUserscriptDataBest} from './buildGzip';
 import {encodeUserscriptDataCompact, encodeUserscriptData} from './buildDataEncoding';
-import {UI_LANGUAGE_BUNDLES, zhCNMessages, currentUserscriptLanguageBundle, createUserscriptLanguageUpdate, userscriptPageMessages} from './languageBundles';
-import type {RegisteredUiLanguage} from '../src/core/i18n/types';
+import type {RegisteredUiLanguage, UiLanguageBundle} from '../src/core/i18n/types';
+import type {UserscriptLanguageUpdate} from './languageBundles';
 import {createDeepLXRuntimeBuildPlugin} from '../scripts/testing/deeplx-runtime-build';
 import {
     createUserscriptNoticeToolkit,
@@ -58,10 +59,12 @@ const packageJson = JSON.parse(fs.readFileSync(resolve(root, 'package.json'), 'u
     version: string;
     userscriptVersion: string;
 };
-const iconDataUrl = `data:image/png;base64,${fs.readFileSync(resolve(root, 'public/icon/64.png')).toString('base64')}`;
+const iconBytes = fs.readFileSync(resolve(root, 'public/icon/64.png'));
+const iconDataUrl = `data:image/png;base64,${iconBytes.toString('base64')}`;
 // 语言文件的内容哈希来自合并后的消息目录，固定到首次包含这些文件的提交。
 const userscriptLanguageResourceCommit = 'ccc3a07ac6b15059b581a042b259c98352c11396';
-const iconMetaUrl = encodeUserscriptData(fs.readFileSync(resolve(root, 'public/icon/64.png')));
+// userscript/iconData.ts 仅识别 Base85 前缀 (~85:)，此处保持 Base85 编码以确保解码契约一致。
+const iconMetaUrl = encodeUserscriptData(iconBytes);
 
 function resolveHttpsReleaseUrl(envValue: string | undefined, fallback: string, label: string): string {
     const trimmed = envValue?.trim();
@@ -98,38 +101,100 @@ export async function gzipStandaloneUiMessages(
     return gzipStandaloneUiMessagesForRoot(root, input, compress);
 }
 
+interface LoadedUserscriptLanguageBundles {
+    UI_LANGUAGE_BUNDLES: Record<string, UiLanguageBundle | string>;
+    zhCNMessages: Record<string, string>;
+    currentUserscriptLanguageBundle: (language: RegisteredUiLanguage) => UiLanguageBundle;
+    createUserscriptLanguageUpdate: (current: UiLanguageBundle, baseline: UiLanguageBundle) => UserscriptLanguageUpdate;
+    userscriptPageMessages: <T extends Record<string, string>>(messages: T) => T;
+}
+
+// 避免静态导入 ./languageBundles 将 2.8 MB 固定多语 JSON 打包进 Vite 5 临时配置产物并重复读取；
+// 通过 vite-userscript 的 esbuild 仅编译逻辑并将固定 JSON 替换为文件名，再按路径单次读取并校验。
+async function loadUserscriptLanguageBundles(): Promise<LoadedUserscriptLanguageBundles> {
+    const req = createRequire(import.meta.url);
+    const viteUserscriptRequire = createRequire(req.resolve('vite-userscript'));
+    const {build} = viteUserscriptRequire('esbuild') as {
+        build: (options: Record<string, unknown>) => Promise<{outputFiles: Array<{text: string}>}>;
+    };
+    const result = await build({
+        entryPoints: [resolve(root, 'userscript/languageBundles.ts')],
+        bundle: true,
+        platform: 'node',
+        format: 'cjs',
+        write: false,
+        logLevel: 'silent',
+        plugins: [{
+            name: 'stub-pinned-userscript-languages',
+            setup(builder: {onLoad: (opts: {filter: RegExp}, cb: (args: {path: string}) => {contents: string; loader: string}) => void}) {
+                builder.onLoad({filter: /[/\\]userscript[/\\]languages[/\\][^/\\]+\.json$/}, args => ({
+                    contents: `module.exports = ${JSON.stringify(basename(args.path))};`,
+                    loader: 'js',
+                }));
+            },
+        }],
+    });
+    const mod = {exports: {} as LoadedUserscriptLanguageBundles};
+    new Function('exports', 'require', 'module', result.outputFiles[0]!.text)(mod.exports, req, mod);
+    return mod.exports;
+}
+
+const {
+    UI_LANGUAGE_BUNDLES,
+    zhCNMessages,
+    currentUserscriptLanguageBundle,
+    createUserscriptLanguageUpdate,
+    userscriptPageMessages,
+} = await loadUserscriptLanguageBundles();
+
 // 与中文内嵌目录一致，仅投影扩展文档页专用 key；固定远程与外部资源继续使用原 bundle。
 const defaultMessageColumns = packMessageCatalog(userscriptPageMessages(zhCNMessages));
 const compressedUiLanguageBundles: Record<string, string> = {};
-const englishBundle = UI_LANGUAGE_BUNDLES['en-US'];
-if (englishBundle) {
-    const input = Buffer.from(serializeUiMessages(packUiLanguageBundle(
+const englishBundle = UI_LANGUAGE_BUNDLES['en-US'] as UiLanguageBundle | undefined;
+const remoteUiLanguageBundles: Record<string, string> = {};
+// 固定五语 JSON 只作为发布基线；所有当前修订由构建期差分自动携带。
+const uiLanguageUpdates: Record<string, UserscriptLanguageUpdate> = {};
+for (const [language, fileName] of Object.entries(UI_LANGUAGE_BUNDLES)) {
+    if (language === 'en-US') continue;
+    if (typeof fileName !== 'string') {
+        throw new Error(`Expected pinned userscript language filename for ${language}`);
+    }
+    const filePath = resolve(root, 'userscript/languages', fileName);
+    if (!fs.existsSync(filePath)) {
+        throw new Error(`Userscript language data missing or stale: ${fileName}; run pnpm generate:userscript-languages`);
+    }
+    const raw = fs.readFileSync(filePath, 'utf8').trimEnd();
+    const bundle = JSON.parse(raw) as UiLanguageBundle;
+    const contents = JSON.stringify(bundle);
+    const digest = createHash('sha256').update(contents).digest('hex').slice(0, 16);
+    const expectedFileName = `${language}.${digest}.json`;
+    if (expectedFileName !== fileName || raw !== contents) {
+        throw new Error(`Userscript language data missing or stale: ${expectedFileName}; run pnpm generate:userscript-languages`);
+    }
+    remoteUiLanguageBundles[language] = fileName;
+    uiLanguageUpdates[language] = createUserscriptLanguageUpdate(
+        currentUserscriptLanguageBundle(language as RegisteredUiLanguage),
+        bundle,
+    );
+}
+const englishBundleInput = englishBundle
+    ? Buffer.from(serializeUiMessages(packUiLanguageBundle(
         {...englishBundle, messages: userscriptPageMessages(englishBundle.messages)},
         defaultMessageColumns[0] as readonly string[],
         true,
-    )));
-    const bytes = await gzipLargeStandaloneUserscriptData(input, root);
-    compressedUiLanguageBundles['en-US'] = encodeUserscriptDataCompact(bytes);
-}
-const remoteUiLanguageBundles = Object.fromEntries(Object.entries(UI_LANGUAGE_BUNDLES)
-    .filter(([language]) => language !== 'en-US')
-    .map(([language, bundle]) => {
-        const contents = JSON.stringify(bundle);
-        const digest = createHash('sha256').update(contents).digest('hex').slice(0, 16);
-        const fileName = `${language}.${digest}.json`;
-        const filePath = resolve(root, 'userscript/languages', fileName);
-        if (!fs.existsSync(filePath) || fs.readFileSync(filePath, 'utf8').trimEnd() !== contents) {
-            throw new Error(`Userscript language data missing or stale: ${fileName}; run pnpm generate:userscript-languages`);
-        }
-        return [language, fileName];
-    }));
-// 固定五语 JSON 只作为发布基线；所有当前修订由构建期差分自动携带。
-const uiLanguageUpdates = Object.fromEntries(Object.entries(UI_LANGUAGE_BUNDLES).flatMap(([language, baseline]) => {
-    if (language === 'en-US') return [];
-    return [[language, createUserscriptLanguageUpdate(currentUserscriptLanguageBundle(language as RegisteredUiLanguage), baseline)]];
-}));
+    )))
+    : undefined;
 const languageUpdateInput = Buffer.from(serializeUiMessages(packLanguageUpdates(uiLanguageUpdates)));
-const languageUpdateBytes = await gzipStandaloneUiMessages(languageUpdateInput);
+const [englishBundleBytes, languageUpdateBytes] = await Promise.all([
+    englishBundleInput
+        ? gzipStandaloneUserscriptDataBest(englishBundleInput, root, {
+            minimumSize: 65_536,
+            variant: 'standalone-pako-vs-zopfli-v1',
+        })
+        : Promise.resolve<Buffer | undefined>(undefined),
+    gzipStandaloneUiMessages(languageUpdateInput),
+]);
+if (englishBundleBytes) compressedUiLanguageBundles['en-US'] = encodeUserscriptDataCompact(englishBundleBytes);
 const compressedUiLanguageUpdates = encodeUserscriptDataCompact(languageUpdateBytes);
 
 const {wrapUserscriptEntry, bundledLibraryNotices} = createUserscriptNoticeToolkit(root, metadata);

@@ -1,5 +1,5 @@
 import {parseHTML} from 'linkedom';
-import {isEditingInPage} from '@/src/shared/dom/editingTarget';
+import {isEditablePointerTarget, isEditingInPage} from '@/src/shared/dom/editingTarget';
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 import type {SectionLabelSummary} from '@/src/features/section-translation/core';
 
@@ -2599,6 +2599,65 @@ describe('editingTarget 输入态与播放器控件边界判定', () => {
         expect(isEditingInPage(eventFor(tabDiv), doc)).toBe(false);
         active = videoEl;
         expect(isEditingInPage(eventFor(videoEl), doc)).toBe(false);
+    });
+
+    it('isEditablePointerTarget 仅校验指针路径与选区范围，放行非编辑自定义元素与无关旧 activeElement，仍严格拦截真实可编辑目标', () => {
+        const {document: doc} = parseHTML(`<html><body>
+            <p id="prose">Readable paragraph</p>
+            <input id="stale-input" type="text" value="search" />
+            <input id="checkbox-input" type="checkbox" />
+            <textarea id="ta">editable</textarea>
+            <div id="ce" contenteditable="true"><span id="ce-child">editable span</span></div>
+            <div id="role-tb" role="textbox"><span id="role-tb-child">aria textbox child</span></div>
+            <custom-article-card id="custom-host" tabindex="0">Custom card text</custom-article-card>
+            <div id="shadow-host"></div>
+        </body></html>`);
+        const prose = doc.getElementById('prose')!;
+        const staleInput = doc.getElementById('stale-input')!;
+        const checkboxInput = doc.getElementById('checkbox-input')!;
+        const textarea = doc.getElementById('ta')!;
+        const ceChild = doc.getElementById('ce-child')!;
+        const roleTbChild = doc.getElementById('role-tb-child')!;
+        const customHost = doc.getElementById('custom-host')!;
+        const shadowHost = doc.getElementById('shadow-host')!;
+        const shadowRoot = shadowHost.attachShadow({mode: 'open'});
+        const shadowInput = doc.createElement('input');
+        shadowInput.setAttribute('type', 'text');
+        shadowRoot.appendChild(shadowInput);
+
+        Object.defineProperty(doc, 'activeElement', {configurable: true, value: staleInput});
+        const proseText = prose.firstChild!;
+        const proseRange = {commonAncestorContainer: prose, startContainer: proseText, endContainer: proseText} as unknown as Range;
+        const customRange = {commonAncestorContainer: customHost, startContainer: customHost.firstChild!, endContainer: customHost.firstChild!} as unknown as Range;
+
+        // Stale focused <input> or focused custom element host must NOT mark prose pointer target as editable
+        expect(isEditablePointerTarget({composedPath: () => [prose, doc.body, doc]} as unknown as Event, proseRange)).toBe(false);
+        expect(isEditablePointerTarget({composedPath: () => [customHost, doc.body, doc]} as unknown as Event, customRange)).toBe(false);
+        expect(isEditablePointerTarget({composedPath: () => [checkboxInput, doc.body]} as unknown as Event, null)).toBe(false);
+        expect(isEditablePointerTarget({target: null} as unknown as Event, undefined)).toBe(false);
+        expect(isEditablePointerTarget({target: {}} as unknown as Event, undefined)).toBe(false);
+        expect(isEditablePointerTarget({target: doc} as unknown as Event, {rangeCount: 0, getRangeAt: () => proseRange})).toBe(false);
+        expect(isEditablePointerTarget({target: proseText} as unknown as Event, {rangeCount: 1, getRangeAt: () => { throw new Error('detached'); }})).toBe(false);
+
+        // Actual editable pointer targets (light DOM, ARIA textbox descendant, open Shadow DOM input, contenteditable, mock) stay blocked
+        expect(isEditablePointerTarget({composedPath: () => [staleInput, doc.body]} as unknown as Event, null)).toBe(true);
+        expect(isEditablePointerTarget({composedPath: () => [textarea, doc.body]} as unknown as Event, null)).toBe(true);
+        expect(isEditablePointerTarget({composedPath: () => [ceChild, doc.body]} as unknown as Event, null)).toBe(true);
+        expect(isEditablePointerTarget({composedPath: () => [roleTbChild, doc.body]} as unknown as Event, null)).toBe(true);
+        expect(isEditablePointerTarget({composedPath: () => [shadowInput, shadowRoot, shadowHost, doc.body]} as unknown as Event, null)).toBe(true);
+        expect(isEditablePointerTarget({target: {isContentEditable: true, closest: () => null}} as unknown as Event, null)).toBe(true);
+
+        // Range fallback catches editable commonAncestorContainer / startContainer / endContainer
+        expect(isEditablePointerTarget({target: null} as unknown as Event, {
+            rangeCount: 1,
+            getRangeAt: () => ({commonAncestorContainer: doc.body, startContainer: proseText, endContainer: ceChild.firstChild!} as unknown as Range),
+        })).toBe(true);
+        expect(isEditablePointerTarget({target: null} as unknown as Event, {
+            commonAncestorContainer: doc.body, startContainer: textarea, endContainer: proseText,
+        } as unknown as Range)).toBe(true);
+        expect(isEditablePointerTarget({target: null} as unknown as Event, {
+            commonAncestorContainer: roleTbChild, startContainer: proseText, endContainer: proseText,
+        } as unknown as Range)).toBe(true);
     });
 
     it('选择器样式显式重置 :host 并保留定位、字体与 color-scheme', async () => {

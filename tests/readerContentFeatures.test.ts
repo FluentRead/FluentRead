@@ -440,31 +440,64 @@ describe('reading UI registry bindings', () => {
         expect(mocks.mountSelectionTranslator).toHaveBeenCalledTimes(12);
         config.selectionClickSelectEnabled = false;
 
-        // Multi-click toggle enabled: editable double-click stays blocked, empty selection stays quiet, non-editable double-click mounts & syncs
+        // Multi-click defaults to enabled: editable double-click stays blocked, empty selection stays quiet, opt-out false blocks double-click, while default/enabled non-editable double-click (including custom host & stale focused input) mounts & syncs
         selectionFeature.unmount?.();
         selectedText = '';
         config.selectionTranslatorTrigger = 'icon';
-        config.selectionTranslatorMultiClick = true;
+        config.selectionTranslatorMultiClick = false;
         selectionFeature.mount(runtime);
+        dispatch('pointerdown', {isTrusted: true, button: 0, pointerType: 'mouse', clientX: 22, clientY: 22});
+        dispatch('mousedown', {isTrusted: true, button: 0, detail: 2, clientX: 22, clientY: 22});
+        selectedText = 'opted out word';
+        dispatch('selectionchange', {isTrusted: true});
+        dispatch('pointerup', {isTrusted: true, button: 0, pointerType: 'mouse', clientX: 22, clientY: 22});
+        expect(mocks.mountSelectionTranslator).toHaveBeenCalledTimes(12);
+
+        // Default / true: editable double-click stays blocked, empty selection stays quiet
+        selectedText = '';
+        config.selectionTranslatorMultiClick = true;
         activeElement = {tagName: 'TEXTAREA', getAttribute: () => null, closest: () => null, selectionStart: 0, selectionEnd: 9, value: 'edit word'};
         dispatch('pointerdown', {isTrusted: true, button: 0, pointerType: 'mouse', clientX: 25, clientY: 25, composedPath: () => [activeElement]});
         dispatch('mousedown', {isTrusted: true, button: 0, detail: 2, clientX: 25, clientY: 25});
         dispatch('selectionchange', {isTrusted: true});
         dispatch('pointerup', {isTrusted: true, button: 0, pointerType: 'mouse', clientX: 25, clientY: 25, composedPath: () => [activeElement]});
         expect(mocks.mountSelectionTranslator).toHaveBeenCalledTimes(12);
-        activeElement = null;
+
+        // Stale focused <input> does NOT block double-clicking unrelated prose <p>
+        activeElement = {tagName: 'INPUT', getAttribute: () => 'text', closest: () => null, selectionStart: 0, selectionEnd: 0, value: 'query'};
+        const proseNode = {tagName: 'P', getAttribute: () => null, closest: () => null};
         selectedText = '';
-        dispatch('pointerdown', {isTrusted: true, button: 0, pointerType: 'mouse', clientX: 30, clientY: 30});
+        dispatch('pointerdown', {isTrusted: true, button: 0, pointerType: 'mouse', clientX: 30, clientY: 30, composedPath: () => [proseNode]});
         dispatch('mousedown', {isTrusted: true, button: 0, detail: 2, clientX: 30, clientY: 30});
-        dispatch('pointerup', {isTrusted: true, button: 0, pointerType: 'mouse', clientX: 30, clientY: 30});
+        dispatch('pointerup', {isTrusted: true, button: 0, pointerType: 'mouse', clientX: 30, clientY: 30, composedPath: () => [proseNode]});
         expect(mocks.mountSelectionTranslator).toHaveBeenCalledTimes(12);
-        dispatch('pointerdown', {isTrusted: true, button: 0, pointerType: 'mouse', clientX: 40, clientY: 40});
+
+        // Realistic Click 1 -> Click 2 on prose while stale <input> holds activeElement mounts & syncs
+        dispatch('pointerdown', {isTrusted: true, button: 0, pointerType: 'mouse', clientX: 40, clientY: 40, composedPath: () => [proseNode]});
+        dispatch('mousedown', {isTrusted: true, button: 0, detail: 1, clientX: 40, clientY: 40});
+        dispatch('pointerup', {isTrusted: true, button: 0, pointerType: 'mouse', clientX: 40, clientY: 40, composedPath: () => [proseNode]});
+        dispatch('pointerdown', {isTrusted: true, button: 0, pointerType: 'mouse', clientX: 40, clientY: 40, composedPath: () => [proseNode]});
         dispatch('mousedown', {isTrusted: true, button: 0, detail: 2, clientX: 40, clientY: 40});
         selectedText = 'double clicked';
         dispatch('selectionchange', {isTrusted: true});
-        dispatch('pointerup', {isTrusted: true, button: 0, pointerType: 'mouse', clientX: 40, clientY: 40});
+        dispatch('pointerup', {isTrusted: true, button: 0, pointerType: 'mouse', clientX: 40, clientY: 40, composedPath: () => [proseNode]});
         await vi.waitFor(() => expect(mocks.mountSelectionTranslator).toHaveBeenCalledTimes(13));
         expect(mocks.syncMountedSelection).toHaveBeenLastCalledWith({shortcutTriggered: false, pointerAnchor: {x: 40, y: 40}});
+
+        // Custom Web Component host (opaque custom element) double-click mounts & syncs
+        selectionFeature.unmount?.();
+        selectedText = '';
+        const customCard = {tagName: 'CUSTOM-ARTICLE-CARD', getAttribute: () => null, hasAttribute: () => true, closest: () => null};
+        activeElement = customCard;
+        selectionFeature.mount(runtime);
+        dispatch('pointerdown', {isTrusted: true, button: 0, pointerType: 'mouse', clientX: 55, clientY: 55, composedPath: () => [customCard]});
+        dispatch('mousedown', {isTrusted: true, button: 0, detail: 2, clientX: 55, clientY: 55});
+        selectedText = 'custom host word';
+        dispatch('selectionchange', {isTrusted: true});
+        dispatch('pointerup', {isTrusted: true, button: 0, pointerType: 'mouse', clientX: 55, clientY: 55, composedPath: () => [customCard]});
+        await vi.waitFor(() => expect(mocks.mountSelectionTranslator).toHaveBeenCalledTimes(14));
+        expect(mocks.syncMountedSelection).toHaveBeenLastCalledWith({shortcutTriggered: false, pointerAnchor: {x: 55, y: 55}});
+        activeElement = null;
         config.selectionTranslatorMultiClick = false;
 
         // Active full-page translation triggers progress panel mount and unsubscribes trigger
@@ -559,5 +592,118 @@ describe('reading UI registry bindings', () => {
         for (const cb of [...(listeners.get('pointerup') ?? [])]) cb({isTrusted: true, button: 0, pointerType: 'mouse', clientX: 110, clientY: 10});
         await new Promise(resolve => setTimeout(resolve, 0));
         expect(mocks.mountSelectionTranslator).toHaveBeenCalledOnce();
+    });
+
+    it('detects open Shadow DOM selections (shadowRoot.getSelection and getComposedRanges) during cold-start lazy mount while ignoring FluentRead own shadow hosts', async () => {
+        const listeners = new Map<string, Set<(event: Record<string, unknown>) => void>>();
+        let shadowSelectedText = '';
+        let composedRanges: Array<Record<string, unknown>> = [];
+        let hasCreateRange = true;
+        const ownHost = {nodeType: 1, isConnected: true, id: 'fluent-read-floating-ball-container', hasAttribute: () => false};
+        const ownShadow = {nodeType: 11, host: ownHost, getSelection: () => ({rangeCount: 1, toString: () => 'own ui', getRangeAt: () => ({})})};
+        const disconnectedShadow = {nodeType: 11, host: {nodeType: 1, isConnected: false, id: '', hasAttribute: () => false}};
+        const pageHost = {nodeType: 1, isConnected: true, id: 'article-shadow-host', hasAttribute: () => false};
+        const pageParagraph = {tagName: 'P', getAttribute: () => null, closest: () => null};
+        const shadowRange = {commonAncestorContainer: pageParagraph, startContainer: pageParagraph, endContainer: pageParagraph};
+        const pageShadow: Record<string, unknown> = {
+            nodeType: 11,
+            host: pageHost,
+            getSelection: () => shadowSelectedText
+                ? {rangeCount: 1, toString: () => shadowSelectedText, getRangeAt: () => shadowRange}
+                : {rangeCount: 0, toString: () => '', getRangeAt: () => shadowRange},
+        };
+        const nestedHost = {nodeType: 1, isConnected: true, id: 'nested-shadow-host', hasAttribute: () => false, shadowRoot: pageShadow};
+        const outerShadow = {nodeType: 11, host: nestedHost, activeElement: nestedHost};
+        let activeElement: Record<string, unknown> | null = nestedHost;
+        vi.stubGlobal('window', {
+            addEventListener: vi.fn(),
+            removeEventListener: vi.fn(),
+            getSelection: () => ({
+                toString: () => '',
+                rangeCount: 0,
+                getRangeAt: () => shadowRange,
+                getComposedRanges: () => composedRanges,
+            }),
+        });
+        vi.stubGlobal('document', {
+            addEventListener: (type: string, cb: (event: Record<string, unknown>) => void) => {
+                if (!listeners.has(type)) listeners.set(type, new Set());
+                listeners.get(type)!.add(cb);
+            },
+            getElementById: () => null,
+            get activeElement() { return activeElement; },
+            get createRange() {
+                return hasCreateRange
+                    ? () => {
+                        let current = '';
+                        return {
+                            setStart: (node: {text?: string}) => { current = node.text ?? ''; },
+                            setEnd: () => {},
+                            toString: () => current,
+                        };
+                    }
+                    : undefined;
+            },
+        });
+        mocks.createMouseSelectionGestureTracker.mockImplementation(() => createMouseSelectionGestureTracker());
+        mocks.createPendingModifierShortcutTracker.mockImplementation(() => createPendingModifierShortcutTracker());
+        mocks.isKeyboardSelectionKeydown.mockImplementation((event: Pick<KeyboardEvent, 'key' | 'shiftKey'>) => isKeyboardSelectionKeydown(event));
+        mocks.isPureModifierSelectionShortcut.mockImplementation((shortcut: string) => isPureModifierSelectionShortcut(shortcut));
+        mocks.mountSelectionTranslator.mockResolvedValue(undefined);
+
+        const config = Object.assign(preferences(), {selectionTranslatorTrigger: 'icon', selectionTranslatorMultiClick: true});
+        const features = createReaderContentFeatures(ctx, config);
+        const selection = features.find(f => f.id === 'selection-translator')!;
+        const runtime = {ctx, signal: new AbortController().signal, isCurrent: () => true};
+        const fire = (type: string, event: Record<string, unknown>) => {
+            for (const cb of [...(listeners.get(type) ?? [])]) cb(event);
+        };
+
+        // 1. Chromium path: whitespace-only shadow selection stays quiet, non-empty shadowRoot.getSelection() triggers lazy mount on double-click
+        selection.mount(runtime);
+        shadowSelectedText = '   ';
+        fire('pointerdown', {isTrusted: true, button: 0, pointerType: 'mouse', clientX: 60, clientY: 60, composedPath: () => [pageParagraph, pageShadow, ownShadow, disconnectedShadow, outerShadow]});
+        fire('mousedown', {isTrusted: true, button: 0, detail: 2, clientX: 60, clientY: 60});
+        fire('pointerup', {isTrusted: true, button: 0, pointerType: 'mouse', clientX: 60, clientY: 60, composedPath: () => [pageParagraph, pageShadow, ownShadow]});
+        expect(mocks.mountSelectionTranslator).not.toHaveBeenCalled();
+
+        shadowSelectedText = '';
+        fire('pointerdown', {isTrusted: true, button: 0, pointerType: 'mouse', clientX: 60, clientY: 60, composedPath: () => [pageParagraph, pageShadow, ownShadow, disconnectedShadow, outerShadow]});
+        fire('mousedown', {isTrusted: true, button: 0, detail: 2, clientX: 60, clientY: 60});
+        shadowSelectedText = 'shadow word';
+        fire('selectionchange', {isTrusted: true});
+        fire('pointerup', {isTrusted: true, button: 0, pointerType: 'mouse', clientX: 60, clientY: 60, composedPath: () => [pageParagraph, pageShadow, ownShadow]});
+        await vi.waitFor(() => expect(mocks.mountSelectionTranslator).toHaveBeenCalledTimes(1));
+        expect(mocks.syncMountedSelection).toHaveBeenLastCalledWith({shortcutTriggered: false, pointerAnchor: {x: 60, y: 60}});
+
+        // 2. W3C getComposedRanges path (without shadowRoot.getSelection): skips collapsed/cross-root/empty ranges, mounts on valid range
+        selection.unmount?.();
+        shadowSelectedText = '';
+        delete pageShadow.getSelection;
+        activeElement = null;
+        selection.mount(runtime);
+        const rootA = {};
+        const rootB = {};
+        hasCreateRange = false;
+        composedRanges = [{collapsed: false, startContainer: {text: 'no createRange', getRootNode: () => rootA}, startOffset: 0, endContainer: {getRootNode: () => rootA}, endOffset: 5}];
+        fire('pointerdown', {isTrusted: true, button: 0, pointerType: 'mouse', clientX: 70, clientY: 70, composedPath: () => [pageParagraph, pageShadow]});
+        fire('mousedown', {isTrusted: true, button: 0, detail: 2, clientX: 70, clientY: 70});
+        fire('pointerup', {isTrusted: true, button: 0, pointerType: 'mouse', clientX: 70, clientY: 70, composedPath: () => [pageParagraph, pageShadow]});
+        expect(mocks.mountSelectionTranslator).toHaveBeenCalledTimes(1);
+
+        hasCreateRange = true;
+        composedRanges = [
+            {collapsed: true, startContainer: {text: 'collapsed', getRootNode: () => rootA}, startOffset: 0, endContainer: {getRootNode: () => rootA}, endOffset: 0},
+            {collapsed: false, startContainer: {text: 'cross', getRootNode: () => rootA}, startOffset: 0, endContainer: {getRootNode: () => rootB}, endOffset: 5},
+            {collapsed: false, startContainer: {text: '   ', getRootNode: () => rootA}, startOffset: 0, endContainer: {getRootNode: () => rootA}, endOffset: 3},
+            {collapsed: false, startContainer: {text: 'composed shadow word', getRootNode: () => rootA}, startOffset: 0, endContainer: {getRootNode: () => rootA}, endOffset: 20},
+        ];
+        fire('pointerdown', {isTrusted: true, button: 0, pointerType: 'mouse', clientX: 80, clientY: 80, composedPath: () => [pageParagraph, pageShadow]});
+        fire('mousedown', {isTrusted: true, button: 0, detail: 2, clientX: 80, clientY: 80});
+        fire('selectionchange', {isTrusted: true});
+        fire('pointerup', {isTrusted: true, button: 0, pointerType: 'mouse', clientX: 80, clientY: 80, composedPath: () => [pageParagraph, pageShadow]});
+        await vi.waitFor(() => expect(mocks.mountSelectionTranslator).toHaveBeenCalledTimes(2));
+        expect(mocks.syncMountedSelection).toHaveBeenLastCalledWith({shortcutTriggered: false, pointerAnchor: {x: 80, y: 80}});
+        selection.unmount?.();
     });
 });

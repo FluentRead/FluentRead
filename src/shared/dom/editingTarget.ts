@@ -1,7 +1,7 @@
 /**
  * @file src/shared/dom/editingTarget.ts
- * 文件职责：判断一次键盘事件是否发生在用户正在输入文字的场景，让网页快捷键在输入框、可编辑区域和无法读取的封闭组件里自动让行，同时不误拦播放器进度条、复选框或开放 ShadowRoot 自定义控件。
- * 主要内容：导出 isEditingInPage、isTypingKeystroke 和 deepActiveElement；识别文本输入型表单控件、contenteditable 与 ARIA 输入角色，排除滑块/勾选等非文本 input 类型，逐层穿过开放 ShadowRoot 找到真实焦点，并为具有明确非输入角色的自定义元素放行快捷键，其余封闭自定义元素继续保守保护。
+ * 文件职责：判断页面事件是否发生在用户正在输入文字或编辑控件的场景，让网页快捷键与指针多击选词在输入框、可编辑区域和封闭组件里准确区分，同时不误拦播放器进度条、复选框、自定义展示元素或开放 ShadowRoot 自定义控件。
+ * 主要内容：导出 isEditingInPage、isTypingKeystroke、isEditablePointerTarget 和 deepActiveElement；识别文本输入型表单控件、contenteditable 与 ARIA 输入角色，排除滑块/勾选等非文本 input 类型，逐层穿过开放 ShadowRoot 找到真实焦点，并为具有明确非输入角色的自定义元素放行快捷键，同时提供仅校验指针路径与选区范围的指针可编辑判定，避免无关旧 activeElement 或非编辑自定义元素宿主误拦划词。
  * 模块边界：本文件只读取事件路径与 document 焦点，不注册监听、不解析快捷键，也不阻止事件；是否响应按键由调用方的 feature 决定。
  */
 
@@ -99,4 +99,43 @@ export function isTypingKeystroke(event: KeyboardEvent, pageDocument: Document =
     if (event.isComposing) return true;
     if (event.ctrlKey || event.altKey || event.metaKey) return false;
     return event.keyCode === 229 || isEditingInPage(event, pageDocument);
+}
+
+const EDITABLE_POINTER_SELECTOR =
+    'input:not([type="button"]):not([type="checkbox"]):not([type="color"]):not([type="file"]):not([type="hidden"]):not([type="image"]):not([type="radio"]):not([type="range"]):not([type="reset"]):not([type="submit"]), textarea, select, [contenteditable]:not([contenteditable="false"]), [role="textbox"], [role="searchbox"], [role="combobox"], [role="spinbutton"]';
+
+function isEditableSelectionTarget(target: EventTarget | null): boolean {
+    if (!target || typeof target !== 'object') return false;
+    const element = ('tagName' in target || 'isContentEditable' in target || 'closest' in target)
+        ? target as Element
+        : ('parentElement' in target ? (target as Node).parentElement : null);
+    if (!element) return false;
+    return Boolean((element as HTMLElement).isContentEditable)
+        || isTypingTarget(element)
+        || Boolean(typeof element.closest === 'function' && element.closest(EDITABLE_POINTER_SELECTOR));
+}
+
+function readSelectionRange(selection: Pick<Selection, 'rangeCount' | 'getRangeAt'> | Range | null | undefined): Range | null {
+    if (!selection) return null;
+    if ('startContainer' in selection) return selection;
+    if (selection.rangeCount <= 0) return null;
+    try {
+        return selection.getRangeAt(0);
+    } catch {
+        return null;
+    }
+}
+
+/** 判定指针选词是否命中可编辑目标或可编辑选区，不因无关的旧 activeElement 或非编辑自定义元素宿主误判。 */
+export function isEditablePointerTarget(
+    event: Event,
+    selection?: Pick<Selection, 'rangeCount' | 'getRangeAt'> | Range | null,
+): boolean {
+    const path = typeof event.composedPath === 'function' ? event.composedPath() : [event.target];
+    if (path.some(isEditableSelectionTarget)) return true;
+    const range = readSelectionRange(selection);
+    if (!range) return false;
+    return isEditableSelectionTarget(range.commonAncestorContainer)
+        || isEditableSelectionTarget(range.startContainer)
+        || isEditableSelectionTarget(range.endContainer);
 }

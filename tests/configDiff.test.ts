@@ -1483,13 +1483,21 @@ describe('配置差异与等值比较边界覆盖', () => {
         expect(group(extended, 'tools')?.changes).toEqual(expect.arrayContaining([
             {key: 'personalCorrectionsEnabled', label: '个人校订', before: '关闭', after: '开启'},
         ]));
-        const multiClickDiff = buildConfigDiff(
+        const multiClickDisableDiff = buildConfigDiff(
+            {selectionTranslatorMultiClick: true},
+            {selectionTranslatorMultiClick: false},
+        );
+        expect(group(multiClickDisableDiff, 'translation')?.changes).toEqual([
+            {key: 'selectionTranslatorMultiClick', label: '双击/三击选词触发', before: '开启', after: '关闭'},
+        ]);
+        const multiClickEnableDiff = buildConfigDiff(
             {selectionTranslatorMultiClick: false},
             {selectionTranslatorMultiClick: true},
         );
-        expect(group(multiClickDiff, 'translation')?.changes).toEqual([
+        expect(group(multiClickEnableDiff, 'translation')?.changes).toEqual([
             {key: 'selectionTranslatorMultiClick', label: '双击/三击选词触发', before: '关闭', after: '开启'},
         ]);
+        expect(buildConfigDiff(new Config(), new Config())).toEqual({changeCount: 0, groups: []});
     });
 
     it('Config 全部公开字段均注册中文标签，不回退到原始英文键名', () => {

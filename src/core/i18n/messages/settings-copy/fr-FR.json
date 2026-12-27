@@ -148,7 +148,7 @@
     "settings.translation.advancedStrategy": "Reconnaissance et options avancées",
     "settings.translation.hoverAdvanced": "Délai et profils rapides",
     "settings.selection.multiClickTrigger": "Déclencher au double/triple-clic",
-    "settings.selection.multiClickTriggerDescription": "Déclenche automatiquement la traduction lors de la sélection d’un mot ou d’un paragraphe par double- ou triple-clic (désactivé par défaut pour éviter les déclenchements accidentels)",
+    "settings.selection.multiClickTriggerDescription": "Déclenche automatiquement la traduction lors de la sélection d’un mot ou d’un paragraphe par double- ou triple-clic (activé par défaut ; désactivez-le pour éviter les déclenchements accidentels)",
     "settings.selection.triggerAdvanced": "Temporisation",
     "settings.selection.instructionsTitle": "Instructions personnalisées",
     "settings.video.advancedAppearance": "Ajuster l’apparence des sous-titres",

@@ -8,7 +8,7 @@ import type {ContentScriptContext} from 'wxt/utils/content-script-context';
 import type {Config} from '@/src/core/config/model';
 import {matchesConfiguredHotkey} from '@/src/core/hotkey';
 import {normalizeUiLanguage, translate} from '@/src/core/i18n';
-import {isEditingInPage} from '@/src/shared/dom/editingTarget';
+import {deepActiveElement, isEditablePointerTarget, isEditingInPage} from '@/src/shared/dom/editingTarget';
 import {showPageNotice} from '@/src/features/page-notice/public';
 import type {FloatingBallHighlightPort} from '@/src/features/floating-ball/public';
 import type {ContentFeatureDefinition} from './featureRegistry';
@@ -46,20 +46,82 @@ import {
     unmountWholePageTranslateBar,
 } from './features';
 
-function readLazySelectionSignature(): string {
+type ShadowRootWithSelection = ShadowRoot & {getSelection?: () => Selection | null};
+type SelectionWithComposedRanges = Selection & {
+    getComposedRanges?: (options: {shadowRoots: ShadowRoot[]}) => StaticRange[];
+};
+
+function isUsableLazyShadowRoot(node: unknown): node is ShadowRoot {
+    if (!node || typeof node !== 'object' || (node as Node).nodeType !== 11 || !('host' in node)) return false;
+    const host = (node as ShadowRoot).host;
+    if (!host || host.nodeType !== 1 || !host.isConnected) return false;
+    return !host.id?.startsWith('fluent-read-') && !host.hasAttribute?.('data-fluent-read-ui');
+}
+
+function collectLazyShadowRoots(event?: Event, remembered?: readonly ShadowRoot[]): ShadowRoot[] {
+    const roots: ShadowRoot[] = [];
+    const seen = new Set<ShadowRoot>();
+    const add = (candidate: unknown): void => {
+        if (!isUsableLazyShadowRoot(candidate) || seen.has(candidate)) return;
+        seen.add(candidate);
+        roots.push(candidate);
+    };
+    for (const node of event?.composedPath?.() ?? []) add(node);
+    for (const root of remembered ?? []) add(root);
+    const visited = new Set<Element>();
+    for (let active: Element | null = document.activeElement; active && !visited.has(active); active = active.shadowRoot?.activeElement ?? null) {
+        visited.add(active);
+        add(active.shadowRoot);
+    }
+    return roots;
+}
+
+function readLazyShadowSelection(
+    rootSelection: Selection | null,
+    shadowRoots: readonly ShadowRoot[],
+): {text: string; range?: Range} | null {
+    for (const root of shadowRoots) {
+        const shadowSelection = (root as ShadowRootWithSelection).getSelection?.();
+        if (shadowSelection && shadowSelection.rangeCount > 0) {
+            const text = shadowSelection.toString().trim();
+            if (text) return {text, range: shadowSelection.getRangeAt(0)};
+        }
+    }
+    if (!rootSelection || shadowRoots.length === 0 || typeof (rootSelection as SelectionWithComposedRanges).getComposedRanges !== 'function') {
+        return null;
+    }
+    if (typeof document.createRange !== 'function') return null;
+    for (const staticRange of (rootSelection as SelectionWithComposedRanges).getComposedRanges!({shadowRoots: [...shadowRoots]})) {
+        if (staticRange.collapsed || staticRange.startContainer.getRootNode() !== staticRange.endContainer.getRootNode()) continue;
+        const range = document.createRange();
+        range.setStart(staticRange.startContainer, staticRange.startOffset);
+        range.setEnd(staticRange.endContainer, staticRange.endOffset);
+        const text = range.toString().trim();
+        if (text) return {text, range};
+    }
+    return null;
+}
+
+function readLazySelection(event?: Event, rememberedShadowRoots?: readonly ShadowRoot[]): {signature: string; range?: Range} {
     const selection = window.getSelection();
     if (selection && selection.rangeCount > 0) {
         const text = selection.toString().trim();
-        if (text) return `dom:${text}`;
+        if (text) return {signature: `dom:${text}`, range: selection.getRangeAt(0)};
     }
-    const active = document.activeElement as (HTMLInputElement | HTMLTextAreaElement | null) | undefined;
+    const shadowSelection = readLazyShadowSelection(selection, collectLazyShadowRoots(event, rememberedShadowRoots));
+    if (shadowSelection) return {signature: `dom:${shadowSelection.text}`, range: shadowSelection.range};
+    const active = deepActiveElement(document) as (HTMLInputElement | HTMLTextAreaElement | null);
     if (active && (active.tagName === 'INPUT' || active.tagName === 'TEXTAREA')) {
         const start = active.selectionStart, end = active.selectionEnd;
         if (typeof start === 'number' && typeof end === 'number' && start < end && active.value.slice(start, end).trim()) {
-            return `ctrl:${start}:${end}:${active.value.slice(start, end)}`;
+            return {signature: `ctrl:${start}:${end}:${active.value.slice(start, end)}`};
         }
     }
-    return '';
+    return {signature: ''};
+}
+
+function readLazySelectionSignature(event?: Event, rememberedShadowRoots?: readonly ShadowRoot[]): string {
+    return readLazySelection(event, rememberedShadowRoots).signature;
 }
 
 function matchesLazyReleaseModifier(event: PointerEvent, shortcut: string): boolean {
@@ -115,6 +177,7 @@ export function createReaderContentFeatures(
         let trackingMouse = false;
         let selectionBeforeGesture = '';
         let selectionChangedDuringGesture = false;
+        let lastShadowRoots: ShadowRoot[] = [];
         let modifierWheelArmed = false;
         const selectionShortcut = (): string => {
             const trigger = config.selectionTranslatorTrigger;
@@ -145,22 +208,27 @@ export function createReaderContentFeatures(
             selectionChangedDuringGesture = false;
             tracker.cancelActive();
         };
-        const activate = (shortcutTriggered: boolean, pointerAnchor?: {x: number; y: number} | null): void => {
+        const activate = (
+            shortcutTriggered: boolean,
+            pointerAnchor?: {x: number; y: number} | null,
+            shadowRoots?: readonly ShadowRoot[],
+        ): void => {
             if (document.getElementById('fluent-read-selection-translator-container')) {
                 disarmSelectionTrigger();
                 return;
             }
-            if (!readLazySelectionSignature()) return;
+            if (!readLazySelectionSignature(undefined, shadowRoots)) return;
             disarmSelectionTrigger();
             void Promise.resolve(mountSelectionTranslator(ctx)).then(() => {
-                if (readLazySelectionSignature()) syncMountedSelection({shortcutTriggered, pointerAnchor});
+                if (readLazySelectionSignature(undefined, shadowRoots)) syncMountedSelection({shortcutTriggered, pointerAnchor});
             }).catch(() => undefined);
         };
         document.addEventListener('pointerdown', (event) => {
             if (!event.isTrusted) return;
             cancelModifier();
             if (event.button !== 0 || event.pointerType === 'touch' || event.isPrimary === false) return;
-            selectionBeforeGesture = readLazySelectionSignature();
+            lastShadowRoots = collectLazyShadowRoots(event);
+            selectionBeforeGesture = readLazySelectionSignature(event, lastShadowRoots);
             selectionChangedDuringGesture = false;
             trackingMouse = true;
             tracker.begin(event, Date.now());
@@ -179,31 +247,34 @@ export function createReaderContentFeatures(
         document.addEventListener('pointerup', (event) => {
             if (!event.isTrusted || event.button !== 0) return;
             if (event.pointerType === 'touch') {
-                if (!isContextMenuOnly() && !selectionShortcut()) activate(false);
+                if (!isContextMenuOnly() && !selectionShortcut()) activate(false, undefined, collectLazyShadowRoots(event, lastShadowRoots));
                 return;
             }
             if (!trackingMouse) return;
             const prior = selectionBeforeGesture;
             const changed = selectionChangedDuringGesture;
+            const shadowRoots = collectLazyShadowRoots(event, lastShadowRoots);
+            lastShadowRoots = shadowRoots;
             trackingMouse = false;
             selectionBeforeGesture = '';
             selectionChangedDuringGesture = false;
+            const liveSelection = readLazySelection(event, shadowRoots);
             const shortcut = selectionShortcut();
             if (!tracker.finish(event, {
                 selectionShortcut: shortcut,
-                allowMultiClick: config.selectionTranslatorMultiClick === true,
-                isEditableTarget: isEditingInPage(event, document),
+                allowMultiClick: config.selectionTranslatorMultiClick !== false,
+                isEditableTarget: isEditablePointerTarget(event, liveSelection.range ?? window.getSelection()),
             }, Date.now()) || isContextMenuOnly()) return;
-            const current = readLazySelectionSignature();
+            const current = liveSelection.signature;
             if (!current || (!changed && prior === current)) return;
             const pointerAnchor = Number.isFinite(event.clientX) && Number.isFinite(event.clientY)
                 ? {x: event.clientX, y: event.clientY}
                 : null;
             if (shortcut) {
-                if (matchesLazyReleaseModifier(event, shortcut)) activate(true, pointerAnchor);
+                if (matchesLazyReleaseModifier(event, shortcut)) activate(true, pointerAnchor, shadowRoots);
                 return;
             }
-            activate(false, pointerAnchor);
+            activate(false, pointerAnchor, shadowRoots);
         }, {capture: true, signal: controller.signal});
         document.addEventListener('pointercancel', () => { cancelModifier(); cancelMouse(); }, {capture: true, signal: controller.signal});
         document.addEventListener('dragstart', () => { cancelModifier(); cancelMouse(); }, {capture: true, signal: controller.signal});
@@ -217,28 +288,30 @@ export function createReaderContentFeatures(
                 else if (state === 'cancelled') disarmModifierWheel();
                 return;
             }
+            const shadowRoots = collectLazyShadowRoots(event, lastShadowRoots);
             if (shortcut && !event.repeat && !event.isComposing
                 && matchesConfiguredHotkey(event, config.selectionTranslatorTrigger, config.customSelectionTranslatorHotkey)
-                && readLazySelectionSignature()) {
+                && readLazySelectionSignature(event, shadowRoots)) {
                 event.preventDefault();
                 event.stopPropagation();
-                activate(true);
+                activate(true, undefined, shadowRoots);
             }
         }, {capture: true, signal: controller.signal});
         document.addEventListener('keyup', (event) => {
             if (!event.isTrusted) return;
             disarmModifierWheel();
             const shortcut = selectionShortcut();
+            const shadowRoots = collectLazyShadowRoots(event, lastShadowRoots);
             if (modifierTracker.noteKeyUp(event, shortcut)) {
-                activate(true);
+                activate(true, undefined, shadowRoots);
                 return;
             }
             if (!isContextMenuOnly() && !shortcut && isKeyboardSelectionKeydown(event) && !isEditingInPage(event, document)) {
-                activate(false);
+                activate(false, undefined, shadowRoots);
             }
         }, {capture: true, signal: controller.signal});
-        window.addEventListener?.('blur', () => { cancelModifier(); cancelMouse(); tracker.reset(); }, {signal: controller.signal});
-        selectionTriggerCleanup = () => { tracker.reset(); cancelModifier(); controller.abort(); };
+        window.addEventListener?.('blur', () => { cancelModifier(); cancelMouse(); lastShadowRoots = []; tracker.reset(); }, {signal: controller.signal});
+        selectionTriggerCleanup = () => { tracker.reset(); lastShadowRoots = []; cancelModifier(); controller.abort(); };
     };
 
     const armLazyProgressPanel = (): unknown => {

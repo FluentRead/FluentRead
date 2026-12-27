@@ -212,6 +212,7 @@ describe('modified settings overview & safe single-field reset (modifiedSettings
   it('maps modified keys to concrete destinations and marks collection fields non-resettable', () => {
     const modified = new Config();
     modified.theme = 'dark';
+    modified.selectionTranslatorMultiClick = false;
     modified.translationAppearance = {...modified.translationAppearance, fontScale: 115};
     modified.smartRouting = {...modified.smartRouting, enabled: true};
     modified.alwaysTranslateDomains = ['example.com'];
@@ -223,6 +224,12 @@ describe('modified settings overview & safe single-field reset (modifiedSettings
 
     expect(byKey.get('theme')).toMatchObject({
       destination: {sectionId: 'settings-general', targetId: 'theme-mode-setting'},
+      canReset: true,
+    });
+    expect(byKey.get('selectionTranslatorMultiClick')).toMatchObject({
+      destination: {sectionId: 'settings-selection', targetId: 'selection-trigger-settings'},
+      before: '开启',
+      after: '关闭',
       canReset: true,
     });
     expect(byKey.get('translationAppearance.fontScale')).toMatchObject({

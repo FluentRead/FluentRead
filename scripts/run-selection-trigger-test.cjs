@@ -8,11 +8,13 @@
 // --click-selection-only 只验证按需两点选取；通过 --runtime-diagnostics 传入 CDP 诊断收集器。
 // --geometry-only / --zoom-only 检查自动避让及手动几何，要求 --runtime-diagnostics。
 // --click-selection-stress-only 只诊断滚动后立即确认终点的重复手势与事件时序。
+// --multiclick-only 只验证默认开启的双击/三击选词、冷启动懒挂载、关闭后重双击、编辑区保护/自定义宿主/失焦残留、开放 Shadow DOM 及设置页关闭回退，要求 --runtime-diagnostics。
 // Popup 快捷抽屉提供独立启用开关与双语/仅译文选择；触发方式、显示延迟和自定义快捷键在完整设置页修改，
 // 两个真实扩展页面同时打开，断言设置页写入、Popup 模式同步与网页中的真实划词手势结果一致。
 // 该脚本只操作本次创建的隔离 profile，不连接用户正在使用的浏览器。
 
 const {guardBrowserClose, getGuardedBrowserPid} = require('./testing/owned-browser-close.cjs');
+const crypto = require('node:crypto');
 const fs = require('node:fs');
 const http = require('node:http');
 const os = require('node:os');
@@ -55,9 +57,10 @@ function parseArgs(argv) {
     inlineCodeOnly: argv.includes('--inline-code-only'),
     clickSelectionOnly: argv.includes('--click-selection-only') || argv.includes('--click-selection-stress-only'),
     clickSelectionStressOnly: argv.includes('--click-selection-stress-only'),
+    multiclickOnly: argv.includes('--multiclick-only'),
     runtimeDiagnostics: readArg(argv, 'runtime-diagnostics', ''),
   };
-  if ((args.decorationOnly || args.clickSelectionOnly || args.documentShellOnly || args.lifecycleOnly || args.contextMenuOnly || args.editableSelectionOnly || args.geometryOnly || args.zoomOnly)
+  if ((args.decorationOnly || args.clickSelectionOnly || args.documentShellOnly || args.lifecycleOnly || args.contextMenuOnly || args.editableSelectionOnly || args.geometryOnly || args.zoomOnly || args.multiclickOnly)
     && (!args.runtimeDiagnostics || !fs.existsSync(args.runtimeDiagnostics))) {
     throw new Error('划词专项需要 --runtime-diagnostics <runtime-diagnostics.cjs> 以采集扩展隔离世界及后台诊断');
   }
@@ -116,11 +119,37 @@ function assertDedicatedProfile(profileDir) {
   }
 }
 
-async function waitForWorker(context) {
-    const worker = context.serviceWorkers()[0] || await context.waitForEvent('serviceworker', { timeout: 30000 });
+function readExpectedExtensionId(extensionDir) {
+  try {
+    const manifest = JSON.parse(fs.readFileSync(path.join(extensionDir, 'manifest.json'), 'utf8'));
+    if (typeof manifest?.key !== 'string' || !manifest.key.trim()) return '';
+    const hex = crypto.createHash('sha256').update(Buffer.from(manifest.key, 'base64')).digest('hex').slice(0, 32);
+    return [...hex].map(char => String.fromCharCode(97 + Number.parseInt(char, 16))).join('');
+  } catch {
+    return '';
+  }
+}
+
+async function waitForWorker(context, expectedExtensionId = '') {
+  const matchesTarget = (candidate) => {
+    const id = candidate.url().match(/^chrome-extension:\/\/([^/]+)/)?.[1];
+    if (!id) return false;
+    return expectedExtensionId ? id === expectedExtensionId : candidate.url().endsWith('/background.js');
+  };
+  let worker = context.serviceWorkers().find(matchesTarget);
+  if (!worker) {
+    const deadline = Date.now() + 30000;
+    while (!worker && Date.now() < deadline) {
+      const remaining = Math.max(100, deadline - Date.now());
+      const candidate = await context.waitForEvent('serviceworker', { timeout: remaining });
+      if (matchesTarget(candidate)) worker = candidate;
+    }
+  }
+  if (!worker) worker = context.serviceWorkers()[0];
+  assert(worker, `找不到目标扩展的 Service Worker（expectedExtensionId=${expectedExtensionId || 'any'}）`);
   const extensionId = worker.url().match(/^chrome-extension:\/\/([^/]+)/)?.[1];
   assert(extensionId, `无法获取扩展 ID：${worker.url()}`);
-    return { worker, extensionId };
+  return { worker, extensionId };
 }
 
 async function sendExtensionMessage(extensionPage, message) {
@@ -172,6 +201,7 @@ function summarizeSelectionTestConfig(config) {
     selectionTranslatorMode: config.selectionTranslatorMode,
     selectionTranslatorTrigger: config.selectionTranslatorTrigger,
     selectionTranslatorDelay: config.selectionTranslatorDelay,
+    selectionTranslatorMultiClick: config.selectionTranslatorMultiClick,
     contextMenuEnabled: config.contextMenuEnabled,
     contextMenuEntries: {
       translateSelection: config.contextMenuEntries?.translateSelection,
@@ -412,6 +442,27 @@ async function setSelectionDelay(ui, delay, settleMs = 500) {
   assert(config.selectionTranslatorDelay === delay,
     `划词显示延迟没有保存：期望 ${delay}，实际 ${config.selectionTranslatorDelay}`);
   return config.selectionTranslatorDelay;
+}
+
+async function setSelectionMultiClick(ui, enabled) {
+  await activateInputPage(ui.options);
+  const toggle = ui.options.getByRole('switch', { name: '双击/三击选词触发', exact: true });
+  await toggle.locator('..').waitFor({ state: 'visible', timeout: 15000 });
+  if ((await toggle.getAttribute('aria-checked')) !== String(enabled)) {
+    await toggle.locator('..').click();
+  }
+  const deadline = Date.now() + 10000;
+  let state = null;
+  while (Date.now() < deadline) {
+    const config = await readStoredConfig(ui.storagePage);
+    state = {
+      checked: await toggle.getAttribute('aria-checked'),
+      selectionTranslatorMultiClick: config.selectionTranslatorMultiClick,
+    };
+    if (state.checked === String(enabled) && state.selectionTranslatorMultiClick === enabled) return state;
+    await ui.options.waitForTimeout(100);
+  }
+  throw new Error(`双击/三击选词触发开关没有保存为 ${enabled}：${JSON.stringify(state)}`);
 }
 
 async function resetFixture(page) {
@@ -2149,6 +2200,338 @@ async function runDocumentShellCases({page, popup, result, args, runtimeDiagnost
   process.stdout.write(`${JSON.stringify(result, null, 2)}\n`);
 }
 
+async function runMultiClickCases({context, extensionId, page, popup, result, args, runtimeDiagnostics, requestCount}) {
+  const saved = await readStoredConfig(popup);
+  assert(saved.selectionTranslatorMultiClick === true,
+    `默认配置的双击/三击选词触发应为 true：${JSON.stringify({selectionTranslatorMultiClick: saved.selectionTranslatorMultiClick})}`);
+
+  // 保持 selectionTranslatorMultiClick 为默认 true，仅启用划词并固定本地微软夹具与 0ms 延迟以稳定观测手势。
+  await patchStoredConfig(popup, {
+    on: true,
+    disableSelectionTranslator: false,
+    selectionTranslatorMode: 'bilingual',
+    selectionTranslatorTrigger: 'icon',
+    selectionTranslatorDelay: 0,
+    selectionTranslatorAutoDismiss: false,
+    to: 'zh-Hans',
+    from: 'auto',
+    service: 'microsoft',
+    useCache: false,
+    hotkey: 'none',
+    floatingBallHotkey: 'none',
+    theme: 'light',
+    harness: {...saved.harness, enabled: false},
+  });
+  await page.waitForTimeout(600);
+
+  const optionsPage = await openSelectionOptions(context, extensionId, result);
+  const selectionUi = {popup, options: optionsPage, storagePage: popup};
+  await activateInputPage(optionsPage);
+  const multiClickSwitch = optionsPage.getByRole('switch', {name: '双击/三击选词触发', exact: true});
+  await multiClickSwitch.locator('..').waitFor({state: 'visible', timeout: 15000});
+  const initialSwitchChecked = await multiClickSwitch.getAttribute('aria-checked');
+  assert(initialSwitchChecked === 'true',
+    `完整设置页双击/三击选词触发开关默认应为开启：${JSON.stringify({initialSwitchChecked})}`);
+  result.cases.push({
+    id: 'multiclick.default-config-and-options-switch',
+    status: 'passed',
+    storedDefault: saved.selectionTranslatorMultiClick,
+    initialSwitchChecked,
+  });
+  await assertBackgroundFocus('multiclick startup');
+
+  // 1. 默认开启 + 冷启动懒挂载：全新页面在未挂载 SelectionTranslator 时双击单词与三击段落直接触发。
+  runtimeDiagnostics.setPhase('multiclick-cold-start-default');
+  const coldPage = await createIsolatedPage(context);
+  coldPage.on('pageerror', (error) => result.consoleErrors.push(`coldPage pageerror: ${error.message}`));
+  coldPage.on('console', (message) => { if (message.type() === 'error') result.consoleErrors.push(`coldPage console: ${message.text()}`); });
+  await coldPage.goto('https://example.com/?multiclick-cold-start', {waitUntil: 'domcontentloaded', timeout: 60000});
+  await waitForContentScript(coldPage);
+  await resetFixture(coldPage);
+  assert(await coldPage.locator('#fluent-read-selection-translator-container').count() === 0,
+    '冷启动页面在首次双击前不应提前挂载划词宿主');
+  await activateInputPage(coldPage);
+  const coldBox = await coldPage.locator('#target').boundingBox();
+  assert(coldBox, '冷启动双击测试缺少目标段落几何位置');
+  await coldPage.mouse.click(coldBox.x + 80, coldBox.y + coldBox.height / 2, {clickCount: 2, delay: 40});
+  await waitForSelectionUi(coldPage, {host: true, indicator: true, tooltip: false}, '冷启动默认双击应懒挂载并显示划词图标');
+  const coldDoubleClickUi = await readSelectionUi(coldPage);
+  assert(coldDoubleClickUi.selectionText.length > 0, `冷启动双击未选中单词：${JSON.stringify(coldDoubleClickUi)}`);
+  await clickSelectionIndicator(coldPage);
+  await waitForSelectionUi(coldPage, {tooltip: true, tooltipIncludes: '测试译文：'}, '冷启动双击图标后应完成翻译');
+  const coldDoubleClickTranslatedUi = await readSelectionUi(coldPage);
+  const coldScreenshot = path.join(args.artifactsDir, 'multiclick-cold-start-double-click.png');
+  await coldPage.screenshot({path: coldScreenshot});
+  result.screenshots.push(coldScreenshot);
+  result.cases.push({
+    id: 'multiclick.cold-start-default-double-click',
+    status: 'passed',
+    indicatorUi: coldDoubleClickUi,
+    translatedUi: coldDoubleClickTranslatedUi,
+  });
+
+  await closeSelectionUi(coldPage);
+  const coldTripleClick = await tripleClickTarget(coldPage);
+  assert(coldTripleClick.mouseDown?.isTrusted === true && coldTripleClick.mouseDown.detail === 3 && coldTripleClick.text === TARGET_TEXT,
+    `冷启动页三击选段异常：${JSON.stringify(coldTripleClick)}`);
+  await waitForSelectionUi(coldPage, {indicator: true, tooltip: false}, '默认开启时三击段落应显示划词图标');
+  result.cases.push({
+    id: 'multiclick.default-triple-click',
+    status: 'passed',
+    selection: coldTripleClick.text,
+    ui: await readSelectionUi(coldPage),
+  });
+  await coldPage.close();
+
+  // 2. Bug A 回归：双击单词 -> 关闭(Esc) -> 立即快速重新双击同一个单词必须再次触发；空白单击不得误唤醒。
+  runtimeDiagnostics.setPhase('multiclick-re-double-click-after-dismiss');
+  await resetFixture(page);
+  await activateInputPage(page);
+  const mainBox = await page.locator('#target').boundingBox();
+  assert(mainBox, '重双击测试缺少目标段落几何位置');
+  const wordX = mainBox.x + 80;
+  const wordY = mainBox.y + mainBox.height / 2;
+  await page.mouse.click(wordX, wordY, {clickCount: 2, delay: 30});
+  await waitForSelectionUi(page, {indicator: true, tooltip: false}, '首次双击单词显示划词图标');
+  const firstWordUi = await readSelectionUi(page);
+  assert(firstWordUi.selectionText.length > 0, `首次双击没有产生选区：${JSON.stringify(firstWordUi)}`);
+  await closeSelectionUi(page);
+  await waitForSelectionUi(page, {indicator: false, tooltip: false}, '按 Esc 收起首次双击的划词图标');
+  await page.mouse.click(wordX, wordY, {clickCount: 2, delay: 20});
+  await waitForSelectionUi(page, {indicator: true, tooltip: false}, '关闭后立即重新双击同一单词必须再次显示划词图标');
+  const secondWordUi = await readSelectionUi(page);
+  assert(secondWordUi.selectionText === firstWordUi.selectionText,
+    `重新双击同一单词选区不一致：${JSON.stringify({first: firstWordUi.selectionText, second: secondWordUi.selectionText})}`);
+  await clickSelectionIndicator(page);
+  await waitForSelectionUi(page, {tooltip: true, tooltipIncludes: '测试译文：'}, '重双击后点击图标应正常弹出译文');
+  await closeSelectionUi(page);
+  await waitForSelectionUi(page, {indicator: false, tooltip: false}, '按 Esc 关闭译文卡片');
+  await page.mouse.click(wordX, wordY, {clickCount: 2, delay: 20});
+  await waitForSelectionUi(page, {indicator: true, tooltip: false}, '关闭译文卡片后立即重新双击同一单词必须再次显示划词图标');
+  await closeSelectionUi(page);
+  await page.mouse.click(12, 12);
+  await page.waitForTimeout(300);
+  const blankClickUi = await readSelectionUi(page);
+  assert(!blankClickUi.indicator && !blankClickUi.tooltip,
+    `关闭后单击空白处不应误唤醒划词入口：${JSON.stringify(blankClickUi)}`);
+  result.cases.push({
+    id: 'multiclick.re-double-click-same-word-after-dismiss',
+    status: 'passed',
+    word: secondWordUi.selectionText,
+    firstWordUi,
+    secondWordUi,
+  });
+
+  // 3. Bug C & D 回归：编辑区双击严格拦截；无 ShadowRoot 自定义宿主聚焦与陈旧 activeElement 保留焦点时正文双击正常触发。
+  runtimeDiagnostics.setPhase('multiclick-editable-custom-host-and-stale-active-element');
+  const hostPage = await createIsolatedPage(context);
+  hostPage.on('pageerror', (error) => result.consoleErrors.push(`hostPage pageerror: ${error.message}`));
+  hostPage.on('console', (message) => { if (message.type() === 'error') result.consoleErrors.push(`hostPage console: ${message.text()}`); });
+  await hostPage.goto('https://example.com/?multiclick-custom-host-cold-start', {waitUntil: 'domcontentloaded', timeout: 60000});
+  await waitForContentScript(hostPage);
+  await hostPage.evaluate(() => {
+    document.body.innerHTML = `
+      <main id="selection-test-fixture" style="padding: 60px; font: 22px/1.6 Arial, sans-serif; display: flex; flex-direction: column; gap: 24px;">
+        <input id="mc-input" type="text" value="editable input word here" style="font: inherit; width: 420px; padding: 6px;" />
+        <textarea id="mc-textarea" style="font: inherit; width: 420px; height: 64px; padding: 6px;">editable textarea word here</textarea>
+        <div id="mc-editable" contenteditable="true" style="border: 1px solid #999; padding: 8px; width: 420px;">editable contenteditable word here</div>
+        <custom-article-card id="mc-custom-host" tabindex="0" style="display: block; padding: 12px; border: 1px solid #ccc; max-width: 720px;">
+          <p id="mc-custom-prose" style="margin: 0;">Custom element host prose paragraph for double click verification.</p>
+        </custom-article-card>
+        <div id="mc-sticky-editor" role="textbox" tabindex="0" style="border: 1px solid #999; padding: 6px; width: 420px;">sticky ARIA textbox editor</div>
+        <p id="mc-stale-prose" style="margin: 0; max-width: 720px;">Prose paragraph double clicked while sticky editor preserves focus.</p>
+      </main>
+    `;
+    const stickyEditor = document.getElementById('mc-sticky-editor');
+    document.addEventListener('selectionchange', () => {
+      if (globalThis.__fluentReadKeepStickyFocus && window.getSelection()?.toString().trim()) {
+        stickyEditor.focus({preventScroll: true});
+      }
+    });
+  });
+  await hostPage.waitForTimeout(200);
+  await activateInputPage(hostPage);
+
+  // 3a. 先在冷启动状态下测试三种编辑区：均不得触发或懒挂载。
+  const requestsBeforeEditable = requestCount();
+  for (const selector of ['#mc-input', '#mc-textarea', '#mc-editable']) {
+    const box = await hostPage.locator(selector).boundingBox();
+    assert(box, `编辑区测试缺少几何位置：${selector}`);
+    await hostPage.mouse.click(box.x + 60, box.y + box.height / 2, {clickCount: 2, delay: 35});
+    await hostPage.waitForTimeout(350);
+    const ui = await readSelectionUi(hostPage);
+    assert(!ui.indicator && !ui.tooltip && requestCount() === requestsBeforeEditable,
+      `编辑区 ${selector} 内双击不应触发划词翻译：${JSON.stringify(ui)}`);
+    result.cases.push({id: `multiclick.editable-blocked.${selector.slice(1)}`, status: 'passed', ui});
+  }
+
+  // 3b. Bug C：在冷启动状态下，聚焦无开放 ShadowRoot 的自定义元素宿主后双击内部正文段落，必须正常懒挂载并触发。
+  await hostPage.locator('#mc-custom-host').focus();
+  assert(await hostPage.locator('#fluent-read-selection-translator-container').count() === 0,
+    '自定义宿主测试前宿主应仍处于未挂载冷启动态');
+  const customProseBox = await hostPage.locator('#mc-custom-prose').boundingBox();
+  assert(customProseBox, '自定义宿主正文缺少几何位置');
+  await hostPage.mouse.click(customProseBox.x + 90, customProseBox.y + customProseBox.height / 2, {clickCount: 2, delay: 35});
+  await waitForSelectionUi(hostPage, {host: true, indicator: true, tooltip: false}, '自定义元素宿主内双击正文应触发划词图标');
+  const customHostState = await hostPage.evaluate(() => ({
+    activeTag: document.activeElement?.tagName || '',
+    activeId: document.activeElement?.id || '',
+    selectedText: window.getSelection()?.toString().trim() || '',
+  }));
+  assert(customHostState.activeTag === 'CUSTOM-ARTICLE-CARD' && customHostState.selectedText.length > 0,
+    `自定义元素宿主焦点或选区前置条件异常：${JSON.stringify(customHostState)}`);
+  result.cases.push({
+    id: 'multiclick.custom-element-host-prose-triggers',
+    status: 'passed',
+    hostState: customHostState,
+    ui: await readSelectionUi(hostPage),
+  });
+
+  // 3c. Bug D：ARIA textbox 编辑器在失焦微任务里保焦（使 pointerup 时 document.activeElement 仍为编辑器）时，双击外部普通正文必须正常触发。
+  await closeSelectionUi(hostPage);
+  await clearPageSelection(hostPage);
+  await hostPage.evaluate(() => {
+    globalThis.__fluentReadKeepStickyFocus = true;
+    document.getElementById('mc-sticky-editor').focus({preventScroll: true});
+  });
+  const staleProseBox = await hostPage.locator('#mc-stale-prose').boundingBox();
+  assert(staleProseBox, '陈旧焦点正文缺少几何位置');
+  await hostPage.mouse.click(staleProseBox.x + 80, staleProseBox.y + staleProseBox.height / 2, {clickCount: 2, delay: 35});
+  const staleFocusState = await hostPage.evaluate(() => {
+    const selection = window.getSelection();
+    const prose = document.getElementById('mc-stale-prose');
+    return {
+      activeId: document.activeElement?.id || '',
+      activeRole: document.activeElement?.getAttribute('role') || '',
+      selectedText: selection?.toString().trim() || '',
+      selectionInsideProse: Boolean(prose && selection?.anchorNode && prose.contains(selection.anchorNode)),
+    };
+  });
+  assert(staleFocusState.activeId === 'mc-sticky-editor' && staleFocusState.activeRole === 'textbox'
+    && staleFocusState.selectedText.length > 0 && staleFocusState.selectionInsideProse,
+  `陈旧 activeElement 场景未满足编辑器保焦且正文产生选区：${JSON.stringify(staleFocusState)}`);
+  await waitForSelectionUi(hostPage, {indicator: true, tooltip: false}, '编辑器保留 activeElement 时双击外部正文必须触发划词图标');
+  await hostPage.evaluate(() => { globalThis.__fluentReadKeepStickyFocus = false; });
+  result.cases.push({
+    id: 'multiclick.stale-active-element-prose-triggers',
+    status: 'passed',
+    focusState: staleFocusState,
+    ui: await readSelectionUi(hostPage),
+  });
+  await hostPage.close();
+
+  // 4. Bug B 回归：全新冷启动页面在开放 Shadow DOM 内双击单词必须懒挂载并触发翻译。
+  runtimeDiagnostics.setPhase('multiclick-shadow-dom-cold-start');
+  const shadowPage = await createIsolatedPage(context);
+  shadowPage.on('pageerror', (error) => result.consoleErrors.push(`shadowPage pageerror: ${error.message}`));
+  shadowPage.on('console', (message) => { if (message.type() === 'error') result.consoleErrors.push(`shadowPage console: ${message.text()}`); });
+  await shadowPage.goto('https://example.com/?multiclick-shadow-cold-start', {waitUntil: 'domcontentloaded', timeout: 60000});
+  await waitForContentScript(shadowPage);
+  await shadowPage.evaluate(() => {
+    document.body.innerHTML = '<div id="mc-shadow-host" style="padding: 80px;"></div>';
+    const host = document.getElementById('mc-shadow-host');
+    const root = host.attachShadow({mode: 'open'});
+    root.innerHTML = '<p id="mc-shadow-target" style="font: 24px/1.7 Arial, sans-serif; margin: 0;">Shadow DOM prose paragraph for cold start double click verification.</p>';
+  });
+  await shadowPage.waitForTimeout(200);
+  assert(await shadowPage.locator('#fluent-read-selection-translator-container').count() === 0,
+    '开放 Shadow DOM 冷启动页面在双击前不应提前挂载划词宿主');
+  await activateInputPage(shadowPage);
+  const shadowRect = await shadowPage.evaluate(() => {
+    const p = document.getElementById('mc-shadow-host')?.shadowRoot?.getElementById('mc-shadow-target');
+    const r = p?.getBoundingClientRect();
+    return r ? {x: r.left, y: r.top, width: r.width, height: r.height} : null;
+  });
+  assert(shadowRect && shadowRect.width > 0, `无法读取开放 Shadow DOM 段落几何位置：${JSON.stringify(shadowRect)}`);
+  await shadowPage.mouse.click(shadowRect.x + 120, shadowRect.y + shadowRect.height / 2, {clickCount: 2, delay: 40});
+  await waitForSelectionUi(shadowPage, {host: true, indicator: true, tooltip: false}, '开放 Shadow DOM 冷启动双击应懒挂载并显示划词图标');
+  await clickSelectionIndicator(shadowPage);
+  await waitForSelectionUi(shadowPage, {tooltip: true, tooltipIncludes: '测试译文：'}, '开放 Shadow DOM 双击图标后应显示译文');
+  const shadowUi = await readSelectionUi(shadowPage);
+  const shadowScreenshot = path.join(args.artifactsDir, 'multiclick-shadow-dom-cold-start.png');
+  await shadowPage.screenshot({path: shadowScreenshot});
+  result.screenshots.push(shadowScreenshot);
+  result.cases.push({
+    id: 'multiclick.shadow-dom-cold-start-double-click',
+    status: 'passed',
+    ui: shadowUi,
+  });
+  await shadowPage.close();
+
+  // 5. 设置页关闭开关（opt-out）：持久化为 false，双击和三击均不再自动触发，但普通拖选与重开恢复仍正常。
+  runtimeDiagnostics.setPhase('multiclick-opt-out-suppression-and-restore');
+  const disabledSwitchState = await setSelectionMultiClick(selectionUi, false);
+  await optionsPage.reload({waitUntil: 'domcontentloaded'});
+  await optionsPage.getByRole('switch', {name: '双击/三击选词触发', exact: true}).locator('..').waitFor({state: 'visible', timeout: 15000});
+  assert(await optionsPage.getByRole('switch', {name: '双击/三击选词触发', exact: true}).getAttribute('aria-checked') === 'false',
+    '关闭双击/三击选词触发后刷新设置页未持久化');
+  const optionsScreenshot = path.join(args.artifactsDir, 'options-selection-multiclick.png');
+  await optionsPage.screenshot({path: optionsScreenshot});
+  result.screenshots.push(optionsScreenshot);
+
+  await page.waitForTimeout(400);
+  await closeSelectionUi(page);
+  await resetFixture(page);
+  await activateInputPage(page);
+  const optOutBox = await page.locator('#target').boundingBox();
+  assert(optOutBox, '关闭态回归缺少目标段落几何位置');
+  const requestsBeforeOptOut = requestCount();
+  await page.mouse.click(optOutBox.x + 80, optOutBox.y + optOutBox.height / 2, {clickCount: 2, delay: 40});
+  await page.waitForTimeout(400);
+  const optOutDoubleClickUi = await readSelectionUi(page);
+  assert(optOutDoubleClickUi.selectionText.length > 0 && !optOutDoubleClickUi.indicator && !optOutDoubleClickUi.tooltip
+    && requestCount() === requestsBeforeOptOut,
+  `关闭双击/三击触发后双击单词仍误触发划词翻译：${JSON.stringify(optOutDoubleClickUi)}`);
+
+  const optOutTripleClick = await tripleClickTarget(page);
+  assert(optOutTripleClick.mouseDown?.isTrusted === true && optOutTripleClick.mouseDown.detail === 3,
+    `关闭态三击未收到可信左键三击：${JSON.stringify(optOutTripleClick.mouseDown)}`);
+  await page.waitForTimeout(400);
+  const optOutTripleClickUi = await readSelectionUi(page);
+  assert(!optOutTripleClickUi.indicator && !optOutTripleClickUi.tooltip && requestCount() === requestsBeforeOptOut,
+    `关闭双击/三击触发后三击段落仍误触发划词翻译：${JSON.stringify(optOutTripleClickUi)}`);
+
+  await clearPageSelection(page);
+  const dragSelection = await dragSelectTarget(page);
+  assert(dragSelection.text.length > 0, `关闭双击触发后普通拖选未产生选区：${JSON.stringify(dragSelection)}`);
+  await waitForSelectionUi(page, {indicator: true, tooltip: false}, '关闭双击触发后普通拖选仍应正常显示划词图标');
+  result.cases.push({
+    id: 'multiclick.opt-out-suppresses-multiclick-keeps-drag',
+    status: 'passed',
+    disabledSwitchState,
+    optOutDoubleClickUi,
+    optOutTripleClickUi,
+  });
+
+  // 重新打开开关：无需刷新页面，双击立即恢复触发。
+  await closeSelectionUi(page);
+  const restoredSwitchState = await setSelectionMultiClick(selectionUi, true);
+  await page.waitForTimeout(400);
+  await resetFixture(page);
+  await activateInputPage(page);
+  const restoredBox = await page.locator('#target').boundingBox();
+  assert(restoredBox, '恢复开启态缺少目标段落几何位置');
+  await page.mouse.click(restoredBox.x + 80, restoredBox.y + restoredBox.height / 2, {clickCount: 2, delay: 40});
+  await waitForSelectionUi(page, {indicator: true, tooltip: false}, '重新开启开关后双击单词应立即恢复触发');
+  result.cases.push({
+    id: 'multiclick.re-enable-restores-live',
+    status: 'passed',
+    restoredSwitchState,
+    ui: await readSelectionUi(page),
+  });
+
+  await assertBackgroundFocus('multiclick final');
+  await runtimeDiagnostics.flush();
+  runtimeDiagnostics.assertClean();
+  result.runtimeDiagnostics = runtimeDiagnostics.snapshot();
+  result.finalConfig = summarizeSelectionTestConfig(await readStoredConfig(popup));
+  result.providerEvidence = 'Production extension in temporary isolated Edge, trusted CDP mouse double/triple-click and drag input, real Options switch persistence, closed Shadow UI, and open Shadow DOM cold-start fixture with local Microsoft HTTP translation responses. Does not claim Firefox, Safari, or live network provider behavior.';
+  result.ok = result.cases.every(item => item.status === 'passed') && result.consoleErrors.length === 0;
+  assert(result.ok, `双击/三击专项浏览器验收失败：${JSON.stringify({consoleErrors: result.consoleErrors})}`);
+  fs.writeFileSync(path.join(args.artifactsDir, 'report.json'), `${JSON.stringify(result, null, 2)}\n`);
+  process.stdout.write(`${JSON.stringify(result, null, 2)}\n`);
+}
+
 async function main() {
   const args = parseArgs(process.argv.slice(2));
   fs.mkdirSync(args.artifactsDir, { recursive: true });
@@ -2226,7 +2609,7 @@ async function main() {
     });
     const directionSuffix = args.directionOnly ? ` [to=${fixtureRequestUrl.searchParams.get('to') || ''}]` : '';
     // 成功夹具必须包含目标语言正文；仅加中文前缀的英文回显会被真实的错语种校验拒绝。
-    const translatedFixture = text => args.decorationOnly || args.lifecycleOnly || args.contextMenuOnly || args.editableSelectionOnly || args.geometryOnly || args.zoomOnly
+    const translatedFixture = text => args.decorationOnly || args.lifecycleOnly || args.contextMenuOnly || args.editableSelectionOnly || args.geometryOnly || args.zoomOnly || args.multiclickOnly
       ? `测试译文：这是用于验证划词翻译和界面交互的中文内容，保留选区标识以核对请求归属。原文标识：「${text}」`
       : `测试译文：${text}${directionSuffix}`;
     response.end(JSON.stringify((args.decorationOnly || args.inlineCodeOnly || args.contextMenuOnly || args.editableSelectionOnly ? sources : [source])
@@ -2242,6 +2625,7 @@ async function main() {
     const browserArgs = [
       `--disable-extensions-except=${args.extensionDir}`,
       `--load-extension=${args.extensionDir}`,
+      '--disable-component-extensions-with-background-pages',
       '--no-first-run',
       '--no-default-browser-check',
     ];
@@ -2262,7 +2646,7 @@ async function main() {
       context = browserSession.context;
       createIsolatedPage = () => focusSafe.newPageWithoutForeground(context);
       activateInputPage = page => focusSafe.activateExtensionTabWithoutForeground(context, page);
-      if (args.decorationOnly || args.contextMenuOnly || args.editableSelectionOnly || args.lifecycleOnly || args.clickSelectionOnly || args.documentShellOnly || args.geometryOnly || args.zoomOnly) {
+      if (args.decorationOnly || args.contextMenuOnly || args.editableSelectionOnly || args.lifecycleOnly || args.clickSelectionOnly || args.documentShellOnly || args.geometryOnly || args.zoomOnly || args.multiclickOnly) {
         const browserPid = await getGuardedBrowserPid(browserSession);
         result.ownedBrowserPid = browserPid;
         assertBackgroundFocus = async label => {
@@ -2289,11 +2673,11 @@ async function main() {
       result.focusPolicy = 'foreground-authorized';
       result.windowPlacement = { mode: 'headed-explicit-foreground', windowState: 'normal', viewport: { width: 1280, height: 900 } };
     }
-    if (args.decorationOnly || args.clickSelectionOnly || args.documentShellOnly || args.lifecycleOnly || args.contextMenuOnly || args.editableSelectionOnly || args.geometryOnly || args.zoomOnly) {
+    if (args.decorationOnly || args.clickSelectionOnly || args.documentShellOnly || args.lifecycleOnly || args.contextMenuOnly || args.editableSelectionOnly || args.geometryOnly || args.zoomOnly || args.multiclickOnly) {
       runtimeDiagnostics = require(path.resolve(args.runtimeDiagnostics)).createRuntimeDiagnostics();
       await runtimeDiagnostics.start(context);
     }
-    const {worker, extensionId} = await waitForWorker(context);
+    const {worker, extensionId} = await waitForWorker(context, readExpectedExtensionId(args.extensionDir));
     runtimeDiagnostics?.setExtensionId(extensionId);
     const attachWorkerDiagnostics = (target) => {
       target.on('console', (message) => {
@@ -2373,6 +2757,11 @@ async function main() {
 
     if (args.clickSelectionOnly) {
       await runClickSelectionCases({page, popup, context, extensionId, result, args, runtimeDiagnostics});
+      return;
+    }
+
+    if (args.multiclickOnly) {
+      await runMultiClickCases({context, extensionId, page, popup, result, args, runtimeDiagnostics, requestCount: () => translationRequestCount});
       return;
     }
 
@@ -3873,8 +4262,9 @@ async function main() {
     await page.waitForTimeout(700);
     await setSelectionDelay(selectionUi, 300);
 
-    // 防误触回归：双击、三击和 Shift+点击不得自动触发划词入口或翻译请求；
-    // 但用户主动用快捷键/右键翻译同一选区时，JetBrains 隐藏按钮过滤与可见按钮拒绝仍严格生效。
+    // 双击/三击默认开启与关闭回退、以及 Shift+点击防误触回归：
+    // 默认开启时双击/三击正常触发；关闭双击/三击开关后不再自动触发，Shift+点击始终拦截；
+    // 用户主动用快捷键/右键翻译同一选区时，JetBrains 隐藏按钮过滤与可见按钮拒绝仍严格生效。
     await closeSelectionUi(page);
     await setSelectionDelay(selectionUi, 0);
     const tripleClickPopupState = await setSelectionTrigger(selectionUi, '显示图标');
@@ -3882,13 +4272,37 @@ async function main() {
     await resetFixture(page);
     const targetBox = await page.locator('#target').boundingBox();
     assert(targetBox, '防误触测试缺少目标段落几何位置');
+    await page.mouse.click(targetBox.x + 80, targetBox.y + targetBox.height / 2, {clickCount: 2, delay: 40});
+    await waitForSelectionUi(page, {indicator: true, tooltip: false}, '默认开启时双击单词应显示划词图标');
+    const defaultDoubleClickUi = await readSelectionUi(page);
+    result.cases.push({id: 'selection.default-double-click-triggers', status: 'passed', ui: defaultDoubleClickUi});
+
+    await closeSelectionUi(page);
+    const defaultTripleClick = await tripleClickTarget(page);
+    assert(defaultTripleClick.mouseDown?.isTrusted === true
+      && defaultTripleClick.mouseDown.detail === 3
+      && defaultTripleClick.mouseDown.button === 0
+      && defaultTripleClick.text === TARGET_TEXT,
+    `默认开启态普通段落三击异常：${JSON.stringify(defaultTripleClick)}`);
+    await waitForSelectionUi(page, {indicator: true, tooltip: false}, '默认开启时三击段落应显示划词图标');
+    result.cases.push({
+      id: 'selection.default-triple-click-triggers',
+      status: 'passed',
+      selection: defaultTripleClick,
+      ui: await readSelectionUi(page),
+    });
+
+    await closeSelectionUi(page);
+    await setSelectionMultiClick(selectionUi, false);
+    await page.waitForTimeout(400);
+    await resetFixture(page);
     const requestsBeforeAccidental = translationRequestCount;
     await page.mouse.click(targetBox.x + 80, targetBox.y + targetBox.height / 2, {clickCount: 2, delay: 40});
     await page.waitForTimeout(400);
     const doubleClickUi = await readSelectionUi(page);
     assert(doubleClickUi.selectionText.length > 0 && !doubleClickUi.indicator && !doubleClickUi.tooltip
       && translationRequestCount === requestsBeforeAccidental,
-    `双击单词仍误触发划词翻译：${JSON.stringify({doubleClickUi, requestsBeforeAccidental, translationRequestCount})}`);
+    `关闭双击/三击开关后双击单词仍误触发划词翻译：${JSON.stringify({doubleClickUi, requestsBeforeAccidental, translationRequestCount})}`);
     result.cases.push({id: 'selection.accidental-double-click-suppressed', status: 'passed', ui: doubleClickUi});
 
     await page.mouse.click(targetBox.x + 12, targetBox.y + targetBox.height / 2);
@@ -3913,13 +4327,15 @@ async function main() {
     const standardTripleClickUi = await readSelectionUi(page);
     assert(!standardTripleClickUi.indicator && !standardTripleClickUi.tooltip
       && translationRequestCount === requestsBeforeAccidental,
-    `普通段落三击仍误触发划词入口：${JSON.stringify(standardTripleClickUi)}`);
+    `关闭双击/三击开关后普通段落三击仍误触发划词入口：${JSON.stringify(standardTripleClickUi)}`);
     result.cases.push({
       id: 'selection.triple-click-accidental-suppressed',
       status: 'passed',
       selection: standardTripleClick,
       ui: standardTripleClickUi,
     });
+    await setSelectionMultiClick(selectionUi, true);
+    await page.waitForTimeout(400);
 
     // JetBrains 形状三击：不自动弹出入口；显式快捷键仍可接受隐藏按钮选区，同时继续拒绝可见按钮。
     await closeSelectionUi(page);

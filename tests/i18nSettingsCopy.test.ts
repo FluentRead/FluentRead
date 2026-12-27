@@ -97,7 +97,13 @@ describe('设置文案七语一致性', () => {
       const help = translate('settings.services.freeWeights.timeoutHelp', language);
       expect(help).toContain('20');
       expect(help).not.toMatch(/\{\w+\}/u);
+      expect(target['settings.selection.multiClickTriggerDescription']).not.toMatch(
+        /默认关闭|預設關閉|off by default|既定でオフ|기본값 꺼짐|désactivé par défaut|desactivado por defecto|по умолчанию выключено/iu,
+      );
     }
+    const zhTwDescription = catalog('zh-TW').messages['settings.selection.multiClickTriggerDescription'];
+    expect(zhTwDescription).toBeTruthy();
+    expect(zhTwDescription).not.toContain('預設關閉');
   });
 
   it('旧免费服务恢复说明的有无句号版本都保留完整建议', () => {

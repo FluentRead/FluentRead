@@ -148,7 +148,7 @@
     "settings.translation.advancedStrategy": "Распознавание и стратегия",
     "settings.translation.hoverAdvanced": "Задержка и быстрые профили",
     "settings.selection.multiClickTrigger": "Запуск по двойному/тройному клику",
-    "settings.selection.multiClickTriggerDescription": "Автоматически запускать перевод выделения при выделении слова двойным или абзаца тройным кликом (по умолчанию выключено для защиты от случайных срабатываний)",
+    "settings.selection.multiClickTriggerDescription": "Автоматически запускать перевод выделения при выделении слова двойным или абзаца тройным кликом (по умолчанию включено; отключите для защиты от случайных срабатываний)",
     "settings.selection.triggerAdvanced": "Задержка",
     "settings.selection.instructionsTitle": "Пользовательские инструкции",
     "settings.video.advancedAppearance": "Тонкая настройка субтитров",

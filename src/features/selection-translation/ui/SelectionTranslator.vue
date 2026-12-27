@@ -347,6 +347,7 @@ import {normalizeSelectionPageZoom, SELECTION_PAGE_ZOOM_CHANGED, SELECTION_PAGE_
 import { VOCABULARY_BOOK_CHANGED_MESSAGE, VOCABULARY_BOOK_MESSAGE, type VocabularyBookResponse } from '@/src/features/vocabulary/protocol';
 import type {ReadingPanel as ReadingPanelComponent} from '@/src/features/reading-assistant/ui/panel/public';
 import {captureReadingSelection, createReadingEvidenceAnchor, type ReadingEvidenceAnchor, type ReadingSelection} from '@/src/features/reading-assistant/public';
+import {isEditablePointerTarget} from '@/src/shared/dom/editingTarget';
 import {getSelectionActiveElement, isSelectionTextControl, isTextControlSelectionCurrent, readTextControlSelection,
   type SelectionTextControl, type TextControlSelection} from '@/src/features/selection-translation/core/selectionSource';
 import {captureMaterialSelection, beginMaterialCapture, completeMaterialCapture} from '@/src/features/vocabulary/material/public';
@@ -750,7 +751,7 @@ const selectionSettings = computed(() => {
     customHotkey: config.customSelectionTranslatorHotkey,
     delay: config.selectionTranslatorDelay,
     autoDismiss: config.selectionTranslatorAutoDismiss,
-    multiClick: config.selectionTranslatorMultiClick,
+    multiClick: config.selectionTranslatorMultiClick !== false,
     mode: config.selectionTranslatorMode,
     theme: config.theme,
     from: config.from,
@@ -909,10 +910,18 @@ function isExtensionSelection(selection: Selection): boolean {
 function readSelectionSnapshot(explicitRange?: Range, event?: Event, preferredControl?: SelectionTextControl): SelectionSnapshot | null {
   try {
     const active = explicitRange ? null : (preferredControl ?? getSelectionActiveElement(document));
-    const control = !explicitRange && !props.selectionAdapter && isSelectionTextControl(active)
+    const eventTargetsActive = Boolean(
+      preferredControl
+      || (event && active && (typeof event.composedPath === 'function'
+        ? event.composedPath().includes(active)
+        : event.target === active)),
+    );
+    const shouldInspectControl = !explicitRange && !props.selectionAdapter && isSelectionTextControl(active)
+      && (!event || eventTargetsActive);
+    const control = shouldInspectControl
       ? readTextControlSelection(active)
       : undefined;
-    if (control === null) return null;
+    if (control === null && eventTargetsActive) return null;
     const resolved = explicitRange || control
       ? null
       : resolveActiveSelection(window, document, {
@@ -3146,7 +3155,7 @@ function finishMouseSelectionGesture(event: PointerEvent): void {
   if (!mouseSelectionTracker.finish(event, {
     selectionShortcut: selectionShortcut.value,
     allowMultiClick: selectionSettings.value.multiClick,
-    isEditableTarget: isEditablePointerSelection(event),
+    isEditableTarget: isEditablePointerTarget(event, window.getSelection?.()),
   }, Date.now())) {
     rejectMouseSelectionGesture();
     return;
@@ -3159,6 +3168,7 @@ function finishMouseSelectionGesture(event: PointerEvent): void {
     rejectMouseSelectionGesture();
     return;
   }
+  dismissedSelection = null;
   suppressSelectionUntil = 0;
   lastTrustedSelectionInteractionAt = Date.now();
   clearTrustedGraceAfterRead = true;
@@ -3375,8 +3385,8 @@ function handleSelectionChange(event: Event): void {
   if (!event.isTrusted) return;
   if (import.meta.env.BROWSER !== 'userscript' && (contextMenuSelection || contextMenuSourceRejected)) return;
   if (isSelecting) selectionChangedDuringGesture = true;
-  // 新的拖选/双击可以再次选中同一段；单纯点击保留旧选区的按钮不能解除关闭状态。
-  if ((isSelecting || isTouchSelectionActive()) && dismissedSelection) {
+  // 原生选区已清空或变化时解除关闭状态；单纯点击保留旧选区的按钮不能解除关闭状态。
+  if (dismissedSelection) {
     const current = readSelectionSnapshot();
     if (!current || !isSameSelection(dismissedSelection, current)) dismissedSelection = null;
   }
@@ -3687,19 +3697,6 @@ function isClickSelectionEditingEvent(event: Event): boolean {
   const path = typeof event.composedPath === 'function' ? event.composedPath() : [event.target];
   if (path.some(isEditableSelectionEventTarget)) return true;
   return isEditableSelectionEventTarget(getSelectionActiveElement(document));
-}
-function isEditablePointerSelection(event: PointerEvent): boolean {
-  if (isClickSelectionEditingEvent(event)) return true;
-  const selection = window.getSelection?.();
-  if (!selection || selection.rangeCount <= 0) return false;
-  try {
-    const range = selection.getRangeAt(0);
-    return isEditableSelectionEventTarget(range.commonAncestorContainer)
-      || isEditableSelectionEventTarget(range.startContainer)
-      || isEditableSelectionEventTarget(range.endContainer);
-  } catch {
-    return false;
-  }
 }
 function handleKeydown(event: KeyboardEvent): void {
   if (!event.isTrusted || (event.target instanceof Element && event.target.id === 'fluent-read-share-card-container')) return;

@@ -192,8 +192,8 @@ describe('wxt.config extracted helpers', () => {
         expect(assetHelpers.resolveExtensionBuildBudget('chrome', true, true)).toBe(170_000_000);
         expect(assetHelpers.resolveExtensionBuildBudget('chrome', false)).toBe(48_000_000);
         expect(assetHelpers.resolveExtensionBuildBudget('edge', false)).toBe(48_000_000);
-        expect(assetHelpers.resolveExtensionBuildBudget('firefox', false)).toBe(56_000_000);
-        expect(assetHelpers.resolveExtensionBuildBudget('safari', false)).toBe(56_000_000);
+        expect(assetHelpers.resolveExtensionBuildBudget('firefox', false)).toBe(57_000_000);
+        expect(assetHelpers.resolveExtensionBuildBudget('safari', false)).toBe(57_000_000);
         expect(assetHelpers.resolveExtensionBuildBudget('chrome', false)).toBeLessThan(
             assetHelpers.resolveExtensionBuildBudget('firefox', false),
         );

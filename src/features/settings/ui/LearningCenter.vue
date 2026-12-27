@@ -258,7 +258,7 @@ function handleTabKeydown(event: KeyboardEvent, currentIndex: number): void {
 .fr-learning-tab.active {
   color: var(--brand-strong);
   border-bottom-color: var(--brand);
-  font-weight: 600;
+  font-weight: 500;
 }
 
 .fr-learning-tab:focus-visible {
@@ -312,17 +312,21 @@ function handleTabKeydown(event: KeyboardEvent, currentIndex: number): void {
   }
 
   .fr-learning-tabs {
+    flex: 1 1 auto;
     gap: var(--fr-space-3, 12px);
   }
 
-  .fr-learning-tab-host {
-  display: inline-flex;
-  flex: none;
-}
-
-.fr-learning-tab {
+  .fr-learning-tab {
     font-size: var(--fr-text-sm, 12px);
-    gap: 5px;
+    gap: 4px;
+  }
+
+  .fr-learning-tab > :deep(svg) {
+    display: none;
+  }
+
+  .fr-learning-utilities {
+    gap: 2px;
   }
 }
 

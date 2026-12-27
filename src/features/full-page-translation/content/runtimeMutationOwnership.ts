@@ -28,6 +28,10 @@ import {
     type TranslationState,
 } from './state';
 import {
+    hostDriftStylesEqual,
+    isTrustedBilingualArtifactWithHostClass,
+} from './state/artifactTrust';
+import {
     extractCandidateSourceText as candidateSourceText,
     getCandidateTranslationTextProtectionOptions,
     getCurrentTranslationStateTextNodes,
@@ -280,7 +284,8 @@ export function isOwnTranslationMutation(
             return target.getAttribute('class') === state.renderedClassAttribute;
         }
         if (mutation.type === 'attributes' && mutationElement === target && mutation.attributeName === 'style') {
-            return target.getAttribute('style') === state.renderedStyleAttribute;
+            return state.renderedStyleAttribute !== undefined &&
+                hostDriftStylesEqual(target.getAttribute('style'), state.renderedStyleAttribute);
         }
         if (mutation.type === 'childList') {
             return allMutationNodesMatch(mutation, isTranslationArtifact) &&
@@ -296,7 +301,8 @@ export function isOwnTranslationMutation(
             return target.getAttribute('class') === state.originalClassAttribute;
         }
         if (mutation.type === 'attributes' && mutationElement === target && mutation.attributeName === 'style') {
-            return target.getAttribute('style') === state.originalStyleAttribute;
+            return state.originalStyleAttribute !== undefined &&
+                hostDriftStylesEqual(target.getAttribute('style'), state.originalStyleAttribute);
         }
         if (mutation.type === 'childList' && mutationElement === target) {
             const cached = loadingSyntheticChecks.get(state);
@@ -320,10 +326,11 @@ export function isOwnTranslationMutation(
             ? mutation.target
             : mutation.target.parentElement;
 
-        // wrapper 内部的变化只有在内容仍等于插件最后写入的快照时才算插件自身；
+        // wrapper 内部的变化只有在内容仍等于插件最后写入的快照或仅含受信任宿主兼容标记时才算插件自身；
         // 如果站点脚本改写了译文，必须让后续分支恢复并重新排队。
         if (mutationParent && (mutationParent === wrapper || wrapper.contains(mutationParent))) {
-            return wrapper.outerHTML === state.bilingualOuterHTML;
+            return wrapper.outerHTML === state.bilingualOuterHTML ||
+                isTrustedBilingualArtifactWithHostClass(wrapper, state);
         }
 
         // 插件会先插入 loading，完成后再移除 loading 并插入译文 wrapper。
@@ -332,12 +339,14 @@ export function isOwnTranslationMutation(
         // 若 wrapper 已被宿主移除，则保留 false，让后续逻辑恢复并重新排队。
         if (mutation.type === 'childList' && allMutationNodesMatch(mutation, isTranslationArtifact)) {
             return state.bilingualContent?.parentNode === target &&
-                state.bilingualContent.outerHTML === state.bilingualOuterHTML;
+                (state.bilingualContent.outerHTML === state.bilingualOuterHTML ||
+                    isTrustedBilingualArtifactWithHostClass(state.bilingualContent, state));
         }
 
         // 双语渲染会临时修改宿主节点的 style；只有值仍是插件记录的值时才忽略。
         if (mutation.type === 'attributes' && mutationElement === target && mutation.attributeName === 'style') {
-            return target.getAttribute('style') === state.renderedStyleAttribute;
+            return state.renderedStyleAttribute !== undefined &&
+                hostDriftStylesEqual(target.getAttribute('style'), state.renderedStyleAttribute);
         }
         if (mutation.type === 'attributes' && mutationElement === target && mutation.attributeName === 'class') {
             return target.getAttribute('class') === state.renderedClassAttribute;

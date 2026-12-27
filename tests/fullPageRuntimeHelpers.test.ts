@@ -53,6 +53,7 @@ import {
     markTranslationComplete,
     markTranslationError,
     restoreAllTranslations,
+    setBilingualContent,
     type TranslationState,
 } from '@/src/features/full-page-translation/content/state';
 import {createFullPageSessionState, type FullPageSession} from '@/src/features/full-page-translation/content/fullPageSession';
@@ -1095,6 +1096,130 @@ describe('runtimeDiagnostics 零候选非静默提示生命周期（#1421）', (
             vi.unstubAllGlobals();
             resetSameLanguageNoticeState();
             vi.useRealTimers();
+        }
+    });
+
+    it('isOwnTranslationMutation 接受 Dark Reader 内联标记并保持真实篡改与 undefined style 基线拒绝', () => {
+        const {document} = installDom('<!doctype html><html><head></head><body><div id="root"><p id="p1" style="color:red">Hello <a href="/a" style="color:blue">world</a></p></div></body></html>');
+        const checks = new WeakMap<TranslationState, boolean>();
+        const p1 = document.getElementById('p1')!;
+        try {
+            // loading 阶段：owner 上 Dark Reader style 变量变化视为无害，真实修改或 undefined 基线仍拒绝
+            const loadingAttempt = beginTranslation(p1, 'bilingual')!;
+            p1.setAttribute('style', 'color: red; --darkreader-inline-color: #3391ff;');
+            expect(isOwnTranslationMutation({
+                type: 'attributes', target: p1, attributeName: 'style', oldValue: 'color:red', addedNodes: [], removedNodes: [],
+            } as unknown as MutationRecord, checks)).toBe(true);
+            p1.setAttribute('style', 'color:green; --darkreader-inline-color: #3391ff;');
+            expect(isOwnTranslationMutation({
+                type: 'attributes', target: p1, attributeName: 'style', oldValue: 'color:red', addedNodes: [], removedNodes: [],
+            } as unknown as MutationRecord, checks)).toBe(false);
+            (loadingAttempt.state as {originalStyleAttribute?: string | null}).originalStyleAttribute = undefined;
+            p1.setAttribute('style', 'color: red; --darkreader-inline-color: #3391ff;');
+            expect(isOwnTranslationMutation({
+                type: 'attributes', target: p1, attributeName: 'style', oldValue: 'color:red', addedNodes: [], removedNodes: [],
+            } as unknown as MutationRecord, checks)).toBe(false);
+            loadingAttempt.state.originalStyleAttribute = 'color:red';
+
+            // error 阶段：owner 上 Dark Reader style 变量变化视为无害，真实修改或 undefined 基线仍拒绝
+            expect(markTranslationError(p1, loadingAttempt.state, loadingAttempt.generation, false)).toBe(true);
+            loadingAttempt.state.renderedStyleAttribute = 'color:red';
+            p1.setAttribute('style', 'color: red; --darkreader-inline-color: #e8e6e3 !important;');
+            expect(isOwnTranslationMutation({
+                type: 'attributes', target: p1, attributeName: 'style', oldValue: 'color:red', addedNodes: [], removedNodes: [],
+            } as unknown as MutationRecord, checks)).toBe(true);
+            p1.setAttribute('style', 'display:none; --darkreader-inline-color: #e8e6e3;');
+            expect(isOwnTranslationMutation({
+                type: 'attributes', target: p1, attributeName: 'style', oldValue: 'color:red', addedNodes: [], removedNodes: [],
+            } as unknown as MutationRecord, checks)).toBe(false);
+            loadingAttempt.state.renderedStyleAttribute = undefined;
+            p1.setAttribute('style', 'color: red; --darkreader-inline-color: #e8e6e3;');
+            expect(isOwnTranslationMutation({
+                type: 'attributes', target: p1, attributeName: 'style', oldValue: 'color:red', addedNodes: [], removedNodes: [],
+            } as unknown as MutationRecord, checks)).toBe(false);
+            restoreAllTranslations();
+
+            // translated 阶段：wrapper、后代与 owner 叠加 Dark Reader 标记均被识别为无害变更
+            p1.setAttribute('style', 'color:red');
+            const translatedAttempt = beginTranslation(p1, 'bilingual')!;
+            const wrapper = document.createElement('span');
+            wrapper.className = 'fluent-read-bilingual-content';
+            wrapper.setAttribute('data-fr-translation-owned', 'true');
+            wrapper.innerHTML = '你好 <a href="/a" style="color:blue">世界</a>';
+            p1.appendChild(wrapper);
+            setBilingualContent(p1, wrapper);
+            expect(markTranslationComplete(p1, translatedAttempt.state, translatedAttempt.generation, false)).toBe(true);
+            translatedAttempt.state.renderedStyleAttribute = 'color:red';
+
+            const link = wrapper.querySelector('a')!;
+            wrapper.setAttribute('data-darkreader-inline-color', '');
+            wrapper.setAttribute('style', '--darkreader-inline-color: #e8e6e3;');
+            link.setAttribute('data-darkreader-inline-color', '');
+            link.setAttribute('style', 'color: blue; --darkreader-inline-color: #3391ff;');
+            expect(isOwnTranslationMutation({
+                type: 'attributes', target: wrapper, attributeName: 'style', oldValue: null, addedNodes: [], removedNodes: [],
+            } as unknown as MutationRecord, checks)).toBe(true);
+            expect(isOwnTranslationMutation({
+                type: 'attributes', target: link, attributeName: 'style', oldValue: 'color:blue', addedNodes: [], removedNodes: [],
+            } as unknown as MutationRecord, checks)).toBe(true);
+
+            // childList artifact 更新在 wrapper 带 Dark Reader 标记时同样返回 true
+            const settled = document.createElement('span');
+            settled.className = 'fluent-read-loading';
+            settled.setAttribute('data-fr-translation-owned', 'true');
+            expect(isOwnTranslationMutation({
+                type: 'childList', target: p1, oldValue: null, addedNodes: [], removedNodes: [settled],
+            } as unknown as MutationRecord, checks)).toBe(true);
+
+            // owner style 注入 Dark Reader 变量返回 true；undefined 或真实样式篡改返回 false
+            p1.setAttribute('style', 'color: red; --darkreader-inline-color: #e8e6e3;');
+            expect(isOwnTranslationMutation({
+                type: 'attributes', target: p1, attributeName: 'style', oldValue: 'color:red', addedNodes: [], removedNodes: [],
+            } as unknown as MutationRecord, checks)).toBe(true);
+            p1.setAttribute('style', 'display:none');
+            expect(isOwnTranslationMutation({
+                type: 'attributes', target: p1, attributeName: 'style', oldValue: 'color:red', addedNodes: [], removedNodes: [],
+            } as unknown as MutationRecord, checks)).toBe(false);
+            translatedAttempt.state.renderedStyleAttribute = undefined;
+            p1.setAttribute('style', 'color: red; --darkreader-inline-color: #e8e6e3;');
+            expect(isOwnTranslationMutation({
+                type: 'attributes', target: p1, attributeName: 'style', oldValue: 'color:red', addedNodes: [], removedNodes: [],
+            } as unknown as MutationRecord, checks)).toBe(false);
+
+            // 真实篡改（href/text/非空 data-darkreader-inline-*）仍必须返回 false
+            link.setAttribute('href', '/evil');
+            expect(isOwnTranslationMutation({
+                type: 'attributes', target: link, attributeName: 'href', oldValue: '/a', addedNodes: [], removedNodes: [],
+            } as unknown as MutationRecord, checks)).toBe(false);
+            expect(isOwnTranslationMutation({
+                type: 'childList', target: p1, oldValue: null, addedNodes: [], removedNodes: [settled],
+            } as unknown as MutationRecord, checks)).toBe(false);
+            link.setAttribute('href', '/a');
+            link.setAttribute('data-darkreader-inline-color', 'tamper');
+            expect(isOwnTranslationMutation({
+                type: 'attributes', target: link, attributeName: 'data-darkreader-inline-color', oldValue: '', addedNodes: [], removedNodes: [],
+            } as unknown as MutationRecord, checks)).toBe(false);
+            link.setAttribute('data-darkreader-inline-color', '');
+
+            // <style class="darkreader darkreader--inline"> 插入/更新/移除在 head/body 不属于译文 owner 变更
+            const drStyle = document.createElement('style');
+            drStyle.className = 'darkreader darkreader--inline';
+            drStyle.textContent = '[data-darkreader-inline-color] { color: var(--darkreader-inline-color) !important; }';
+            document.head.appendChild(drStyle);
+            expect(isOwnTranslationMutation({
+                type: 'childList', target: document.head, oldValue: null, addedNodes: [drStyle], removedNodes: [],
+            } as unknown as MutationRecord, checks)).toBe(false);
+            expect(getTranslationState(p1)).toBe(translatedAttempt.state);
+            drStyle.remove();
+            document.body.appendChild(drStyle);
+            expect(isOwnTranslationMutation({
+                type: 'childList', target: document.body, oldValue: null, addedNodes: [drStyle], removedNodes: [],
+            } as unknown as MutationRecord, checks)).toBe(false);
+            expect(wrapper.isConnected).toBe(true);
+        } finally {
+            restoreAllTranslations();
+            vi.unstubAllGlobals();
+            resetSameLanguageNoticeState();
         }
     });
 });

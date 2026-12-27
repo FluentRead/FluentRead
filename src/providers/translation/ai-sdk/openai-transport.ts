@@ -81,12 +81,20 @@ function validatePayload(candidate: Record<string, unknown>): OpenAICompatiblePa
   };
 }
 
+const RUNTIME_SESSION_TOKEN = crypto.randomUUID();
+
 function providerHeaders(service: string, apiKey: string): Record<string, string> | undefined {
   const headers: Record<string, string> = {};
   if (service === services.azureOpenai && apiKey) headers['api-key'] = apiKey;
   if (service === services.openrouter) {
     headers['HTTP-Referer'] = 'https://read.thinkstu.com';
     headers['X-Title'] = 'FluentRead';
+  }
+  if (service === services.opencodeZen || service === services.opencodeGo) {
+    headers['x-opencode-session'] = `ses_fr_${RUNTIME_SESSION_TOKEN}`;
+  }
+  if (service === services.commandcode) {
+    headers['CommandCode-Session-Id'] = `fr_${RUNTIME_SESSION_TOKEN}`;
   }
   return Object.keys(headers).length > 0 ? headers : undefined;
 }

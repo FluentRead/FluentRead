@@ -297,10 +297,14 @@ describe.each([['locked SDK', translateWithSdk], ['standalone HTTP', translateWi
   it.each([
     {service: services.cheaperinference, model: 'gpt-5.4-mini', endpoint: 'https://api.cheaperinference.com/v1/chat/completions'},
     {service: services.cheapaimodel, model: 'deepseek-v4-1-flash', endpoint: 'https://api.cheapaimodel.ai/v1/chat/completions'},
+    {service: services.opencodeZen, model: 'gemini-3.5-flash-lite', endpoint: 'https://opencode.ai/inference/openai/v1/chat/completions', sessionHeader: 'x-opencode-session'},
+    {service: services.opencodeGo, model: 'deepseek-v4.1-flash', endpoint: 'https://opencode.ai/inference/go/openai/v1/chat/completions', sessionHeader: 'x-opencode-session'},
+    {service: services.commandcode, model: 'deepseek/deepseek-v4.1-flash', endpoint: 'https://api.commandcode.ai/provider/v1/chat/completions', sessionHeader: 'CommandCode-Session-Id'},
+    {service: services.opendesign, model: 'deepseek-v4.1-flash', endpoint: 'https://amr-link.open-design.ai/v1/chat/completions'},
   ].flatMap(provider => ['', 'https://gateway.example/v1/chat/completions'].map(proxy => ({
     ...provider,
     proxy,
-  }))))('$service keeps its own credentials and model with proxy "$proxy"', async ({service, model, endpoint, proxy}) => {
+  }))))('$service keeps its own credentials and model with proxy "$proxy"', async ({service, model, endpoint, proxy, sessionHeader}) => {
     mockConfig.service = service;
     mockConfig.model = {[service]: model, [services.openai]: 'other-model'};
     mockConfig.token = {[service]: `fixture-${service}-only`, [services.openai]: 'fixture-openai-only'};
@@ -313,7 +317,11 @@ describe.each([['locked SDK', translateWithSdk], ['standalone HTTP', translateWi
     expect(fetchMock).toHaveBeenCalledOnce();
     const [url, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
     expect(url).toBe(proxy || endpoint);
-    expect(new Headers(init.headers).get('Authorization')).toBe(`Bearer fixture-${service}-only`);
+    const headers = new Headers(init.headers);
+    expect(headers.get('Authorization')).toBe(`Bearer fixture-${service}-only`);
+    if (sessionHeader) {
+      expect(headers.get(sessionHeader)).toBeTruthy();
+    }
     expect(JSON.parse(String(init.body))).toMatchObject({model, stream: false});
   });
 

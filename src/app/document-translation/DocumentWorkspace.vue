@@ -3036,7 +3036,6 @@ defineExpose({
   overflow: hidden;
   background: var(--fr-color-canvas);
   color: var(--fr-color-ink);
-  font-family: var(--interface-font-family, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif);
 }
 
 .fr-doc-workspace > :is(.fr-doc-topbar, .fr-doc-pdf-subbar) {
@@ -3204,6 +3203,4 @@ defineExpose({
   }
 }
 @media (prefers-reduced-motion:reduce){.fr-doc-sidebar-tabs button,.fr-doc-sidebar .fr-doc-sidebar-action{transition:none!important}}
-:root[data-reduced-motion="true"] .fr-doc-sidebar-tabs button,
-:root[data-reduced-motion="true"] .fr-doc-sidebar .fr-doc-sidebar-action{transition:none!important}
 </style>

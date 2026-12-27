@@ -564,7 +564,6 @@ onBeforeUnmount(unbindListeners);
   background: transparent;
   color: var(--fr-color-muted);
   cursor: pointer;
-  transition: background-color var(--fr-duration-micro) var(--fr-ease-out), color var(--fr-duration-micro) var(--fr-ease-out);
 }
 
 .fr-doc-popover-close:hover {
@@ -732,7 +731,6 @@ onBeforeUnmount(unbindListeners);
   font-size: var(--fr-text-xs);
   font-weight: 500;
   cursor: pointer;
-  transition: background-color var(--fr-duration-micro) var(--fr-ease-out), color var(--fr-duration-micro) var(--fr-ease-out);
 }
 
 .fr-doc-mini-segmented button.selected {
@@ -776,7 +774,6 @@ onBeforeUnmount(unbindListeners);
   font-size: var(--fr-text-xs);
   font-weight: 500;
   cursor: pointer;
-  transition: background-color var(--fr-duration-micro) var(--fr-ease-out), border-color var(--fr-duration-micro) var(--fr-ease-out);
 }
 
 .fr-doc-popover-secondary-btn:hover:not(:disabled) {
@@ -807,7 +804,6 @@ onBeforeUnmount(unbindListeners);
   font-size: var(--fr-text-xs);
   font-weight: 500;
   cursor: pointer;
-  transition: color var(--fr-duration-micro) var(--fr-ease-out);
 }
 
 .fr-doc-popover-global-link:hover {
@@ -824,7 +820,6 @@ onBeforeUnmount(unbindListeners);
   font-size: var(--fr-text-xs);
   font-weight: 500;
   cursor: pointer;
-  transition: background-color var(--fr-duration-micro) var(--fr-ease-out), transform var(--fr-duration-instant) var(--fr-ease-out);
 }
 
 .fr-doc-popover-done-btn:hover {
@@ -839,11 +834,6 @@ onBeforeUnmount(unbindListeners);
   animation: fr-doc-pop-in var(--fr-duration-fast) var(--fr-ease-out);
   transform-origin: top right;
 }
+:is(.fr-doc-popover-close,.fr-doc-mini-segmented button,.fr-doc-popover-secondary-btn,.fr-doc-popover-global-link,.fr-doc-popover-done-btn){transition:background-color var(--fr-duration-micro) var(--fr-ease-out),border-color var(--fr-duration-micro) var(--fr-ease-out),color var(--fr-duration-micro) var(--fr-ease-out),transform var(--fr-duration-instant) var(--fr-ease-out)}
 @media (prefers-reduced-motion:reduce){.fr-doc-popover,.fr-doc-popover-close,.fr-doc-mini-segmented button,.fr-doc-popover-secondary-btn,.fr-doc-popover-global-link,.fr-doc-popover-done-btn{animation:none!important;transition:none!important}}
-:root[data-reduced-motion="true"] .fr-doc-popover,
-:root[data-reduced-motion="true"] .fr-doc-popover-close,
-:root[data-reduced-motion="true"] .fr-doc-mini-segmented button,
-:root[data-reduced-motion="true"] .fr-doc-popover-secondary-btn,
-:root[data-reduced-motion="true"] .fr-doc-popover-global-link,
-:root[data-reduced-motion="true"] .fr-doc-popover-done-btn{animation:none!important;transition:none!important}
 </style>

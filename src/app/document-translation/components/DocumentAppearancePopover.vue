@@ -375,7 +375,6 @@ onBeforeUnmount(() => {
   background: transparent;
   color: var(--fr-color-muted);
   cursor: pointer;
-  transition: background-color var(--fr-duration-micro) var(--fr-ease-out), color var(--fr-duration-micro) var(--fr-ease-out);
 }
 
 .fr-doc-icon-btn:hover,
@@ -440,7 +439,6 @@ onBeforeUnmount(() => {
   font-size: var(--fr-text-xs);
   font-weight: 500;
   cursor: pointer;
-  transition: background-color var(--fr-duration-micro) var(--fr-ease-out), color var(--fr-duration-micro) var(--fr-ease-out);
 }
 
 .fr-doc-appearance-seg button.selected {
@@ -465,7 +463,6 @@ onBeforeUnmount(() => {
   font-size: var(--fr-text-xs);
   font-weight: 500;
   cursor: pointer;
-  transition: border-color var(--fr-duration-micro) var(--fr-ease-out), color var(--fr-duration-micro) var(--fr-ease-out), background-color var(--fr-duration-micro) var(--fr-ease-out);
 }
 
 .fr-doc-theme-chip.selected {
@@ -552,8 +549,6 @@ onBeforeUnmount(() => {
   animation: fr-doc-pop-in var(--fr-duration-fast) var(--fr-ease-out);
   transform-origin: top right;
 }
+:is(.fr-doc-appearance-seg button,.fr-doc-theme-chip){transition:background-color var(--fr-duration-micro) var(--fr-ease-out),border-color var(--fr-duration-micro) var(--fr-ease-out),color var(--fr-duration-micro) var(--fr-ease-out)}
 @media (prefers-reduced-motion:reduce){.fr-doc-appearance-popover,.fr-doc-appearance-seg button,.fr-doc-theme-chip{animation:none!important;transition:none!important}}
-:root[data-reduced-motion="true"] .fr-doc-appearance-popover,
-:root[data-reduced-motion="true"] .fr-doc-appearance-seg button,
-:root[data-reduced-motion="true"] .fr-doc-theme-chip{animation:none!important;transition:none!important}
 </style>

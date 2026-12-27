@@ -402,9 +402,12 @@ class TranslationCache {
 
   /** 过期索引先回收无效条目，再沿访问时间索引在既有总预算内对视频/网页做对称配额保护淘汰。 */
   private async prune(totals: TranslationCacheTotals, now: number): Promise<Set<string>> {
+    // 存在视频字幕条目（TTL 1–30 天）时抬高 createdAt 兜底阈值，避免 60s 清理扫描全部有效视频条目。
     const expiredRecords: TranslationCacheRecord[] = [];
-    await translationCacheDb.entries.where('expiresAt').belowOrEqual(now)
-      .or('createdAt').belowOrEqual(now - TRANSLATION_CACHE_TTL_MS)
+    const expiredQuery = translationCacheDb.entries.where('expiresAt').belowOrEqual(now);
+    await (totals.videoEntries > 0
+      ? expiredQuery.or('createdAt').belowOrEqual(now - TRANSLATION_CACHE_VIDEO_TTL_MS)
+      : expiredQuery.or('createdAt').belowOrEqual(now - TRANSLATION_CACHE_TTL_MS))
       .each((record) => {
         if (!isExpired(record, now)) return;
         expiredRecords.push(record);

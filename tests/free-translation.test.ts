@@ -1677,7 +1677,7 @@ describe('owner-local bounded high-slot free batches', () => {
         expect(microsoftMock.mock.calls[0][0]).toEqual(origins.filter(text => text.trim()));
     });
 
-    it.each(['missing', 'extra', 'non-string', 'empty', 'unchanged', 'wrong-language', 'injected-marker'])('one %s slot rejects the whole native group and follows configured fallback', async kind => {
+    it.each(['missing', 'extra', 'non-string', 'empty', 'unchanged', 'wrong-language', 'injected-marker', 'injected-marker-lower'])('one %s slot rejects the whole native group and follows configured fallback', async kind => {
         mockConfig.freeTranslationOrder = ['microsoft', 'google'];
         const origins = [...Array.from({length: 8}, (_, index) => `This English paragraph contains several ordinary words for slot ${index}.`), ''];
         microsoftMock.mockImplementation(async (texts: string[]) => {
@@ -1688,6 +1688,7 @@ describe('owner-local bounded high-slot free batches', () => {
             else if (kind === 'empty') values[6] = ' \t';
             else if (kind === 'unchanged') values[6] = texts[6];
             else if (kind === 'wrong-language') values[6] = 'このファイルの最初の文字にも制限があります。簡単にするために、最初の文字として文字を使用できます。';
+            else if (kind === 'injected-marker-lower') values[6] = serializeTranslationSlots(texts).starts[0]!.toLowerCase();
             else values[6] = serializeTranslationSlots(texts).starts[0];
             return values;
         });

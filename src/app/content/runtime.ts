@@ -21,6 +21,7 @@ import {getCenterPoint} from '@/src/shared/geometry/touch';
 import {isRawXmlContentDocument} from '@/src/shared/dom/documentType';
 import {createContentFeatureRegistry, type ContentFeatureRegistry} from './featureRegistry';
 import {createContentHotkeyRuntime} from './hotkeyRuntime';
+import {resolveHoverTargetEvent} from './triggerArbitration';
 import {createContentRuntimeMessageHandler, type ContentRuntimeMessageHandler} from './messageRuntime';
 import {autoTranslateEnglishPage, cancelPendingHoverTranslation, createInputTranslationContentFeature, handleTranslation, inputBoxTranslationConfigKey, installWholePageTranslateHotkey, isFloatingBallAllowedOnPage, isFullPageTranslationActive, mountSelectionTranslator, noteBilingualHostGesture, mountHoverTranslationContentFeature, mountParagraphCopyContentFeature, mountSectionTranslationContentFeature, translateSelectionFromRange, restoreOriginalContent, resetFullPageTranslationRouteState, resetWholePageBarState, createPageTranslationDisplayModeSync} from './features';
 import {isYouTubeEmbedPage} from '@/src/features/video-subtitle/content/youtubeEmbedUrl';
@@ -161,7 +162,7 @@ export async function startContentApp(ctx: ContentScriptContext,
         const resetHoverKeyboardGesture = mountHoverTranslationContentFeature({
             config, subscribeConfig: createHoverTranslationConfigSubscription(config, subscribeConfig, cancelPendingHoverTranslation),
             constants, document, window, navigator, isSiteDisabled: () => currentPageSiteDisabled,
-            getCenterPoint, handleTranslation: (...args) => { if (hotkeys.triggerArbitrator && !hotkeys.triggerArbitrator.tryClaim('hover', {document})) return; ensurePageStyles(); return handleTranslation(...args); }, noteBilingualHostGesture, cancelPendingHoverTranslation,
+            getCenterPoint, handleTranslation: (...args) => { if (hotkeys.triggerArbitrator && !hotkeys.triggerArbitrator.tryClaim('hover', {document, event: resolveHoverTargetEvent(document, args[0], args[1])})) return; ensurePageStyles(); return handleTranslation(...args); }, noteBilingualHostGesture, cancelPendingHoverTranslation,
             ...hotkeys.selectionShortcutPorts,
         }, activationController.signal);
         const resetFullPageKeyboardGesture = hotkeys.installFloatingBallHotkey(activationController.signal);
@@ -210,9 +211,7 @@ export async function startContentApp(ctx: ContentScriptContext,
     });
     const applySiteDisabledState = async (disabled: boolean): Promise<void> => {
         if (cleanedUp) return;
-        currentPageSiteDisabled = disabled;
-        syncSiteDisabledReport();
-        await pageAvailability!.reconcile();
+        currentPageSiteDisabled = disabled; syncSiteDisabledReport(); await pageAvailability!.reconcile();
     };
     document.addEventListener('fluentread-route-change', routeChangeHandler = createContentRouteChangeHandler({
         getHref: () => window.location.href,

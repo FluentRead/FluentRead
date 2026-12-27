@@ -128,7 +128,9 @@ export function unmountWholePageTranslateBar(): void {
 
 export function triggerWholePageReplaceTranslation(): boolean | Promise<boolean> {
     if (loadedBar) return loadedBar.triggerWholePageReplaceTranslation();
-    return loadWholePageBar().then((mod) => mod.triggerWholePageReplaceTranslation());
+    return loadWholePageBar()
+        .then((mod) => mod.triggerWholePageReplaceTranslation())
+        .catch(() => false);
 }
 
 /** 在当前文档注册极简整页翻译独立快捷键监听，未按键时不加载 Vue 翻译条与全文引擎。 */
@@ -144,6 +146,6 @@ export function installWholePageTranslateHotkey(
         event.preventDefault();
         event.stopPropagation();
         options.onTriggered?.();
-        void triggerWholePageReplaceTranslation();
+        void Promise.resolve(triggerWholePageReplaceTranslation()).catch(() => undefined);
     }, {signal, capture: true});
 }

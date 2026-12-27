@@ -472,6 +472,28 @@ describe('UiSelectLite (zero-Element-Plus combobox/listbox)', () => {
     await settle();
     expect(trigger.getAttribute('aria-expanded')).toBe('false');
   });
+
+  it('ignores updatePosition safely when unmounted synchronously on visibleChange before nextTick', async () => {
+    const shown = ref(true);
+    activeContainer = doc.createElement('div');
+    doc.body.appendChild(activeContainer);
+    activeApp = createApp({
+      setup: () => () => shown.value
+        ? h(UiSelectLite, {
+            modelValue: 'a',
+            options: [{value: 'a', label: 'A'}],
+            onVisibleChange: (isOpen: boolean) => { if (isOpen) shown.value = false; },
+          })
+        : null,
+    });
+    activeApp.mount(activeContainer);
+    await settle();
+
+    const trigger = activeContainer.querySelector<HTMLButtonElement>('[role="combobox"]')!;
+    expect(() => trigger.click()).not.toThrow();
+    await settle();
+    expect(activeContainer.querySelector('[role="combobox"]')).toBeNull();
+  });
 });
 
 describe('countModifiedSettings shallow-ref cache parity', () => {

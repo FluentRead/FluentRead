@@ -217,8 +217,7 @@ describe('实际 Popup 缓存模板与页面操作',()=>{
   ])('首次引导$name，确认前不查询来源且确认只进入当前页',async row=>{
     config.uiLanguageSetupCompleted=false;fixture.browserLocale=row.locale;vi.stubGlobal('navigator',row.navigator)
     await mount();expect(state.showLanguageOnboarding).toBe(true);expect(state.onboardingLanguage).toBe(row.expected);expect(getTab).not.toHaveBeenCalled();expect(send).not.toHaveBeenCalled()
-    for(let i=0;i<50&&![...events.values()].some(value=>value.onConfirmed);i++){await drain();await new Promise(resolve=>setTimeout(resolve,1))}
-    const child=[...events.values()].find(value=>value.onConfirmed)!;expect(child.onConfirmed).toBeTypeOf('function');child.onConfirmed('en-US');await drain()
+    const child=await vi.waitFor(async()=>{await drain();const found=[...events.values()].find(value=>value.onConfirmed);expect(found?.onConfirmed).toBeTypeOf('function');return found!},{timeout:5_000,interval:5});child.onConfirmed('en-US');await drain()
     expect(state.showLanguageOnboarding).toBe(false);expect(state.onboardingLanguage).toBe('en-US');expect(getTab).toHaveBeenCalledTimes(1);expect(send).toHaveBeenCalledTimes(1);expect(send).toHaveBeenCalledWith(7,{type:'getFullPageTranslationState'},{frameId:0})
   })
   it('配置水合失败保留初始草稿，编辑不保存且卸载释放媒体监听',async()=>{

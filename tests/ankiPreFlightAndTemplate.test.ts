@@ -1,4 +1,5 @@
 import {afterEach, describe, expect, it} from 'vitest';
+import {DOMParser as LinkedomDOMParser} from 'linkedom';
 import {defaultDictionaryWorkspace} from '@/src/core/config/dictionaryWorkspace';
 import {setRuntimeFetch} from '@/src/platform/http/runtime';
 import {
@@ -68,6 +69,74 @@ describe('ankiTemplate', () => {
         expect(sanitized).not.toContain('data:text/html');
         expect(sanitized).toContain('<img src="pic.png">');
         expect(sanitized).toContain('<mark class="fr-hl">word</mark>[sound:word.mp3]');
+    });
+
+    it('blocks parser bypasses, dangerous attrs/tags, entity schemes, and preserves text nodes in both DOMParser and non-DOM paths', () => {
+        const cases: Array<[string, string]> = [
+            ['<img/onerror=alert(1) src="pic.png">', '<img src="pic.png">'],
+            ['<img src="x"onerror="alert(1)">', '<img src="x">'],
+            ['<a href="&#106;avascript:alert(1)">bad1</a>', '<a>bad1</a>'],
+            ['<a href="java&#x09;script:alert(1)">bad2</a>', '<a>bad2</a>'],
+            ['<a href="https://example.com/a?x=1&y=2" title="ok">ok</a>', '<a href="https://example.com/a?x=1&amp;y=2" title="ok">ok</a>'],
+            ['<a href="mailto:a@b.com">mail</a>', '<a href="mailto:a@b.com">mail</a>'],
+            ['<a href="path/a:b">rel</a><a href="#top">top</a><a href="plain.html">p</a><a href="">e</a>', '<a href="path/a:b">rel</a><a href="#top">top</a><a href="plain.html">p</a><a href="">e</a>'],
+            ['<img src="data:image/png;base64,AA==" alt="a">', '<img src="data:image/png;base64,AA==" alt="a">'],
+            ['<img src="data:image/svg+xml,<svg onload=1>">', '<img>'],
+            ['<audio controls src="data:audio/mpeg;base64,AA=="></audio>', '<audio controls="" src="data:audio/mpeg;base64,AA=="></audio>'],
+            ['<audio src="javascript:alert(1)"></audio>', '<audio></audio>'],
+            ['<form action="https://evil.test"><button formaction="javascript:1">go</button></form>', ''],
+            ['<base href="https://evil.test"><meta http-equiv="refresh" content="0"><link rel="stylesheet" href="https://evil.test">', ''],
+            ['<template><img src="x" onerror="alert(1)"></template>', ''],
+            ['<a xlink:href="javascript:1" srcdoc="<script>" action="x" poster="y" style="color:red">txt</a>', '<a>txt</a>'],
+            ['He said onfoo=bar in class', 'He said onfoo=bar in class'],
+            ['<svg><script>alert(1)</script></svg><math><mi>x</mi></math>', ''],
+            ['<b>hi</b><!-- comment --><?pi?><!doctype html><span class="ok">!</span>', '<b>hi</b><span class="ok">!</span>'],
+        ];
+
+        // 1) Non-DOM tokenizer path (MV3 Service Worker / Node)
+        for (const [input, expected] of cases) {
+            expect(sanitizeAnkiRawHtml(input), `tokenizer: ${input}`).toBe(expected);
+        }
+        // Extra tokenizer edge cases (unclosed/malformed tags, quotes, false closes, literal <)
+        expect(sanitizeAnkiRawHtml('<img alt="a>b" src=\'ok.png\' width=10 disabled>')).toBe('<img alt="a&gt;b" src="ok.png" width="10">');
+        expect(sanitizeAnkiRawHtml('<img alt="unterminated')).toBe('');
+        expect(sanitizeAnkiRawHtml('<span class="unterminated')).toBe('');
+        expect(sanitizeAnkiRawHtml('<div class=\'a\'>x</div>')).toBe('<div class="a">x</div>');
+        expect(sanitizeAnkiRawHtml('<script/>safe')).toBe('safe');
+        expect(sanitizeAnkiRawHtml('<script>1</scriptx>2</script/foo>3<script>4</script x>5')).toBe('35');
+        expect(sanitizeAnkiRawHtml('<script>1</script unclosed')).toBe('');
+        expect(sanitizeAnkiRawHtml('<script>unclosed')).toBe('');
+        expect(sanitizeAnkiRawHtml('<script>1</script')).toBe('');
+        expect(sanitizeAnkiRawHtml('<!-- unclosed')).toBe('');
+        expect(sanitizeAnkiRawHtml('a < 2 and </b></unknown></br>')).toBe('a &lt; 2 and </b>');
+        expect(sanitizeAnkiRawHtml('<a href="x" "bad=">z</a>')).toBe('<a href="x">z</a>');
+        expect(sanitizeAnkiRawHtml('<a href="a#x:y">h</a><a href="a?x:y">q</a>')).toBe('<a href="a#x:y">h</a><a href="a?x:y">q</a>');
+        expect(sanitizeAnkiRawHtml('abc<')).toBe('abc&lt;');
+        expect(sanitizeAnkiRawHtml('<span title="unclosed')).toBe('');
+        expect(sanitizeAnkiRawHtml('<span title=\'a')).toBe('');
+        expect(sanitizeAnkiRawHtml('<span><img alt="a')).toBe('<span>');
+        expect(sanitizeAnkiRawHtml('<img   alt = "x"  >')).toBe('<img alt="x">');
+        expect(sanitizeAnkiRawHtml('<img /  / >')).toBe('<img>');
+        expect(sanitizeAnkiRawHtml('<img alt = "open')).toBe('');
+        expect(sanitizeAnkiRawHtml('<div class="x" />ok</div>')).toBe('<div class="x">ok</div>');
+        expect(sanitizeAnkiRawHtml('<a   /   href="https://ok.test">ok</a>')).toBe('<a href="https://ok.test">ok</a>');
+        expect(sanitizeAnkiRawHtml('<span title="x">a</span></span')).toBe('<span title="x">a</span>');
+        expect(sanitizeAnkiRawHtml('<unknown><span>kept</span></unknown>')).toBe('<span>kept</span>');
+        expect(sanitizeAnkiRawHtml('<img alt="unclosed" src="a.png" data-x="open')).toBe('');
+
+        // 2) Real DOMParser path (browser / linkedom)
+        const prevDOMParser = Object.getOwnPropertyDescriptor(globalThis, 'DOMParser');
+        Object.defineProperty(globalThis, 'DOMParser', {configurable: true, value: LinkedomDOMParser});
+        try {
+            for (const [input, expected] of cases) {
+                expect(sanitizeAnkiRawHtml(input), `DOMParser: ${input}`).toBe(expected);
+            }
+            expect(sanitizeAnkiRawHtml('<unknown><span>kept</span></unknown>')).toBe('<span>kept</span>');
+            expect(sanitizeAnkiRawHtml('<a href="a#x:y">h</a><a href="a?x:y">q</a>')).toBe('<a href="a#x:y">h</a><a href="a?x:y">q</a>');
+        } finally {
+            if (prevDOMParser) Object.defineProperty(globalThis, 'DOMParser', prevDOMParser);
+            else Reflect.deleteProperty(globalThis, 'DOMParser');
+        }
     });
 
     it('renders all standard placeholders, raw sanitized opt-in, and conditional/inverted blocks', () => {

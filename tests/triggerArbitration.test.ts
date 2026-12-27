@@ -11,6 +11,7 @@ import {
     isEditableContext,
     isFluentReadUiEvent,
     isFluentReadUiNode,
+    resolveHoverTargetEvent,
     SELECTION_DRAG_THRESHOLD_PX,
 } from '@/src/app/content/triggerArbitration';
 
@@ -151,6 +152,11 @@ describe('triggerArbitration 节点与上下文护栏', () => {
         expect(isEditableContext()).toBe(true);
         vi.stubGlobal('document', undefined);
         expect(isEditableContext()).toBe(false);
+
+        // 指针事件仅审查事件路径，不因无关聚焦输入控件误拦 <p>
+        const paragraph = {tagName: 'P', getAttribute: () => null, closest: () => null};
+        expect(isEditableContext({type: 'pointermove', target: paragraph, composedPath: () => [paragraph]} as unknown as Event, editableDoc)).toBe(false);
+        expect(isEditableContext({type: 'pointermove', target: input, composedPath: () => [input]} as unknown as Event, bodyDoc)).toBe(true);
     });
 });
 
@@ -404,5 +410,23 @@ describe('hotkeyRuntime 与 triggerArbitrator 联合防误触', () => {
         expect(toggleFullPage).toHaveBeenCalledTimes(1);
         release();
         controller.abort();
+    });
+
+    it('resolveHoverTargetEvent 沿开放 ShadowRoot 构建事件路径并防护空命中与自环', () => {
+        expect(resolveHoverTargetEvent({} as Document, 10, 20)).toBeUndefined();
+        expect(resolveHoverTargetEvent({elementFromPoint: () => null} as unknown as Document, 10, 20)?.target).toBeNull();
+        expect(resolveHoverTargetEvent({elementFromPoint: () => null} as unknown as Document, 10, 20)?.composedPath()).toEqual([]);
+
+        const leaf = {shadowRoot: null} as unknown as Element;
+        const innerRoot = {elementFromPoint: () => leaf};
+        const host = {shadowRoot: innerRoot} as unknown as Element;
+        const resolved = resolveHoverTargetEvent({elementFromPoint: () => host} as unknown as Document, 10, 20);
+        expect(resolved?.type).toBe('pointermove');
+        expect(resolved?.target).toBe(leaf);
+        expect(resolved?.composedPath()).toEqual([leaf, innerRoot, host]);
+
+        const selfHost: any = {};
+        selfHost.shadowRoot = {elementFromPoint: () => selfHost};
+        expect(resolveHoverTargetEvent({elementFromPoint: () => selfHost} as unknown as Document, 10, 20)?.composedPath()).toEqual([selfHost]);
     });
 });

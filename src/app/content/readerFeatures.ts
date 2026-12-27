@@ -13,6 +13,7 @@ import {showPageNotice} from '@/src/features/page-notice/public';
 import type {FloatingBallHighlightPort} from '@/src/features/floating-ball/public';
 import type {ContentFeatureDefinition} from './featureRegistry';
 import type {InformationHighlightContentRuntime} from './informationHighlight';
+import {isFluentReadUiNode} from './triggerArbitration';
 import {
     createMouseSelectionGestureTracker,
     createPendingModifierShortcutTracker,
@@ -55,7 +56,7 @@ function isUsableLazyShadowRoot(node: unknown): node is ShadowRoot {
     if (!node || typeof node !== 'object' || (node as Node).nodeType !== 11 || !('host' in node)) return false;
     const host = (node as ShadowRoot).host;
     if (!host || host.nodeType !== 1 || !host.isConnected) return false;
-    return !host.id?.startsWith('fluent-read-') && !host.hasAttribute?.('data-fluent-read-ui');
+    return !isFluentReadUiNode(host);
 }
 
 function collectLazyShadowRoots(event?: Event, remembered?: readonly ShadowRoot[]): ShadowRoot[] {
@@ -94,8 +95,12 @@ function readLazyShadowSelection(
     for (const staticRange of (rootSelection as SelectionWithComposedRanges).getComposedRanges!({shadowRoots: [...shadowRoots]})) {
         if (staticRange.collapsed || staticRange.startContainer.getRootNode() !== staticRange.endContainer.getRootNode()) continue;
         const range = document.createRange();
-        range.setStart(staticRange.startContainer, staticRange.startOffset);
-        range.setEnd(staticRange.endContainer, staticRange.endOffset);
+        try {
+            range.setStart(staticRange.startContainer, staticRange.startOffset);
+            range.setEnd(staticRange.endContainer, staticRange.endOffset);
+        } catch {
+            continue;
+        }
         const text = range.toString().trim();
         if (text) return {text, range};
     }

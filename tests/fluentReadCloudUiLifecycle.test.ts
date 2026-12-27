@@ -1394,6 +1394,14 @@ describe('FluentRead Cloud formatters and composables edge coverage', () => {
         await flow.submitRequestOtp();
         expect(flow.otpError.value).toBe('otp.invalidEmail');
 
+        // Double-click guard when busy is already true
+        busy.value = true;
+        flow.otpEmail.value = 'user@example.com';
+        client.requestOtp.mockClear();
+        await flow.submitRequestOtp();
+        expect(client.requestOtp).not.toHaveBeenCalled();
+        busy.value = false;
+
         flow.otpEmail.value = 'user@example.com';
         mocks.permissionsRequest.mockImplementationOnce(async () => {throw 'permission denied';});
         await flow.submitRequestOtp();

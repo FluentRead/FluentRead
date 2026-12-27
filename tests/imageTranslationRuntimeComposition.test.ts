@@ -21,7 +21,7 @@ vi.mock('@/src/features/image-translation/background', async importOriginal => (
     imageTranslationSourceTransport:{fetchImage:ports.sourceFetch,assertImageSource:ports.authorize},
     imageTranslationProgressTransport:{sendProgress:ports.progress},
 }));
-import {createImageTranslationRuntime} from '@/src/app/background/imageTranslationRuntime';
+import {createImageTranslationRuntime, encodeVisionUploadInBackground} from '@/src/app/background/imageTranslationRuntime';
 
 beforeEach(()=>{
     vi.clearAllMocks();Object.assign(ports.config,{enableAIContext:false,service:'google',imageTranslationService:'',imageTranslationOcrEngine:'paddle',imageTranslationInferenceBackend:'auto',
@@ -76,6 +76,17 @@ describe('图片后台依赖装配',()=>{
         // encodeImage: 预中止、非 base64 数据、正常 JPEG 编码、解码途中中止、异常回退
         const preAborted = new AbortController();
         preAborted.abort();
+        const atobSpy = vi.spyOn(globalThis, 'atob');
+        const createBitmapSpy = vi.fn(async () => ({width: 100, height: 100, close: vi.fn()}));
+        vi.stubGlobal('createImageBitmap', createBitmapSpy);
+        vi.stubGlobal('OffscreenCanvas', class {});
+        await expect(encodeVisionUploadInBackground('data:image/png;base64,AA==', {
+            maxSide: 1536, quality: 0.85, mimeType: 'image/jpeg',
+        }, preAborted.signal)).rejects.toMatchObject({name: 'AbortError'});
+        expect(atobSpy).not.toHaveBeenCalled();
+        expect(createBitmapSpy).not.toHaveBeenCalled();
+        atobSpy.mockRestore();
+        vi.unstubAllGlobals();
         await expect(dependencies.translateWithVision!('data:image/png;base64,AA==', {
             sourceLanguage: 'en', targetLanguage: 'zh-Hans', requestId: 'rt-pre-abort', signal: preAborted.signal,
         })).rejects.toMatchObject({name: 'AbortError'});

@@ -204,6 +204,15 @@ export function createPopupVmClient(ports: PopupVmClientPorts): PopupVmClient {
         }
     };
 
+    const recomputeCurrentVm = (): void => {
+        let next = clonePopupViewModel(committedVm);
+        for (const patch of queuedPatches) {
+            next = applyPopupPatchToViewModel(next, patch.changes);
+        }
+        next.configRev = Math.max(next.configRev, baseRevision);
+        assignCurrent(next);
+    };
+
     const drainQueue = (sender: PopupMessageSender): void => {
         if (activePatch || queuedPatches.length === 0) return;
         const next = queuedPatches.shift()!;
@@ -223,6 +232,8 @@ export function createPopupVmClient(ports: PopupVmClientPorts): PopupVmClient {
                 activePatch = null;
                 if (response?.success !== true) {
                     const error = new Error(response?.error || 'Popup configuration save failed');
+                    recomputeCurrentVm();
+                    notify();
                     next.reject(error);
                     drainQueue(sender);
                     return;
@@ -238,6 +249,8 @@ export function createPopupVmClient(ports: PopupVmClientPorts): PopupVmClient {
             },
             (error) => {
                 activePatch = null;
+                recomputeCurrentVm();
+                notify();
                 next.reject(error instanceof Error ? error : new Error('Popup configuration save failed'));
                 drainQueue(sender);
             },

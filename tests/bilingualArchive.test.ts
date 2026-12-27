@@ -649,5 +649,20 @@ describe('document bilingual archive export/restore & 8-language i18n', () => {
         expect(stripActiveArchiveHtml('<img/>')).toBe('<img/>');
         expect(stripActiveArchiveHtml('<div //>ok</div>')).toBe('<div/>ok</div>');
         expect(stripActiveArchiveHtml('<embed src="evil.swf"><p>kept</p>')).toBe('<p>kept</p>');
+        // Entity-encoded / control-char URL schemes, safe-scheme allowlist, and entity-encoded meta http-equiv
+        expect(stripActiveArchiveHtml('<a href="&#106;avascript:alert(1)">e1</a>')).toBe('<a href="#">e1</a>');
+        expect(stripActiveArchiveHtml('<a href="java&#x09;script:alert(1)">e2</a>')).toBe('<a href="#">e2</a>');
+        expect(stripActiveArchiveHtml('<img src="data:image/svg+xml,<svg onload=1>">')).toBe('<img src="#">');
+        expect(stripActiveArchiveHtml('<img src="data:image/png;base64,AAAA">')).toBe('<img src="data:image/png;base64,AAAA">');
+        expect(stripActiveArchiveHtml('<a href="path/a:b">rel</a><a href="#top">top</a><a href="">empty</a><a href="plain.html">p</a>'))
+            .toBe('<a href="path/a:b">rel</a><a href="#top">top</a><a href="">empty</a><a href="plain.html">p</a>');
+        expect(stripActiveArchiveHtml('<a href="a?x:y">q</a><a href="a#x:y">h</a>'))
+            .toBe('<a href="a?x:y">q</a><a href="a#x:y">h</a>');
+        expect(stripActiveArchiveHtml('<meta http-equiv="&#114;efresh" content="0;url=https://evil.test"><p>ok</p>')).toBe('<p>ok</p>');
+        expect(stripActiveArchiveHtml('<meta http-equiv="content&#x2d;security&#x2d;policy" content="default-src *"><p>ok</p>')).toBe('<p>ok</p>');
+        // Closing tag variants with / or whitespace attribute separator must not swallow to EOF
+        expect(stripActiveArchiveHtml('a<script>1</script/foo><p>kept</p>')).toBe('a<p>kept</p>');
+        expect(stripActiveArchiveHtml('a<script>1</script x><p>kept</p>')).toBe('a<p>kept</p>');
+        expect(stripActiveArchiveHtml('a<script>1</script foo')).toBe('a');
     });
 });

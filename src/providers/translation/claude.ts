@@ -91,7 +91,11 @@ async function parseClaudeSse(
         }
         if (kind === 'message_delta') {
             if (parsed.delta?.stop_reason !== undefined) stopReason = parsed.delta.stop_reason;
-            if (parsed.usage && typeof parsed.usage === 'object') usage = {...usage, ...parsed.usage};
+            if (parsed.usage && typeof parsed.usage === 'object') {
+                for (const [key, value] of Object.entries(parsed.usage)) {
+                    if (value != null) usage[key] = value;
+                }
+            }
         }
     });
     const assembled = {

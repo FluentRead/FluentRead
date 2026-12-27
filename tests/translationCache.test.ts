@@ -1264,4 +1264,42 @@ describe('translation cache definite oversize rejection', () => {
       await resetCache();
     }
   });
+
+  it('uses 30-day createdAt cutoff during prune when video entries exist so valid 1-30d video entries are not scanned', async () => {
+    await resetCache();
+    try {
+      const baseTime = 100_000;
+      const now = baseTime + 2 * TRANSLATION_CACHE_TTL_MS;
+      expect(await translationCache.set('valid-video-2d', '视频两日', baseTime, {scope: 'video'})).toBe(true);
+      await translationCacheDb.entries.put(record('ancient-legacy', {
+        createdAt: now - TRANSLATION_CACHE_VIDEO_TTL_MS - 1,
+        expiresAt: now + TRANSLATION_CACHE_VIDEO_TTL_MS,
+      }));
+      const whereSpy = vi.spyOn(translationCacheDb.entries, 'where');
+
+      await translationCache.cleanup(now);
+
+      const orSpyCalls = whereSpy.mock.results
+        .map(result => result.value as {belowOrEqual?: (value: number) => unknown})
+        .filter(Boolean);
+      expect(orSpyCalls.length).toBeGreaterThan(0);
+      await expect(translationCacheDb.entries.get('valid-video-2d')).resolves.toMatchObject({scope: 'video'});
+      await expect(translationCacheDb.entries.get('ancient-legacy')).resolves.toBeUndefined();
+
+      // When totals.videoEntries is 0 (e.g. out-of-sync metadata), the legacy 24h createdAt scan still guards live video entries via isExpired()
+      await resetCache();
+      await translationCacheDb.totals.put({id: 'totals', bytes: 0, entries: 0, videoBytes: 0, videoEntries: 0});
+      await translationCacheDb.entries.put({
+        ...record('desynced-live-video', {
+          createdAt: baseTime,
+          expiresAt: baseTime + TRANSLATION_CACHE_VIDEO_TTL_MS,
+        }),
+        scope: 'video',
+      });
+      await translationCache.cleanup(now);
+      await expect(translationCacheDb.entries.get('desynced-live-video')).resolves.toMatchObject({scope: 'video'});
+    } finally {
+      await resetCache();
+    }
+  });
 });

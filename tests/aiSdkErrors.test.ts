@@ -115,6 +115,34 @@ describe('AI SDK provider error normalization', () => {
 
         expect(error.message).toContain('[已隐藏的图片]');
         expect(error.message).not.toContain(image);
+
+        for (const extraImage of [
+            'data:image/gif;base64,R0lGODlhAQABAAAAACw=',
+            'data:image/svg+xml;base64,PHN2Zz48L3N2Zz4=',
+        ]) {
+            const extraError = normalizeAiSdkError(services.custom, apiError({
+                statusCode: 400,
+                data: {error: {message: `bad ${extraImage}`}},
+            }));
+            expect(extraError.message).toContain('[已隐藏的图片]');
+            expect(extraError.message).not.toContain(extraImage);
+        }
+
+        const queryError = normalizeAiSdkError(services.custom, apiError({
+            statusCode: 400,
+            data: {error: {message: 'GET https://api.test/v1?key=raw-query-secret&alt=sse and ?foo=1&key=second-secret'}},
+        }));
+        expect(queryError.message).toContain('?key=[已隐藏]&alt=sse');
+        expect(queryError.message).toContain('&key=[已隐藏]');
+        expect(queryError.message).not.toContain('raw-query-secret');
+        expect(queryError.message).not.toContain('second-secret');
+
+        const arrayKeyError = normalizeAiSdkError(services.custom, apiError({
+            statusCode: 400,
+            data: {error: {message: 'secret key-alpha leaked'}},
+        }), ['   ', 'key-alpha']);
+        expect(arrayKeyError.message).toContain('[已隐藏的密钥]');
+        expect(arrayKeyError.message).not.toContain('key-alpha');
     });
 
     it('保留 MiniMax 专用凭据诊断', () => {

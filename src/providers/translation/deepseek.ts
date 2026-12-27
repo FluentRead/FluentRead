@@ -18,7 +18,7 @@ import { appendOptionalBearer } from './auth';
 import {abortErrorFromSignal, runtimeFetch} from '@/src/platform/http/runtime';
 import {requireTranslationProviderConfig} from '@/src/services/translation/requestSnapshot';
 import {TRANSLATION_COMPACT_BATCH, type TranslationProviderRequest, type TranslationProviderConfigSnapshot} from '@/src/services/translation/types';
-import {buildAiTemplateInput, createCompactBatchTruncatedError, executeAiJsonRequest, parseOpenAiChatSse, readSseEvents, resolveTranslationStreamObserver} from './aiHttp';
+import {attachSseErrorUsage, buildAiTemplateInput, createCompactBatchTruncatedError, executeAiJsonRequest, isSseErrorEvent, parseOpenAiChatSse, readSseEvents, resolveTranslationStreamObserver} from './aiHttp';
 import {normalizeDeepSeekResponsesUsage, normalizeOpenAICompatibleUsage} from './usage';
 import {buildOpenAIApiEndpoint, isIncompleteResponsesApiPayload, readResponsesApiText} from './responses-api';
 
@@ -38,31 +38,55 @@ async function parseDeepSeekResponsesSse(
     const textParts: string[] = [];
     let actualModel = configuredModel;
     let finalResponse: any;
-    await readSseEvents(response, signal, (payload, eventName) => {
-        let parsed: any;
-        try { parsed = JSON.parse(payload); } catch { return; }
-        const kind = parsed?.type || eventName;
-        if (kind === 'response.output_text.delta' && typeof parsed.delta === 'string' && parsed.delta) {
-            textParts.push(parsed.delta);
-            onTextDelta(parsed.delta);
-            return;
-        }
-        if ((kind === 'response.completed' || kind === 'response.incomplete' || kind === 'response.failed') && parsed.response) {
-            finalResponse = parsed.response;
-            if (typeof finalResponse.model === 'string' && finalResponse.model.trim()) actualModel = finalResponse.model;
-        }
-    });
-    if (finalResponse && isIncompleteResponsesApiPayload(finalResponse)) {
-        if (finalResponse.incomplete_details?.reason === 'max_output_tokens') {
-            throw createCompactBatchTruncatedError(response.status, 'max_output_tokens');
-        }
-        throw Object.assign(new Error('DeepSeek Responses 未完整完成，已拒绝部分输出'), {
-            kind: 'response', retryable: false, statusCode: response.status,
+    try {
+        await readSseEvents(response, signal, (payload, eventName) => {
+            let parsed: any;
+            try { parsed = JSON.parse(payload); } catch {
+                if (eventName.toLowerCase() === 'error') {
+                    throw Object.assign(new Error('DeepSeek 流式翻译响应返回错误'), {
+                        kind: 'response', retryable: false, statusCode: response.status,
+                    });
+                }
+                return;
+            }
+            const kind = parsed?.type || eventName;
+            if (isSseErrorEvent(parsed, eventName)) {
+                throw Object.assign(new Error('DeepSeek 流式翻译响应返回错误'), {
+                    kind: 'response', retryable: false, statusCode: response.status,
+                });
+            }
+            if (kind === 'response.output_text.delta' && typeof parsed.delta === 'string' && parsed.delta) {
+                textParts.push(parsed.delta);
+                onTextDelta(parsed.delta);
+                return;
+            }
+            if (kind === 'response.failed' && !parsed.response) {
+                throw Object.assign(new Error('DeepSeek Responses 未完整完成，已拒绝部分输出'), {
+                    kind: 'response', retryable: false, statusCode: response.status,
+                });
+            }
+            if ((kind === 'response.completed' || kind === 'response.incomplete' || kind === 'response.failed') && parsed.response) {
+                finalResponse = parsed.response;
+                if (typeof finalResponse.model === 'string' && finalResponse.model.trim()) actualModel = finalResponse.model;
+            }
         });
+        if (finalResponse && isIncompleteResponsesApiPayload(finalResponse)) {
+            if (finalResponse.incomplete_details?.reason === 'max_output_tokens') {
+                throw createCompactBatchTruncatedError(response.status, 'max_output_tokens');
+            }
+            throw Object.assign(new Error('DeepSeek Responses 未完整完成，已拒绝部分输出'), {
+                kind: 'response', retryable: false, statusCode: response.status,
+            });
+        }
+        const text = textParts.length > 0 ? textParts.join('') : readResponsesApiText(finalResponse);
+        if (!text.trim()) throw new Error('DeepSeek 返回数据格式异常：缺少 Responses API 输出文本');
+        return {text, usage: normalizeDeepSeekResponsesUsage(finalResponse?.usage, actualModel)};
+    } catch (error) {
+        if (error instanceof Error && (finalResponse?.usage != null || actualModel !== configuredModel)) {
+            attachSseErrorUsage(error, normalizeDeepSeekResponsesUsage(finalResponse?.usage, actualModel));
+        }
+        throw error;
     }
-    const text = textParts.length > 0 ? textParts.join('') : readResponsesApiText(finalResponse);
-    if (!text.trim()) throw new Error('DeepSeek 返回数据格式异常：缺少 Responses API 输出文本');
-    return {text, usage: normalizeDeepSeekResponsesUsage(finalResponse?.usage, actualModel)};
 }
 
 async function deepseek(message: TranslationProviderRequest<string>) {

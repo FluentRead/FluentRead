@@ -517,6 +517,7 @@ let flushTimer: ReturnType<typeof setTimeout> | undefined;
 let flushTimerDelay = Infinity;
 
 function scheduleFlush(delayMs: number): void {
+    if (pendingTexts.size === 0) return;
     if (flushTimer !== undefined && flushTimerDelay <= delayMs) return;
     clearTimeout(flushTimer);
     flushTimerDelay = delayMs;

@@ -5,6 +5,7 @@
  * 模块边界：本文件属于 core 纯算法层，仅执行纯字符串与 UTF-8 字节转换，不发起网络请求、不访问 DOM 或浏览器扩展 API；外部资源抓取消毒由 feature 后台 assetFetcher 负责。
  */
 
+import {decodeHTML} from 'entities/lib/decode.js';
 import {hasDistinctTranslation} from '@/src/core/translation/result';
 import {escapeHtml} from '@/src/shared/text/htmlEscape';
 import {
@@ -129,9 +130,35 @@ function escapeMultilineHtml(value: string): string {
 const DANGEROUS_PAIRED_TAGS = new Set(['script', 'iframe', 'object', 'form', 'applet']);
 const DANGEROUS_VOID_TAGS = new Set(['base', 'embed']);
 const DANGEROUS_URL_ATTRS = new Set(['href', 'src', 'action', 'formaction', 'xlink:href']);
-const DANGEROUS_URL_SCHEME_RE = /^\s*(?:javascript:|vbscript:|data:text\/html)/iu;
+const SAFE_URL_SCHEME_RE = /^(?:https?|mailto|tel|ftp):/iu;
+const SAFE_DATA_IMAGE_RE = /^data:image\/(?:png|jpe?g|gif|webp|avif|bmp|ico);/iu;
 const META_BLOCKED_HTTP_EQUIV_RE = /^(?:refresh|content-security-policy)$/iu;
 const EVENT_HANDLER_ATTR_RE = /^on[a-z]+$/iu;
+
+function isSafeArchiveUrl(rawValue: string): boolean {
+    const compact = decodeHTML(rawValue).replace(/[\x00-\x20\x7f]+/gu, '');
+    if (!compact || compact.startsWith('#') || compact.startsWith('/') || compact.startsWith('?')
+        || compact.startsWith('./') || compact.startsWith('../')) {
+        return true;
+    }
+    const colonIndex = compact.indexOf(':');
+    if (colonIndex === -1) return true;
+    const slashIndex = compact.indexOf('/');
+    const queryIndex = compact.indexOf('?');
+    const hashIndex = compact.indexOf('#');
+    const delimIndex = Math.min(
+        slashIndex === -1 ? Infinity : slashIndex,
+        queryIndex === -1 ? Infinity : queryIndex,
+        hashIndex === -1 ? Infinity : hashIndex,
+    );
+    if (colonIndex > delimIndex) return true;
+    return SAFE_URL_SCHEME_RE.test(compact) || SAFE_DATA_IMAGE_RE.test(compact);
+}
+
+function isBlockedMetaHttpEquiv(rawValue: string): boolean {
+    const normalized = decodeHTML(rawValue).replace(/[\x00-\x20\x7f]+/gu, '');
+    return META_BLOCKED_HTTP_EQUIV_RE.test(normalized);
+}
 
 function isAsciiLetter(code: number): boolean {
     return (code >= 65 && code <= 90) || (code >= 97 && code <= 122);
@@ -170,10 +197,14 @@ function findDangerousCloseEnd(html: string, lowerHtml: string, tagName: string,
     while (searchFrom < html.length) {
         const idx = lowerHtml.indexOf(needle, searchFrom);
         if (idx === -1) return html.length;
-        let cursor = idx + needle.length;
-        while (cursor < html.length && isHtmlSpace(html.charCodeAt(cursor))) cursor += 1;
-        if (cursor < html.length && html.charCodeAt(cursor) === 62) return cursor + 1;
-        searchFrom = idx + needle.length;
+        const after = idx + needle.length;
+        const nextCode = after < html.length ? html.charCodeAt(after) : 0;
+        if (nextCode === 62) return after + 1;
+        if (isAttrSeparator(nextCode)) {
+            const closeEnd = findTagEnd(html, after);
+            return closeEnd === -1 ? html.length : closeEnd + 1;
+        }
+        searchFrom = after;
     }
     return html.length;
 }
@@ -217,11 +248,11 @@ function sanitizeOpenTag(tagName: string, attrsSource: string, selfClosing: bool
             }
         }
         if (EVENT_HANDLER_ATTR_RE.test(lowerName)) continue;
-        if (tagName.toLowerCase() === 'meta' && lowerName === 'http-equiv' && META_BLOCKED_HTTP_EQUIV_RE.test(unquotedValue.trim())) {
+        if (tagName.toLowerCase() === 'meta' && lowerName === 'http-equiv' && isBlockedMetaHttpEquiv(unquotedValue)) {
             dropMeta = true;
             break;
         }
-        if (DANGEROUS_URL_ATTRS.has(lowerName) && DANGEROUS_URL_SCHEME_RE.test(unquotedValue)) {
+        if (DANGEROUS_URL_ATTRS.has(lowerName) && !isSafeArchiveUrl(unquotedValue)) {
             keptAttrs.push(` ${rawName}="#"`);
             continue;
         }

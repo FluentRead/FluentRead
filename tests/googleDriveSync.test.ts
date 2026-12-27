@@ -1009,4 +1009,24 @@ describe('Google pending authorization ownership', () => {
         expect(pendingWrite).toMatchObject({cleanupPending: true, remoteCommitPendingLocalSync: true});
         expect(pendingWrite?.lastSyncedAccount).toBeUndefined();
     });
+
+    it('rejects rotateEnvelopePassphrase when remote file is readOnly without calling api.write', async () => {
+        const f = fixture();
+        f.remote = {
+            file: {id: 'ro-file', version: '1', modifiedTime: '', readOnly: true},
+            content: JSON.stringify({
+                key: 'k',
+                value: 'v',
+                updatedAt: 1000,
+                version: 1,
+                keyFingerprint: 'fp',
+            }),
+        };
+        await expect(f.service.rotateEnvelopePassphrase({
+            oldPassphrase: password,
+            newPassphrase: 'new-strong-password-123',
+            expectedUpdatedAt: 1000,
+        })).rejects.toThrow('缺少安全覆盖所需的版本信息');
+        expect(f.ports.api.write).not.toHaveBeenCalled();
+    });
 });

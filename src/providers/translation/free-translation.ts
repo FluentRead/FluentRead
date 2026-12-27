@@ -228,12 +228,14 @@ function isNativeFreeBatchEnabledFor(id: string, current: TranslationProviderCon
         || ((id === 'microsoft' || id === 'google') && isNativeTranslationBatchEnabled(id, current.nativeBatchTranslationEnabled));
 }
 
-const INJECTED_SLOT_MARKER_RE = /___FLUENTREAD_[a-z0-9_-]+_\d+_(?:BEGIN|END)___/iu;
+const INJECTED_SLOT_MARKER_RE = /___FLUENTREAD_[a-z0-9_-]+_\d+_(?:BEGIN|END)___/giu;
 
 function hasInjectedSlotMarker(source: string, translated: string): boolean {
-    if (!translated.includes('___FLUENTREAD_')) return false;
-    const match = translated.match(INJECTED_SLOT_MARKER_RE);
-    return Boolean(match && !source.includes(match[0]));
+    const lowerTranslated = translated.toLowerCase();
+    if (!lowerTranslated.includes('___fluentread_')) return false;
+    const lowerSource = source.toLowerCase();
+    const matches = translated.match(INJECTED_SLOT_MARKER_RE);
+    return Boolean(matches?.some(marker => !lowerSource.includes(marker.toLowerCase())));
 }
 
 function validateFreeGroupSlot(
@@ -952,7 +954,7 @@ async function translateFreeBatch(
                 const reason = slotErrors?.get(ordinal) ?? fallbackError;
                 reportTranslationBatchFailedSlot(message, {
                     index: entry.index,
-                    error: (reason as Error).message,
+                    error: reason instanceof Error ? reason.message : String(reason),
                 });
             });
             return result;

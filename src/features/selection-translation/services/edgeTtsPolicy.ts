@@ -111,7 +111,10 @@ export function splitAdaptiveOnlineTtsText(
         ? sentence
         : lastIndexOfAny(text, CLAUSE_BOUNDARIES, maxChars - 1);
     if (boundary < minChars - 1) return [...chunks];
-    return [text.slice(0, boundary + 1).trim(), text.slice(boundary + 1).trim()];
+    const first = text.slice(0, boundary + 1).trim();
+    const rest = text.slice(boundary + 1).trim();
+    if (!first || !rest) return [...chunks];
+    return [first, rest];
 }
 
 export function normalizeEdgeTtsLanguage(language: string): string {

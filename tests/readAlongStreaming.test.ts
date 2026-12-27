@@ -1293,6 +1293,14 @@ describe('ReadAlongStreamPlayer, Offscreen ttsRoutes & background port relay', (
             onDisconnect: {addListener: vi.fn(), removeListener: vi.fn()},
         });
         expect(evilAddListener).not.toHaveBeenCalled();
+        // 缺失 sender.url 时同样 fail-closed 拒绝连接。
+        guardedConnect!({
+            name: READ_ALONG_PORT_NAME,
+            postMessage: vi.fn(),
+            onMessage: {addListener: evilAddListener, removeListener: vi.fn()},
+            onDisconnect: {addListener: vi.fn(), removeListener: vi.fn()},
+        });
+        expect(evilAddListener).not.toHaveBeenCalled();
         guardedRelay.dispose();
 
         // 未绑定 sessionId 的端口断开时不发送 stop。

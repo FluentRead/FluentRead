@@ -601,6 +601,12 @@ describe('reading UI registry bindings', () => {
         let hasCreateRange = true;
         const ownHost = {nodeType: 1, isConnected: true, id: 'fluent-read-floating-ball-container', hasAttribute: () => false};
         const ownShadow = {nodeType: 11, host: ownHost, getSelection: () => ({rangeCount: 1, toString: () => 'own ui', getRangeAt: () => ({})})};
+        const ownAliasHost = {nodeType: 1, isConnected: true, id: 'fluentread-toast-host', hasAttribute: () => false};
+        const ownAliasShadow = {nodeType: 11, host: ownAliasHost, getSelection: () => ({rangeCount: 1, toString: () => 'own alias ui', getRangeAt: () => ({})})};
+        const ownAttrHost = {nodeType: 1, isConnected: true, id: 'custom-host', hasAttribute: (name: string) => name === 'data-fr-ui'};
+        const ownAttrShadow = {nodeType: 11, host: ownAttrHost, getSelection: () => ({rangeCount: 1, toString: () => 'own attr ui', getRangeAt: () => ({})})};
+        const ownAltAttrHost = {nodeType: 1, isConnected: true, id: 'custom-host-2', hasAttribute: (name: string) => name === 'data-fluentread-ui'};
+        const ownAltAttrShadow = {nodeType: 11, host: ownAltAttrHost, getSelection: () => ({rangeCount: 1, toString: () => 'own alt attr ui', getRangeAt: () => ({})})};
         const disconnectedShadow = {nodeType: 11, host: {nodeType: 1, isConnected: false, id: '', hasAttribute: () => false}};
         const pageHost = {nodeType: 1, isConnected: true, id: 'article-shadow-host', hasAttribute: () => false};
         const pageParagraph = {tagName: 'P', getAttribute: () => null, closest: () => null};
@@ -637,7 +643,10 @@ describe('reading UI registry bindings', () => {
                     ? () => {
                         let current = '';
                         return {
-                            setStart: (node: {text?: string}) => { current = node.text ?? ''; },
+                            setStart: (node: {text?: string; throws?: boolean}) => {
+                                if (node.throws) throw new Error('IndexSizeError');
+                                current = node.text ?? '';
+                            },
                             setEnd: () => {},
                             toString: () => current,
                         };
@@ -662,13 +671,13 @@ describe('reading UI registry bindings', () => {
         // 1. Chromium path: whitespace-only shadow selection stays quiet, non-empty shadowRoot.getSelection() triggers lazy mount on double-click
         selection.mount(runtime);
         shadowSelectedText = '   ';
-        fire('pointerdown', {isTrusted: true, button: 0, pointerType: 'mouse', clientX: 60, clientY: 60, composedPath: () => [pageParagraph, pageShadow, ownShadow, disconnectedShadow, outerShadow]});
+        fire('pointerdown', {isTrusted: true, button: 0, pointerType: 'mouse', clientX: 60, clientY: 60, composedPath: () => [pageParagraph, pageShadow, ownShadow, ownAliasShadow, ownAttrShadow, ownAltAttrShadow, disconnectedShadow, outerShadow]});
         fire('mousedown', {isTrusted: true, button: 0, detail: 2, clientX: 60, clientY: 60});
         fire('pointerup', {isTrusted: true, button: 0, pointerType: 'mouse', clientX: 60, clientY: 60, composedPath: () => [pageParagraph, pageShadow, ownShadow]});
         expect(mocks.mountSelectionTranslator).not.toHaveBeenCalled();
 
         shadowSelectedText = '';
-        fire('pointerdown', {isTrusted: true, button: 0, pointerType: 'mouse', clientX: 60, clientY: 60, composedPath: () => [pageParagraph, pageShadow, ownShadow, disconnectedShadow, outerShadow]});
+        fire('pointerdown', {isTrusted: true, button: 0, pointerType: 'mouse', clientX: 60, clientY: 60, composedPath: () => [pageParagraph, pageShadow, ownShadow, ownAliasShadow, ownAttrShadow, ownAltAttrShadow, disconnectedShadow, outerShadow]});
         fire('mousedown', {isTrusted: true, button: 0, detail: 2, clientX: 60, clientY: 60});
         shadowSelectedText = 'shadow word';
         fire('selectionchange', {isTrusted: true});
@@ -695,6 +704,7 @@ describe('reading UI registry bindings', () => {
         composedRanges = [
             {collapsed: true, startContainer: {text: 'collapsed', getRootNode: () => rootA}, startOffset: 0, endContainer: {getRootNode: () => rootA}, endOffset: 0},
             {collapsed: false, startContainer: {text: 'cross', getRootNode: () => rootA}, startOffset: 0, endContainer: {getRootNode: () => rootB}, endOffset: 5},
+            {collapsed: false, startContainer: {throws: true, getRootNode: () => rootA}, startOffset: 99, endContainer: {getRootNode: () => rootA}, endOffset: 100},
             {collapsed: false, startContainer: {text: '   ', getRootNode: () => rootA}, startOffset: 0, endContainer: {getRootNode: () => rootA}, endOffset: 3},
             {collapsed: false, startContainer: {text: 'composed shadow word', getRootNode: () => rootA}, startOffset: 0, endContainer: {getRootNode: () => rootA}, endOffset: 20},
         ];

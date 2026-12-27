@@ -59,6 +59,7 @@ import {
 import {shouldKeepCommonWebTermLabel} from './glossaryProtection';
 import {preparePrivacyRequest} from './privacyProtection';
 import {escapePageContextDelimiters} from '@/src/core/translation/prompts';
+import {escapeDynamicContextTags} from './templates';
 import {SUBTITLE_CONTEXT_LIMIT} from '@/src/core/translation/subtitleContext';
 import {buildPageSummaryReference} from '@/src/core/translation/pageSummaryReference';
 import {discourseCacheIdentity} from './context/discourse';
@@ -620,10 +621,10 @@ export function createTranslationBroker(deps: TranslationBrokerDependencies): Tr
         const discourse = !imageInput && isAIContextEnabled(execution, message.modelOverride)
             && typeof message.discourseContext === 'string' ? message.discourseContext.slice(0, 2400) : '';
         // 先转义不可信网页上下文、篇章证据与字幕参考中的保留协议标签，再追加受信漫画标记，杜绝伪造和原样泄漏。
-        const safePageContext = escapePageContextDelimiters(summarizedPageContext);
-        const safeDiscourse = escapePageContextDelimiters(discourse);
-        const safeCacheDiscourse = escapePageContextDelimiters(discourseCacheIdentity(discourse));
-        const safeSubtitleContext = escapePageContextDelimiters(subtitleContext);
+        const safePageContext = escapeDynamicContextTags(escapePageContextDelimiters(summarizedPageContext));
+        const safeDiscourse = escapeDynamicContextTags(escapePageContextDelimiters(discourse));
+        const safeCacheDiscourse = escapeDynamicContextTags(escapePageContextDelimiters(discourseCacheIdentity(discourse)));
+        const safeSubtitleContext = escapeDynamicContextTags(escapePageContextDelimiters(subtitleContext));
         const mangaContext = !imageInput && isAIContextEnabled(execution, message.modelOverride) && message.mangaContext === true;
         const MAX_PAGE_CONTEXT_CHARS = 4_000;
         const STABLE_BASE_CONTEXT_CAP = 1_600;
@@ -660,9 +661,9 @@ export function createTranslationBroker(deps: TranslationBrokerDependencies): Tr
             : formatPageContext(safePageContext, safeCacheDiscourse);
         const resolveSingleCachePageContext = (origin: string): string => {
             if (!sharedPageSummary.summarized) return cachePageContext;
-            const singleBase = escapePageContextDelimiters(
+            const singleBase = escapeDynamicContextTags(escapePageContextDelimiters(
                 buildPageSummaryReference(sharedPageSummary.context, rawPageContext, [origin]),
-            );
+            ));
             return formatPageContext(singleBase, safeCacheDiscourse);
         };
         const remainingProviderBudget = getRemainingDeadlineMs(providerDeadline, now);

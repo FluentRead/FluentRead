@@ -1178,4 +1178,10 @@ it('显式多条批次跳过 120ms 空等，interactive 单条直通并在同批
     expect(fetchMock).toHaveBeenCalledOnce();
     expect(starts).toEqual([interactiveAt]);
     expect(vi.getTimerCount()).toBe(0);
+
+    // 全空白多条批次不进入 pendingTexts，不应调度无意义的 0ms flush 定时器。
+    fetchMock.mockClear();
+    await expect(api.translateGoogleTexts(['   ', ''], 'en', 'zh')).resolves.toEqual(['   ', '']);
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(vi.getTimerCount()).toBe(0);
 });

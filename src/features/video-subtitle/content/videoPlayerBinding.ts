@@ -340,9 +340,9 @@ export function createVideoPlayerBinding(options: VideoPlayerBindingOptions): Vi
     if (fallbackHideTimer !== undefined) return;
     fallbackHideTimer = setTimeout(() => {
       fallbackHideTimer = undefined;
-      if (isFallbackPinned()) return;
+      if (!target || isFallbackPinned()) return;
       fallbackRevealed = false;
-      syncFallbackVisibilityAttr(target!.player);
+      syncFallbackVisibilityAttr(target.player);
     }, delay);
   };
 
@@ -710,7 +710,8 @@ export function createVideoPlayerBinding(options: VideoPlayerBindingOptions): Vi
       if (!fallbackRevealed && fallbackDwellTimer === undefined) {
         fallbackDwellTimer = setTimeout(() => {
           fallbackDwellTimer = undefined;
-          revealFallback(target!);
+          if (!target) return;
+          revealFallback(target);
         }, FALLBACK_CORNER_DWELL_MS);
       }
       return;

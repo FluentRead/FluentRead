@@ -5,6 +5,7 @@
  * 模块边界：协调 runtimeState/runtimeImageData/runtimeOverlay/runtimeCache 与后台 translateImageInExtension；状态创建和销毁通过 runtimeStore.hooks 回调执行。
  */
 import {imageLocalFailureMessage, imageTranslationFailureCode} from '../failure';
+import {diagnoseFailure, getDiagnosticText} from '@/src/services/diagnostics';
 import {
     IMAGE_LOADING_MESSAGE,
     IMAGE_PREPARING_MESSAGE,
@@ -630,8 +631,20 @@ function handleTranslationError(state: ImageTranslationState, controller: AbortC
     controller.abort();
     const message = error instanceof Error ? error.message : String(error);
     state.localFailure = imageTranslationFailureCode(error);
-    state.errorDetails = state.localFailure ? message : undefined;
-    setButtonState(state, 'error', state.localFailure ? imageLocalFailureMessage(state.localFailure) : `图片翻译失败：${message}`);
+    state.errorDetails = message;
+    if (state.localFailure) {
+        setButtonState(state, 'error', imageLocalFailureMessage(state.localFailure));
+    } else {
+        const diagnostic = diagnoseFailure(error, {online: typeof navigator === 'undefined' ? undefined : navigator.onLine});
+        const isLocalImageStage = /^(?:图片|译图)/u.test(message);
+        if (diagnostic.code !== 'unknown' && !isLocalImageStage) {
+            const copy = getDiagnosticText(diagnostic, config.uiLanguage);
+            const heading = /[\u4e00-\u9fff]/u.test(message) ? message : copy.title;
+            setButtonState(state, 'error', `${heading} · ${copy.detail}`);
+        } else {
+            setButtonState(state, 'error', `图片翻译失败：${message}`);
+        }
+    }
     runtimeStore.hooks.scheduleIdleStateRemoval(state);
 }
 

@@ -325,6 +325,7 @@ vi.mock('@/src/app/document-translation/workspaceApi', () => ({
   getTranslationServiceUnavailableMessage: vi.fn(() => ''),
   isTranslationServiceDisabled: vi.fn(() => false),
   createDocumentMaterialId: vi.fn((h: string) => `doc:${h}`),
+  diagnoseFailure: vi.fn(() => ({code: 'unknown'})),
   serializeTranslationError: vi.fn((e: unknown) => (e instanceof Error ? e.message : String(e))),
   TranslationRequestError: Error,
   formatSubtitleDuration: vi.fn(() => ({durationLabel: '2s', durationMs: 2000})),
@@ -2325,6 +2326,77 @@ describe('DocumentWorkspace.vue complete workflow coverage', () => {
     // Reset activeDocumentId to null so template :key and fallback branches execute
     tasks.activeDocumentId.value = null;
     await nextTick();
+    app.unmount();
+  });
+
+  it('forwards non-null documentGlossaryIds in JIT runWindow and preserves newer abortController on settle', async () => {
+    const fx = createWsFixture();
+    const config = reactive(new Config());
+    config.on = true;
+    config.from = 'en';
+    config.to = 'zh-CN';
+    config.glossaryEnabled = true;
+    config.documentGlossaryIds = ['lib1'];
+    config.glossaryLibraries = [{id: 'lib1', name: 'Lib', enabled: true, sourceLanguage: 'en', targetLanguage: 'zh-CN', domains: [], entries: []}] as any;
+
+    const tasks = useDocumentTasks();
+    const txtDoc = markRaw({
+      fileName: 'jit.txt',
+      format: 'txt',
+      label: 'TXT',
+      segments: [{id: 0, source: 'Hello'}],
+      parts: [],
+    } as any);
+    tasks.documentQueue.value.push({...createDocumentTaskState(), id: 1, name: 'jit.txt', document: txtDoc});
+    tasks.activeDocumentId.value = 1;
+
+    const wsRef = ref<any>(null);
+    const app = fx.renderer.createApp({
+      setup: () => () => h(DocumentWorkspace, {
+        ref: wsRef,
+        config,
+        hydrated: true,
+        configSaveError: '',
+        isDark: false,
+        materialPrivate: false,
+        historyAvailable: true,
+        historyMutationPending: false,
+        documentTasks: tasks,
+        history: {loadChecked: vi.fn(async () => ({status: 'ok', record: {id: 'h1'}}))} as any,
+        historyCommitter: {},
+        openingFile: false,
+        downloadingPdf: false,
+        importProgress: '',
+        importRatio: 0,
+        importError: '',
+        saveConfigEditor: vi.fn(async () => undefined),
+      }),
+    });
+    app.mount(fx.host);
+    await nextTick();
+    // Capture this mounted instance's runnerCtx so setAbortController updates its own abortController closure.
+    mocks.runnerCtx = null;
+    await wsRef.value.startTranslation();
+    expect(mocks.runnerCtx).toBeTruthy();
+
+    const newerController = new AbortController();
+    let capturedGlossaryIds: string[] | null | undefined;
+    let resolveRun!: (value: string[]) => void;
+    mocks.translateDocumentSegments.mockReset().mockImplementationOnce((_segs: any, opts: any) => {
+      capturedGlossaryIds = opts.glossaryIds;
+      mocks.runnerCtx?.setAbortController(newerController);
+      return new Promise<string[]>(resolve => { resolveRun = resolve; });
+    });
+
+    wsRef.value.startJitTranslation();
+    await vi.waitFor(() => expect(mocks.translateDocumentSegments).toHaveBeenCalledTimes(1));
+    expect(capturedGlossaryIds).toEqual(['lib1']);
+    expect(capturedGlossaryIds).not.toBe(config.documentGlossaryIds);
+
+    resolveRun(['你好']);
+    await new Promise(r => setTimeout(r, 15));
+    expect(mocks.runnerCtx?.getAbortController()).toBe(newerController);
+
     app.unmount();
   });
 });

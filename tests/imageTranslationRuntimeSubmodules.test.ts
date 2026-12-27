@@ -2843,4 +2843,98 @@ describe('Wave A1 hybrid overlay sync, safe interaction, lightbox synthesis & ex
             vi.restoreAllMocks();
         }
     });
+
+    it('routes non-local image translation failures through diagnoseFailure while preserving raw errorDetails', async () => {
+        const {document} = setupDom('<html><body></body></html>');
+        const prevBrowser = (globalThis as unknown as Record<string, unknown>).browser;
+        (globalThis as unknown as Record<string, unknown>).browser = {
+            runtime: {id: 'test-id', onMessage: {addListener: vi.fn(), removeListener: vi.fn()}},
+        };
+        try {
+            const img = makeImg(document, 'https://cdn.fixture.com/remote-auth.png', 240, 180);
+            document.body.appendChild(img);
+            const state = makeFakeState(img);
+            state.phase = 'idle';
+            runtimeStore.states.set(img, state);
+            runtimeStore.activeStates.add(state);
+            const origUseCache = rawConfig.useCache;
+            rawConfig.useCache = false;
+            try {
+                mocks.translate.mockReset();
+                mocks.translate.mockRejectedValueOnce(new Error('HTTP 401 Unauthorized from vendor'));
+                await translateImage(state);
+                expect(state.phase).toBe('error');
+                expect(state.errorDetails).toBe('HTTP 401 Unauthorized from vendor');
+                expect(state.controls.status.textContent || state.controls.element.textContent).not.toContain('图片翻译失败：HTTP 401');
+
+                state.phase = 'idle';
+                const prevNav = globalThis.navigator;
+                vi.stubGlobal('navigator', undefined);
+                mocks.translate.mockRejectedValueOnce(new Error('服务临时不可用'));
+                await translateImage(state);
+                vi.stubGlobal('navigator', prevNav);
+                expect(state.phase).toBe('error');
+                expect(state.errorDetails).toBe('服务临时不可用');
+                expect(state.controls.status.textContent || state.controls.element.textContent).toContain('服务临时不可用 · ');
+            } finally {
+                rawConfig.useCache = origUseCache;
+            }
+
+            img.remove();
+            runtimeStore.states.delete(img);
+            runtimeStore.activeStates.delete(state);
+        } finally {
+            (globalThis as unknown as Record<string, unknown>).browser = prevBrowser;
+            vi.restoreAllMocks();
+        }
+    });
+
+    it('clips hover corner zone to ancestor overflow container bounds', () => {
+        const {document} = setupDom('<html><body><div id="clip"><img id="clipped" width="400" height="400"></div></body></html>');
+        const domWindow = globalThis.window;
+        const origGetComputed = domWindow.getComputedStyle;
+        try {
+            const clip = document.getElementById('clip') as HTMLElement;
+            const img = document.getElementById('clipped') as HTMLImageElement;
+            img.src = 'https://example.test/clipped.png';
+            Object.defineProperty(img, 'complete', {value: true, configurable: true});
+            Object.defineProperty(img, 'naturalWidth', {value: 400, configurable: true});
+            Object.defineProperty(img, 'naturalHeight', {value: 400, configurable: true});
+            Object.defineProperty(clip, 'offsetWidth', {value: 200, configurable: true});
+            Object.defineProperty(clip, 'offsetHeight', {value: 200, configurable: true});
+            Object.defineProperty(clip, 'clientWidth', {value: 200, configurable: true});
+            Object.defineProperty(clip, 'clientHeight', {value: 200, configurable: true});
+            Object.defineProperty(clip, 'clientLeft', {value: 0, configurable: true});
+            Object.defineProperty(clip, 'clientTop', {value: 0, configurable: true});
+            clip.getBoundingClientRect = () => makeRect(100, 100, 200, 200);
+            img.getBoundingClientRect = () => makeRect(100, 100, 400, 400);
+            domWindow.getComputedStyle = ((el: Element) => ({
+                display: 'block',
+                visibility: 'visible',
+                opacity: '1',
+                overflowX: el === clip ? 'hidden' : 'visible',
+                overflowY: el === clip ? 'hidden' : 'visible',
+                transform: 'none',
+            }) as CSSStyleDeclaration) as typeof getComputedStyle;
+            document.elementsFromPoint = () => [img];
+            rawConfig.on = true;
+            rawConfig.disableImageTranslator = false;
+            rawConfig.imageTranslationHoverEnabled = true;
+            runtimeStore.pointerImage = null;
+            // Visible bottom-left corner of the clipped container is (100, 300), not the unclipped image bottom (500).
+            handlePointerOver({
+                isTrusted: true,
+                pointerType: 'mouse',
+                clientX: 110,
+                clientY: 285,
+                target: img,
+            } as unknown as Parameters<typeof handlePointerOver>[0]);
+            expect(runtimeStore.pointerImage).toBe(img);
+            runtimeStore.pointerImage = null;
+            clearPendingPreview();
+        } finally {
+            domWindow.getComputedStyle = origGetComputed;
+            vi.restoreAllMocks();
+        }
+    });
 });

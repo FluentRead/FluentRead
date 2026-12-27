@@ -108,17 +108,21 @@ export class InputTriggerSequenceController {
     ): Promise<void> {
         const {session, signal} = this;
         const {deps} = session;
+        const activeSequence = this.triggerSequence;
         this.resetKeyPresses();
         if (signal.aborted || !isInputElement(element) || element.isConnected === false) return;
         session.cancelActiveSession();
         const generation = deps.readConfigGeneration();
         const cleanupRequestId = session.activeRequestId;
         if (isFormControl(element)) {
-            const cleaned = await session.writeOwnedText(element, sourceText, () => !signal.aborted
+            const {insertedStart} = activeSequence as Extract<TriggerSequence, {kind: 'control'}>;
+            const controlCleanupRange = {start: insertedStart, end: insertedStart + insertedSymbols.length};
+            const isCleanupCurrent = () => !signal.aborted
                 && cleanupRequestId === session.activeRequestId
                 && generation === deps.readConfigGeneration()
                 && session.isEnabled()
-                && !deps.isSiteDisabled());
+                && !deps.isSiteDisabled();
+            const cleaned = await session.writeOwnedText(element, '', isCleanupCurrent, 'replace', controlCleanupRange);
             if (!cleaned || cleanupRequestId !== session.activeRequestId
                 || generation !== deps.readConfigGeneration() || !session.isEnabled()) return;
             await this.onTriggerTranslation(element, sourceText);

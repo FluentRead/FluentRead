@@ -202,14 +202,20 @@ function dismiss(): void {
   dismissedSessionId.value = progress.value.sessionId;
 }
 
+function handleRouteChange(): void {
+  dismissedSessionId.value = null;
+}
+
 onMounted(() => {
   unsubscribeViewport = observeVisualViewport(() => {viewport.value = getSafeVisualViewportRect();});
   unsubscribeProgress = subscribeFullPageTranslationProgress((nextProgress) => {
     progress.value = nextProgress;
   });
+  if (typeof document !== 'undefined') document.addEventListener('fluentread-route-change', handleRouteChange);
 });
 
 onBeforeUnmount(() => {
+  if (typeof document !== 'undefined') document.removeEventListener('fluentread-route-change', handleRouteChange);
   unsubscribeViewport?.();
   unsubscribeViewport = null;
   visibility.dispose();

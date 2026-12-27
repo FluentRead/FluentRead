@@ -1198,6 +1198,24 @@ describe('useDocumentTranslationBatch', () => {
     await Promise.resolve();
     defaultScheduler.dispose();
   });
+
+  it('swallows rejected runWindow promises and still clears the active controller', async () => {
+    const unhandled = vi.fn();
+    process.once('unhandledRejection', unhandled);
+    try {
+      const scheduler = createViewportJitScheduler({
+        runWindow: async () => { throw new Error('window boom'); },
+      });
+      scheduler.start({firstPage: 1, lastPage: 1, currentPage: 1});
+      await Promise.resolve();
+      await Promise.resolve();
+      await Promise.resolve();
+      expect(unhandled).not.toHaveBeenCalled();
+      scheduler.dispose();
+    } finally {
+      process.off('unhandledRejection', unhandled);
+    }
+  });
 });
 
 describe('useDocumentBatchQueue', () => {
@@ -1352,5 +1370,59 @@ describe('useDocumentBatchQueue', () => {
     disposed = true;
     await queue.downloadBatch();
     expect(exportBatch).toHaveBeenCalledTimes(2);
+  });
+
+  it('stops batch loop immediately when isFatalFailure returns true', async () => {
+    const config = new Config();
+    config.on = true;
+    const itemA = makeQueueItem({id: 1, name: 'a.txt', state: 'ready', fingerprint: 'fp-1'});
+    const itemB = makeQueueItem({id: 2, name: 'b.txt', state: 'ready', fingerprint: 'fp-1'});
+    const documentQueue = ref<DocumentQueueItem[]>([itemA, itemB]);
+    const activeDocumentId = ref<number | null>(1);
+    const batchRunning = ref(false);
+    const batchNotice = ref('');
+    let batchGen = 0;
+    const startTranslation = vi.fn(async () => undefined);
+    const isFatalFailure = vi.fn(() => true);
+    const queue = useDocumentBatchQueue({
+      config,
+      isDisposed: () => false,
+      isHydrated: () => true,
+      isQueueBusy: () => false,
+      hasCredentialWarning: () => false,
+      settingsChanged: () => false,
+      documentQueue,
+      activeDocumentId,
+      batchRunning,
+      batchNotice,
+      outputMode: ref<'bilingual' | 'translated'>('bilingual'),
+      downloadPdfQualityPreset: ref('balanced'),
+      pendingAction: ref<'reset' | 'restart' | 'remove' | null>(null),
+      confirmDialog: ref<HTMLDialogElement | null>(null),
+      settledTranslations: ref<readonly string[]>([]),
+      statusLabel: () => '等待翻译',
+      progress: () => 0,
+      currentFingerprint: () => 'fp-1',
+      completeItem: () => false,
+      taskSegments: item => item.document?.segments ?? [],
+      compatibleTranslationSettings: (a, b) => a === b,
+      getBatchGeneration: () => batchGen,
+      nextBatchGeneration: () => ++batchGen,
+      setPendingRemoval: vi.fn(),
+      selectDocument: item => { activeDocumentId.value = item.id; },
+      startTranslation,
+      isFatalFailure,
+      releaseDocumentPreview: vi.fn(),
+      rememberOpenDocument: vi.fn(),
+      clearSelection: vi.fn(),
+      exportBatch: vi.fn(async () => undefined),
+      t: id,
+      translateLegacy: id,
+    });
+
+    await queue.startBatch();
+    expect(startTranslation).toHaveBeenCalledTimes(1);
+    expect(isFatalFailure).toHaveBeenCalledTimes(1);
+    expect(batchRunning.value).toBe(false);
   });
 });

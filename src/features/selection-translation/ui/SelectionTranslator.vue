@@ -2204,7 +2204,7 @@ async function copyText(text: string, kind: CopyKind): Promise<void> {
       copiedTextKind.value = null;
       copyTimer = null;
     }, 1500);
-  } catch (cause) { console.error('Copy selection text failed:', cause); }
+  } catch (cause) { console.error('Copy selection text failed:', cause); if (!componentDisposed && owner === translationRequestId) showNotice(t('paragraphCopy.notice.failed')); }
 }
 
 function sourceLanguage(text: string): string {
@@ -2553,10 +2553,7 @@ async function playEdgeSpeech(text: string, language: string, kind: AudioKind, r
     try {
       await nextAudio.play();
       if (audio === nextAudio && ttsContentController.isCurrentGeneration(requestId)) {
-        nextAudio.onerror = () => {
-          if (audio !== nextAudio) return;
-          stopAudio(false);
-        };
+        nextAudio.onerror = () => { if (audio !== nextAudio) return; stopAudio(false); showNotice('语音播放失败，请重试'); };
       }
       return {handled: true};
     } catch (cause) {
@@ -2598,7 +2595,7 @@ function speakBrowserUtterance(
     nextUtterance.onstart = () => { if (utterance === nextUtterance) clearBrowserSpeechWatchdog(); };
     nextUtterance.onboundary = event => {if (utterance === nextUtterance && (!event.name || event.name === 'word')) audioProgress.value = boundarySpeechProgress(text, event.charIndex, event.charLength, tokens);};
     nextUtterance.onend = () => { if (utterance === nextUtterance) stopAudio(); };
-    nextUtterance.onerror = event => { if (utterance === nextUtterance && event.error !== 'canceled' && event.error !== 'interrupted') stopAudio(); };
+    nextUtterance.onerror = event => { if (utterance === nextUtterance && event.error !== 'canceled' && event.error !== 'interrupted') { stopAudio(); showNotice('语音播放失败，请重试'); } };
     utterance = nextUtterance;
     currentAudioKind.value = kind;
     currentAudioText.value = text;
@@ -2697,10 +2694,7 @@ async function playGoogleFallback(text: string, language: string, kind: AudioKin
     if (pageAudioBlobUrl) URL.revokeObjectURL(pageAudioBlobUrl);
     return;
   }
-  if (!pageAudioBlobUrl) {
-    stopAudio(false);
-    return;
-  }
+  if (!pageAudioBlobUrl) { stopAudio(false); showNotice('语音播放失败，请重试'); return; }
   const nextAudio = createAudioFromBlobUrl(pageAudioBlobUrl);
   nextAudio.preload = 'auto';
   activeAudioSynthesizedRate = 1;
@@ -2720,17 +2714,9 @@ async function playGoogleFallback(text: string, language: string, kind: AudioKin
   try {
     await nextAudio.play();
     if (audio === nextAudio && ttsContentController.isCurrentGeneration(requestId)) {
-      nextAudio.onerror = () => {
-        if (audio !== nextAudio) return;
-        console.warn('Fallback speech audio failed');
-        releasePageAudio();
-        stopAudio(false);
-      };
+      nextAudio.onerror = () => { if (audio !== nextAudio) return; console.warn('Fallback speech audio failed'); releasePageAudio(); stopAudio(false); showNotice('语音播放失败，请重试'); };
     }
-  } catch {
-    if (audio === nextAudio) releasePageAudio();
-    if (ttsContentController.isCurrentGeneration(requestId)) stopAudio(false);
-  }
+  } catch { if (audio === nextAudio) releasePageAudio(); if (ttsContentController.isCurrentGeneration(requestId)) { stopAudio(false); showNotice('语音播放失败，请重试'); } }
 }
 
 async function playExternalAudio(url: string, text: string, kind: AudioKind, key: string, requestId: number): Promise<boolean> {
@@ -2753,10 +2739,7 @@ async function playExternalAudio(url: string, text: string, kind: AudioKind, key
   try {
     await nextAudio.play();
     if (audio === nextAudio && ttsContentController.isCurrentGeneration(requestId)) {
-      nextAudio.onerror = () => {
-        if (audio !== nextAudio) return;
-        stopAudio(false);
-      };
+      nextAudio.onerror = () => { if (audio !== nextAudio) return; stopAudio(false); showNotice('语音播放失败，请重试'); };
     }
     return true;
   } catch (cause) {

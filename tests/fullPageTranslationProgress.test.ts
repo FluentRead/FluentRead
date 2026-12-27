@@ -1091,4 +1091,24 @@ describe('进度面板稳定 key 的完整 DOM 与真实 i18n 生命周期', () 
       finishFullPageTranslationProgress(sessionId);
     } finally {await h.close();}
   });
+
+  it('SPA 路由切换（fluentread-route-change）会重置已收起状态以展示新页面失败', async () => {
+    const h = await fullRender('zh-CN');
+    try {
+      const sessionId = startFullPageTranslationProgress();
+      await publish(h, sessionId, {running: 0, queued: 0, offscreen: 0, completed: 1, failed: 1, retryable: 1});
+      await h.advance(180);
+      expect(h.panel()).not.toBeNull();
+      h.panel()!.querySelector<HTMLButtonElement>('.fr-progress-dismiss')!.click();
+      await h.flush();
+      expect(h.panel()).toBeNull();
+
+      // 模拟 SPA 导航派发 fluentread-route-change，同一 sessionId 的新失败必须重新显现。
+      document.dispatchEvent(new Event('fluentread-route-change'));
+      await publish(h, sessionId, {running: 0, queued: 0, offscreen: 0, completed: 1, failed: 2, retryable: 2});
+      await h.advance(180);
+      expect(h.panel()).not.toBeNull();
+      finishFullPageTranslationProgress(sessionId);
+    } finally {await h.close();}
+  });
 });

@@ -26,7 +26,7 @@ import {
 } from './runtimeState';
 import {loadImage} from './runtimeImageData';
 import {HYBRID_COMPOSITOR_HOST_ATTR} from './hybridCompositor';
-import {getOverlayHybridCompositor, ignorePreviewInputLayer, updateOverlayPosition} from './runtimeOverlay';
+import {clipVisibleRectToAncestors, getOverlayHybridCompositor, ignorePreviewInputLayer, updateOverlayPosition} from './runtimeOverlay';
 import {cacheResult, isSurfaceReferenced, pruneDisconnectedCacheEntries} from './runtimeCache';
 import {showTranslatedImage} from './runtimeTranslation';
 
@@ -135,8 +135,7 @@ function pointerInImageCornerZone(image: HTMLImageElement, x: number, y: number,
     if (!Number.isFinite(x) || !Number.isFinite(y)) return true;
     if (state && (pointInVisibleControl(state.controls.element, x, y) || pointInVisibleControl(state.controls.reader, x, y))) return true;
     const rect = image.getBoundingClientRect();
-    const visibleLeft = Math.max(0, rect.left), visibleTop = Math.max(0, rect.top);
-    const visibleRight = Math.min(window.innerWidth, rect.right), visibleBottom = Math.min(window.innerHeight, rect.bottom);
+    const {left: visibleLeft, top: visibleTop, right: visibleRight, bottom: visibleBottom} = clipVisibleRectToAncestors(image, rect);
     if (visibleRight <= visibleLeft || visibleBottom <= visibleTop) return false;
     const visibleWidth = visibleRight - visibleLeft, visibleHeight = visibleBottom - visibleTop;
     const hotWidth = Math.min(visibleWidth, Math.max(72, Math.min(136, visibleWidth * 0.28)));

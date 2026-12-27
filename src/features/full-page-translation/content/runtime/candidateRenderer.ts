@@ -149,12 +149,13 @@ export function markFailedTranslation(
             false, undefined, retrySnapshot, true);
         return true;
     };
+    const failedServiceId = snapshot?.service ?? owner?.translationConfig.service;
     const retryWrapper = withFullPageViewportAnchor(() => {
         spinner?.remove();
         const message = error instanceof Error ? error.message : String(error || "翻译失败");
-        return retryAt === undefined ? insertFailedTip(node, message, retry) : insertFailedTip(node, message, retry, {
+        return retryAt === undefined ? insertFailedTip(node, message, retry, undefined, failedServiceId) : insertFailedTip(node, message, retry, {
             remainingMs: remainingWait, code: diagnostic.code === 'provider' ? 'provider' : 'rate-limit',
-        });
+        }, failedServiceId);
     }, [node]);
     if (owner?.active) {
         owner.outcomes.setRetry(node, retry);

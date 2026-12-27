@@ -4001,4 +4001,100 @@ describe('input translation content feature', () => {
         controller.remove(1, true);
         deps.createUi = origCreateUi;
     });
+
+    it('preserves caret position when cleaning triple-trigger symbols in the middle of an input', async () => {
+        const h = mountHarness({
+            config: {
+                inputBoxTranslationTrigger: 'triple_space',
+                inputBoxTranslationTarget: 'en',
+                inputBoxTranslationInterval: 500,
+            },
+        });
+        const input = fakeElement('input');
+        input.value = 'hello world';
+        input.selectionStart = 5;
+        input.selectionEnd = 5;
+        input.setSelectionRange = (start: number, end: number) => {
+            input.selectionStart = start;
+            input.selectionEnd = end;
+        };
+        h.fakeDocument.activeElement = input;
+
+        // Simulate 3 spaces typed at offset 5 (in the middle of "hello world")
+        await h.fakeDocument.emit('keydown', trustedKey({key: ' ', code: 'Space'}));
+        input.value = 'hello  world';
+        input.selectionStart = input.selectionEnd = 6;
+        await h.fakeDocument.emit('input', {target: input});
+
+        await h.fakeDocument.emit('keydown', trustedKey({key: ' ', code: 'Space'}));
+        input.value = 'hello   world';
+        input.selectionStart = input.selectionEnd = 7;
+        await h.fakeDocument.emit('input', {target: input});
+
+        h.sendMessage.mockResolvedValueOnce({success: false, error: 'boom'});
+        await h.fakeDocument.emit('keydown', trustedKey({key: ' ', code: 'Space'}));
+        await Promise.resolve();
+        await Promise.resolve();
+
+        expect(input.value).toBe('hello world');
+        expect(input.selectionStart).toBe(5);
+        expect(input.selectionEnd).toBe(5);
+        h.controller.abort();
+    });
+
+    it('aborts triple-trigger cleanup without modifying input when site becomes disabled while canceling prior session', async () => {
+        let siteDisabled = false;
+        let translateCalls = 0;
+        const records: any[] = [];
+        const baseCreateUi = createUiFactory(records);
+        const h = mountHarness({
+            config: {inputBoxTranslationTrigger: 'triple_equal'},
+            isSiteDisabled: () => siteDisabled,
+            sendMessage: async () => {
+                translateCalls += 1;
+                return new Promise(() => {});
+            },
+            createUi: async (ctx: unknown, options: unknown) => {
+                const ui = await baseCreateUi(ctx, options);
+                const origRemove = ui.remove;
+                ui.remove = vi.fn((...args: unknown[]) => {
+                    siteDisabled = true;
+                    return origRemove(...args);
+                });
+                return ui;
+            },
+        });
+        const first = fakeElement('textarea');
+        first.value = 'First';
+        first.selectionStart = first.selectionEnd = first.value.length;
+        const second = fakeElement('textarea');
+        second.value = 'Second';
+        second.selectionStart = second.selectionEnd = second.value.length;
+        const key = () => trustedKey({key: '=', code: 'Equal'});
+
+        h.fakeDocument.activeElement = first;
+        for (let i = 0; i < 2; i += 1) {
+            await h.fakeDocument.emit('keydown', key());
+            first.value += '=';
+            first.selectionStart = first.selectionEnd = first.value.length;
+            await h.fakeDocument.emit('input', {target: first});
+        }
+        const firstRun = h.fakeDocument.emit('keydown', key());
+        await vi.waitFor(() => expect(records).toHaveLength(1));
+        expect(translateCalls).toBe(1);
+
+        h.fakeDocument.activeElement = second;
+        for (let i = 0; i < 2; i += 1) {
+            await h.fakeDocument.emit('keydown', key());
+            second.value += '=';
+            second.selectionStart = second.selectionEnd = second.value.length;
+            await h.fakeDocument.emit('input', {target: second});
+        }
+        await h.fakeDocument.emit('keydown', key());
+
+        expect(second.value).toBe('Second==');
+        expect(translateCalls).toBe(1);
+        h.controller.abort();
+        await firstRun;
+    });
 });

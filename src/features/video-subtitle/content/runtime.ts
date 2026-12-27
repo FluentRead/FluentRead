@@ -589,8 +589,8 @@ function mountFallbackVideoSubtitleRuntime(): () => void {
       ai.clear(); resetXMedia();
       ai.stop(); clearPretranslationState(true); removeTranslationOverlay();
       if (!observedVideo) document.getElementById(VIDEO_AI_CAPTION_CONTAINER_ID)?.remove();
-      nativeFullscreen.sync();
     }
+    if (previousVideo !== nextVideo || !sameMedia) nativeFullscreen.sync();
     if (!observedVideo) { activeStudy.attachMedia(null); return; }
     activeStudy.attachMedia(observedVideo, observedStableMediaKey || videoPageKey);
     restoreSavedVideoPosition();

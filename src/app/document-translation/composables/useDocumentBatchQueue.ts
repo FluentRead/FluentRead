@@ -40,6 +40,7 @@ export interface UseDocumentBatchQueueOptions {
   setPendingRemoval: (item: DocumentQueueItem | null) => void;
   selectDocument: (item: DocumentQueueItem) => void;
   startTranslation: (restart: boolean) => Promise<void>;
+  isFatalFailure?: () => boolean;
   releaseDocumentPreview: (document: ParsedDocument | null) => void;
   rememberOpenDocument: (id: string | null) => void;
   clearSelection: () => void;
@@ -79,6 +80,7 @@ export function useDocumentBatchQueue(options: UseDocumentBatchQueueOptions) {
         }
         options.selectDocument(item);
         await options.startTranslation(options.settingsChanged());
+        if (options.isFatalFailure?.()) break;
       }
     } finally {
       if (generation === options.getBatchGeneration()) options.batchRunning.value = false;

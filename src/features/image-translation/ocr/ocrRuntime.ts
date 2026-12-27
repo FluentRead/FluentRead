@@ -9,7 +9,7 @@ import type {NumericEvidenceOcrLine, OcrLine} from '@/src/features/image-transla
 import {assertLocalOcrLanguageSupported, getImageOcrModelLanguages, type ImageOcrLanguageCode} from '@/src/features/image-translation/ocrLanguages';
 import type {DownloadProgress} from '@/src/core/download/progress';
 import type {DocumentOcrLayout} from './documentOcrPostProcess';
-import {hashOcrImageKey, preparePreprocessedOcrInput, preparePreprocessedOcrInputAsync, restorePreprocessedOcrLines} from './ocrPreprocess';
+import {hashOcrImageKey, planOcrPreprocess, preparePreprocessedOcrInput, preparePreprocessedOcrInputAsync, restorePreprocessedOcrLines} from './ocrPreprocess';
 import {mangaOcrRuntime} from './mangaOcr';
 import {loadMangaOcrAssets, MANGA_OCR_MODEL_BYTES} from '../runtime/offscreen/mangaOcrAssets';
 import {removeOcrModelFiles} from './ocrModelCache';
@@ -75,7 +75,11 @@ function cacheRecognition(key: string, views: RecognitionViews, sourceKeyChars: 
     const lines: NumericEvidenceOcrLine[] = [...views.ordinary, ...views.manga];
     const bytes = sourceKeyChars * 2 + lines.reduce((total, line) => total + line.text.length * 2 + 64, 0);
     if (bytes > MAX_CACHED_OCR_BYTES) return;
-    // 同键在途任务已合并，完成缓存命中直接返回，因此这里只会写入新条目。
+    const existing = completedRecognitionCache.get(key);
+    if (existing) {
+        cachedRecognitionBytes -= existing.bytes;
+        completedRecognitionCache.delete(key);
+    }
     completedRecognitionCache.set(key, {
         views: {ordinary: copyOcrLines(views.ordinary), manga: copyOcrLines(views.manga)},
         bytes,
@@ -177,7 +181,8 @@ export async function recognizeImage(
     const isSvg = /^data:image\/svg\+xml[;,]/iu.test(image);
     const canReuseKnownDimensions = !options.decodedImage
         && options.dimensions !== undefined
-        && !isSvg;
+        && !isSvg
+        && !planOcrPreprocess(options.dimensions.width, options.dimensions.height, profile, documentLayout).needsTransform;
     const views = await sharedRecognition.run(operationKey, async (taskSignal, onProgress) => {
         const source = canReuseKnownDimensions
             ? undefined

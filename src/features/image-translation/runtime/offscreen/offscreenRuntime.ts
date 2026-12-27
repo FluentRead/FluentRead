@@ -256,24 +256,15 @@ async function resolveOptionalNeuralLamaPort(
             });
         }
     }
-    let prepared = false;
     let unavailable = false;
     const runner: NeuralModelRunner = async (patch, runSignal) => {
         if (unavailable || runSignal?.aborted) return undefined;
-        if (!prepared) {
-            try {
-                await mangaInferenceClient.prepare('inpaint', runSignal);
-                prepared = true;
-            } catch (error) {
-                unavailable = true;
-                throw error;
-            }
+        try {
+            return await mangaInpaintingRuntime.inpaintPatch(patch, runSignal);
+        } catch (error) {
+            unavailable = true;
+            throw error;
         }
-        const output = await mangaInferenceClient.request<Float32Array>(
-            {type: 'inpaint', patch},
-            runSignal,
-        );
-        return output instanceof Float32Array ? output : undefined;
     };
     return createNeuralLamaPort(runner, {
         protection,

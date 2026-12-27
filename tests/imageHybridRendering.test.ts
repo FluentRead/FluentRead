@@ -1115,6 +1115,27 @@ describe('renderPlan', () => {
             fontFamily: 'sans-serif',
         });
         expect(tight3.lines).toHaveLength(3);
+
+        // maxFontSize < MIN_LEGIBLE_FONT_SIZE must not invert binary search bounds
+        const tinyCap = layoutImageTextSecant(ctx, {
+            text: 'WideSingleLineText',
+            width: 30,
+            height: 40,
+            maxFontSize: 7,
+            fontFamily: 'sans-serif',
+        });
+        expect(tinyCap.fontSize).toBeLessThanOrEqual(7);
+        expect(tinyCap.fontSize).toBeGreaterThan(0);
+
+        const zeroCap = layoutImageTextSecant(ctx, {
+            text: 'Zero',
+            width: 30,
+            height: 40,
+            maxFontSize: 0,
+            fontFamily: 'sans-serif',
+        });
+        expect(zeroCap.lines).toEqual([]);
+        expect(zeroCap.fontSize).toBe(0);
     });
 
     it('draws text blocks via textBlockDraw with top-aligned preserveHighlight, fallback font/lineHeight, and custom strokeWidth', () => {
@@ -1130,7 +1151,68 @@ describe('renderPlan', () => {
             fontStyle: 'sans',
             color: '#111827',
         });
+        drawSingleRenderTextBlock(mock.ctx, {
+            id: 0,
+            text: 'Should not draw empty lines',
+            lines: [],
+            bbox: {x0: 0, y0: 0, x1: 100, y1: 40},
+            align: 'left',
+            fontSize: 16,
+            lineHeight: 20,
+            fontWeight: 400,
+            fontStyle: 'sans',
+            color: '#111827',
+        });
+        drawSingleRenderTextBlock(mock.ctx, {
+            id: 0,
+            text: 'Zero font size',
+            bbox: {x0: 0, y0: 0, x1: 100, y1: 40},
+            align: 'left',
+            fontSize: 0,
+            lineHeight: 0,
+            fontWeight: 400,
+            fontStyle: 'sans',
+            color: '#111827',
+        });
         expect(mock.drawOps).toHaveLength(0);
+
+        const directions: string[] = [];
+        let currentDir = 'ltr';
+        const prevDirDescriptor = Object.getOwnPropertyDescriptor(mock.ctx, 'direction');
+        Object.defineProperty(mock.ctx, 'direction', {
+            get: () => currentDir,
+            set: (v: string) => { currentDir = v; directions.push(v); },
+            configurable: true,
+        });
+        try {
+            drawSingleRenderTextBlock(mock.ctx, {
+                id: 3,
+                text: 'مرحبا بالعالم',
+                bbox: {x0: 0, y0: 0, x1: 200, y1: 40},
+                align: 'right',
+                fontSize: 16,
+                lineHeight: 20,
+                fontWeight: 400,
+                fontStyle: 'sans',
+                color: '#111827',
+            });
+            drawSingleRenderTextBlock(mock.ctx, {
+                id: 4,
+                text: 'Hello LTR',
+                bbox: {x0: 0, y0: 40, x1: 200, y1: 80},
+                align: 'left',
+                fontSize: 16,
+                lineHeight: 20,
+                fontWeight: 400,
+                fontStyle: 'sans',
+                color: '#111827',
+            });
+        } finally {
+            if (prevDirDescriptor) Object.defineProperty(mock.ctx, 'direction', prevDirDescriptor);
+            else delete (mock.ctx as {direction?: string}).direction;
+        }
+        expect(directions).toEqual(['rtl', 'ltr']);
+        mock.drawOps.length = 0;
 
         // Multi-line preserveHighlight top-aligns line 1 to bbox.y0 + lineHeight * 0.5.
         drawRenderTextBlocks(mock.ctx, [

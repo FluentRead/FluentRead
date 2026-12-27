@@ -13,9 +13,12 @@ import {
     type MangaModelAssetKind,
 } from './mangaOcrAssets';
 
+let pendingRemoveAll: Promise<void> | undefined;
+
 /** 设置清理和页面销毁共用模型会话生命周期。 */
 export function removeMangaModels(): Promise<void> {
-    return withMangaModelRemoval(async () => {
+    if (pendingRemoveAll) return pendingRemoveAll;
+    const task = withMangaModelRemoval(async () => {
         // 先等修补队列退出，再由 OCR 队列清除缓存；释放失败仍须尝试剩余清理。
         try {
             await mangaInpaintingRuntime.dispose();
@@ -28,7 +31,11 @@ export function removeMangaModels(): Promise<void> {
                 await mangaOcrRuntime.removeModels();
             }
         }
+    }).finally(() => {
+        pendingRemoveAll = undefined;
     });
+    pendingRemoveAll = task;
+    return task;
 }
 
 /** 细粒度清理单类漫画模型资产时同样加互斥锁，先释放对应推理运行时与 Worker 端口再删缓存。 */

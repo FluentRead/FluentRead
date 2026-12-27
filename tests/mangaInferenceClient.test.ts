@@ -1545,4 +1545,75 @@ describe('漫画推理协作取消与端口清理', () => {
         await Promise.all([activeOcr, queuedOcr2, queuedOcr3, p1, p2, p3, p4]);
         expect(dispatched).toEqual(['img-1', 'inpaint', 'inpaint', 'inpaint', 'img-2', 'inpaint', 'img-3']);
     });
+
+    it('release(ocr) 与排队 prepare(inpaint) 竞态时不终止 Worker，且无 Worker release 重置 cpu', async () => {
+        const {client, workers} = harness();
+        const ocr = client.prepare('ocr');
+        await flush(); workers[0].emit(); await ocr;
+
+        const releasing = client.release('ocr');
+        await flush();
+        expect(workers[0].latest.type).toBe('dispose-ocr');
+
+        const inpaint = client.prepare('inpaint');
+        workers[0].emit({success: true});
+        await releasing;
+        await flush();
+        expect(workers[0].terminate).not.toHaveBeenCalled();
+        expect(workers[0].latest.type).toBe('prepare-inpaint');
+        workers[0].emit({success: true});
+        await inpaint;
+        expect(workers).toHaveLength(1);
+        expect(client.getDiagnostics().cpuFallback).toBe(false);
+
+        const releaseInpaint = client.release('inpaint');
+        await flush();
+        workers[0].emit({success: true});
+        await releaseInpaint;
+        expect(workers[0].terminate).toHaveBeenCalledOnce();
+
+        // 无 Worker 且无端口时再次 release 安全返回并重置 cpu。
+        await expect(client.release('ocr')).resolves.toBeUndefined();
+        expect(client.getDiagnostics().cpuFallback).toBe(false);
+
+        // release('seg') 清除空闲计时器；residency 驱逐无 reason 时使用默认错误消息拒绝 active 请求。
+        const segReady = client.prepareTextSegmentation();
+        await flush(); workers[1].emit({success: true, result: true}); await segReady;
+        const releaseSeg = client.release('seg');
+        await flush(); workers[1].emit({success: true}); await releaseSeg;
+        expect(workers[1].terminate).toHaveBeenCalledOnce();
+    });
+
+    it('residency 驱逐 terminate() 未传 reason 时以默认错误拒绝 active 请求，排队 release 在 Worker 销毁后安全跳过', async () => {
+        const workers: ControlledWorker[] = [];
+        let evict!: () => void;
+        const residency = {
+            acquire: (_id: string, cb: () => void) => { evict = cb; return () => undefined; },
+            markDisposed: vi.fn(),
+        };
+        const client = module.createMangaInferenceClient(() => {
+            const w = new ControlledWorker();
+            workers.push(w);
+            return w as unknown as Worker;
+        }, {engineId: 'manga-inference', residency: residency as never});
+        clients.push(client);
+        const ocr = client.prepare('ocr');
+        await flush(); workers[0].emit(); await ocr;
+        const activeRelease = observe(client.release('ocr'));
+        await flush();
+        const queuedRelease = client.release('inpaint');
+        evict();
+        expect(workers[0].terminate).toHaveBeenCalledOnce();
+        await expect(activeRelease).resolves.toMatchObject({status: 'rejected', reason: {message: '本地推理 Worker 已终止'}});
+        await expect(queuedRelease).resolves.toBeUndefined();
+    });
+
+    it('dispose 在请求执行中以 AbortError 拒绝 active 请求并终止 Worker', async () => {
+        const {client, workers} = harness();
+        const req = observe(client.request({type: 'recognize', image: 'page-dispose'}));
+        await flush();
+        client.dispose();
+        expect(workers[0].terminate).toHaveBeenCalledOnce();
+        await expect(req).resolves.toMatchObject({status: 'rejected', reason: {name: 'AbortError'}});
+    });
 });

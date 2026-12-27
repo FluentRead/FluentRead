@@ -6,7 +6,7 @@ import type {MangaRegion} from '@/src/features/image-translation/core/mangaRegio
 import type {ImageViewport} from '@/src/shared/image/types';
 import {page,word} from './helpers/imageTypographyFixture';
 
-const mocks = vi.hoisted(() => ({recognize: vi.fn(), inpaint: vi.fn(), realRepairSync: undefined as unknown as typeof import('@/src/features/image-translation/inpainting/pipeline').runUnifiedBackgroundRepairSync, background: vi.fn(), draw: vi.fn(), mangaRecognize:vi.fn(), repair:vi.fn(), prewarm:vi.fn(), mangaDraw:vi.fn(), sampleManga:vi.fn(), alphaProtection:vi.fn(), encode:vi.fn(), setBackend:vi.fn(), prepare:vi.fn(), inferRequest:vi.fn()}));
+const mocks = vi.hoisted(() => ({recognize: vi.fn(), inpaint: vi.fn(), realRepairSync: undefined as unknown as typeof import('@/src/features/image-translation/inpainting/pipeline').runUnifiedBackgroundRepairSync, background: vi.fn(), draw: vi.fn(), mangaRecognize:vi.fn(), repair:vi.fn(), prewarm:vi.fn(), inpaintPatch:vi.fn(), mangaDraw:vi.fn(), sampleManga:vi.fn(), alphaProtection:vi.fn(), encode:vi.fn(), setBackend:vi.fn(), prepare:vi.fn(), inferRequest:vi.fn()}));
 function drawArguments(index = 0) {
     const args = mocks.draw.mock.calls[index].slice(1, 14);
     while (args.length && args.at(-1) === undefined) args.pop();
@@ -21,7 +21,7 @@ vi.mock('@/src/features/image-translation/rendering/imageTextFont', async import
 vi.mock('@/src/features/image-translation/inpainting/mangaAlphaProtection',async importOriginal=>({...await importOriginal<typeof import('@/src/features/image-translation/inpainting/mangaAlphaProtection')>(),planMangaAlphaProtection:mocks.alphaProtection}));
 vi.mock('@/src/features/image-translation/core/imageEncoding',()=>({encodeImageCanvas:mocks.encode}));
 vi.mock('@/src/features/image-translation/ocr/mangaOcr',()=>({mangaOcrRuntime:{recognize:mocks.mangaRecognize}}));
-vi.mock('@/src/features/image-translation/inpainting/mangaInpainting',()=>({mangaInpaintingRuntime:{repair:mocks.repair,prewarm:mocks.prewarm}}));
+vi.mock('@/src/features/image-translation/inpainting/mangaInpainting',()=>({mangaInpaintingRuntime:{repair:mocks.repair,prewarm:mocks.prewarm,inpaintPatch:mocks.inpaintPatch}}));
 vi.mock('@/src/features/image-translation/runtime/offscreen/mangaInferenceClient',()=>({mangaInferenceClient:{prepareTextSegmentation:vi.fn(async()=>false),segmentText:vi.fn(),setBackend:mocks.setBackend,prepare:mocks.prepare,request:mocks.inferRequest}}));
 vi.mock('@/src/features/image-translation/rendering/mangaRendering',async importOriginal=>({...await importOriginal<typeof import('@/src/features/image-translation/rendering/mangaRendering')>(),drawMangaTranslations:mocks.mangaDraw,sampleMangaBackgrounds:mocks.sampleManga}));
 vi.mock('@/src/features/image-translation/ocr/ocrRuntime', async importOriginal => ({
@@ -3508,28 +3508,28 @@ describe('Wave B1 offscreenRuntime reliability, LaMa, speculative overlap, Visio
         ]);
 
         // 1. caches.open rejection falls back gracefully
+        mocks.inpaintPatch.mockReset();
         vi.stubGlobal('caches', {open: vi.fn(async () => { throw new Error('blocked'); })});
         ordinaryAlphaCanvas(w, h, singleTex());
         mocks.mangaRecognize.mockResolvedValueOnce([{text: 'Tex1', bbox: {x0: 16, y0: 16, x1: 124, y1: 48}}]);
         const blockedRes = await translateImageInOffscreen('lama-blocked', 'en', 'Doc');
         expect(blockedRes.image).toBeTruthy();
-        expect(mocks.prepare).not.toHaveBeenCalled();
+        expect(mocks.inpaintPatch).not.toHaveBeenCalled();
 
         // 2. Asset not cached returns undefined gracefully
         vi.stubGlobal('caches', {open: vi.fn(async () => ({match: vi.fn(async () => undefined)}))});
         ordinaryAlphaCanvas(w, h, singleTex());
         mocks.mangaRecognize.mockResolvedValueOnce([{text: 'Tex2', bbox: {x0: 16, y0: 16, x1: 124, y1: 48}}]);
         await translateImageInOffscreen('lama-missing', 'en', 'Doc');
-        expect(mocks.prepare).not.toHaveBeenCalled();
+        expect(mocks.inpaintPatch).not.toHaveBeenCalled();
 
-        // 3. Asset cached + 2 textured boxes (with strokeMask) calls prepare ONCE and reuses session; non-Float32Array falls back to BFS
+        // 3. Asset cached + 2 textured boxes (with strokeMask) delegates to mangaInpaintingRuntime.inpaintPatch; undefined falls back to BFS
         vi.stubGlobal('caches', {open: vi.fn(async () => ({match: vi.fn(async () => ({}))}))});
-        mocks.prepare.mockResolvedValue(undefined);
         let callIndex = 0;
-        mocks.inferRequest.mockImplementation(async (msg: {patch: {width: number; height: number}}) => {
+        mocks.inpaintPatch.mockImplementation(async (patch: {width: number; height: number}) => {
             callIndex += 1;
-            if (callIndex === 2) return null;
-            return new Float32Array(msg.patch.width * msg.patch.height * 3).fill(0.5);
+            if (callIndex === 2) return undefined;
+            return new Float32Array(patch.width * patch.height * 3).fill(0.5);
         });
         ordinaryAlphaCanvas(w, 140, dualTex());
         mocks.mangaRecognize.mockResolvedValueOnce([
@@ -3539,12 +3539,10 @@ describe('Wave B1 offscreenRuntime reliability, LaMa, speculative overlap, Visio
         sendMessage.mockImplementation((msg, cb) => cb(msg.type === 'fluentReadImageTranslateTexts' ? {success: true, translations: ['上', '下']} : undefined));
         const okRes = await translateImageInOffscreen('lama-ok', 'en', 'Doc');
         expect(okRes.image).toBeTruthy();
-        expect(mocks.prepare).toHaveBeenCalledTimes(1);
-        expect(mocks.inferRequest).toHaveBeenCalledTimes(2);
+        expect(mocks.inpaintPatch).toHaveBeenCalledTimes(2);
 
-        // 4. prepare() failure marks unavailable=true so subsequent textured box does not retry prepare
-        mocks.prepare.mockReset().mockRejectedValue(new Error('GPU init failed'));
-        mocks.inferRequest.mockReset();
+        // 4. inpaintPatch failure marks unavailable=true so subsequent textured box does not retry
+        mocks.inpaintPatch.mockReset().mockRejectedValue(new Error('GPU init failed'));
         ordinaryAlphaCanvas(w, 140, dualTex());
         mocks.mangaRecognize.mockResolvedValueOnce([
             {text: 'Top', bbox: {x0: 16, y0: 14, x1: 124, y1: 44}},
@@ -3552,8 +3550,7 @@ describe('Wave B1 offscreenRuntime reliability, LaMa, speculative overlap, Visio
         ]);
         const failRes = await translateImageInOffscreen('lama-fail', 'en', 'Doc');
         expect(failRes.image).toBeTruthy();
-        expect(mocks.prepare).toHaveBeenCalledTimes(1);
-        expect(mocks.inferRequest).not.toHaveBeenCalled();
+        expect(mocks.inpaintPatch).toHaveBeenCalledTimes(1);
 
         // 5. No strokeMask entries omit resolveStrokeMask, and runner returns undefined when unavailable or aborted
         const pipelineMod = await import('@/src/features/image-translation/inpainting/pipeline');
@@ -3593,7 +3590,7 @@ describe('Wave B1 offscreenRuntime reliability, LaMa, speculative overlap, Visio
 
         // 7. Directly test runner returning undefined when unavailable=true on second invocation
         vi.stubGlobal('caches', {open: vi.fn(async () => ({match: vi.fn(async () => ({}))}))});
-        mocks.prepare.mockReset().mockRejectedValueOnce(new Error('missing'));
+        mocks.inpaintPatch.mockReset().mockRejectedValueOnce(new Error('missing'));
         vi.spyOn(pipelineMod, 'runUnifiedBackgroundRepair').mockImplementationOnce(async (...args) => {
             const port = args[4]?.neuralInpaint!;
             expect(await port(args[0], args[1], args[2], args[3][0].bbox, undefined)).toBe(false);
@@ -3663,8 +3660,7 @@ describe('Wave B1 offscreenRuntime reliability, LaMa, speculative overlap, Visio
 
         // 3. Textured region with LaMa cached forces fallback from speculative to runUnifiedBackgroundRepair
         vi.stubGlobal('caches', {open: vi.fn(async () => ({match: vi.fn(async () => ({}))}))});
-        mocks.prepare.mockResolvedValue(undefined);
-        mocks.inferRequest.mockImplementation(async (msg: {patch: {width: number; height: number}}) => new Float32Array(msg.patch.width * msg.patch.height * 3).fill(0.5));
+        mocks.inpaintPatch.mockReset().mockImplementation(async (patch: {width: number; height: number}) => new Float32Array(patch.width * patch.height * 3).fill(0.5));
         repairSpy.mockClear();
         ordinaryAlphaCanvas(w, h, makeTexturedPixels(w, h, [{y0: 20, y1: 44, x0: 20, x1: 140}]));
         mocks.mangaRecognize.mockResolvedValueOnce([{text: 'Textured', bbox: {x0: 16, y0: 16, x1: 144, y1: 48}}]);

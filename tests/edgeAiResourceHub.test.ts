@@ -1027,7 +1027,7 @@ describe('edge AI resource hub service, handlers, routes, and engine gaps', () =
         deletedUrls.length = 0;
         // Now download is inpainting; removing ocr leaves inpainting state untouched, then removing inpainting clears it
         await removeMangaModelAsset('ocr');
-        expect(deletedUrls).toHaveLength(MANGA_OCR_ASSETS.length);
+        expect(deletedUrls).toHaveLength(MANGA_OCR_ASSETS.length + 2);
         deletedUrls.length = 0;
 
         await removeMangaModelAsset('inpainting');
@@ -1052,6 +1052,17 @@ describe('edge AI resource hub service, handlers, routes, and engine gaps', () =
         await removeMangaModelAsset('segmentation');
         expect(deletedUrls).toEqual([MANGA_TEXT_SEGMENTATION_ASSET.url]);
 
+        // 并发删除不同模型按 FIFO 串行执行，不丢弃后来的删除请求。
+        deletedUrls.length = 0;
+        const [rOcr, rInpaint] = await Promise.all([
+            removeMangaModelAsset('ocr'),
+            removeMangaModelAsset('inpainting'),
+        ]);
+        expect(rOcr).toBeUndefined();
+        expect(rInpaint).toBeUndefined();
+        expect(deletedUrls).toHaveLength(MANGA_OCR_ASSETS.length + 2 + 1);
+        expect(deletedUrls.at(-1)).toBe(MANGA_INPAINT_ASSET.url);
+
         await removeMangaModelAsset('all');
         expect(deleteCache).toHaveBeenCalledWith(MANGA_OCR_CACHE);
 
@@ -1072,7 +1083,7 @@ describe('edge AI resource hub service, handlers, routes, and engine gaps', () =
         // Locked manga removal via mangaOcr.ts disposes runtimes/worker ports and clears per-asset cache safely
         deletedUrls.length = 0;
         await removeManagedMangaModelAsset('ocr');
-        expect(deletedUrls).toHaveLength(MANGA_OCR_ASSETS.length);
+        expect(deletedUrls).toHaveLength(MANGA_OCR_ASSETS.length + 2);
         deletedUrls.length = 0;
         await removeManagedMangaModelAsset('inpainting');
         expect(deletedUrls).toEqual([MANGA_INPAINT_ASSET.url]);

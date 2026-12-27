@@ -716,6 +716,32 @@ export function createMangaInpaintingRuntime(
                 });
             });
         },
+        /** 为普通网页纹理区域复用统一准入、串行队列与空闲释放生命周期执行单块 LaMa 修补。 */
+        inpaintPatch(patch: MangaPatch, signal?: AbortSignal): Promise<Float32Array> {
+            return withMangaModelAdmission(() => queue(async () => {
+                assertMangaOcrActive(signal);
+                clearTimeout(idle);
+                try {
+                    if (!service) {
+                        emitPreparing();
+                        try { service = await create(signal, emitPreparing); }
+                        finally { lastPreparing = undefined; }
+                    }
+                    assertMangaOcrActive(signal);
+                    const output = await service.run(patch, signal);
+                    assertMangaOcrActive(signal);
+                    return output;
+                } catch (error) {
+                    if (signal?.aborted && (error as Error | undefined)?.name === 'AbortError') throw error;
+                    const current = service;
+                    service = undefined;
+                    await Promise.resolve().then(() => current?.release()).catch(() => undefined);
+                    throw error;
+                } finally {
+                    scheduleIdle();
+                }
+            }));
+        },
         dispose:()=>queue(release),
     };
 }

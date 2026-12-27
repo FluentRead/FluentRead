@@ -74,7 +74,7 @@ All 7 cloud sync options (FluentRead Cloud, Google Drive, OneDrive, Dropbox, Git
 
 ## FluentRead Cloud sync (optional · open-source & self-hostable) {#fluentread-cloud-sync}
 
-[FluentRead Cloud](https://github.com/FluentRead/fluentread-cloud) is an optional, open-source, and self-hostable end-to-end encrypted sync option. In standard v0.0.44 release builds, this entry is hidden and its background sync runtime is disabled by default (enabled only when built with `VITE_FLUENTREAD_CLOUD_ENABLED=true`). When signed out or unused, the extension makes **zero network calls** to FluentRead Cloud; all translation, reading, and learning features work fully offline or with your chosen third-party providers without an account.
+[FluentRead Cloud](https://github.com/FluentRead/fluentread-cloud) is an optional, open-source, and self-hostable end-to-end encrypted sync option. In standard release builds, this entry is hidden and its background sync runtime is disabled by default (enabled only when built with `VITE_FLUENTREAD_CLOUD_ENABLED=true`). When signed out or unused, the extension makes **zero network calls** to FluentRead Cloud; all translation, reading, and learning features work fully offline or with your chosen third-party providers without an account.
 
 ### Zero-knowledge client-side encryption
 

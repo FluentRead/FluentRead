@@ -31,7 +31,7 @@ body:
     attributes:
       label: FluentRead Version / 扩展版本
       description: Check the version in FluentRead Settings or browser extensions page / 在扩展设置页或浏览器扩展管理页查看版本号
-      placeholder: "e.g. 0.0.44"
+      placeholder: "e.g. 0.0.45"
     validations:
       required: true
 

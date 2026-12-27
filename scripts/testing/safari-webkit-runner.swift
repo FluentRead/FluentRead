@@ -521,88 +521,118 @@ private final class SafariWebKitRunner: NSObject, WKNavigationDelegate, WKScript
 
         webView.takeSnapshot(with: snapshotConfig) { [weak self] image, error in
             Task { @MainActor in
-                guard let self = self else { return }
-                if let error = error {
-                    self.sendError(id: id, message: "takeSnapshot failed: \(error.localizedDescription)")
-                    return
-                }
-                guard let image = image,
-                      let cgImage = image.cgImage(forProposedRect: nil, context: nil, hints: nil) else {
-                    self.sendError(id: id, message: "takeSnapshot returned empty image")
-                    return
-                }
-                let bitmap = NSBitmapImageRep(cgImage: cgImage)
-                if let outPath = outPath {
-                    guard let pngData = bitmap.representation(using: .png, properties: [:]) else {
-                        self.sendError(id: id, message: "Failed to encode PNG")
-                        return
-                    }
-                    let url = URL(fileURLWithPath: outPath)
-                    do {
-                        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-                        try pngData.write(to: url)
-                    } catch {
-                        self.sendError(id: id, message: "Failed to write PNG: \(error.localizedDescription)")
-                        return
-                    }
-                }
-
-                var result: [String: Any] = [
-                    "width": bitmap.pixelsWide,
-                    "height": bitmap.pixelsHigh,
-                    "path": outPath ?? NSNull(),
-                ]
-
-                if let rect = sampleRectDict {
-                    let scaleX = Double(bitmap.pixelsWide) / Double(self.currentWidth)
-                    let scaleY = Double(bitmap.pixelsHigh) / Double(self.currentHeight)
-                    let rx = max(0, Int(floor(((rect["x"] as? NSNumber)?.doubleValue ?? 0) * scaleX)))
-                    let ry = max(0, Int(floor(((rect["y"] as? NSNumber)?.doubleValue ?? 0) * scaleY)))
-                    let rw = max(1, Int(floor(((rect["width"] as? NSNumber)?.doubleValue ?? 1) * scaleX)))
-                    let rh = max(1, Int(floor(((rect["height"] as? NSNumber)?.doubleValue ?? 1) * scaleY)))
-                    let maxX = min(bitmap.pixelsWide - 1, rx + rw - 1)
-                    let maxY = min(bitmap.pixelsHigh - 1, ry + rh - 1)
-
-                    var sumR = 0.0, sumG = 0.0, sumB = 0.0, sumA = 0.0
-                    var total = 0
-                    var nonWhite = 0
-                    let stepX = max(1, (maxX - rx + 1) / 20)
-                    let stepY = max(1, (maxY - ry + 1) / 10)
-                    for py in stride(from: ry, through: maxY, by: stepY) {
-                        for px in stride(from: rx, through: maxX, by: stepX) {
-                            if let c = bitmap.colorAt(x: px, y: py)?.usingColorSpace(.sRGB) {
-                                let r = c.redComponent * 255.0
-                                let g = c.greenComponent * 255.0
-                                let b = c.blueComponent * 255.0
-                                let a = c.alphaComponent
-                                sumR += r; sumG += g; sumB += b; sumA += a
-                                total += 1
-                                if !(r > 242 && g > 242 && b > 242) {
-                                    nonWhite += 1
-                                }
-                            }
-                        }
-                    }
-
-                    let cx = min(bitmap.pixelsWide - 1, max(0, (rx + maxX) / 2))
-                    let cy = min(bitmap.pixelsHigh - 1, max(0, (ry + maxY) / 2))
-                    let center = bitmap.colorAt(x: cx, y: cy)?.usingColorSpace(.sRGB)
-                    result["sample"] = [
-                        "avgR": total > 0 ? round(sumR / Double(total)) : 0,
-                        "avgG": total > 0 ? round(sumG / Double(total)) : 0,
-                        "avgB": total > 0 ? round(sumB / Double(total)) : 0,
-                        "avgA": total > 0 ? (sumA / Double(total)) : 0,
-                        "centerR": round((center?.redComponent ?? 0) * 255.0),
-                        "centerG": round((center?.greenComponent ?? 0) * 255.0),
-                        "centerB": round((center?.blueComponent ?? 0) * 255.0),
-                        "nonWhiteRatio": total > 0 ? Double(nonWhite) / Double(total) : 0,
-                        "sampledPixels": total,
-                    ]
-                }
-
-                self.sendOk(id: id, result: result)
+                self?.finishSnapshot(
+                    id: id,
+                    image: image,
+                    error: error,
+                    outPath: outPath,
+                    sampleRect: sampleRectDict
+                )
             }
         }
+    }
+
+    private func finishSnapshot(
+        id: Any,
+        image: NSImage?,
+        error: Error?,
+        outPath: String?,
+        sampleRect: [String: Any]?
+    ) {
+        if let error = error {
+            sendError(id: id, message: "takeSnapshot failed: \(error.localizedDescription)")
+            return
+        }
+        guard let image = image,
+              let cgImage = image.cgImage(forProposedRect: nil, context: nil, hints: nil) else {
+            sendError(id: id, message: "takeSnapshot returned empty image")
+            return
+        }
+        let bitmap = NSBitmapImageRep(cgImage: cgImage)
+        if let outPath = outPath {
+            guard let pngData = bitmap.representation(using: .png, properties: [:]) else {
+                sendError(id: id, message: "Failed to encode PNG")
+                return
+            }
+            let url = URL(fileURLWithPath: outPath)
+            do {
+                try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+                try pngData.write(to: url)
+            } catch {
+                sendError(id: id, message: "Failed to write PNG: \(error.localizedDescription)")
+                return
+            }
+        }
+
+        var result: [String: Any] = [
+            "width": bitmap.pixelsWide,
+            "height": bitmap.pixelsHigh,
+            "path": outPath ?? NSNull(),
+        ]
+        if let rect = sampleRect {
+            result["sample"] = computeSnapshotSample(bitmap: bitmap, rect: rect)
+        }
+        sendOk(id: id, result: result)
+    }
+
+    private func computeSnapshotSample(bitmap: NSBitmapImageRep, rect: [String: Any]) -> [String: Any] {
+        let scaleX = Double(bitmap.pixelsWide) / Double(currentWidth)
+        let scaleY = Double(bitmap.pixelsHigh) / Double(currentHeight)
+        let rawX = (rect["x"] as? NSNumber)?.doubleValue ?? 0
+        let rawY = (rect["y"] as? NSNumber)?.doubleValue ?? 0
+        let rawW = (rect["width"] as? NSNumber)?.doubleValue ?? 1
+        let rawH = (rect["height"] as? NSNumber)?.doubleValue ?? 1
+        let rx = max(0, Int(floor(rawX * scaleX)))
+        let ry = max(0, Int(floor(rawY * scaleY)))
+        let rw = max(1, Int(floor(rawW * scaleX)))
+        let rh = max(1, Int(floor(rawH * scaleY)))
+        let maxX = min(bitmap.pixelsWide - 1, rx + rw - 1)
+        let maxY = min(bitmap.pixelsHigh - 1, ry + rh - 1)
+
+        var sumR = 0.0, sumG = 0.0, sumB = 0.0, sumA = 0.0
+        var total = 0
+        var nonWhite = 0
+        let stepX = max(1, (maxX - rx + 1) / 20)
+        let stepY = max(1, (maxY - ry + 1) / 10)
+        for py in stride(from: ry, through: maxY, by: stepY) {
+            for px in stride(from: rx, through: maxX, by: stepX) {
+                if let c = bitmap.colorAt(x: px, y: py)?.usingColorSpace(.sRGB) {
+                    let r = c.redComponent * 255.0
+                    let g = c.greenComponent * 255.0
+                    let b = c.blueComponent * 255.0
+                    let a = c.alphaComponent
+                    sumR += r; sumG += g; sumB += b; sumA += a
+                    total += 1
+                    if !(r > 242 && g > 242 && b > 242) {
+                        nonWhite += 1
+                    }
+                }
+            }
+        }
+
+        let cx = min(bitmap.pixelsWide - 1, max(0, (rx + maxX) / 2))
+        let cy = min(bitmap.pixelsHigh - 1, max(0, (ry + maxY) / 2))
+        let center = bitmap.colorAt(x: cx, y: cy)?.usingColorSpace(.sRGB)
+        let denom = Double(total)
+        let avgR: Double = total > 0 ? round(sumR / denom) : 0
+        let avgG: Double = total > 0 ? round(sumG / denom) : 0
+        let avgB: Double = total > 0 ? round(sumB / denom) : 0
+        let avgA: Double = total > 0 ? (sumA / denom) : 0
+        let centerR: Double = round((center?.redComponent ?? 0) * 255.0)
+        let centerG: Double = round((center?.greenComponent ?? 0) * 255.0)
+        let centerB: Double = round((center?.blueComponent ?? 0) * 255.0)
+        let nonWhiteRatio: Double = total > 0 ? Double(nonWhite) / denom : 0
+        return [
+            "avgR": avgR,
+            "avgG": avgG,
+            "avgB": avgB,
+            "avgA": avgA,
+            "centerR": centerR,
+            "centerG": centerG,
+            "centerB": centerB,
+            "nonWhiteRatio": nonWhiteRatio,
+            "sampledPixels": total,
+        ]
     }
 
     // MARK: - WKNavigationDelegate

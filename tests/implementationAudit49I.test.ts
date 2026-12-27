@@ -478,7 +478,7 @@ const locate=(selector='',role='',name='')=>({
   syncDrawer();log('controlled-settings-click',{selector,role,name,before,mode:config.selectionTranslatorMode,disabled:config.disableSelectionTranslator,previousMode:config.selectionTranslatorModeBeforeDisable});
  },
  fill:async value=>{config.selectionTranslatorDelay=Number(value);},press:async()=>{},
- count:async()=>/input\[aria-label="划词翻译显示延迟"\]|selection-trigger-chips|custom-hotkey-dialog|interaction-preview/.test(selector)?0:1,
+ count:async()=>/input\[aria-label="划词翻译显示延迟"\]|selection-trigger-chips|custom-hotkey-dialog|interaction-preview|fluent-read-selection-translator-container/.test(selector)?0:1,
  inputValue:async()=>String(config.selectionTranslatorDelay),getAttribute:async attribute=>{syncDrawer();const element=role==='switch'?drawer.querySelector('[data-testid="selection-enable"]'):modeButtons.find(button=>button.textContent===name);return element?.getAttribute(attribute)??null;},
  allTextContents:async()=>modeButtons.map(button=>button.textContent),
  textContent:async()=>selector.includes('drawer-settings-link')?drawer.querySelector('.drawer-settings-link strong').textContent:selector.includes('el-select__placeholder')?(config.selectionTranslatorTrigger==='direct'?'直接弹出':'显示图标'):'',

@@ -1,7 +1,7 @@
 {
   "manifest_version": 2,
   "name": "FluentRead for Zotero · 流畅阅读",
-  "version": "0.0.40",
+  "version": "0.0.41",
   "description": "Translate research PDFs, read bilingual results, and save translations alongside the original literature.",
   "author": "FluentRead contributors",
   "homepage_url": "https://github.com/FluentRead/FluentRead",

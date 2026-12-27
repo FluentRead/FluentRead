@@ -511,9 +511,8 @@ async function selectTarget(page, dispatchPointerUpAfterFallback = false) {
   // 使用可信键盘扩选交互 + 同一真实 DOM Range 事件继续验证扩展的选区处理，不跳过后续触发矩阵。
   if (!selectedText) {
     method = 'dom-range-fallback';
-    // 先用 CDP 产生可信键盘扩选交互，再通过 Selection API 构造精确 Range。
-    // 浏览器会自行发送可信 selectionchange；不要补发可被网页伪造的事件。
-    await page.keyboard.press('Shift+ArrowRight');
+    // 先通过 Selection API 构造精确 Range，再用 CDP 产生可信键盘扩选交互，
+    // 确保懒挂载的划词监听器在 keyup 时读到非空选区。
     await page.evaluate(() => {
       const target = document.querySelector('#target');
       const textNode = target?.firstChild;
@@ -525,6 +524,7 @@ async function selectTarget(page, dispatchPointerUpAfterFallback = false) {
       selection?.removeAllRanges();
       selection?.addRange(range);
     });
+    await page.keyboard.press('Shift+ArrowRight');
     await page.waitForTimeout(500);
     selectedText = await page.evaluate(() => window.getSelection()?.toString().trim() || '');
     if (dispatchPointerUpAfterFallback) {
@@ -4091,7 +4091,8 @@ async function main() {
     const optionsPage = await openSelectionOptions(context, extensionId, result);
     const selectionUi = { popup, drawer, options: optionsPage, storagePage: popup };
     await setSelectionEnabled(selectionUi, true);
-    await page.locator('#fluent-read-selection-translator-container').waitFor({ state: 'attached', timeout: 10000 });
+    assert(await page.locator('#fluent-read-selection-translator-container').count() === 0,
+      '启用划词翻译但尚未发生手势前不应预挂载选区 UI 容器');
     await setSelectionMode(selectionUi, '双语显示');
 
     // Popup 抽屉只保留高频模式选择；触发方式、延迟与朗读声音通过底部入口进入完整设置。
@@ -4499,7 +4500,12 @@ async function main() {
       const enabled = await setSelectionEnabled(selectionUi, true);
       assert(enabled.mode === expectedMode && enabled.popup.modes.find(mode => mode.label === label)?.pressed === 'true',
         `重新启用划词翻译没有恢复 ${label} 偏好：${JSON.stringify(enabled)}`);
+      assert(await page.locator('#fluent-read-selection-translator-container').count() === 0,
+        `重新启用划词翻译后未发生手势前不应预挂载选区 UI 容器（${expectedMode}）`);
+      await resetFixture(page);
+      await selectTarget(page);
       await page.locator('#fluent-read-selection-translator-container').waitFor({ state: 'attached', timeout: 10000 });
+      await closeSelectionUi(page);
       result.cases.push({ id: expectedMode === 'bilingual' ? 'selection.re-enabled' : `selection.re-enabled.${expectedMode}`, status: 'passed', expectedMode });
     }
     await setSelectionMode(selectionUi, '双语显示');

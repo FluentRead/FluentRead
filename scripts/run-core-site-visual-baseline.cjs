@@ -413,7 +413,7 @@ async function runCoreSiteVisualBaseline(args) {
           });
           const firstGeometry = evaluateWrapperGeometry(firstSnapshot);
           const firstShot = path.join(args.artifactsDir, `${site.id}-${viewport.name}-translated.png`);
-          await page.screenshot({path: firstShot, fullPage: true});
+          await page.screenshot({path: firstShot, fullPage: true, caret: 'initial'});
 
           // 恢复原文
           await sendFullPageAction(worker, targetUrl, 'restore');
@@ -432,7 +432,7 @@ async function runCoreSiteVisualBaseline(args) {
           });
           const retranslateGeometry = evaluateWrapperGeometry(secondSnapshot);
           const secondShot = path.join(args.artifactsDir, `${site.id}-${viewport.name}-retranslated.png`);
-          await page.screenshot({path: secondShot, fullPage: true});
+          await page.screenshot({path: secondShot, fullPage: true, caret: 'initial'});
 
           const cycle = evaluateCycleUniqueness({
             before: beforeSnapshot,

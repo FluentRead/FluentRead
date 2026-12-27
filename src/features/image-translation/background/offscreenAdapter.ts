@@ -14,7 +14,14 @@ import {
 import {EDGE_AI_MIRROR_PREFERENCE_STORAGE_KEY, type EdgeMirrorSourcePreference} from '@/src/core/edge-ai/types';
 import type {ImageViewport} from '@/src/shared/image/types';
 import {extensionDomClient} from '@/src/platform/offscreen/extensionClient';
-import {withPixivImageReferrer} from './pixivImageReferrer';
+import {
+    canUseImageReferrer,
+    isImageReferrerEligible,
+    isRemoteImageForbiddenError,
+    resolveFallbackImageReferrer,
+    withFallbackImageReferrer,
+    withImageReferrer,
+} from './pixivImageReferrer';
 import type {MangaDownloadState, MangaModelSource} from '../runtime/offscreen/mangaOcrAssets';
 import type {MangaInferenceDiagnostics} from '../runtime/offscreen/mangaInferenceClient';
 import type {ImageProgressContext, PreRecognizedImageRegionPayload} from './handlers';
@@ -49,6 +56,7 @@ export interface ImageOffscreenOperationOptions {
     readonly ocrEngine?: 'paddle' | 'hybrid' | 'vision';
     readonly inferenceBackend?: 'auto' | 'cpu';
     readonly documentUrl?: string;
+    readonly forceReferrer?: boolean;
     readonly manga?: true;
     readonly mangaViewport?: ImageViewport;
     readonly preferRenderPlan?: boolean;
@@ -254,12 +262,29 @@ export function createImageTranslationOffscreenAdapter(
                 url,
                 ...(options ? {requestId: options.requestId} : {}),
             } as const;
-            return withPixivImageReferrer(url, options?.documentUrl, async () => {
+            const sendFetch = async (): Promise<string> => {
                 const response = options
                     ? await client.send<OffscreenResponse>(message, sendOptions(options))
                     : await client.send<OffscreenResponse>(message);
                 return parseImageDataResult(response, '远程图片读取失败');
-            });
+            };
+            if (options?.forceReferrer) {
+                return withFallbackImageReferrer(url, options.documentUrl, sendFetch);
+            }
+            if (isImageReferrerEligible(url, options?.documentUrl)) {
+                return withImageReferrer(url, options?.documentUrl, sendFetch);
+            }
+            try {
+                return await sendFetch();
+            } catch (error) {
+                if (!options?.documentUrl || options.signal.aborted
+                    || !isRemoteImageForbiddenError(error)
+                    || !canUseImageReferrer()
+                    || !resolveFallbackImageReferrer(url, options.documentUrl)) {
+                    throw error;
+                }
+                return withFallbackImageReferrer(url, options.documentUrl, sendFetch);
+            }
         },
 
         async removeLanguages(languages: ImageOcrLanguageCode[]): Promise<void> {

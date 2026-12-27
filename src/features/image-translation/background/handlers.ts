@@ -13,7 +13,7 @@ import {getUnsupportedLocalOcrLanguageLabel, type ImageOcrLanguageCode, type Ima
 import {routeImageTranslationTier, type ImageComplexityHints, type ImageOcrEngineMode} from '../cloud/hybridRouter';
 import type {VisionEngineResult} from '../cloud/visionEngine';
 import type {ImageBox} from '../core/sceneIr';
-import {isPixivImageReferrerEligible} from './pixivImageReferrer';
+import {isImageReferrerEligible, isRemoteImageForbiddenError, resolveFallbackImageReferrer} from './pixivImageReferrer';
 import type {VisionStructuredTranslateRequest} from './visionOcrBridge';
 import {
     IMAGE_OPERATION_TIMEOUT_MS,
@@ -368,11 +368,12 @@ export function createImageTranslationBackgroundHandlers(
                                     throw new Error('当前图片翻译服务模型不支持 AI 视觉识图，请先配置支持识图的 AI 模型或切回本地识别');
                                 }
                                 let fetchedImage = '';
-                                const ensureFetchedImage = async (): Promise<string> => {
+                                const ensureFetchedImage = async (forceReferrer = false): Promise<string> => {
                                     if (!fetchedImage) {
                                         const fetched = await dependencies.fetchImage(srcUrl!, {
                                             ...options,
                                             ...(context.sender?.url ? {documentUrl: context.sender.url} : {}),
+                                            ...(forceReferrer ? {forceReferrer: true} : {}),
                                         });
                                         fetchedImage = parseDataImage(fetched);
                                     }
@@ -451,7 +452,7 @@ export function createImageTranslationBackgroundHandlers(
                                     if (attempt.rendered) return attempt.rendered;
                                 }
                                 let localImage = image || fetchedImage;
-                                if (!localImage && srcUrl && isPixivImageReferrerEligible(srcUrl, context.sender?.url)) {
+                                if (!localImage && srcUrl && isImageReferrerEligible(srcUrl, context.sender?.url)) {
                                     localImage = await ensureFetchedImage();
                                 }
                                 const useDirectUrl = !localImage && Boolean(srcUrl);
@@ -466,7 +467,19 @@ export function createImageTranslationBackgroundHandlers(
                                     ...(useDirectUrl ? {url: srcUrl} : {}),
                                     ...(useDirectUrl && message.sourceAuth !== undefined ? {sourceAuth: message.sourceAuth} : {}),
                                 };
-                                const localResult = await dependencies.translateImage(localImage, sourceLanguage, title, scopedOptions);
+                                let localResult: unknown;
+                                try {
+                                    localResult = await dependencies.translateImage(localImage, sourceLanguage, title, scopedOptions);
+                                } catch (error) {
+                                    if (!useDirectUrl || !srcUrl || options.signal.aborted
+                                        || !isRemoteImageForbiddenError(error)
+                                        || !resolveFallbackImageReferrer(srcUrl, context.sender?.url)) {
+                                        throw error;
+                                    }
+                                    localImage = await ensureFetchedImage(true);
+                                    const {url: _omitUrl, sourceAuth: _omitSourceAuth, ...retryOptions} = scopedOptions;
+                                    localResult = await dependencies.translateImage(localImage, sourceLanguage, title, retryOptions);
+                                }
                                 if (requestedEngine === 'hybrid' && visionReady && privacyAllowed
                                     && dependencies.translateWithVision && localResult && typeof localResult === 'object') {
                                     const ocrConfidence = (localResult as {ocrConfidence?: unknown}).ocrConfidence;

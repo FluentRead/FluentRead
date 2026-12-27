@@ -1,7 +1,7 @@
 <!--
  * @file src/features/settings/ui/FeatureServiceSettings.vue
  * 文件职责：在通用设置中默认展开各功能的翻译服务与独立模型分配，沿用默认服务与服务默认模型，标题栏仅在需要处理配置问题时显示提醒状态。
- * 主要内容：按当前配置和功能选择限定缓存事件，复验服务能力，缓存各行模型与凭据提示；桌面端每行以单行紧凑横排呈现服务选择器、独立模型选择器（多模型服务自动展开，保持“跟随服务默认”与显式模型选择）及连接配置图标按钮，并按列对齐；左侧仅保留单行功能标题，AI 专属功能以紧凑图标徽章配悬停/聚焦提示说明限制，不重复展示冗余模型副标题；关闭的功能服务保留为不可选的当前值并显示已关闭提示，阅读单独支持B站免费讲解，写作保留通用AI限制；配置连接定位到翻译服务页，默认选择保持独立。
+ * 主要内容：按当前配置和功能选择限定缓存事件，复验服务能力，缓存各行模型与凭据提示；桌面端无独立模型行将服务选择器右对齐紧邻连接配置按钮并与常规设置项 320px 右列及多模型行模型选择器对齐，多模型行以单行紧凑横排呈现服务选择器、独立模型选择器（保持“跟随服务默认”与显式模型选择）及连接配置图标按钮，中窄容器堆叠后自动铺满全宽；左侧仅保留单行功能标题，AI 专属功能以紧凑图标徽章配悬停/聚焦提示说明限制，不重复展示冗余模型副标题；关闭的功能服务保留为不可选的当前值并显示已关闭提示，阅读单独支持B站免费讲解，写作保留通用AI限制；配置连接定位到翻译服务页，默认选择保持独立。
  * 模块边界：仅修改父级传入的配置草稿，复用现有字段与自动保存；不保存第二份映射，不发起翻译或测试连接请求。
  -->
 <template>
@@ -211,14 +211,15 @@ const summaryWarning = computed(() => rows.value.filter(row => row.needsAttentio
   --fr-settings-row-min-height: 56px;
 }
 .feature-services :deep(.settings-item) {
-  grid-template-columns: minmax(140px, 1fr) minmax(240px, 340px);
+  grid-template-columns: minmax(140px, 1fr) minmax(240px, 320px);
   align-items: center;
   gap: 16px;
   min-height: var(--fr-settings-row-min-height, 56px);
   padding: var(--fr-settings-row-padding-block, 10px) var(--fr-card-padding-inline, 20px);
 }
 .feature-services.has-model-column :deep(.settings-item) {
-  grid-template-columns: minmax(136px, 1fr) minmax(380px, 580px);
+  /* 240fr + 8px gap + 276fr + 8px gap + 36px button = 568px, keeping col 2 + col 3 at 320px. */
+  grid-template-columns: minmax(136px, 1fr) minmax(380px, 568px);
 }
 .feature-service-heading {
   display: inline-flex;
@@ -266,7 +267,7 @@ const summaryWarning = computed(() => rows.value.filter(row => row.needsAttentio
   min-width: 0;
 }
 .feature-services.has-model-column .feature-service-control {
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr) auto;
+  grid-template-columns: minmax(0, 240fr) minmax(0, 276fr) auto;
 }
 .feature-services .feature-service-control :deep(.el-select) {
   width: 100%;
@@ -338,11 +339,30 @@ const summaryWarning = computed(() => rows.value.filter(row => row.needsAttentio
   font-size: var(--fr-text-sm, 12px);
   line-height: var(--fr-leading-ui, 1.45);
 }
+/* Anchor non-model rows to col 2 beside the sliders button so they align with model selects and 320px SettingsItem controls. */
+.feature-services.has-model-column .feature-service-control:not(.is-with-model) .feature-service-select {
+  grid-column: 2;
+}
+.feature-services.has-model-column .feature-service-control:not(.is-with-model) .feature-service-warning {
+  grid-column: 2 / -1;
+}
 @container feature-services (max-width: 680px) {
   .feature-services.has-model-column :deep(.settings-item) {
     grid-template-columns: minmax(0, 1fr);
     align-items: stretch;
     gap: 8px;
+  }
+  .feature-services.has-model-column .feature-service-control:not(.is-with-model) {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  .feature-services.has-model-column .feature-service-control:not(.is-with-model) .feature-service-select {
+    grid-column: 1;
+  }
+  .feature-services.has-model-column .feature-service-control:not(.is-with-model) .feature-service-connection {
+    grid-column: 2;
+  }
+  .feature-services.has-model-column .feature-service-control:not(.is-with-model) .feature-service-warning {
+    grid-column: 1 / -1;
   }
 }
 @container feature-services (max-width: 460px) {
@@ -354,12 +374,18 @@ const summaryWarning = computed(() => rows.value.filter(row => row.needsAttentio
   .feature-services.has-model-column .feature-service-control {
     grid-template-columns: minmax(0, 1fr) auto;
   }
+  .feature-services.has-model-column .feature-service-select {
+    grid-column: 1;
+  }
   .feature-services.has-model-column .feature-model-select {
     grid-column: 1 / -1;
   }
   .feature-services.has-model-column .feature-service-connection {
     grid-column: 2;
     grid-row: 1;
+  }
+  .feature-services.has-model-column .feature-service-warning {
+    grid-column: 1 / -1;
   }
 }
 @media (any-pointer: coarse) {

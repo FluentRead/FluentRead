@@ -49,8 +49,6 @@
     "src/features/settings/ui/services/CompositeTranslationSettings.vue": 2,
     "src/features/settings/ui/services/CustomOpenAIProviderDialog.vue": 11,
     "src/features/settings/ui/services/ModelPicker.vue": 6,
-    "src/features/settings/ui/services/ServiceCatalog.vue": 21,
-    "src/features/settings/ui/services/ServiceCatalogItem.vue": 7,
     "src/features/settings/ui/services/service-badges.css": 7,
     "src/features/settings/ui/services/service-configuration.css": 14,
     "src/features/settings/ui/settings-page.css": 11,
@@ -119,7 +117,6 @@
     "src/features/settings/ui/services/CompositeTranslationFields.vue",
     "src/features/settings/ui/services/CompositeTranslationSettings.vue",
     "src/features/settings/ui/services/FreeTranslationSettings.vue",
-    "src/features/settings/ui/services/RequestLimitSettings.vue",
-    "src/features/settings/ui/services/ServiceCatalog.vue"
+    "src/features/settings/ui/services/RequestLimitSettings.vue"
   ]
 }

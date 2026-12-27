@@ -525,14 +525,22 @@ h1 { margin-bottom: 6px; font-size: var(--fr-text-2xl, 24px); line-height: var(-
   .settings-app .workspace {
     height: auto;
     margin: 8px 8px 8px 0;
+    border: 1px solid var(--fr-color-line, var(--line));
     border-radius: var(--fr-radius-sheet, 14px);
     background: var(--fr-color-surface, var(--surface));
-    box-shadow: var(--fr-shadow-sheet, 0 1px 4px rgba(23, 32, 51, 0.045), 0 0 0 0.5px rgba(23, 32, 51, 0.075));
+    box-shadow: var(--fr-shadow-xs, 0 1px 3px rgba(23, 32, 51, .04));
     overflow: hidden;
   }
   .settings-app .workspace:has(.services-view),
   .settings-app .workspace:has(.translation-center-view) {
     padding-bottom: 0;
+  }
+  .settings-app .workspace:has(.services-view) {
+    --settings-navigation-inset: 20px;
+  }
+  .settings-app .workspace:has(.translation-center-view) .settings-card.translation-center-view .translation-center {
+    padding-top: 0;
+    background: transparent;
   }
   .settings-app .sidebar .brand { flex: none; padding-bottom: 10px; }
   .settings-app .sidebar .search-box { height: 34px; margin-bottom: 8px; }
@@ -551,6 +559,11 @@ h1 { margin-bottom: 6px; font-size: var(--fr-text-2xl, 24px); line-height: var(-
   .settings-app .sidebar nav button:focus-visible { outline-offset: -3px; }
   .settings-app .sidebar .nav-icon { width: 22px; height: 22px; }
   .settings-app .sidebar nav strong { line-height: var(--fr-leading-ui, 1.45); overflow-wrap: anywhere; }
+}
+@media (max-width: 1100px) and (min-width: 701px) {
+  .settings-app .workspace:has(.services-view) {
+    --settings-navigation-inset: 14px;
+  }
 }
 
 .settings-app .topbar { min-height: 40px; margin-bottom: 18px; align-items: center; flex-direction: row; gap: 12px; }

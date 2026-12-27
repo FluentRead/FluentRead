@@ -711,7 +711,7 @@ describe('handlers 实时 1-RTT Vision LLM 路由与回退', () => {
     });
 
     it('routes Hybrid-B with message anchorBoxes and post-local anchorBoxes/lines while validating invalid entries', async () => {
-        const regions = [{bbox: [10, 10, 200, 40] as [number, number, number, number], source: 'Hi', translation: '嗨', role: 'body' as const, align: 'left' as const, skipRender: false}];
+        const regions = [{bbox: [10, 10, 200, 40] as [number, number, number, number], source: 'Hi', translation: '嗨', role: 'body' as const, align: 'left' as const, skipRender: false, writingMode: 'vertical' as const}];
         const translateWithVision = vi.fn(async (_image: string, _options?: {readonly anchorBoxes?: readonly unknown[]}) => ({
             mode: 'translate' as const, service: 'openai', model: 'gpt-5-mini', cacheKey: 'hb', cached: false, regions, droppedCount: 0,
         }));

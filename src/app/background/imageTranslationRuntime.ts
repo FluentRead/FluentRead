@@ -33,7 +33,7 @@ export async function encodeVisionUploadInBackground(
     image: string,
     options: {readonly maxSide: number; readonly quality: number; readonly mimeType: 'image/jpeg'},
     signal?: AbortSignal,
-): Promise<{readonly dataUrl: string; readonly width?: number; readonly height?: number}> {
+): Promise<{readonly dataUrl: string; readonly width?: number; readonly height?: number; readonly sourceWidth?: number; readonly sourceHeight?: number}> {
     if (typeof globalThis.createImageBitmap !== 'function' || typeof globalThis.OffscreenCanvas === 'undefined') {
         return {dataUrl: image};
     }
@@ -50,7 +50,13 @@ export async function encodeVisionUploadInBackground(
             maxSide: options.maxSide,
             quality: options.quality,
         });
-        return {dataUrl: encoded.dataUrl, width: encoded.width, height: encoded.height};
+        return {
+            dataUrl: encoded.dataUrl,
+            width: encoded.width,
+            height: encoded.height,
+            sourceWidth: bitmap.width,
+            sourceHeight: bitmap.height,
+        };
     } catch (error) {
         if (error instanceof Error && error.name === 'AbortError') throw error;
         return {dataUrl: image};

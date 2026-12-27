@@ -118,6 +118,71 @@ it('图片上下文限制为四个邻段和标题，批译不重复附送整图�
     expect(single.dependencies.translateTexts).toHaveBeenCalledWith(expect.objectContaining({origin:'One',context:''}));
 });
 
+it('本地 PaddleOCR 链路透传 forceRetranslate 与 pageContext 给同 requestId 的 Offscreen 文本批译', async () => {
+    const translateTexts = vi.fn(async (req: {origin: string | string[]; useCache?: boolean; discourseContext?: string}) => (
+        Array.isArray(req.origin) ? req.origin.map(item => `译:${item}`) : `译:${req.origin}`
+    ));
+    let offscreenTextResult: unknown;
+    const current = setup({
+        getImageOcrEngine: () => 'paddle',
+        isOffscreenSender: (ctx: {sender?: {url?: string}}) => ctx.sender?.url === 'chrome-extension://ext/offscreen.html',
+        supportsAIMultiSegment: () => true,
+        isTextContextEnabled: () => true,
+        translateTexts,
+        translateImage: vi.fn(async (_img: string, _lang: string, _title: string, options: {requestId: string}) => {
+            offscreenTextResult = await current.handler(IMAGE_TRANSLATE_TEXTS_MESSAGE_TYPE).handle({
+                type: IMAGE_TRANSLATE_TEXTS_MESSAGE_TYPE,
+                requestId: options.requestId,
+                texts: ['Hello world'],
+            }, {sender: {url: 'chrome-extension://ext/offscreen.html'}});
+            return {image: 'data:image/png;base64,ok', lines: []};
+        }),
+    });
+    await expect(current.handler(IMAGE_TRANSLATE_MESSAGE_TYPE).handle({
+        type: IMAGE_TRANSLATE_MESSAGE_TYPE,
+        image: 'data:image/png;base64,src',
+        sourceLanguage: 'en',
+        requestId: 'local-ctx-1',
+        forceRetranslate: true,
+        pageContext: {alt: 'Chart alt', figcaption: 'Chart caption'},
+    })).resolves.toMatchObject({success: true});
+    expect(offscreenTextResult).toMatchObject({success: true, translations: ['译:Hello world']});
+    expect(translateTexts).toHaveBeenCalledWith(expect.objectContaining({
+        useCache: false,
+        pageContext: expect.stringContaining('Chart alt'),
+    }));
+
+    // 默认不绕过缓存且保留 Offscreen 显式传入的 pageContext
+    let offscreenExplicitResult: unknown;
+    const explicitCtx = setup({
+        getImageOcrEngine: () => 'paddle',
+        isOffscreenSender: (ctx: {sender?: {url?: string}}) => ctx.sender?.url === 'chrome-extension://ext/offscreen.html',
+        supportsAIMultiSegment: () => true,
+        isTextContextEnabled: () => true,
+        translateTexts,
+        translateImage: vi.fn(async (_img: string, _lang: string, _title: string, options: {requestId: string}) => {
+            offscreenExplicitResult = await explicitCtx.handler(IMAGE_TRANSLATE_TEXTS_MESSAGE_TYPE).handle({
+                type: IMAGE_TRANSLATE_TEXTS_MESSAGE_TYPE,
+                requestId: options.requestId,
+                texts: ['Second line'],
+                pageContext: {alt: 'Explicit alt'},
+            }, {sender: {url: 'chrome-extension://ext/offscreen.html'}});
+            return {image: 'data:image/png;base64,ok2', lines: []};
+        }),
+    });
+    await expect(explicitCtx.handler(IMAGE_TRANSLATE_MESSAGE_TYPE).handle({
+        type: IMAGE_TRANSLATE_MESSAGE_TYPE,
+        image: 'data:image/png;base64,src',
+        sourceLanguage: 'en',
+        requestId: 'local-ctx-2',
+    })).resolves.toMatchObject({success: true});
+    expect(offscreenExplicitResult).toMatchObject({success: true, translations: ['译:Second line']});
+    expect(translateTexts).toHaveBeenLastCalledWith(expect.objectContaining({
+        useCache: true,
+        pageContext: expect.stringContaining('Explicit alt'),
+    }));
+});
+
 it('AI 图片邻文走篇章通道，重复短句保留各自位置且已是目标语言的正文不重译', async () => {
     const translateTexts = vi.fn(async (request: {origin:string;discourseContext:string}) => {
         const reference = JSON.parse(request.discourseContext);

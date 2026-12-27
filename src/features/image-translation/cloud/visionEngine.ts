@@ -44,6 +44,8 @@ export interface VisionEncodedImage {
     readonly dataUrl: string;
     readonly width?: number;
     readonly height?: number;
+    readonly sourceWidth?: number;
+    readonly sourceHeight?: number;
 }
 
 export interface VisionImageEncodeOptions {
@@ -226,6 +228,7 @@ function attachScaledRegions(
     exactPixelBoxes?: ReadonlyMap<string, ScaledPixelBox>,
 ): readonly ScaledVisionRegion[] | undefined {
     if (!dimensions && !exactPixelBoxes?.size) return undefined;
+    if (!dimensions && !regions.every(region => exactPixelBoxes?.has(region.bbox.join(',')))) return undefined;
     return regions.map(region => {
         const exact = exactPixelBoxes?.get(region.bbox.join(','));
         return {
@@ -370,7 +373,12 @@ export function createUnifiedVisionEngine(deps: VisionEngineDependencies): Unifi
             : {dataUrl: image};
         throwIfAborted(options.signal);
 
-        const targetDimensions = resolveTargetDimensions(options.width, options.height, encoded.width, encoded.height);
+        const targetDimensions = resolveTargetDimensions(
+            options.width,
+            options.height,
+            encoded.sourceWidth ?? encoded.width,
+            encoded.sourceHeight ?? encoded.height,
+        );
         const promptPair = mode === 'transcribe'
             ? buildVisionTranscribePrompt({
                 sourceLanguage: options.sourceLanguage,
@@ -438,7 +446,7 @@ export function createUnifiedVisionEngine(deps: VisionEngineDependencies): Unifi
             ? parseAnchoredVisionResponse(raw, anchorBoxes, targetDimensions)
             : undefined;
         const parsed = anchoredParsed ?? parseVisionResponse(raw, {mode});
-        if (deps.cache) {
+        if (deps.cache && (parsed.regions.length > 0 || parsed.droppedCount === 0)) {
             await deps.cache.set(cacheKey, {regions: parsed.regions, droppedCount: parsed.droppedCount});
             throwIfAborted(options.signal);
         }

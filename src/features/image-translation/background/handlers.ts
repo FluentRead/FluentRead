@@ -13,6 +13,7 @@ import {getUnsupportedLocalOcrLanguageLabel, type ImageOcrLanguageCode, type Ima
 import {routeImageTranslationTier, type ImageComplexityHints, type ImageOcrEngineMode} from '../cloud/hybridRouter';
 import type {VisionEngineResult} from '../cloud/visionEngine';
 import type {ImageBox} from '../core/sceneIr';
+import {isPixivImageReferrerEligible} from './pixivImageReferrer';
 import type {VisionStructuredTranslateRequest} from './visionOcrBridge';
 import {
     IMAGE_OPERATION_TIMEOUT_MS,
@@ -110,6 +111,7 @@ export interface PreRecognizedImageRegionPayload {
     readonly role?: string;
     readonly align?: 'left' | 'center' | 'right';
     readonly skipRender?: boolean;
+    readonly writingMode?: 'horizontal' | 'vertical';
 }
 
 export interface ImageTranslationTranslateOptions extends ImageOperationOptions {
@@ -230,6 +232,7 @@ export function createImageTranslationBackgroundHandlers(
     const operationRegistry = createImageOperationRegistry('image');
     const textOperationRegistry = createImageOperationRegistry('image-text');
     const progressOwners = new Map<string, {context: ImageProgressContext}>();
+    const activeRequestContexts = new Map<string, {bypassCache: boolean; pageContext?: unknown}>();
 
     // 语言包任务属于后台而非设置组件，关闭/重开设置仍可恢复真实排队状态。
     const modelStates = new Map<ImageOcrLanguageCode, ImageOcrDownloadState>();
@@ -318,9 +321,12 @@ export function createImageTranslationBackgroundHandlers(
                     const result = parseObjectResult(
                         await operationRegistry.run(message, async (options) => {
                             const progressOwner = {context};
+                            const requestContext = {bypassCache, pageContext: message.pageContext};
                             progressOwners.set(options.requestId, progressOwner);
+                            activeRequestContexts.set(options.requestId, requestContext);
                             const clearProgressOwner = () => {
                                 if (progressOwners.get(options.requestId) === progressOwner) progressOwners.delete(options.requestId);
+                                if (activeRequestContexts.get(options.requestId) === requestContext) activeRequestContexts.delete(options.requestId);
                             };
                             options.signal.addEventListener('abort', clearProgressOwner, {once: true});
                             try {
@@ -358,17 +364,24 @@ export function createImageTranslationBackgroundHandlers(
                                 if (requestedEngine === 'vision' && !visionReady) {
                                     throw new Error('当前图片翻译服务模型不支持 AI 视觉识图，请先配置支持识图的 AI 模型或切回本地识别');
                                 }
+                                let fetchedImage = '';
+                                const ensureFetchedImage = async (): Promise<string> => {
+                                    if (!fetchedImage) {
+                                        const fetched = await dependencies.fetchImage(srcUrl!, {
+                                            ...options,
+                                            ...(context.sender?.url ? {documentUrl: context.sender.url} : {}),
+                                        });
+                                        fetchedImage = parseDataImage(fetched);
+                                    }
+                                    return fetchedImage;
+                                };
                                 const tryVisionTranslate = async (
                                     anchorBoxes?: readonly ImageBox[],
                                 ): Promise<{rendered?: Record<string, unknown>; error?: unknown}> => {
                                     let visionImage = image;
                                     try {
                                         if (!visionImage && srcUrl) {
-                                            const fetched = await dependencies.fetchImage(srcUrl, {
-                                                ...options,
-                                                ...(context.sender?.url ? {documentUrl: context.sender.url} : {}),
-                                            });
-                                            visionImage = parseDataImage(fetched);
+                                            visionImage = await ensureFetchedImage();
                                         }
                                         const visionResult = await dependencies.translateWithVision!(visionImage, {
                                             sourceLanguage,
@@ -396,6 +409,7 @@ export function createImageTranslationBackgroundHandlers(
                                                     role: region.role,
                                                     align: region.align,
                                                     skipRender: region.skipRender,
+                                                    ...(region.writingMode ? {writingMode: region.writingMode} : {}),
                                                 })),
                                                 sourceLanguage,
                                                 title,
@@ -433,6 +447,11 @@ export function createImageTranslationBackgroundHandlers(
                                     const attempt = await tryVisionTranslate(messageAnchors);
                                     if (attempt.rendered) return attempt.rendered;
                                 }
+                                let localImage = image || fetchedImage;
+                                if (!localImage && srcUrl && isPixivImageReferrerEligible(srcUrl, context.sender?.url)) {
+                                    localImage = await ensureFetchedImage();
+                                }
+                                const useDirectUrl = !localImage && Boolean(srcUrl);
                                 const inferenceBackend = dependencies.getImageInferenceBackend?.();
                                 const scopedOptions: ImageTranslationTranslateOptions = {
                                     ...options,
@@ -441,10 +460,10 @@ export function createImageTranslationBackgroundHandlers(
                                     ...(inferenceBackend ? {inferenceBackend} : {}),
                                     ...(message.mangaViewport !== undefined ? {mangaViewport: message.mangaViewport} : {}),
                                     ...(preferRenderPlan ? {preferRenderPlan: true} : {}),
-                                    ...(srcUrl ? {url: srcUrl} : {}),
-                                    ...(srcUrl && message.sourceAuth !== undefined ? {sourceAuth: message.sourceAuth} : {}),
+                                    ...(useDirectUrl ? {url: srcUrl} : {}),
+                                    ...(useDirectUrl && message.sourceAuth !== undefined ? {sourceAuth: message.sourceAuth} : {}),
                                 };
-                                const localResult = await dependencies.translateImage(image, sourceLanguage, title, scopedOptions);
+                                const localResult = await dependencies.translateImage(localImage, sourceLanguage, title, scopedOptions);
                                 if (requestedEngine === 'hybrid' && visionReady && privacyAllowed
                                     && dependencies.translateWithVision && localResult && typeof localResult === 'object') {
                                     const ocrConfidence = (localResult as {ocrConfidence?: unknown}).ocrConfidence;
@@ -515,12 +534,26 @@ export function createImageTranslationBackgroundHandlers(
         },
         {
             type: IMAGE_TRANSLATE_TEXTS_MESSAGE_TYPE,
-            async handle(message: ImageTranslateTextsMessage) {
+            async handle(message: ImageTranslateTextsMessage, context: ImageProgressContext = {}) {
                 const texts = parseTexts(message.texts);
                 try {
-                    const result = await textOperationRegistry.run(message, options => translateImageTexts(
-                        texts, parseOptionalTitle(message.title), dependencies, options, message,
-                    ));
+                    const result = await textOperationRegistry.run(message, options => {
+                        const activeContext = dependencies.isOffscreenSender?.(context)
+                            ? activeRequestContexts.get(options.requestId)
+                            : undefined;
+                        const effectiveMessage: ImageTranslateTextsMessage = activeContext
+                            ? {
+                                ...message,
+                                ...(activeContext.bypassCache ? {forceRetranslate: true, bypassTranslationCache: true} : {}),
+                                ...(message.pageContext === undefined && activeContext.pageContext !== undefined
+                                    ? {pageContext: activeContext.pageContext}
+                                    : {}),
+                            }
+                            : message;
+                        return translateImageTexts(
+                            texts, parseOptionalTitle(message.title), dependencies, options, effectiveMessage,
+                        );
+                    });
                     return {success: true, ...result};
                 } catch (error) {
                     if (!imageTranslationFailureCode(error)) throw error;

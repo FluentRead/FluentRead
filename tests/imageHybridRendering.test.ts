@@ -627,11 +627,16 @@ describe('imageIo', () => {
 
     it('downscales Cloud Vision JPEG uploads to maxSide=1536, quality=0.85 without upscaling smaller inputs', async () => {
         const calls: Array<{width: number; height: number; opts: {type: string; quality?: number}}> = [];
+        const drawOps: Array<{op: string; args: unknown[]}> = [];
         const makePorts = (): ImageIoPorts => ({
             createCanvas: (width, height) => ({
                 width,
                 height,
-                getContext: () => ({drawImage: vi.fn()}),
+                getContext: () => ({
+                    fillStyle: '',
+                    fillRect: (...args: unknown[]) => drawOps.push({op: 'fillRect', args}),
+                    drawImage: (...args: unknown[]) => drawOps.push({op: 'drawImage', args}),
+                }),
                 convertToBlob: async (opts: {type: string; quality?: number}) => {
                     calls.push({width, height, opts});
                     return new Blob([new Uint8Array([255, 216, 255])], {type: opts.type});
@@ -645,6 +650,8 @@ describe('imageIo', () => {
         expect(large.height).toBe(Math.round(2160 * (1536 / 3840)));
         expect(large.dataUrl.startsWith('data:image/jpeg;base64,')).toBe(true);
         expect(calls[0].opts).toEqual({type: 'image/jpeg', quality: VISION_UPLOAD_JPEG_QUALITY});
+        expect(drawOps[0]).toEqual({op: 'fillRect', args: [0, 0, large.width, large.height]});
+        expect(drawOps[1]?.op).toBe('drawImage');
 
         const small = await encodeVisionUploadJpeg({} as ImageBitmap, 800, 600, {ports: makePorts()});
         expect(small.width).toBe(800);
@@ -654,7 +661,7 @@ describe('imageIo', () => {
         const htmlCanvas = {
             width: 0,
             height: 0,
-            getContext: () => ({drawImage: vi.fn()}),
+            getContext: () => ({fillStyle: '', fillRect: vi.fn(), drawImage: vi.fn()}),
             toBlob: vi.fn((cb: BlobCallback, type: string, quality?: number) => {
                 expect(type).toBe('image/jpeg');
                 expect(quality).toBe(0.75);

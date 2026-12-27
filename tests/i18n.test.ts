@@ -1637,6 +1637,24 @@ describe('legacy compound whitespace boundaries', () => {
       expect(label, language).not.toBe('settings.harness.promptContent');
       expect(label.trim().length, language).toBeGreaterThan(0);
     }
+    expect(translate('settings.harness.promptContent', 'zh-CN')).not.toBe('settings.harness.promptContent');
+    for (const language of ['zh-TW', 'en-US', 'ja-JP', 'ko-KR', 'fr-FR', 'ru-RU', 'es-ES'] as const) {
+      const label = translateLegacyText('AI 讲解', language);
+      const tooltip = translateLegacyText('内置基础读懂/用法，无需 API Key；完整语法、练习和追问可切换其他 AI 服务', language);
+      const failure = translateLegacyText('启用 AI 讲解失败，请重试或从设置配置', language);
+      expect(label, `${language}: AI 讲解`).not.toBe('AI 讲解');
+      expect(label, `${language}: AI 讲解`).not.toMatch(/free|免费|免費|無料|무료|gratuit|бесплатн/iu);
+      expect(tooltip, `${language}: tooltip`).not.toBe('内置基础读懂/用法，无需 API Key；完整语法、练习和追问可切换其他 AI 服务');
+      expect(failure, `${language}: failure`).not.toBe('启用 AI 讲解失败，请重试或从设置配置');
+      expect(failure, `${language}: failure`).not.toMatch(/free|免费|免費|無料|무료|gratuit|бесплатн/iu);
+    }
+    expect(translateLegacyText('AI 讲解', 'en-US')).toBe('AI explanations');
+    expect(translateLegacyText('AI 讲解', 'zh-TW')).toBe('AI 講解');
+    expect(translateLegacyText('AI 讲解', 'ja-JP')).toBe('AI 解説');
+    expect(translateLegacyText('AI 讲解', 'ko-KR')).toBe('AI 설명');
+    expect(translateLegacyText('AI 讲解', 'fr-FR')).toBe('Explications IA');
+    expect(translateLegacyText('AI 讲解', 'es-ES')).toBe('Explicaciones IA');
+    expect(translateLegacyText('AI 讲解', 'ru-RU')).toBe('Объяснения ИИ');
   });
 });
 

@@ -33,7 +33,7 @@ Enable **AI deep explanation** in selection settings and choose a model. Opening
 | Usage | Common collocations, idioms, and natural phrasing | Free Bilibili (basic) · General AI (full) |
 | Practice | One quick reinforcement question from the sentence | General AI (full) |
 
-- **Free trial**: Click **Free AI explanation** inside the card to try Understand and Usage via the free Bilibili service without changing your default provider.
+- **One-click built-in explanations**: Click **AI explanations** inside the card to enable built-in basic Understand and Usage (via Bilibili) with no API key required and without changing your default translation provider. Switch to another AI service anytime for full grammar, practice, and follow-ups.
 - **Keyboard & citations**: Step through clause spans with <kbd>←</kbd> / <kbd>→</kbd>. Hover inline citation markers to verify against the original sentence.
 
 ## Read-aloud {#read-aloud-settings}

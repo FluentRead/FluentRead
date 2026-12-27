@@ -277,4 +277,45 @@ describe('hover-translation scan-without-mousemove & non-intrusive selection gua
         expect(stopPropagation).not.toHaveBeenCalled();
         controller.abort();
     });
+
+    it('存在普通或 ShadowRoot 选区（isCollapsed 为 true 但 toString 非空）时，纯 Control 不拦截 Ctrl+C 默认行为', () => {
+        const onHoverModifierLookup = vi.fn();
+        const paragraph = {tagName: 'P', isContentEditable: false};
+        const {documentTarget, windowTarget, controller} = setup({
+            config: {on: true, hotkey: 'Control', scanWithoutMouseMove: true},
+            onHoverModifierLookup,
+        });
+        documentTarget.emit('pointermove', trusted({pointerType: 'mouse', clientX: 40, clientY: 50, target: paragraph}));
+
+        // 1. 普通非折叠选区
+        windowTarget.selection = {isCollapsed: false, rangeCount: 1, toString: () => 'Hello'};
+        const normalCtrl = trusted({key: 'Control', code: 'ControlLeft', ctrlKey: true});
+        windowTarget.emit('keydown', normalCtrl);
+        expect(normalCtrl.preventDefault).not.toHaveBeenCalled();
+        expect(normalCtrl.stopPropagation).not.toHaveBeenCalled();
+        expect(onHoverModifierLookup).not.toHaveBeenCalled();
+        windowTarget.emit('keydown', trusted({key: 'c', code: 'KeyC', ctrlKey: true}));
+        windowTarget.emit('keyup', trusted({key: 'c', code: 'KeyC', ctrlKey: true}));
+        windowTarget.emit('keyup', trusted({key: 'Control', code: 'ControlLeft'}));
+
+        // 2. ShadowRoot 选区：Chromium 下 isCollapsed 为 true 但 rangeCount === 1 且 toString 非空
+        windowTarget.selection = {isCollapsed: true, rangeCount: 1, toString: () => '译文'};
+        const shadowCtrl = trusted({key: 'Control', code: 'ControlLeft', ctrlKey: true});
+        windowTarget.emit('keydown', shadowCtrl);
+        expect(shadowCtrl.preventDefault).not.toHaveBeenCalled();
+        expect(shadowCtrl.stopPropagation).not.toHaveBeenCalled();
+        expect(onHoverModifierLookup).not.toHaveBeenCalled();
+        windowTarget.emit('keydown', trusted({key: 'c', code: 'KeyC', ctrlKey: true}));
+        windowTarget.emit('keyup', trusted({key: 'c', code: 'KeyC', ctrlKey: true}));
+        windowTarget.emit('keyup', trusted({key: 'Control', code: 'ControlLeft'}));
+
+        // 3. 空白选区仍维持原有拦截行为
+        windowTarget.selection = {isCollapsed: false, rangeCount: 1, toString: () => '   '};
+        const emptyCtrl = trusted({key: 'Control', code: 'ControlLeft', ctrlKey: true});
+        windowTarget.emit('keydown', emptyCtrl);
+        expect(emptyCtrl.preventDefault).toHaveBeenCalledOnce();
+        expect(emptyCtrl.stopPropagation).toHaveBeenCalledOnce();
+        expect(onHoverModifierLookup).toHaveBeenCalledWith(40, 50, paragraph);
+        controller.abort();
+    });
 });

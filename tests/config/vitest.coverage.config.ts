@@ -287,6 +287,7 @@ export default defineConfig({
                 'src/core/config/nativeBatch.ts',
                 'src/core/i18n/messages/informationHighlight.ts',
                 'src/features/full-page-translation/content/visibleTranslation.ts',
+                'src/features/full-page-translation/content/singleSlotCopy.ts',
                 'src/features/information-highlight/content/readingText.ts',
                 'src/features/information-highlight/content/runtime.ts',
                 'src/features/information-highlight/domain/frequencyData.ts',

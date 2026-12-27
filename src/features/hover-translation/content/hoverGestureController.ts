@@ -63,14 +63,14 @@ function isEditableElementNode(node: EventTarget | null | undefined): boolean {
     return false;
 }
 
-/** 仅在存在非折叠且非空白的文本选区时返回 true，防止悬停修饰键覆盖用户手动划选。 */
+/** 仅在存在非空文本选区时返回 true（兼容 ShadowRoot 选区下 isCollapsed 为 true 的情况），防止悬停修饰键覆盖用户手动划选或复制。 */
 function hasManualNonCollapsedSelection(doc: Document, win: Window): boolean {
     const selection = typeof win.getSelection === 'function'
         ? win.getSelection()
         : typeof doc.getSelection === 'function'
             ? doc.getSelection()
             : null;
-    if (!selection || selection.isCollapsed || selection.rangeCount === 0) return false;
+    if (!selection || selection.rangeCount === 0) return false;
     return selection.toString().trim().length > 0;
 }
 
@@ -349,12 +349,14 @@ export class HoverGestureController {
             this.screen.gestureHotkey = shortcut.identity;
             if (this.deps.config.on) {
                 const inEditable = shortcut.pureModifierMask !== 0 && isEditableElementNode(event.target);
-                if (!inEditable) {
+                const hasSelection = !inEditable && shortcut.pureModifierMask !== 0
+                    && hasManualNonCollapsedSelection(this.deps.document, this.deps.window);
+                if (!inEditable && !hasSelection) {
                     event.preventDefault();
                     if (!allowPropagation) event.stopPropagation();
                 }
                 if (!wasShortcutComplete && shortcut.pureModifierMask !== 0 && this.screen.pointerKnown) {
-                    this.tryImmediateModifierHoverLookup(event);
+                    this.tryImmediateModifierHoverLookup(event, hasSelection);
                 }
             }
         } else if (this.screen.hotkeyPressed) {
@@ -364,13 +366,12 @@ export class HoverGestureController {
         }
     }
 
-    private tryImmediateModifierHoverLookup(event: KeyboardEvent): void {
+    private tryImmediateModifierHoverLookup(event: KeyboardEvent, hasSelection: boolean): void {
         if (!this.deps.onHoverModifierLookup && !this.deps.config.scanWithoutMouseMove) return;
         if (isEditableElementNode(event.target)
             || isEditableElementNode(this.deps.document.activeElement)
             || isEditableElementNode(this.screen.lastPointerTarget)) return;
-        if (hasManualNonCollapsedSelection(this.deps.document, this.deps.window)
-            || this.deps.hasActiveSelectionTranslationCandidate()) return;
+        if (hasSelection || this.deps.hasActiveSelectionTranslationCandidate()) return;
         this.deps.onHoverModifierLookup?.(this.screen.mouseX, this.screen.mouseY, this.screen.lastPointerTarget);
         if (this.deps.config.scanWithoutMouseMove) {
             this.screen.hasSlideTranslation = true;

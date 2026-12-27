@@ -12,6 +12,7 @@ import {getOpenShadowRoots} from '@/src/core/translation/public';
 import {cloneTranslationElementInert} from '@/src/core/translation/inertClone';
 import {resetPageDiscourseContext} from '@/src/services/translation/context/pageDiscourse';
 import {clearTranslationFailedHost} from '../core/hostMarkers';
+import {cleanupSingleSlotCopy} from './singleSlotCopy';
 // 槽身份属于状态层；同一无损解包规则同时服务 discovery 和 restore/discard。
 export {unwrapUnownedSingleTextSlots as normalizeOrphanedSingleSlots}
     from '@/src/features/full-page-translation/content/state';
@@ -206,6 +207,7 @@ export function restorePageTranslationContent(): void {
     resetPageDiscourseContext();
     resetAllBilingualArtifactHostWriteBudgets();
     restoreAllTranslations();
+    cleanupSingleSlotCopy();
     const roots: Node[] = [document.documentElement, ...getOpenShadowRoots(document.documentElement)];
     roots.forEach(clearOrphanedTranslationArtifacts);
 }

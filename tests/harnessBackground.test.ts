@@ -42,6 +42,8 @@ describe('reading assistant background ownership', () => {
         expect(await handler.handle({...request('r'), sessionId: 4}, sender())).toEqual({success: false, error: '无效的阅读请求'});
         expect(await handler.handle({...request('r'), anchorTurnId: 'bad id'}, sender())).toEqual({success: false, error: '无效的阅读请求'});
         expect(await handler.handle({...request('r'), anchorTurnId: 4}, sender())).toEqual({success: false, error: '无效的阅读请求'});
+        expect(await handler.handle({...request('r'), targetLanguage: 42}, sender())).toEqual({success: false, error: '无效的阅读请求'});
+        expect(await handler.handle({...request('r'), targetLanguage: 'x'.repeat(33)}, sender())).toEqual({success: false, error: '无效的阅读请求'});
         expect(await handler.handle({type: 'fluentReadHarness', action: 'cancel', requestId: 'unknown'}, sender())).toMatchObject({cancelled: true});
     });
 

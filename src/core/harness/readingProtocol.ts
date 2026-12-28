@@ -26,6 +26,8 @@ export interface ReadingRequest {
     requestId: string;
     selection: ReadingSelection;
     intent: HarnessActionId;
+    /** 本次划词卡片当前选中的目标语言覆盖（不修改全局配置）；缺省时后台使用 config.to。 */
+    targetLanguage?: string;
     /** 学习中心的定向任务，提示词在后台组装；question 仅保存用户可读的问题或造句。 */
     studyMode?: 'understand' | 'use' | 'sentence';
     question: string;

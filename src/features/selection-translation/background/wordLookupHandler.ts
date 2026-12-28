@@ -33,7 +33,7 @@ export interface WordCardTranslationRequest {
 
 export interface SelectionWordLookupDependencies {
     readonly ready?: Promise<void>;
-    readonly lookupWord: (word: string) => Promise<WordCardData | null>;
+    readonly lookupWord: (word: string, targetLanguage?: string) => Promise<WordCardData | null>;
     readonly getDefaultTargetLanguage: () => string;
     readonly translate: (request: WordCardTranslationRequest) => Promise<string | string[]>;
     readonly warn: (message: string, error: unknown) => void;
@@ -163,7 +163,7 @@ export function createSelectionWordLookupHandler(
                 message.targetLanguage,
                 dependencies.getDefaultTargetLanguage(),
             );
-            const card = await dependencies.lookupWord(word);
+            const card = await dependencies.lookupWord(word, targetLanguage);
             return {
                 success: true,
                 data: card

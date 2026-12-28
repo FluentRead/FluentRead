@@ -101,6 +101,7 @@ describe('issue #1031 Hugging Face Spaces 正文 iframe', () => {
             [`${spaceTop}/?__theme=dark#explore`, `${spaceFrame}?__theme=dark`],
             [spaceTop, `${spaceFrame}environments/math?view=details#rewards`],
             ['https://huggingface.co/spaces/Owner-2/Example-3', 'https://owner-2-example-3.hf.space/'],
+            ['https://huggingface.co/spaces/OpenEvals/local-llm-leaderboard', 'https://openevals-local-llm-leaderboard.static.hf.space/index.html'],
         ]) {
             expect(isSupportedEmbeddedTopUrl(top)).toBe(true);
             expect(isSupportedEmbeddedFrameUrl(frame)).toBe(true);
@@ -114,6 +115,8 @@ describe('issue #1031 Hugging Face Spaces 正文 iframe', () => {
             [spaceTop, 'https://fineenvs-rl-explorer.hf.space.evil.example/'],
             [spaceTop, 'https://evil.fineenvs-rl-explorer.hf.space/'],
             [spaceTop, 'https://hf.space/'],
+            [spaceTop, 'https://other-app.static.hf.space/'],
+            [spaceTop, 'https://evil.fineenvs-rl-explorer.static.hf.space/'],
             [spaceTop, 'https://fineenvs-rl-explorer.hf.space:8080/'],
             [spaceTop, 'https://user:password@fineenvs-rl-explorer.hf.space/'],
             [spaceTop, 'http://fineenvs-rl-explorer.hf.space/'],

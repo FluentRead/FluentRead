@@ -5499,3 +5499,64 @@ describe('候选扫描的失效 DOM 边界', () => {
         });
     });
 });
+
+describe('带有读屏副本的分行标题', () => {
+    const headingMarkup = '<span class="visually-hidden">Turn AI into a competitive advantage.</span>' +
+        '<span aria-hidden="true">Turn AI into</span><span aria-hidden="true">a competitive</span>' +
+        '<span aria-hidden="true">advantage.</span>';
+
+    it.each(['content', 'all'] as const)('一次发现标题的可见正文（%s）', scope => {
+        const {document} = page(`<main><h2 id="title">\n${headingMarkup}<!-- 第三方排版注释 -->\n</h2></main>`);
+        const heading = document.querySelector<HTMLElement>('#title')!;
+        const core = new TranslationCandidateCore({scope});
+        expect(core.discover(document).map(candidate => candidate.element)).toEqual([heading]);
+        expect(core.resolve(heading.lastElementChild!.firstChild)?.element).toBe(heading);
+        expect(extractTranslationText(heading)).toBe('Turn AI into a competitive advantage.');
+        const snapshot = createTranslationSourceSnapshot(heading);
+        expect(snapshot.slots.map(slot => slot.source)).toEqual(['Turn AI into', 'a competitive', 'advantage.']);
+        expect(buildWholeBlockTranslationSource(snapshot)).toBe('Turn AI into a competitive advantage.');
+        expect(snapshot.clone.querySelector('.visually-hidden')).toBeNull();
+        const translation = document.createElement('span');
+        translation.setAttribute('data-fr-translation-owned', 'true');
+        translation.textContent = '把 AI 变成竞争优势。';
+        heading.prepend(translation);
+        expect(extractTranslationText(heading)).toBe('Turn AI into a competitive advantage.');
+        translation.remove();
+        const line = heading.lastElementChild!;
+        const original = line.firstChild!;
+        const slot = document.createElement('span');
+        slot.className = 'fluent-read-single-slot';
+        slot.setAttribute('data-fr-translation-owned', 'true');
+        slot.setAttribute('translate', 'no');
+        slot.append(original);
+        line.append(slot);
+        const protection = {sourceTextSlotHosts: new Set<Element>([slot])};
+        expect(evaluateHardGuard(line).prune).toBe(false);
+        expect(extractTranslationText(heading, undefined, undefined, protection))
+            .toBe('Turn AI into a competitive advantage.');
+        slot.replaceWith(original);
+        heading.lastElementChild!.textContent = 'strength.';
+        expect(extractTranslationText(heading)).toBe('Turn AI into a competitive strength.');
+    });
+
+    it.each([
+        ['nav', headingMarkup],
+        ['h2', headingMarkup.replace('class="visually-hidden"', '')],
+        ['h2', headingMarkup + '<em>其他辅助信息</em>'],
+        ['h2', headingMarkup.replace('Turn AI into a competitive advantage.', '')],
+        ['h2', headingMarkup.replace('Turn AI into a competitive advantage.', '<strong>Readable copy</strong>')],
+        ['h2', headingMarkup.replace('Turn AI into</span>', '<strong>Turn AI into</strong></span>')],
+        ['h2', headingMarkup.replace('Turn AI into</span>', '<span class="fluent-read-single-slot">Turn AI into</span></span>')],
+        ['h2', headingMarkup.replace('Turn AI into</span>', '<span class="fluent-read-single-slot" data-fr-translation-owned="true">Turn AI into</span><span>extra</span></span>')],
+        ['h2', headingMarkup.replace('a competitive</span>', 'a competitive</span> stray text ').replace('visually-hidden','sr-only')],
+        ['h2', '<span class="sr-only">Read this accessible title.</span>' + '<span aria-hidden="true">Words</span>'.repeat(12)],
+        ['h2', '<span class="sr-only">Read this accessible title.</span><span aria-hidden="true">One line</span><span data-fr-translation-owned="true"></span>'],
+        ['h2', '<span aria-hidden="true">Decorative lettering</span><span aria-hidden="true">More decoration</span>'],
+        ['h2', headingMarkup.replace(/aria-hidden="true"/gu, 'aria-hidden="true" hidden')],
+        ['h2', headingMarkup.replace(/aria-hidden="true"/gu, 'aria-hidden="true" translate="no"')],
+    ])('保留隐藏和禁译规则（%s）', (tag, markup) => {
+        const {document} = page(`<main><${tag}>${markup}</${tag}></main>`);
+        const marked = Array.from(document.querySelectorAll('[aria-hidden="true"]'));
+        expect(marked.every(node => evaluateHardGuard(node).prune)).toBe(true);
+    });
+});

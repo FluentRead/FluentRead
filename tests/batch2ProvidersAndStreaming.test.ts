@@ -541,6 +541,26 @@ describe('Batch 2 native LLM provider SSE wiring', () => {
 });
 
 describe('Batch 2 openai-transport single-pass read, SSE chunk buffer & scheduled array concurrency', () => {
+    it('keeps visible text from segmented Chat SSE deltas in both the preview and final translation', async () => {
+        const deltas: string[] = [];
+        const content = [
+            {type: 'text', text: '你'},
+            {type: 'reasoning', text: 'private'},
+            {type: 'text', text: '好'},
+        ];
+        setRuntimeFetch(async () => sseResponse([
+            `data: ${JSON.stringify({choices: [{delta: {content}}]})}\n\n`,
+            'data: {"choices":[{"delta":{"content":"！"},"finish_reason":"stop"}]}\n\n',
+            'data: [DONE]\n\n',
+        ]));
+        const result = await translateOpenAICompatible(
+            makeStreamingMessage(services.openai, {}, '["Hello!"]', delta => deltas.push(delta)),
+            standaloneOpenAIExecution,
+        );
+        expect(result).toBe('你好！');
+        expect(deltas).toEqual(['你好', '！']);
+    });
+
     it('handles multi-chunk SSE lines, tail bytes, response.text() failures, and scheduled quotaScope concurrency', async () => {
         const encoded = new TextEncoder().encode('data: {"choices":[{"delta":{"content":"甲');
         const splitAt = encoded.length - 1;

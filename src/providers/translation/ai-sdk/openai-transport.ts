@@ -8,6 +8,7 @@
  */
 
 import {stripTranslationReasoning as contentPostHandler} from '@/src/core/translation/prompts';
+import {readOpenAICompatibleText, type OpenAICompatibleMessageContent} from './openai-response-text';
 import {normalizeChatCompletionRequest} from './chatCompletionRequest';
 import {buildOpenAIChatPayload} from '@/src/services/translation/templates';
 import {services} from '@/src/core/config/catalog';
@@ -121,7 +122,7 @@ interface OpenAISseChunk {
   model?: unknown;
   usage?: unknown;
   choices?: Array<{
-    delta?: {content?: unknown; refusal?: unknown};
+    delta?: {content?: OpenAICompatibleMessageContent; refusal?: unknown};
     finish_reason?: unknown;
   }>;
 }
@@ -195,9 +196,10 @@ async function readOpenAISseStream(
     if (typeof choice.delta?.refusal === 'string' && choice.delta.refusal) {
       refusalParts.push(choice.delta.refusal);
     }
-    if (typeof choice.delta?.content === 'string' && choice.delta.content) {
-      contentParts.push(choice.delta.content);
-      onTextDelta(choice.delta.content);
+    const text = readOpenAICompatibleText(choice.delta?.content);
+    if (text) {
+      contentParts.push(text);
+      onTextDelta(text);
     }
   });
   if (!sawEvent) {

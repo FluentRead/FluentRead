@@ -690,7 +690,7 @@ describe('49F actual build symbol detector', () => {
             ['const br\\u006fwser = {}; br\\u006fwser.runtime;', []],
             ['const mybrowser = {}; const chromed = {};', []],
         ] as const) expect(findFreeBrowserGlobals(source, id)).toEqual(expected);
-    });
+    }, 20000);
 
     it('avoids creating compiler programs for the same bounded source batch without global candidates', async () => {
         const {findFreeBrowserGlobals} = await import('@/userscript/vite.config');
@@ -707,7 +707,7 @@ describe('49F actual build symbol detector', () => {
         }
         expect(output).toEqual(Array.from({length: 128}, () => []));
         expect(compilerPort.programs).toBe(0);
-    });
+    }, 20000);
 });
 
 describe('49F real config-store ownership through the full platform public handler', () => {

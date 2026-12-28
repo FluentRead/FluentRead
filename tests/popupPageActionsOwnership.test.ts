@@ -368,6 +368,54 @@ it('manages toggleHighlight ownership, non-boolean snapshots, guards, and late r
   pendingTab.resolve({id:7,url:'https://example.com/a'});await run3
   expect(f2.send).not.toHaveBeenCalled()
 })
+it('manages setHighlightVisibility guards, snapshot sync, enable hint, failure notice, and invalidation cleanly', async () => {
+  const f = setup()
+  f.state.highlightEnabled = false
+  f.state.highlightSupported = true
+  // Guard: disabled / savingRule / busy / unsupported / inactive
+  f.config.on = false
+  await f.actions.setHighlightVisibility(true)
+  expect(f.send).not.toHaveBeenCalled()
+  f.config.on = true
+  // Show while disabled sends enable: true and applies hidden state
+  f.send.mockResolvedValueOnce({success: true, state: {enabled: true, phase: 'active', hidden: false}})
+  await f.actions.setHighlightVisibility(false)
+  expect(f.send).toHaveBeenLastCalledWith(7, {type: 'SET_INFORMATION_HIGHLIGHT_VISUAL_HIDDEN', hidden: false, enable: true})
+  expect(f.state.highlightEnabled).toBe(true)
+  expect(f.state.highlightHidden).toBe(false)
+  // Hide while enabled sends enable: false
+  f.send.mockResolvedValueOnce({success: true, state: {enabled: true, phase: 'active', hidden: true}})
+  await f.actions.setHighlightVisibility(true)
+  expect(f.send).toHaveBeenLastCalledWith(7, {type: 'SET_INFORMATION_HIGHLIGHT_VISUAL_HIDDEN', hidden: true, enable: false})
+  expect(f.state.highlightHidden).toBe(true)
+  // Failure response triggers notice and keeps state synced
+  f.send.mockResolvedValueOnce({success: false, state: {enabled: true, phase: 'active', hidden: true}})
+  await f.actions.setHighlightVisibility(false)
+  expect(f.notice).toHaveBeenCalledTimes(1)
+  // Thrown send triggers notice and clears busy
+  f.send.mockRejectedValueOnce(new Error('tab gone'))
+  await f.actions.setHighlightVisibility(true)
+  expect(f.notice).toHaveBeenCalledTimes(2)
+  expect(f.state.highlightBusy).toBe(false)
+  // Invalidation while awaiting target or response drops late result
+  const pendingTab = deferred<any>()
+  f.getTab.mockReturnValueOnce(pendingTab.promise)
+  const aborted1 = f.actions.setHighlightVisibility(true); await settle()
+  f.actions.invalidate()
+  pendingTab.resolve({id: 7, url: 'https://example.com/a'}); await aborted1
+  const pendingSend = deferred<any>()
+  f.send.mockReturnValueOnce(pendingSend.promise)
+  const aborted2 = f.actions.setHighlightVisibility(false); await settle()
+  f.actions.invalidate()
+  pendingSend.resolve({success: true, state: {enabled: true, phase: 'active', hidden: false}}); await aborted2
+  expect(f.state.highlightHidden).toBe(true)
+  const pendingReject = deferred<any>()
+  f.send.mockReturnValueOnce(pendingReject.promise)
+  const aborted3 = f.actions.setHighlightVisibility(false); await settle()
+  f.actions.invalidate()
+  pendingReject.reject(new Error('late')); await aborted3
+  expect(f.notice).toHaveBeenCalledTimes(2)
+})
 
 describe('本地 file:// 页面始终支持并按浏览器文件权限诊断引导（#1532）', () => {
   it('默认直接支持 file://，按 isAllowedFileSchemeAccess 区分缺权限与需刷新，授权后正常翻译与恢复', async () => {

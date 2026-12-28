@@ -1618,24 +1618,36 @@ describe('Popup 快捷键提示与能力边界',()=>{
   it('当前页智能高亮按钮复用页面状态与既有消息协议切换开关，并在不支持、失败或失活时优雅降级',async()=>{
     // 1) 从 getFullPageTranslationState 直接同步高亮初始状态并通过 SET_INFORMATION_HIGHLIGHT_ENABLED 切换
     send.mockImplementation(async(_id,message)=>{
-      if(message.type==='getFullPageTranslationState') return {status:'success',isTranslated:false,documentToken:'doc-h1',informationHighlight:{enabled:true,phase:'active'},informationHighlightSupported:true}
-      if(message.type==='SET_INFORMATION_HIGHLIGHT_ENABLED') return {success:true,state:{enabled:message.enabled,phase:message.enabled?'active':'idle'}}
+      if(message.type==='getFullPageTranslationState') return {status:'success',isTranslated:false,documentToken:'doc-h1',informationHighlight:{enabled:true,phase:'active',hidden:false},informationHighlightSupported:true}
+      if(message.type==='SET_INFORMATION_HIGHLIGHT_ENABLED') return {success:true,state:{enabled:message.enabled,phase:message.enabled?'active':'idle',hidden:false}}
+      if(message.type==='SET_INFORMATION_HIGHLIGHT_VISUAL_HIDDEN') return {success:true,state:{enabled:true,phase:'active',hidden:message.hidden}}
       return {status:'success'}
     })
     await mount()
     const btn=()=>document.querySelector<HTMLButtonElement>('[data-testid="popup-information-highlight"]')!
+    const eye=()=>document.querySelector<HTMLButtonElement>('[data-testid="popup-information-highlight-visibility"]')
     const slot=()=>document.querySelector<HTMLElement>('.translation-meta .translation-tools .display-mode-slot')!
     expect(document.querySelector('.information-highlight-row')).toBeNull()
     expect(btn()).not.toBeNull()
+    expect(eye()).not.toBeNull()
     expect(btn().closest('.display-mode-slot')).toBe(slot())
-    expect(slot().getAttribute('data-tool-count')).toBe('3')
+    expect(slot().getAttribute('data-tool-count')).toBe('4')
     expect(slot().contains(button('page-font-entry'))).toBe(true)
     expect(slot().contains(button('popup-display-mode'))).toBe(true)
     expect(btn().getAttribute('aria-checked')).toBe('true')
     expect(btn().classList.contains('is-active')).toBe(true)
     expect(btn().getAttribute('aria-description')).toBe('informationHighlight.phase.active')
+    expect(eye()!.getAttribute('aria-checked')).toBe('true')
+    await eventOf(eye()!)();await drain()
+    expect(send).toHaveBeenCalledWith(7,{type:'SET_INFORMATION_HIGHLIGHT_VISUAL_HIDDEN',hidden:true,enable:false},{frameId:0})
+    expect(eye()!.getAttribute('aria-checked')).toBe('false')
+    await eventOf(eye()!)();await drain()
+    expect(send).toHaveBeenCalledWith(7,{type:'SET_INFORMATION_HIGHLIGHT_VISUAL_HIDDEN',hidden:false,enable:false},{frameId:0})
+    expect(eye()!.getAttribute('aria-checked')).toBe('true')
     await eventOf(btn())();await drain()
     expect(send).toHaveBeenCalledWith(7,{type:'SET_INFORMATION_HIGHLIGHT_ENABLED',enabled:false},{frameId:0})
+    expect(eye()).toBeNull()
+    expect(slot().getAttribute('data-tool-count')).toBe('3')
     expect(btn().getAttribute('aria-checked')).toBe('false')
     expect(btn().classList.contains('is-active')).toBe(false)
     expect(btn().getAttribute('aria-description')).toBe('informationHighlight.phase.idle')
@@ -1643,6 +1655,7 @@ describe('Popup 快捷键提示与能力边界',()=>{
     expect(send).toHaveBeenCalledWith(7,{type:'SET_INFORMATION_HIGHLIGHT_ENABLED',enabled:true},{frameId:0})
     expect(btn().getAttribute('aria-checked')).toBe('true')
     expect(btn().classList.contains('is-active')).toBe(true)
+    expect(eye()).not.toBeNull()
     state.config.disabledExtensionDomains=['example.com'];await drain()
     expect(btn().hasAttribute('disabled')).toBe(true)
     expect(btn().getAttribute('aria-description')).toBe('informationHighlight.siteDisabled')

@@ -689,6 +689,7 @@ footer > button { justify-self: end; }
 .display-mode-slot { display: flex; flex: none; align-items: center; justify-content: flex-end; gap: 3px; width: auto; }
 .display-mode-slot[data-tool-count="2"] { gap: 3px; }
 .display-mode-slot[data-tool-count="3"] { gap: 2px; }
+.display-mode-slot[data-tool-count="4"] { gap: 1px; }
 .display-mode-button {
   display: grid; flex: none; place-items: center; box-sizing: border-box; width: 24px; height: 26px; padding: 2px;
   border: 1px solid transparent; border-radius: var(--fr-radius-xs, 6px); color: var(--brand); background: var(--surface-soft); cursor: pointer;
@@ -696,6 +697,7 @@ footer > button { justify-self: end; }
 }
 .display-mode-button:active:not(:disabled) { transform: scale(.96); }
 :where(.display-mode-slot[data-tool-count="3"]) .display-mode-button { width: 22px; padding: 1px; }
+:where(.display-mode-slot[data-tool-count="4"]) .display-mode-button { width: 19px; padding: 1px; }
 .page-font-entry { flex: none; }
 .page-font-entry.is-browser-default { border-color: var(--brand); background: var(--brand-soft); }
 .page-font-error { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 3px 8px; margin-top: 8px; padding: 5px 8px; border-radius: 8px; color: var(--fr-danger); background: var(--fr-danger-soft); font-size: 12px; line-height: 1.4; text-align: center; }
@@ -794,6 +796,7 @@ footer > button { justify-self: end; }
 .popup-label-tooltip-copy { white-space: pre-line; }
 .display-mode-button svg { display: block; width: 18px; height: 18px; flex: none; }
 :where(.display-mode-slot[data-tool-count="3"]) .display-mode-button svg { width: 15px; height: 15px; }
+:where(.display-mode-slot[data-tool-count="4"]) .display-mode-button svg { width: 14px; height: 14px; }
 .display-mode-button:hover:not(:disabled) { border-color: var(--brand); background: var(--brand-soft); }
 .display-mode-button:focus-visible { outline: var(--fr-focus-width, 2px) solid var(--fr-focus-color, var(--brand-strong)); outline-offset: 2px; }
 .display-mode-button:disabled { color: var(--muted); opacity: .55; cursor: default; }
@@ -801,6 +804,11 @@ footer > button { justify-self: end; }
 :root[data-popup-root][data-interface-skin-kind="craft"][data-interface-skin] .display-mode-button.information-highlight-entry:not(.is-active) { color: var(--skin-muted, var(--muted)); }
 .display-mode-button.information-highlight-entry svg { width: 16px; height: 16px; }
 :where(.display-mode-slot[data-tool-count="3"]) .display-mode-button.information-highlight-entry svg { width: 14px; height: 14px; }
+:where(.display-mode-slot[data-tool-count="4"]) .display-mode-button.information-highlight-entry svg { width: 13px; height: 13px; }
+.display-mode-button.information-highlight-visibility-entry { flex: none; color: var(--muted); }
+.display-mode-button.information-highlight-visibility-entry:hover:not(:disabled) { border-color: var(--brand); color: var(--brand-strong); background: var(--brand-soft); }
+.display-mode-button.information-highlight-visibility-entry.is-active { border-color: var(--brand); color: var(--brand); }
+.display-mode-button.information-highlight-visibility-entry:disabled { color: var(--muted); opacity: .48; cursor: not-allowed; }
 .display-mode-button.information-highlight-entry:hover:not(:disabled),
 :root[data-popup-root][data-interface-skin-kind="craft"][data-interface-skin] .display-mode-button.information-highlight-entry:hover:not(:disabled) {
   border-color: var(--skin-brand, var(--brand));
@@ -924,9 +932,11 @@ footer > button { justify-self: end; }
   :root .popup-shell[data-interface-skin] .translation-meta > .site-rule-row[data-popup-module="siteRule"] { flex: 1 1 280px; }
   :root .popup-shell .display-mode-button { width: 46px; height: 46px; flex-shrink: 0; }
   :root .popup-shell .information-highlight-entry svg { width: 18px; height: 18px; }
+  :root .popup-shell .information-highlight-visibility-entry svg { width: 18px; height: 18px; }
   :root .popup-shell .information-highlight-entry.is-active::after { top: 6px; right: 6px; width: 6px; height: 6px; }
   :root .popup-shell .display-mode-slot[data-tool-count="2"] { gap: 6px; flex-basis: max(98px, var(--popup-secondary-action-width)); width: max(98px, var(--popup-secondary-action-width)); }
   :root .popup-shell .display-mode-slot[data-tool-count="3"] { gap: 4px; flex-basis: max(146px, var(--popup-secondary-action-width)); width: max(146px, var(--popup-secondary-action-width)); }
+  :root .popup-shell .display-mode-slot[data-tool-count="4"] { gap: 4px; flex-basis: max(196px, var(--popup-secondary-action-width)); width: max(196px, var(--popup-secondary-action-width)); }
 }
 
 /* Firefox Android 的固定扩展容器可能报告 fine pointer；已确认的 Android 容器仍使用与 coarse 相同的触摸命中预算。 */

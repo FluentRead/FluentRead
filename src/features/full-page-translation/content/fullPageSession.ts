@@ -14,6 +14,7 @@ import {createFullPageRequestSessionState, disposeFullPageRequestSession, type F
 import type {FullPageTranslationCacheEntry, FullPageTranslationConfigSnapshot} from './translationRequest';
 import type {FullPageLifecycleRetry} from './translationStability';
 import {cancelQueuedFullPageCommits, resetViewportScrollDirections, type FullPageScrollController} from './viewportStability';
+import type {SameOriginIframeCoordinator} from './sameOriginIframes';
 
 export interface FullPageSession extends FullPageRequestSessionState, ModalPrioritySession, FullPageQueueState {
     dispose(): void;
@@ -46,6 +47,10 @@ export interface FullPageSession extends FullPageRequestSessionState, ModalPrior
     outcomes: ReturnType<typeof createFullPageOutcomeRegistry<HTMLElement>>;
     unsubscribeOutcomeChanges: () => void;
     observer: IntersectionObserver;
+    /** 同源子文档专属的可见性观察器，确保候选用各自 iframe 的视口判定可见性。 */
+    iframeObservers: Map<Document, IntersectionObserver>;
+    /** 可见同源 iframe 的懒挂载与导航复核协调器；站点禁用或子帧内运行时为 null。 */
+    sameOriginIframes: SameOriginIframeCoordinator | null;
     mutationObserver: MutationObserver;
     shadowEventController: AbortController;
     /** 可见性锚点 -> 等待该锚点进入视口的候选。 */
@@ -134,6 +139,8 @@ export function createFullPageSessionState(ports: FullPageSessionPorts): FullPag
         outcomes: createFullPageOutcomeRegistry<HTMLElement>(),
         unsubscribeOutcomeChanges: () => {},
         observer: ports.observer,
+        iframeObservers: new Map(),
+        sameOriginIframes: null,
         mutationObserver: ports.mutationObserver,
         shadowEventController: new AbortController(),
         roots: new Set(),
@@ -196,6 +203,10 @@ export function createFullPageSessionState(ports: FullPageSessionPorts): FullPag
             ports.clearTimeout(timer);
             if (boundaryTimer !== undefined) ports.clearTimeout(boundaryTimer);
         });
+        session.sameOriginIframes?.dispose(false);
+        session.sameOriginIframes = null;
+        session.iframeObservers.forEach((docObserver) => docObserver.disconnect());
+        session.iframeObservers.clear();
         session.observer.disconnect();
         session.mutationObserver.disconnect();
         session.shadowEventController.abort();

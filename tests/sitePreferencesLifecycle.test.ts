@@ -201,7 +201,7 @@ describe('网站偏好真实 SFC 编辑与保存', () => {
     });
 
     it('支持按偏好维度筛选网站列表并在重新添加时重置筛选', async () => {
-        await mount({
+        const props = await mount({
             alwaysTranslateDomains: ['alpha.com'],
             disabledExtensionDomains: ['beta.com'],
             floatingBallDisabledDomains: ['gamma.com'],
@@ -210,18 +210,32 @@ describe('网站偏好真实 SFC 编辑与保存', () => {
             informationHighlightDisabledDomains: ['zeta.com'],
         });
         const chips = [...host.querySelectorAll<HTMLButtonElement>('.preference-filters button')];
-        expect(chips).toHaveLength(7);
+        expect(chips).toHaveLength(8);
         chips[1]!.click(); await settle();
         expect(host.querySelectorAll('[data-site-preference]')).toHaveLength(1);
         expect(get('[data-site-preference]').getAttribute('data-site-preference')).toBe('alpha.com');
         chips[2]!.click(); await settle();
         expect(get('[data-site-preference]').getAttribute('data-site-preference')).toBe('beta.com');
         chips[5]!.click(); await settle();
-        expect(get('[data-site-preference]').getAttribute('data-site-preference')).toBe('epsilon.com');
+        expect(host.querySelectorAll('[data-site-preference]')).toHaveLength(0);
         chips[6]!.click(); await settle();
+        expect(get('[data-site-preference]').getAttribute('data-site-preference')).toBe('epsilon.com');
+        chips[7]!.click(); await settle();
         expect(get('[data-site-preference]').getAttribute('data-site-preference')).toBe('zeta.com');
         chips[0]!.click(); await settle();
         expect(host.querySelectorAll('[data-site-preference]')).toHaveLength(6);
+
+        // 添加并切换“禁用同源内嵌框架翻译”偏好
+        await input('[data-select-port]', 'iframe-disabled', 'change');
+        await submit('https://www.alibabacloud.com/en/pricing');
+        expect(props.settings.sameOriginIframeDisabledDomains).toEqual(['alibabacloud.com']);
+        chips[5]!.click(); await settle();
+        expect(get('[data-site-preference]').getAttribute('data-site-preference')).toBe('alibabacloud.com');
+        const iframeCheckbox = get<HTMLInputElement>('[data-site-preference="alibabacloud.com"] input[aria-label*="alibabacloud.com"][aria-label*="iframe"], [data-site-preference="alibabacloud.com"] .preference-chip:nth-child(5) input');
+        iframeCheckbox.checked = false;
+        iframeCheckbox.dispatchEvent(new window.Event('change'));
+        await settle();
+        expect(props.settings.sameOriginIframeDisabledDomains).toEqual([]);
     });
 
     it('支持为网站添加并切换智能高亮三态偏好（跟随全局 / 自动开启 / 自动关闭）与撤销恢复', async () => {

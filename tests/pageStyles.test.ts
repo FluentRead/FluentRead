@@ -3,7 +3,7 @@ import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 import {TRANSLATION_APPEARANCE_STYLE_ID} from '@/src/app/content/translationAppearance';
 import reencounterStyles from '@/src/ui/styles/vocabulary-reencounter.css?inline';
 import translationDisplayStyles from '@/src/ui/styles/translation-display.css?inline';
-import {prepareTranslationStyleRoot, subscribeTranslationStyleRoots} from '@/src/features/full-page-translation/content/styleRoots';
+import {attachTranslationDocumentStyles, prepareTranslationStyleRoot, subscribeTranslationStyleRoots} from '@/src/features/full-page-translation/content/styleRoots';
 
 type AppearanceConfig = {translationAppearance: unknown};
 
@@ -298,5 +298,50 @@ describe('页面公共样式与译文外观生命周期', () => {
         removeFromRoot();
         expect(document.getElementById('fluent-read-page-styles')).toBeNull();
         expect(root.querySelector('style[data-fr-translation-owned="true"]')).toBeNull();
+    });
+
+    it('为同源子文档安装并清理公共样式与外观更新，忽略顶层文档及无挂载目标文档', async () => {
+        const {installPageStyles} = await import('@/src/app/content/pageStyles');
+        const remove = installPageStyles(context());
+
+        // 顶层文档被忽略
+        const detachSame = attachTranslationDocumentStyles(document);
+        detachSame();
+        expect(document.querySelectorAll('#fluent-read-page-styles')).toHaveLength(1);
+
+        // 带 head 的子文档安装样式并响应外观更新、重复清理与重复挂载
+        const child = parseHTML('<!doctype html><html><head></head><body><p>Child</p></body></html>').document as unknown as Document;
+        const detachChild = attachTranslationDocumentStyles(child);
+        expect(child.getElementById('fluent-read-page-styles')).not.toBeNull();
+        expect(child.getElementById(TRANSLATION_APPEARANCE_STYLE_ID)?.textContent).toContain('#ef4776');
+
+        // 重复安装到已有样式节点的子文档直接返回空操作
+        const detachDuplicate = attachTranslationDocumentStyles(child);
+        detachDuplicate();
+        expect(child.querySelectorAll('#fluent-read-page-styles')).toHaveLength(1);
+
+        // 外观更新同步到子文档
+        [...mocks.listeners].forEach(l => l({translationAppearance: {textColor: '#0f766e'}}));
+        expect(child.getElementById(TRANSLATION_APPEARANCE_STYLE_ID)?.textContent).toContain('#0f766e');
+
+        detachChild();
+        detachChild();
+        expect(child.getElementById('fluent-read-page-styles')).toBeNull();
+        expect(child.getElementById(TRANSLATION_APPEARANCE_STYLE_ID)).toBeNull();
+
+        // 无 head 时挂载到 documentElement；既无 head 又无 documentElement 时安全忽略
+        const headless = parseHTML('<html><body></body></html>').document as unknown as Document;
+        Object.defineProperty(headless, 'head', {configurable: true, get: () => null});
+        attachTranslationDocumentStyles(headless);
+        expect(headless.getElementById('fluent-read-page-styles')?.parentNode).toBe(headless.documentElement);
+
+        const emptyDoc = {head: null, documentElement: null} as unknown as Document;
+        const detachEmpty = attachTranslationDocumentStyles(emptyDoc);
+        detachEmpty();
+
+        // 父级卸载自动清理尚未手动释放的子文档样式与外观订阅
+        remove();
+        expect(headless.getElementById('fluent-read-page-styles')).toBeNull();
+        expect(mocks.listeners.size).toBe(0);
     });
 });

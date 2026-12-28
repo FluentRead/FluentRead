@@ -14,7 +14,7 @@ import reencounterStyles from '@/src/ui/styles/vocabulary-reencounter.css?inline
 import {AdoptedStyleSheetPool} from './adoptedStyleSheetPool';
 import {syncTranslationAppearanceCss} from './translationAppearance';
 import {buildTranslationAppearanceCss} from '@/src/core/config/translationAppearance';
-import {subscribeTranslationStyleRoots} from '@/src/features/full-page-translation/content/public';
+import {subscribeTranslationDocumentStyles, subscribeTranslationStyleRoots} from '@/src/features/full-page-translation/content/public';
 import {ensureAppShadowUiDefaults} from './shadowUiDefaults';
 
 export interface InstallPageStylesOptions {
@@ -35,6 +35,7 @@ export function installPageStyles(ctx: ContentScriptContext, options?: InstallPa
     let installed = false;
     let removed = false;
     let detachInvalidation: (() => void) | undefined;
+    const childDocumentCleanups = new Set<() => void>();
 
     const ensureInstalled = (): void => {
         if (removed || installed) return;
@@ -54,6 +55,31 @@ export function installPageStyles(ctx: ContentScriptContext, options?: InstallPa
     const unsubscribeRoots = subscribeTranslationStyleRoots(root => {
         ensureInstalled();
         shadowPool?.attach(root);
+    });
+    const unsubscribeChildDocuments = subscribeTranslationDocumentStyles((childDoc) => {
+        if (childDoc === document) return () => undefined;
+        ensureInstalled();
+        const mountTarget = childDoc.head ?? childDoc.documentElement;
+        if (!mountTarget || !baseCss) return () => undefined;
+        const existingChild = childDoc.getElementById('fluent-read-page-styles');
+        if (existingChild) return () => undefined;
+        const childStyle = childDoc.createElement('style');
+        childStyle.id = 'fluent-read-page-styles';
+        childStyle.setAttribute('data-fr-translation-owned', 'true');
+        childStyle.textContent = baseCss;
+        mountTarget.appendChild(childStyle);
+        syncTranslationAppearanceCss(childDoc, appearanceCss);
+        const unsubscribeAppearance = subscribeConfig((nextConfig) => {
+            syncTranslationAppearanceCss(childDoc, buildTranslationAppearanceCss(nextConfig.translationAppearance));
+        });
+        const cleanupChild = () => {
+            childDocumentCleanups.delete(cleanupChild);
+            unsubscribeAppearance();
+            childStyle.remove();
+            syncTranslationAppearanceCss(childDoc, '');
+        };
+        childDocumentCleanups.add(cleanupChild);
+        return cleanupChild;
     });
     const unsubscribe = subscribeConfig((nextConfig) => {
         if (!installed) return;
@@ -81,6 +107,8 @@ export function installPageStyles(ctx: ContentScriptContext, options?: InstallPa
         document.removeEventListener(ENSURE_PAGE_STYLES_EVENT, onEnsure);
         unsubscribe();
         unsubscribeRoots();
+        unsubscribeChildDocuments();
+        for (const cleanupChild of Array.from(childDocumentCleanups)) cleanupChild();
         if (installed) {
             shadowPool!.dispose();
             style!.remove();

@@ -208,6 +208,7 @@ export class Config {
     translationOnlyDomains: string[]; // 仅显示译文的网站；其他网站继续沿用全局 display
     informationHighlightEnabledDomains: string[]; // 自动开启智能高亮的可注册域名（eTLD+1）
     informationHighlightDisabledDomains: string[]; // 自动关闭智能高亮的可注册域名（eTLD+1）
+    sameOriginIframeDisabledDomains: string[]; // 关闭可见同源 iframe 跟随全文翻译的可注册域名（eTLD+1）
     siteAdaptation: SiteAdaptationSettings; // 网站内容范围、保护区域及本地 JSON 适配规则
     from: string;
     to: string;
@@ -476,6 +477,7 @@ export class Config {
         this.translationOnlyDomains = [];
         this.informationHighlightEnabledDomains = [];
         this.informationHighlightDisabledDomains = [];
+        this.sameOriginIframeDisabledDomains = [];
         this.siteAdaptation = normalizeSiteAdaptationSettings(undefined);
         this.from = defaultOption.from;
         this.to = defaultOption.to;

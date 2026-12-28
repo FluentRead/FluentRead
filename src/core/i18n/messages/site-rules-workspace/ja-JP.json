@@ -7,6 +7,8 @@
   "prefs.disabledTip": "このサイトで拡張機能を無効化します（自動翻訳より優先し、他の設定は保持）",
   "prefs.hiddenTip": "このサイトでフローティングボタンのみ非表示にします",
   "prefs.singleTip": "このサイトのみ「訳文のみ表示」を使い、他は全体設定に従います",
+  "prefs.iframeDisabledLabel": "同一オリジン iframe を除外",
+  "prefs.iframeDisabledTip": "このサイトの可視な同一オリジン iframe でページ翻訳への追従を無効にします（既定は有効。クロスオリジン iframe は許可リストのみ）",
   "prefs.highlightLabel": "スマートハイライト",
   "prefs.highlightDefault": "全体設定に従う",
   "prefs.highlightOn": "スマートハイライトを自動有効",

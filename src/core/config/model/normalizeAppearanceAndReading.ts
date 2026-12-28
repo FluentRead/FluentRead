@@ -122,6 +122,9 @@ export function normalizeAppearanceAndReadingConfig(normalized: Config, source: 
     normalized.informationHighlightDisabledDomains = normalizeSiteDomains(
         stripLegacyWildcardSiteDomains(source, source.informationHighlightDisabledDomains),
     );
+    normalized.sameOriginIframeDisabledDomains = normalizeSiteDomains(
+        stripLegacyWildcardSiteDomains(source, source.sameOriginIframeDisabledDomains),
+    );
     normalized.siteAdaptation = normalizeSiteAdaptationSettings(source.siteAdaptation);
     normalized.shareCard = normalizeShareCardPreferences(source.shareCard);
     normalized.interfaceSkin = normalizeInterfaceSkin(source.interfaceSkin);

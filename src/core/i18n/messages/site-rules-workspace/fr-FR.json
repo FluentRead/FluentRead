@@ -7,6 +7,8 @@
   "prefs.disabledTip": "Désactiver l'extension sur ce site (prioritaire sur la traduction auto ; conserve les autres préférences)",
   "prefs.hiddenTip": "Masquer uniquement le bouton flottant sur ce site",
   "prefs.singleTip": "Afficher uniquement la traduction sur ce site ; les autres suivent le mode global",
+  "prefs.iframeDisabledLabel": "Ignorer les iframes même origine",
+  "prefs.iframeDisabledTip": "Empêcher les iframes visibles de même origine de suivre la traduction complète sur ce site (activé par défaut ; les iframes tiers restent sur liste blanche)",
   "prefs.highlightLabel": "Surlignage intelligent",
   "prefs.highlightDefault": "Suivre le réglage global",
   "prefs.highlightOn": "Activer automatiquement le surlignage",

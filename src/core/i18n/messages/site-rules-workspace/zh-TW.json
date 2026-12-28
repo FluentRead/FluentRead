@@ -7,6 +7,8 @@
   "prefs.disabledTip": "在該網站停用擴充功能（優先於自動翻譯，保留其餘偏好）",
   "prefs.hiddenTip": "僅隱藏該網站的懸浮球，不影響其他翻譯功能",
   "prefs.singleTip": "僅在此網站使用「僅顯示譯文」，其餘網站沿用全域模式",
+  "prefs.iframeDisabledLabel": "停用同源內嵌框架翻譯",
+  "prefs.iframeDisabledTip": "關閉該網站可見同源 iframe 跟隨全文翻譯（預設開啟；跨源 iframe 仍僅限白名單）",
   "prefs.highlightLabel": "智慧高亮",
   "prefs.highlightDefault": "跟隨全域",
   "prefs.highlightOn": "自動開啟智慧高亮",

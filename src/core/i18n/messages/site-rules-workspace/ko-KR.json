@@ -7,6 +7,8 @@
   "prefs.disabledTip": "이 사이트에서 확장 기능을 끕니다(자동 번역보다 우선, 다른 설정은 유지)",
   "prefs.hiddenTip": "이 사이트에서 플로팅 버튼만 숨기며 다른 번역 기능은 유지됩니다",
   "prefs.singleTip": "이 사이트에서만 '번역만 표시'를 사용하며 나머지는 전역 설정을 따릅니다",
+  "prefs.iframeDisabledLabel": "동일 출처 iframe 제외",
+  "prefs.iframeDisabledTip": "이 사이트의 보이는 동일 출처 iframe이 전체 페이지 번역을 따르지 않도록 합니다(기본 켜짐, 교차 출처는 허용 목록만 지원)",
   "prefs.highlightLabel": "스마트 하이라이트",
   "prefs.highlightDefault": "전역 설정 따름",
   "prefs.highlightOn": "스마트 하이라이트 자동 켜기",

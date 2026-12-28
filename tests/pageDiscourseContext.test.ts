@@ -462,4 +462,24 @@ describe('有界网页篇章适配', () => {
         Object.defineProperty(large, 'createTreeWalker', {value: undefined});
         expect(context(large).context).toBe('');
     });
+
+    it('多段 blockquote 会上移至所在正文容器以继承当前章节标题和未命名导语作用域', () => {
+        const doc = article(
+            '<p id="intro-p">Opening intro paragraph before any heading.</p>'
+            + '<blockquote><p id="intro-q1">First quoted intro sentence.</p><p id="intro-q2">Second quoted intro sentence.</p></blockquote>'
+            + '<h3 id="sec-h">The Bench Computer</h3>'
+            + '<p id="sec-p1">Paragraph right after heading.</p>'
+            + '<blockquote><p id="sec-q1">First quoted body sentence.</p><p id="sec-q2">Second quoted body sentence.</p></blockquote>'
+            + '<p id="sec-p2">Paragraph right after blockquote.</p>',
+        );
+        const introSection = JSON.parse(context(doc, '#intro-p').context).section;
+        expect(JSON.parse(context(doc, '#intro-q1').context).section).toBe(introSection);
+        expect(JSON.parse(context(doc, '#intro-q2').context).section).toBe(introSection);
+
+        const bodySection = JSON.parse(context(doc, '#sec-p1').context).section;
+        expect(bodySection).toContain('The Bench Computer');
+        expect(JSON.parse(context(doc, '#sec-q1').context).section).toBe(bodySection);
+        expect(JSON.parse(context(doc, '#sec-q2').context).section).toBe(bodySection);
+        expect(JSON.parse(context(doc, '#sec-p2').context).section).toBe(bodySection);
+    });
 });

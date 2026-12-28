@@ -16,5 +16,11 @@
   "engineCompactTitlePaddle": "PaddleOCR(로컬 고속)",
   "engineCompactTitleHybrid": "스마트 하이브리드(권장)",
   "engineCompactTitleVision": "클라우드 비전(AI 비전)",
-  "engineSaveError": "인식 엔진 전환에 실패했습니다. 다시 시도해 주세요."
+  "engineSaveError": "인식 엔진 전환에 실패했습니다. 다시 시도해 주세요.",
+  "visionProviderReady": "AI 비전 준비됨: {provider} · {model}",
+  "visionProviderUnknown": "이미지 인식 지원 여부가 확인되지 않았습니다: {provider} · {model} (서비스 설정에서 확인 또는 테스트하세요)",
+  "visionProviderUnsupported": "현재 모델은 AI 비전을 지원하지 않습니다: {provider} (지원 모델을 선택하거나 로컬 고속으로 전환하세요)",
+  "visionProviderNoModel": "모델 미선택",
+  "visionPrivacyCostNotice": "스마트 하이브리드 또는 클라우드 비전을 사용하면 이미지가 선택한 클라우드 AI 서비스로 전송되며 비전 모델 비용이 발생합니다. 로컬 고속은 오프라인으로만 처리됩니다.",
+  "mangaEngineNotice": "만화와 웹 이미지는 동일한 인식 엔진을 사용합니다."
 }

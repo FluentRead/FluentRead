@@ -16,5 +16,11 @@
   "engineCompactTitlePaddle": "PaddleOCR (Local Fast)",
   "engineCompactTitleHybrid": "Smart Hybrid (Recommended)",
   "engineCompactTitleVision": "Cloud Vision (AI Vision)",
-  "engineSaveError": "Failed to switch recognition engine. Please try again."
+  "engineSaveError": "Failed to switch recognition engine. Please try again.",
+  "visionProviderReady": "AI Vision ready: {provider} · {model}",
+  "visionProviderUnknown": "Vision capability not yet verified: {provider} · {model} (probe or confirm in Service settings)",
+  "visionProviderUnsupported": "Current model does not support AI Vision: {provider} (choose a vision-capable model or switch to Local Fast)",
+  "visionProviderNoModel": "no model selected",
+  "visionPrivacyCostNotice": "Smart Hybrid and Cloud Vision upload images to your selected cloud AI provider and consume vision model credits. Local Fast runs entirely offline.",
+  "mangaEngineNotice": "Manga and web images share this recognition engine."
 }

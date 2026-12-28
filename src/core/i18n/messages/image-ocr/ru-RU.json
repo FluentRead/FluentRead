@@ -16,5 +16,11 @@
   "engineCompactTitlePaddle": "PaddleOCR (локальный)",
   "engineCompactTitleHybrid": "Умный гибридный (рекомендуется)",
   "engineCompactTitleVision": "Облачное зрение (AI Vision)",
-  "engineSaveError": "Не удалось переключить движок. Повторите попытку."
+  "engineSaveError": "Не удалось переключить движок. Повторите попытку.",
+  "visionProviderReady": "AI Vision готово: {provider} · {model}",
+  "visionProviderUnknown": "Поддержка зрения не подтверждена: {provider} · {model} (проверьте в настройках сервиса)",
+  "visionProviderUnsupported": "Модель не поддерживает AI Vision: {provider} (выберите совместимую модель или локальный режим)",
+  "visionProviderNoModel": "модель не выбрана",
+  "visionPrivacyCostNotice": "В гибридном и облачном режимах изображения отправляются выбранному облачному ИИ-сервису и расходуют лимит модели. Локальный режим работает полностью офлайн.",
+  "mangaEngineNotice": "Манга и веб-изображения используют один и тот же движок распознавания."
 }

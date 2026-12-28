@@ -19,6 +19,10 @@
             >
               <el-option v-for="option in engineOptions" :key="option.value" :value="option.value" :label="option.label" />
             </UiSelect>
+            <div v-if="selectedEngine !== 'paddle'" class="manga-vision-status" :data-capability="visionCapability" role="note" data-testid="manga-vision-status">
+              <p class="manga-vision-readiness">{{ visionReadinessText }}</p>
+              <p class="manga-vision-notice">{{ ocrText('visionPrivacyCostNotice') }}</p>
+            </div>
             <p v-if="engineError" role="alert" class="manga-settings-error manga-engine-error">{{ engineError }}</p>
           </div>
         </SettingsItem>
@@ -31,6 +35,23 @@
     <SettingsGroup data-settings-anchor="manga" :data-settings-anchor-label="t('漫画连续翻译')">
       <FeatureEnableCard v-model="settings.imageTranslationMangaEnabled" :disabled="!available" :title="t('漫画连续翻译')" :description="t('开启后随滚动自动翻译新页面，可随时切回原图')" />
       <template v-if="settings.imageTranslationMangaEnabled">
+        <SettingsItem v-if="!imageEnabled" :label="ocrText('engineLabel')" :description="`${activeEngineOption.description} ${ocrText('mangaEngineNotice')}`" :disabled="!available || engineSaving" data-testid="manga-only-ocr-engine-item">
+          <div class="manga-engine-control">
+            <UiSelect
+              :model-value="selectedEngine"
+              :disabled="!available || engineSaving"
+              :aria-label="ocrText('engineLabel')"
+              @update:model-value="selectEngine($event)"
+            >
+              <el-option v-for="option in engineOptions" :key="option.value" :value="option.value" :label="option.label" />
+            </UiSelect>
+            <div v-if="selectedEngine !== 'paddle'" class="manga-vision-status" :data-capability="visionCapability" role="note" data-testid="manga-vision-status">
+              <p class="manga-vision-readiness">{{ visionReadinessText }}</p>
+              <p class="manga-vision-notice">{{ ocrText('visionPrivacyCostNotice') }}</p>
+            </div>
+            <p v-if="engineError" role="alert" class="manga-settings-error manga-engine-error">{{ engineError }}</p>
+          </div>
+        </SettingsItem>
         <SettingsItem :label="t('提前翻译后续页面')" :description="t('当前页优先，只提前处理已加载的图片')">
           <UiSelect v-model="settings.imageTranslationMangaPrefetchPages" :disabled="!available" :aria-label="t('提前翻译后续页面')">
             <el-option :value="0" :label="t('只翻译当前页面')" />
@@ -91,6 +112,10 @@
 import {computed, onBeforeUnmount, onMounted, ref} from 'vue';
 import browser from 'webextension-polyfill';
 import type {Config} from '@/src/core/config/model';
+import {serviceOptions} from '@/src/core/config/catalog/options';
+import {getCustomOpenAIProviderLabel, isCustomOpenAIProviderId} from '@/src/core/config/customOpenAI';
+import {getFeatureModelById} from '@/src/core/config/featureServices';
+import {resolveModelVisionCapability} from '@/src/core/config/vision';
 import {createMangaSiteRule, normalizeMangaSiteRules} from '@/src/core/config/manga';
 import {MANGA_SITE_CATALOG} from '@/src/core/config/mangaSiteCatalog';
 import {MANGA_AREA_READER_HOSTS, MANGA_CANVAS_READER_HOSTS, MANGA_BACKGROUND_READER_HOSTS} from '@/src/core/config/mangaReaderProfiles';
@@ -120,6 +145,33 @@ const engineOptions = computed<Array<{value: OcrEngineTier; label: string; descr
   {value: 'vision', label: ocrText('engineOptionVision'), description: ocrText('engineOptionVisionDesc')},
 ]);
 const activeEngineOption = computed(() => engineOptions.value.find(option => option.value === selectedEngine.value) ?? engineOptions.value[1]);
+const SERVICE_LABELS = new Map(serviceOptions.map(option => [option.value, option.label]));
+const activeVisionService = computed(() => (props.settings.imageTranslationService || props.settings.service || '').trim());
+const activeVisionModel = computed(() => {
+  const service = activeVisionService.value;
+  return service ? getFeatureModelById(props.settings, 'image', service).trim() : '';
+});
+const activeVisionProviderLabel = computed(() => {
+  const service = activeVisionService.value;
+  if (!service) return '—';
+  if (isCustomOpenAIProviderId(service)) return getCustomOpenAIProviderLabel(props.settings.customOpenAIProviders, service);
+  return SERVICE_LABELS.get(service) || service;
+});
+const visionCapability = computed(() => resolveModelVisionCapability(
+  activeVisionService.value,
+  activeVisionModel.value,
+  props.settings.modelVision,
+));
+const visionReadinessText = computed(() => {
+  const provider = activeVisionProviderLabel.value;
+  const model = activeVisionModel.value || ocrText('visionProviderNoModel');
+  const key: ImageOcrMessageKey = visionCapability.value === 'supported'
+    ? 'visionProviderReady'
+    : visionCapability.value === 'unknown'
+      ? 'visionProviderUnknown'
+      : 'visionProviderUnsupported';
+  return ocrText(key).replace('{provider}', provider).replace('{model}', model);
+});
 let disposed = false;
 let stopConfigSubscribe: (() => void) | undefined;
 async function selectEngine(nextValue: unknown): Promise<void> {
@@ -184,6 +236,11 @@ function addSite() {
 .manga-settings { display: grid; width: min(100%, 1080px); margin-inline: auto; gap: 20px; }
 .manga-settings :deep(.settings-group), .manga-settings :deep(.settings-disclosure) { margin-bottom: 0; }
 .manga-engine-control { display: grid; grid-template-columns: minmax(0, 1fr); justify-items: stretch; width: 100%; gap: 6px; min-width: 0; }
+.manga-vision-status { display: grid; gap: 3px; padding: 8px 10px; border: 1px solid var(--fr-color-line, var(--line)); border-radius: var(--fr-radius-sm, 8px); background: var(--fr-color-surface-soft, var(--surface-soft, var(--surface))); font-size: var(--fr-text-xs, 11px); line-height: 1.5; }
+.manga-vision-status[data-capability="supported"] { border-color: color-mix(in srgb, var(--fr-success, var(--el-color-success)) 35%, var(--fr-color-line, var(--line))); background: color-mix(in srgb, var(--fr-success, var(--el-color-success)) 10%, var(--fr-color-surface, var(--surface))); }
+.manga-vision-status[data-capability="unsupported"] { border-color: color-mix(in srgb, var(--fr-danger, var(--el-color-danger)) 35%, var(--fr-color-line, var(--line))); background: color-mix(in srgb, var(--fr-danger, var(--el-color-danger)) 6%, var(--fr-color-surface, var(--surface))); }
+.manga-vision-readiness { margin: 0; color: var(--fr-color-ink, var(--ink)); font-weight: 500; overflow-wrap: anywhere; }
+.manga-vision-notice { margin: 0; color: var(--fr-color-muted, var(--muted)); }
 .manga-engine-error { margin: 0; font-size: var(--fr-text-xs, 11px); line-height: 1.5; }
 .manga-resource-body { padding: 16px 20px 20px; border-top: 1px solid var(--fr-color-line, var(--line)); }
 .manga-sites { padding: 16px 20px 20px; }

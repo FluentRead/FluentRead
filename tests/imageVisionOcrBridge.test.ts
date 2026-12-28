@@ -1081,7 +1081,7 @@ describe('createIndexedDbVisionCache', () => {
             sourceLanguage: 'ja',
             manga: true,
             ocrEngine: 'vision',
-        });
+        }) as {lines: unknown[]};
         expect(mangaFallback).toEqual({
             success: true,
             image: '',
@@ -1093,6 +1093,16 @@ describe('createIndexedDbVisionCache', () => {
             ocrProvider: 'vision-llm',
             renderSkipped: true,
         });
+        const {prepareMangaReadingLines} = await import('@/src/features/image-translation/content/mangaReadingSnapshots');
+        expect(prepareMangaReadingLines(mangaFallback.lines)).toMatchObject({
+            status: 'ready',
+            lines: [
+                {text: '第一行对白', sourceText: '', bbox: {x0: 0, y0: 0, x1: 0, y1: 0}, backgroundColor: 'transparent', renderSkipped: true},
+                {text: '第二行对白', sourceText: '', bbox: {x0: 0, y0: 0, x1: 0, y1: 0}, backgroundColor: 'transparent', renderSkipped: true},
+            ],
+        });
+        // Non-skipped zero-area bbox remains strictly rejected
+        expect(prepareMangaReadingLines([{text: 'bad', bbox: {x0: 0, y0: 0, x1: 0, y1: 0}}])).toEqual({status: 'invalid'});
         expect(translateImage).not.toHaveBeenCalled();
 
         const webFallback = await translate.handle({

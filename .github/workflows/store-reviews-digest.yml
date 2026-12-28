@@ -52,6 +52,7 @@ jobs:
           REVIEWS_DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run || false }}
           REVIEWS_PUBLISH_ISSUE: ${{ github.event_name == 'schedule' || inputs.publish_issue }}
           CHROME_REVIEWS_ENDPOINT: ${{ vars.CHROME_REVIEWS_ENDPOINT }}
+          EDGE_REVIEWS_ENDPOINT: ${{ vars.EDGE_REVIEWS_ENDPOINT }}
         run: |
           mkdir -p artifacts/store-reviews-digest
           if [ "$REVIEWS_DRY_RUN" = "true" ]; then

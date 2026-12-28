@@ -35,11 +35,12 @@ jobs:
           node-version-file: .nvmrc
       - name: Refresh README contributor avatars
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_TOKEN: ${{ secrets.CONTRIBUTORS_PR_TOKEN || secrets.GITHUB_TOKEN }}
         run: node scripts/update-readme-contributors.mjs
       - name: Open or update pull request when contributors changed
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_TOKEN: ${{ secrets.CONTRIBUTORS_PR_TOKEN || secrets.GITHUB_TOKEN }}
+          HAS_CUSTOM_PR_TOKEN: ${{ secrets.CONTRIBUTORS_PR_TOKEN != '' && '1' || '0' }}
           GITHUB_REPOSITORY: ${{ github.repository }}
           DRY_RUN: ${{ inputs.dry_run == true && '1' || '0' }}
         run: |
@@ -64,7 +65,8 @@ jobs:
             GIT_CONFIG_VALUE_0="Authorization: Basic ${auth_header}" \
             git push --force origin "HEAD:refs/heads/${branch}"
           body_file="$(mktemp)"
-          trap 'rm -f "$body_file"' EXIT
+          err_file="$(mktemp)"
+          trap 'rm -f "$body_file" "$err_file"' EXIT
           cat <<'EOF' > "$body_file"
           Automated weekly refresh of contributor avatars in `README.md` and `misc/README_ZH.md` via `pnpm docs:contributors`.
           EOF
@@ -72,6 +74,23 @@ jobs:
           if [ -n "$existing" ]; then
             gh pr edit "$existing" --repo "$GITHUB_REPOSITORY" --title "docs(readme): refresh contributor avatars" --body-file "$body_file"
           else
-            gh pr create --repo "$GITHUB_REPOSITORY" --base main --head "$branch" --title "docs(readme): refresh contributor avatars" --body-file "$body_file"
+            if ! gh pr create --repo "$GITHUB_REPOSITORY" --base main --head "$branch" --title "docs(readme): refresh contributor avatars" --body-file "$body_file" 2>"$err_file"; then
+              cat "$err_file" >&2
+              if grep -qi "not permitted to create or approve pull requests" "$err_file"; then
+                {
+                  echo "### Action required: PR creation blocked by repository policy"
+                  echo ""
+                  echo "Branch \`${branch}\` was pushed successfully, but GitHub blocked \`gh pr create\` because \`can_approve_pull_request_reviews\` is disabled for \`GITHUB_TOKEN\`."
+                  if [ "$HAS_CUSTOM_PR_TOKEN" = "1" ]; then
+                    echo "- Verify that \`CONTRIBUTORS_PR_TOKEN\` is valid and has \`contents: write\` and \`pull-requests: write\` permissions."
+                  else
+                    echo "- **Option A**: Enable **Settings → Actions → General → Workflow permissions → Allow GitHub Actions to create and approve pull requests**."
+                    echo "- **Option B**: Configure a repository secret named \`CONTRIBUTORS_PR_TOKEN\` (fine-grained PAT with \`contents: write\` and \`pull-requests: write\` on this repo)."
+                  fi
+                } >> "$GITHUB_STEP_SUMMARY"
+                echo "::error::GitHub Actions is not permitted to create pull requests. Enable it in Settings → Actions → General → Workflow permissions, or set secrets.CONTRIBUTORS_PR_TOKEN."
+              fi
+              exit 1
+            fi
           fi
           echo "Updated contributor refresh PR on branch \`${branch}\`." >> "$GITHUB_STEP_SUMMARY"

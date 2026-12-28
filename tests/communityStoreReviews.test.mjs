@@ -46,11 +46,13 @@ test('loadStoreConfig reads Chrome and Firefox IDs from ecosystem-compatibility.
             EDGE_STORE_ID: 'customedgeid',
             FIREFOX_EXTENSION_ID: 'custom@firefox',
             CHROME_REVIEWS_ENDPOINT: 'https://reviews.example.org/chrome.json',
+            EDGE_REVIEWS_ENDPOINT: 'https://reviews.example.org/edge.json',
         },
     });
     assert.equal(overridden.chrome.id, 'customchromeid');
     assert.equal(overridden.chrome.customEndpoint, 'https://reviews.example.org/chrome.json');
     assert.equal(overridden.edge.id, 'customedgeid');
+    assert.equal(overridden.edge.customEndpoint, 'https://reviews.example.org/edge.json');
     assert.equal(overridden.firefox.id, 'custom@firefox');
 });
 
@@ -133,6 +135,60 @@ test('Edge Add-ons and Chrome Web Store adapters handle normal payloads and grac
     });
     assert.equal(edgeRateLimited.status, 'rate-limited');
     assert.equal(edgeRateLimited.reviews.length, 0);
+
+    // Edge SPA fallback HTML degrades cleanly and enriches with live public catalog metadata instead of JSON SyntaxError
+    const edgeHtmlCalls = [];
+    const edgeHtmlFallback = await fetchEdgeAddonsReviews(config.edge, {
+        fetchImpl: async (url) => {
+            edgeHtmlCalls.push(url);
+            if (url.includes('getproductdetailsbycrxid')) {
+                return jsonResponse({version: '0.0.44', averageRating: 3.2, ratingCount: 8, activeInstallCount: 14267});
+            }
+            return jsonResponse('\r\n<!DOCTYPE html><html><body>Edge Store SPA</body></html>', 200, 'text/html; charset=utf-8');
+        },
+    });
+    assert.equal(edgeHtmlCalls.length, 2);
+    assert.equal(edgeHtmlFallback.status, 'degraded');
+    assert.equal(edgeHtmlFallback.reviews.length, 0);
+    assert.doesNotMatch(edgeHtmlFallback.error, /Unexpected token/i);
+    assert.match(edgeHtmlFallback.error, /v0\.0\.44.*3\.2★.*8 ratings.*14267 installs/);
+    assert.deepEqual(edgeHtmlFallback.metadata, {version: '0.0.44', averageRating: 3.2, ratingCount: 8, activeInstallCount: 14267});
+
+    // Edge custom feed non-JSON response reports clear config error without calling product details fallback
+    const edgeCustomNonJson = await fetchEdgeAddonsReviews(
+        {...config.edge, customEndpoint: 'https://feed.example.org/edge.html'},
+        {
+            fetchImpl: async () => jsonResponse('<html>not json</html>', 200, 'text/html'),
+        },
+    );
+    assert.equal(edgeCustomNonJson.status, 'degraded');
+    assert.equal(edgeCustomNonJson.error, 'EDGE_REVIEWS_ENDPOINT did not return JSON');
+
+    // Edge custom feed JSON response parses normally
+    const edgeCustomOk = await fetchEdgeAddonsReviews(
+        {...config.edge, customEndpoint: 'https://feed.example.org/edge.json'},
+        {
+            fetchImpl: async (url) => {
+                assert.equal(url, 'https://feed.example.org/edge.json');
+                return jsonResponse({reviews: [{id: 'e-feed-1', rating: 4, body: 'Good', createdAt: '2026-12-19T00:00:00Z'}]});
+            },
+        },
+    );
+    assert.equal(edgeCustomOk.status, 'ok');
+    assert.equal(edgeCustomOk.reviews.length, 1);
+
+    // Edge metadata fallback failure degrades silently without throwing
+    const edgeHtmlMetaFail = await fetchEdgeAddonsReviews(config.edge, {
+        fetchImpl: async (url) => {
+            if (url.includes('getproductdetailsbycrxid')) {
+                throw new Error('network error');
+            }
+            return jsonResponse('<!DOCTYPE html><html></html>', 200, 'text/html');
+        },
+    });
+    assert.equal(edgeHtmlMetaFail.status, 'degraded');
+    assert.equal(edgeHtmlMetaFail.metadata, undefined);
+    assert.match(edgeHtmlMetaFail.error, /does not expose a public individual reviews JSON API/);
 
     const chromeFeedOk = await fetchChromeWebStoreReviews(config.chrome, {
         fetchImpl: async () => jsonResponse({

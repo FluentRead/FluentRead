@@ -5089,6 +5089,214 @@ describe('explicit source line breaks', () => {
         expect(core.resolve(font.querySelector('br'))).toBeNull();
         expect(core.resolve(font.querySelector('code')!.firstChild)).toBeNull();
     });
+
+    it('discovers and resolves nested block prose inside Phoronix splitOnBr containers without duplicating lines', () => {
+        const quoteText = 'Just to be 100% clear, the skills themselves were LLM generated based on interactions with me.';
+        const html = `<html><body><div id="main"><article class="full">
+            <h1 id="title">GCC LLM Skills Discussion</h1>
+            <div class="content" id="body">
+                Opening line with <a id="intro-link" href="/intro">context</a>.<br><br>
+                <blockquote id="direct-quote">${quoteText}</blockquote>
+                <br>Middle paragraph.<br>
+                <div class="quote-wrapper">
+                    Lead-in inside wrapper:
+                    <blockquote id="wrapped-quote">
+                        <p id="wrapped-p1">First quote paragraph with <a id="quote-link" href="/ref">a link</a>.</p>
+                        <p id="wrapped-p2">Second quote paragraph.<br>Same paragraph continuation.</p>
+                    </blockquote>
+                </div>
+                <br>Closing line after quote.
+            </div>
+        </article></div></body></html>`;
+        for (const scope of ['content', 'all'] as const) {
+            const {document} = parseHTML(html);
+            const core = createTranslationCore({url: new URL('https://www.phoronix.com/news/GCC-LLM-Skills'), scope});
+            const candidates = core.discover(document);
+            const body = document.getElementById('body')!;
+            const bodyRuns = candidates.filter(candidate => candidate.element === body);
+            if (scope === 'content') {
+                expect(bodyRuns.every(candidate => candidate.adapterId === 'phoronix' && candidate.sourceLine === true)).toBe(true);
+                expect(bodyRuns.map(candidate => extractTranslationTextFromNodes(candidate.nodes!))).toEqual([
+                    'Opening line with context .',
+                    'Middle paragraph.',
+                    'Closing line after quote.',
+                ]);
+                expect(core.resolve(document.getElementById('intro-link')!.firstChild)?.nodes).toEqual(bodyRuns[0]!.nodes);
+                expect(core.resolve(body)?.nodes).toEqual(bodyRuns[0]!.nodes);
+                expect(core.resolve(body.querySelector('br'))).toBeNull();
+            } else {
+                expect(bodyRuns.length).toBeGreaterThanOrEqual(1);
+                expect(bodyRuns.every(candidate => candidate.adapterId === undefined)).toBe(true);
+            }
+            expect(candidates.some(candidate => candidate.element.id === 'direct-quote')).toBe(true);
+            expect(candidates.some(candidate => candidate.element.id === 'wrapped-p1')).toBe(true);
+            expect(candidates.some(candidate => candidate.element.id === 'wrapped-p2')).toBe(true);
+            expect(candidates.some(candidate =>
+                candidate.element.className === 'quote-wrapper' &&
+                extractTranslationTextFromNodes(candidate.nodes!) === 'Lead-in inside wrapper:',
+            )).toBe(true);
+            expect(candidates.some(candidate => candidate.element.id === 'wrapped-quote')).toBe(false);
+
+            expect(core.resolve(document.getElementById('direct-quote')!.firstChild)?.element.id).toBe('direct-quote');
+            expect(core.resolve(document.getElementById('quote-link')!.firstChild)?.element.id).toBe('wrapped-p1');
+            expect(core.resolve(document.getElementById('wrapped-p2')!.firstChild)?.element.id).toBe('wrapped-p2');
+            expect(core.resolve(document.getElementById('wrapped-quote'))).toBeNull();
+
+            // Simulate restore-original and re-translate cycle with bilingual artifacts attached and removed.
+            const quoteEl = document.getElementById('direct-quote')!;
+            const artifact = document.createElement('span');
+            artifact.className = 'fluent-read-bilingual-content';
+            artifact.setAttribute('data-fr-translation-owned', 'true');
+            artifact.setAttribute('translate', 'no');
+            artifact.textContent = '为了 100% 明确起见。';
+            quoteEl.appendChild(artifact);
+            artifact.remove();
+            const rediscovered = core.discover(document);
+            expect(rediscovered.filter(candidate => candidate.element === body)).toHaveLength(bodyRuns.length);
+            expect(rediscovered.some(candidate => candidate.element.id === 'direct-quote')).toBe(true);
+        }
+    });
+
+    it('keeps discover and resolve consistent for splitOnBr without br, empty blocks, protected blocks, and inline wrappers', () => {
+        // 1. Direct text + candidate blockquote without <br>: split around blockquote without duplicating it.
+        {
+            const {document} = parseHTML(`<html><body><div id="main"><article class="full">
+                <div class="content" id="body">Intro line.<blockquote id="quote">Quoted statement.</blockquote></div>
+            </article></div></body></html>`);
+            const core = createTranslationCore({url: new URL('https://www.phoronix.com/news/no-br-quote')});
+            const body = document.getElementById('body')!;
+            const candidates = core.discover(document);
+            const bodyRuns = candidates.filter(candidate => candidate.element === body);
+            expect(bodyRuns).toHaveLength(1);
+            expect(bodyRuns[0]!.sourceLine).toBe(true);
+            expect(extractTranslationTextFromNodes(bodyRuns[0]!.nodes!)).toBe('Intro line.');
+            expect(candidates.some(candidate => candidate.element.id === 'quote')).toBe(true);
+            expect(core.resolve(body.firstChild)?.nodes).toEqual(bodyRuns[0]!.nodes);
+            expect(core.resolve(document.getElementById('quote')!.firstChild)?.element.id).toBe('quote');
+        }
+
+        // 2. Direct text + image-only <p> or protected nested block without <br>: stay whole container in both discover and resolve.
+        for (const extra of [
+            '<p align="center"><img alt="Screenshot" src="/shot.webp"></p>',
+            '<div class="note"><p translate="no">Protected note.</p></div>',
+        ]) {
+            const {document} = parseHTML(`<html><body><div id="main"><article class="full">
+                <div class="content" id="body">Single line without break.${extra}</div>
+            </article></div></body></html>`);
+            const core = createTranslationCore({url: new URL('https://www.phoronix.com/news/no-br-empty')});
+            const body = document.getElementById('body')!;
+            const candidates = core.discover(document);
+            expect(candidates).toHaveLength(1);
+            expect(candidates[0]!.element).toBe(body);
+            expect(candidates[0]!.nodes).toBeUndefined();
+            const resolved = core.resolve(body.firstChild);
+            expect(resolved?.element).toBe(body);
+            expect(resolved?.nodes).toBeUndefined();
+        }
+
+        // 3. Inline wrapper <span> containing a <blockquote> (no <br>): both discover and resolve split around the wrapper.
+        {
+            const {document} = parseHTML(`<html><body><div id="main"><article class="full">
+                <div class="content" id="body">Before quote.<span class="inline-wrap"><blockquote id="quote">Inside inline span.</blockquote></span>After quote.</div>
+            </article></div></body></html>`);
+            const core = createTranslationCore({url: new URL('https://www.phoronix.com/news/inline-wrap')});
+            const body = document.getElementById('body')!;
+            const candidates = core.discover(document);
+            const bodyRuns = candidates.filter(candidate => candidate.element === body);
+            expect(bodyRuns.map(candidate => extractTranslationTextFromNodes(candidate.nodes!))).toEqual([
+                'Before quote.',
+                'After quote.',
+            ]);
+            expect(candidates.some(candidate => candidate.element.id === 'quote')).toBe(true);
+            expect(core.resolve(body.firstChild)?.nodes).toEqual(bodyRuns[0]!.nodes);
+            expect(core.resolve(body.lastChild)?.nodes).toEqual(bodyRuns[1]!.nodes);
+            expect(core.resolve(document.getElementById('quote')!.firstChild)?.element.id).toBe('quote');
+        }
+
+        // 4. Inline-styled <blockquote> (isBlockBoundary === false) directly inside splitOnBr: still probed as barrier.
+        {
+            const {document} = parseHTML(`<html><body><div id="main"><article class="full">
+                <div class="content" id="body">Before inline quote.<blockquote id="quote" style="display:inline">Inline styled quote.</blockquote>After inline quote.</div>
+            </article></div></body></html>`);
+            const core = createTranslationCore({url: new URL('https://www.phoronix.com/news/inline-bq')});
+            const body = document.getElementById('body')!;
+            const candidates = core.discover(document);
+            const bodyRuns = candidates.filter(candidate => candidate.element === body);
+            expect(bodyRuns.map(candidate => extractTranslationTextFromNodes(candidate.nodes!))).toEqual([
+                'Before inline quote.',
+                'After inline quote.',
+            ]);
+            expect(candidates.some(candidate => candidate.element.id === 'quote')).toBe(true);
+            expect(core.resolve(body.firstChild)?.nodes).toEqual(bodyRuns[0]!.nodes);
+            expect(core.resolve(document.getElementById('quote')!.firstChild)?.element.id).toBe('quote');
+        }
+
+        // 5. Many inline siblings (>256) + nested blockquote + trailing link: hover budget is not wasted on inline siblings.
+        {
+            const inlineSiblings = Array.from({length: 270}, (_, i) => `<a href="/${i}">w${i}</a> `).join('');
+            const {document} = parseHTML(`<html><body><div id="main"><article class="full">
+                <div class="content" id="body">${inlineSiblings}<br><blockquote>Quoted block.</blockquote><br>Tail <a id="tail-link" href="/tail">link</a>.</div>
+            </article></div></body></html>`);
+            const core = createTranslationCore({url: new URL('https://www.phoronix.com/news/many-inline')});
+            const body = document.getElementById('body')!;
+            const candidates = core.discover(document);
+            const bodyRuns = candidates.filter(candidate => candidate.element === body);
+            expect(bodyRuns).toHaveLength(2);
+            expect(extractTranslationTextFromNodes(bodyRuns[1]!.nodes!)).toBe('Tail link .');
+            expect(core.resolve(document.getElementById('tail-link')!.firstChild)?.nodes).toEqual(bodyRuns[1]!.nodes);
+        }
+    });
+
+    it('preserves github-markdown-lines and paulgraham-essay-lines splitOnBr behavior (including closest target)', () => {
+        // GitHub markdown lines (resolve: closest)
+        {
+            const {document} = parseHTML(`<html><body><article class="markdown-body">
+                <p id="gh-lines">Line one.<br>Line two with <a id="gh-link" href="/doc">docs</a>.</p>
+                <blockquote id="gh-quote"><p id="gh-quote-p">Quoted markdown paragraph.</p></blockquote>
+            </article></body></html>`);
+            const core = createTranslationCore({url: new URL('https://github.com/FluentRead/FluentRead')});
+            const candidates = core.discover(document);
+            const ghRuns = candidates.filter(candidate => candidate.element.id === 'gh-lines');
+            expect(ghRuns).toHaveLength(2);
+            expect(ghRuns.every(candidate => candidate.sourceLine === true)).toBe(true);
+            expect(candidates.some(candidate => candidate.element.id === 'gh-quote-p')).toBe(true);
+            expect(core.resolve(document.getElementById('gh-link')!.firstChild)?.nodes).toEqual(ghRuns[1]!.nodes);
+        }
+
+        // Paul Graham essay lines (resolve: closest, atomic: true, splitOnBr: true)
+        {
+            const {document} = parseHTML(`<html><body><table><tbody><tr><td>
+                <font id="pg-essay" size="2">First line.<br><br>Second line with <a id="pg-link" href="/note">note</a>.<br><br><blockquote id="pg-quote">Legacy quote inside font.</blockquote></font>
+            </td></tr></tbody></table></body></html>`);
+            const core = createTranslationCore({url: new URL('https://paulgraham.com/example.html')});
+            const candidates = core.discover(document);
+            const pgRuns = candidates.filter(candidate => candidate.element.id === 'pg-essay');
+            expect(pgRuns.map(candidate => extractTranslationTextFromNodes(candidate.nodes!))).toEqual([
+                'First line.',
+                'Second line with note .',
+            ]);
+            expect(core.resolve(document.getElementById('pg-link')!.firstChild)?.nodes).toEqual(pgRuns[1]!.nodes);
+        }
+
+        // Custom adapter omitting `target` on a splitOnBr force-target with nested blockquote defaults target to current element.
+        {
+            const {document} = parseHTML(`<html><body><div id="custom-box">Lead line.<br><blockquote id="custom-quote">Nested quote.</blockquote></div></body></html>`);
+            const box = document.getElementById('custom-box')!;
+            const core = new TranslationCandidateCore({
+                url: new URL('https://custom-split.test/'),
+                adapters: [{
+                    id: 'custom-split',
+                    matches: () => true,
+                    decide: (element) => element === box
+                        ? {kind: 'force-target', reason: 'custom-split-on-br', splitOnBr: true}
+                        : {kind: 'pass'},
+                }],
+            });
+            const candidates = core.discover(document);
+            expect(candidates.some(candidate => candidate.element.id === 'custom-quote')).toBe(true);
+            expect(extractTranslationTextFromNodes(core.resolve(box.firstChild)!.nodes!)).toBe('Lead line.');
+        }
+    });
 });
 
 describe('generic legacy double-br paragraph splitting', () => {

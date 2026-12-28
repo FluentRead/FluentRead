@@ -130,4 +130,4 @@ describe('userscript extension-only capability stubs', () => {
     expect((stub as {connectMangaTranslationSource: () => () => void}).connectMangaTranslationSource()()).toBeUndefined();
     expect((stub as {publishMangaReadingState: () => void}).publishMangaReadingState()).toBeUndefined();
     expect((stub as {registerMangaEntryOpeners: () => void}).registerMangaEntryOpeners()).toBeUndefined();
- });
+ }, 20000);

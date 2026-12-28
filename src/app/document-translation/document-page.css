@@ -442,11 +442,13 @@ input{accent-color:var(--brand);}
 .fr-doc-switch-input:checked{background:var(--brand);}
 .fr-doc-switch-input:checked::after{transform:translate3d(14px,0,0);}
 .fr-doc-switch-input:disabled{opacity:.5;cursor:not-allowed;}
-@media (forced-colors:active){.document-dialog, .fr-doc-popover, .doc-landing, .pdf-menu-panel, .pdf-menu-list, .pdf-full-passage-dialog, .pdf-figure-lightbox, .pdf-page-error{border:1px solid CanvasText;}
+@media (forced-colors:active){.document-dialog, .fr-doc-popover, .doc-landing, .doc-landing-sheet, .pdf-menu-panel, .pdf-menu-list, .pdf-full-passage-dialog, .pdf-figure-lightbox, .pdf-page-error{border:1px solid CanvasText;}
 .document-app :is(button, select, input, textarea){border:1px solid ButtonText;forced-color-adjust:auto;}
 .document-app :is(button, select, input, textarea, .doc-landing-drop):focus-visible{outline:2px solid Highlight;outline-offset:2px;}
 .document-app input:focus-visible{outline:2px solid Highlight !important;outline-offset:2px;}}
-@media (any-pointer:coarse){.document-app :is(.ghost-button, .translate-document-button, .download-submit, .fr-doc-icon-btn, .fr-doc-preset-pill, .doc-landing-cta, .doc-landing-url-submit, .doc-landing-sample-link, .doc-landing-sample-btn, .doc-landing-cancel, .doc-landing-library-clear, .doc-landing-history-remove, .pdf-annotations > .pdf-menu-button, .pdf-viewer-toolbar button, .pdf-figure-lightbox button, .pdf-full-passage-dialog header button, .pdf-page-error button){min-height:44px;min-width:44px;}
+@media (any-pointer:coarse){.document-app :is(.ghost-button, .translate-document-button, .download-submit, .fr-doc-icon-btn, .fr-doc-topbar-icon-btn, .fr-doc-split-caret, .fr-doc-preset-pill, .doc-landing-cta, .doc-landing-url-submit, .doc-landing-sample-link, .doc-landing-sample-btn, .doc-landing-cancel, .doc-landing-library-clear, .doc-landing-history-remove, .pdf-annotations > .pdf-menu-button, .pdf-viewer-toolbar button, .pdf-figure-lightbox button, .pdf-full-passage-dialog header button, .pdf-page-error button){min-height:44px;min-width:44px;}
+.document-app :is(.fr-doc-split-primary, .fr-doc-segmented-item){min-height:44px;}
+.document-app .fr-doc-split-cta{height:auto;}
 .pdf-ocr-review-edit{width:28px;height:28px;}
 .pdf-annotation-colors button{inline-size:28px;block-size:28px;min-block-size:28px;}
 .editor-search input, .pdf-scope-range-input, .download-pdf-range-field input, .pdf-page-navigation input, .pdf-search-panel input, .pdf-menu-panel textarea, .doc-landing-url-bar input, .doc-landing-library-search input{min-height:44px;font-size:16px;}}

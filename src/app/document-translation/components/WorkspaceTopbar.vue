@@ -979,7 +979,9 @@ onBeforeUnmount(() => {
 .fr-doc-split-primary:is(.is-running,.is-secondary),.fr-doc-split-caret:is(.is-running,.is-secondary){background:var(--fr-color-surface-soft);color:var(--fr-color-ink);border:1px solid var(--fr-color-line)}
 .fr-doc-split-primary:is(.is-running,.is-secondary){border-right:0}
 .fr-doc-split-caret:is(.is-running,.is-secondary){border-left:0}
-.fr-doc-split-primary:is(.is-running,.is-secondary):hover:not(:disabled),.fr-doc-split-caret:is(.is-running,.is-secondary):hover:not(:disabled){background:var(--fr-color-surface-hover);border-color:var(--fr-color-line-strong)}
+.fr-doc-split-primary:is(.is-running,.is-secondary):hover:not(:disabled),.fr-doc-split-caret:is(.is-running,.is-secondary):hover:not(:disabled){background:var(--fr-color-surface-hover)}
+.fr-doc-split-cta:is([data-emphasis="running"],[data-emphasis="secondary"]):has(> :is(.fr-doc-split-primary,.fr-doc-split-caret):hover:not(:disabled)) > :is(.fr-doc-split-primary,.fr-doc-split-caret){border-color:var(--fr-color-line-strong)}
+.fr-doc-split-cta:is([data-emphasis="running"],[data-emphasis="secondary"]):has(> :is(.fr-doc-split-primary,.fr-doc-split-caret):hover:not(:disabled)) .fr-doc-split-divider{background:var(--fr-color-line-strong)}
 
 .fr-doc-split-primary:active:not(:disabled),
 .fr-doc-split-caret:active:not(:disabled) {

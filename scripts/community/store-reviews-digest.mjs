@@ -114,6 +114,7 @@ export function loadStoreConfig({ecosystemPath = DEFAULT_ECOSYSTEM_PATH, env = p
             id: edgeId,
             name: 'Microsoft Edge Add-ons',
             storeUrl: `https://microsoftedge.microsoft.com/addons/detail/${encodeURIComponent(edgeId)}`,
+            customEndpoint: env.EDGE_REVIEWS_ENDPOINT?.trim() || null,
         },
         firefox: {
             id: firefoxId,
@@ -286,7 +287,41 @@ export async function fetchFirefoxAmoReviews(config, {
     }
 }
 
-/** 拉取 Microsoft Edge Add-ons 公开评价列表。 */
+async function fetchEdgeStoreMetadata(edgeId, {fetchImpl, timeoutMs}) {
+    const detailsUrl = `https://microsoftedge.microsoft.com/addons/getproductdetailsbycrxid/${encodeURIComponent(edgeId)}`;
+    try {
+        const response = await fetchImpl(detailsUrl, {
+            headers: {
+                Accept: 'application/json',
+                'User-Agent': 'FluentRead-Store-Reviews-Digest/1.0',
+            },
+            signal: createFetchSignal(timeoutMs),
+        });
+        if (!response.ok) return null;
+        const contentType = response.headers?.get?.('content-type') ?? '';
+        const text = await response.text();
+        const trimmed = text.trim();
+        if (!contentType.includes('application/json') && !trimmed.startsWith('{')) return null;
+        const payload = JSON.parse(trimmed);
+        if (!payload || typeof payload !== 'object' || Array.isArray(payload)) return null;
+        return {
+            version: typeof payload.version === 'string' ? payload.version : null,
+            averageRating: typeof payload.averageRating === 'number' && Number.isFinite(payload.averageRating)
+                ? Number(payload.averageRating.toFixed(2))
+                : null,
+            ratingCount: typeof payload.ratingCount === 'number' && Number.isFinite(payload.ratingCount)
+                ? payload.ratingCount
+                : null,
+            activeInstallCount: typeof payload.activeInstallCount === 'number' && Number.isFinite(payload.activeInstallCount)
+                ? payload.activeInstallCount
+                : null,
+        };
+    } catch {
+        return null;
+    }
+}
+
+/** 拉取 Microsoft Edge Add-ons 公开评价列表（支持自定义 JSON Feed；无公开评论接口时平滑降级并附带公开聚合评分）。 */
 export async function fetchEdgeAddonsReviews(config, {
     fetchImpl = globalThis.fetch,
     timeoutMs = 8000,
@@ -295,7 +330,8 @@ export async function fetchEdgeAddonsReviews(config, {
         return {store: 'edge', name: config.name, storeUrl: config.storeUrl, status: 'degraded', error: 'fetch unavailable', reviews: []};
     }
 
-    const endpoint = `https://microsoftedge.microsoft.com/addons/getproductreviews/v2/${encodeURIComponent(config.id)}?top=50&skip=0&sortBy=mostRecent`;
+    const endpoint = config.customEndpoint || `https://microsoftedge.microsoft.com/addons/getproductreviews/v2/${encodeURIComponent(config.id)}?top=50&skip=0&sortBy=mostRecent`;
+    const isCustomFeed = Boolean(config.customEndpoint);
     try {
         const response = await fetchImpl(endpoint, {
             headers: {
@@ -315,6 +351,7 @@ export async function fetchEdgeAddonsReviews(config, {
                 reviews: [],
             };
         }
+        const contentType = response.headers?.get?.('content-type') ?? '';
         const text = await response.text();
         if (detectAntiBotHtml(text)) {
             return {
@@ -327,7 +364,34 @@ export async function fetchEdgeAddonsReviews(config, {
                 reviews: [],
             };
         }
-        const payload = JSON.parse(text);
+        const trimmed = text.trim();
+        if (!contentType.includes('application/json') && !trimmed.startsWith('{') && !trimmed.startsWith('[')) {
+            const metadata = isCustomFeed
+                ? null
+                : await fetchEdgeStoreMetadata(config.id, {fetchImpl, timeoutMs});
+            const metaParts = [];
+            if (metadata?.version) metaParts.push(`v${metadata.version}`);
+            if (metadata?.averageRating !== null && metadata?.averageRating !== undefined) {
+                metaParts.push(`avg ${metadata.averageRating}★${metadata.ratingCount !== null ? ` (${metadata.ratingCount} ratings)` : ''}`);
+            }
+            if (metadata?.activeInstallCount !== null && metadata?.activeInstallCount !== undefined) {
+                metaParts.push(`${metadata.activeInstallCount} installs`);
+            }
+            const metaSuffix = metaParts.length > 0 ? ` [live catalog: ${metaParts.join(', ')}]` : '';
+            return {
+                store: 'edge',
+                name: config.name,
+                storeUrl: config.storeUrl,
+                status: 'degraded',
+                httpStatus: response.status,
+                error: isCustomFeed
+                    ? 'EDGE_REVIEWS_ENDPOINT did not return JSON'
+                    : `Edge Add-ons does not expose a public individual reviews JSON API (endpoint returned HTML)${metaSuffix} — configure EDGE_REVIEWS_ENDPOINT or review in Partner Center`,
+                reviews: [],
+                ...(metadata ? {metadata} : {}),
+            };
+        }
+        const payload = JSON.parse(trimmed);
         const items = Array.isArray(payload)
             ? payload
             : (payload?.reviews ?? payload?.Reviews ?? payload?.value ?? payload?.results ?? []);

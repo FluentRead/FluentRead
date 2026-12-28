@@ -46,6 +46,22 @@ const NON_TEXT_SEPARATOR_TAGS = new Set([
     'HR', 'BR', 'IMG', 'PICTURE', 'SVG', 'SCRIPT', 'STYLE', 'TEMPLATE', 'NOSCRIPT', 'LINK', 'META',
 ]);
 const MAX_SKIPPABLE_SIBLINGS = 8;
+const MAX_READING_FLOW_DEPTH = 8;
+
+function isBlockquoteElement(element: Element): boolean {
+    return element.tagName.toUpperCase() === 'BLOCKQUOTE';
+}
+
+/** 同一阅读容器内的 blockquote 段落属于连续正文流；仅向上跳过 blockquote，不跨 section/article/div 等独立容器。 */
+function readingFlowContainer(element: Element): Element | null {
+    let parent = element.parentElement;
+    let depth = 0;
+    while (parent && isBlockquoteElement(parent) && parent.parentElement && depth < MAX_READING_FLOW_DEPTH) {
+        parent = parent.parentElement;
+        depth += 1;
+    }
+    return parent;
+}
 
 function isSkippableReadingSeparator(element: Element): boolean {
     const tag = element.tagName.toUpperCase();
@@ -54,16 +70,38 @@ function isSkippableReadingSeparator(element: Element): boolean {
     return !(element.textContent?.trim());
 }
 
-/** 同阅读容器内允许跨非文本视觉分隔（hr/img/空包装）合批，但遇到标题或任何有正文文本的兄弟节点立即断开。 */
+/** 同阅读容器内允许跨非文本视觉分隔（hr/img/空包装）及 blockquote 边界合批，但遇到标题、非空兄弟或任何未提交正文立即断开。 */
 function areAdjacentReadingSiblings(previous: Element, next: Element): boolean {
-    if (previous.parentElement !== next.parentElement) return false;
-    let cursor = previous.nextElementSibling;
+    if (previous.parentElement === next.parentElement) {
+        let cursor = previous.nextElementSibling;
+        let skipped = 0;
+        while (cursor && cursor !== next) {
+            if (++skipped > MAX_SKIPPABLE_SIBLINGS || !isSkippableReadingSeparator(cursor)) return false;
+            cursor = cursor.nextElementSibling;
+        }
+        return cursor === next;
+    }
+    const container = readingFlowContainer(previous);
+    if (!container || container !== readingFlowContainer(next)) return false;
+    let cursor: Element | null = previous.nextElementSibling;
+    let parent: Element = previous.parentElement!;
     let skipped = 0;
-    while (cursor && cursor !== next) {
+    for (;;) {
+        if (!cursor) {
+            if (parent === container) return false;
+            cursor = parent.nextElementSibling;
+            parent = parent.parentElement!;
+            continue;
+        }
+        if (cursor === next) return true;
+        if (isBlockquoteElement(cursor) && cursor.contains(next)) {
+            parent = cursor;
+            cursor = cursor.firstElementChild;
+            continue;
+        }
         if (++skipped > MAX_SKIPPABLE_SIBLINGS || !isSkippableReadingSeparator(cursor)) return false;
         cursor = cursor.nextElementSibling;
     }
-    return cursor === next;
 }
 
 interface TranslationBatchTask {
@@ -443,7 +481,7 @@ function orderAITranslationBatchTasks(tasks: readonly TranslationBatchTask[]): T
         let parents = scopes.get(task.batchKey);
         if (!parents) scopes.set(task.batchKey, parents = new Map());
         task.listItem = shortListItem(task);
-        const parent = task.listItem?.parentNode ?? task.owner?.parentNode ?? task.owner;
+        const parent = task.listItem?.parentNode ?? (task.owner ? readingFlowContainer(task.owner) ?? task.owner.parentNode : undefined) ?? task.owner;
         let siblings = parents.get(parent);
         if (!siblings) parents.set(parent, siblings = []);
         siblings.push(task);

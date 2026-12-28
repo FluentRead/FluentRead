@@ -168,10 +168,12 @@ export function preparePageDiscourseContext(owner: Element, origins: readonly st
         // 固定开篇锚点之后采集当前候选附近的窗口，深处章节也不会退回文章前缀。
         const currentOwner = currentBlockOwner();
         const window: Element[] = [currentOwner];
-        // 常见正文每段各包一个布局容器；最多上移8层单子容器，再取邻容器里的正文。
+        // 常见正文每段各包一个布局容器；最多上移8层单子容器或多段 blockquote，再取邻容器里的正文。
         let anchor = currentOwner;
         for (let depth = 0; depth < 8 && anchor !== root && anchor.parentElement && anchor.parentElement !== root
-            && anchor.parentElement.children.length === 1; depth++) anchor = anchor.parentElement;
+            && (anchor.parentElement.children.length === 1 || anchor.parentElement.localName === 'blockquote'); depth++) {
+            anchor = anchor.parentElement;
+        }
         if (anchor !== currentOwner) window.push(anchor);
         let sibling = anchor.previousElementSibling;
         for (let count = 0; sibling && count < 96; count++, sibling = sibling.previousElementSibling) window.push(sibling);
@@ -226,7 +228,7 @@ export function preparePageDiscourseContext(owner: Element, origins: readonly st
         const nearestHeading = localHeadings.filter(element => element.compareDocumentPosition(currentOwner) & 4)
             .sort((a, b) => a.compareDocumentPosition(b) & 4 ? 1 : -1)[0];
         const hasHeading = [...texts.keys()].some(element => HEADING_TAGS.has(element.localName));
-        const unknownSection = `unresolved-section:${id(hasHeading ? currentOwner.parentElement ?? root : root)}`;
+        const unknownSection = `unresolved-section:${id(hasHeading ? anchor.parentElement ?? root : root)}`;
         let section = hasHeading ? 'body' : unknownSection;
         let localSection = nearestHeading ? undefined : unknownSection;
         for (const [element, text] of [...texts].sort(([a], [b]) => {

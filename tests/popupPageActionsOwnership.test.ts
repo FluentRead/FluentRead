@@ -369,14 +369,20 @@ it('manages toggleHighlight ownership, non-boolean snapshots, guards, and late r
   expect(f2.send).not.toHaveBeenCalled()
 })
 it('manages setHighlightVisibility guards, snapshot sync, enable hint, failure notice, and invalidation cleanly', async () => {
+  for (const reason of ['inactive', 'busy', 'savingRule', 'off', 'disabled', 'unsupported'] as const) {
+    const f = setup()
+    if (reason === 'inactive') f.setActive(false)
+    if (reason === 'busy') f.state.highlightBusy = true
+    if (reason === 'savingRule') f.state.savingRule = true
+    if (reason === 'off') f.cfg.on = false
+    if (reason === 'disabled') f.cfg.disabledExtensionDomains = ['example.com']
+    if (reason === 'unsupported') f.state.highlightSupported = false
+    await f.actions.setHighlightVisibility(true)
+    expect(f.send).not.toHaveBeenCalled()
+  }
   const f = setup()
   f.state.highlightEnabled = false
   f.state.highlightSupported = true
-  // Guard: disabled / savingRule / busy / unsupported / inactive
-  f.config.on = false
-  await f.actions.setHighlightVisibility(true)
-  expect(f.send).not.toHaveBeenCalled()
-  f.config.on = true
   // Show while disabled sends enable: true and applies hidden state
   f.send.mockResolvedValueOnce({success: true, state: {enabled: true, phase: 'active', hidden: false}})
   await f.actions.setHighlightVisibility(false)

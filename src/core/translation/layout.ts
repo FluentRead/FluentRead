@@ -7,6 +7,8 @@
  */
 
 import {
+    hasAccessibleSplitHeading,
+    isAccessibleSplitHeadingLine,
     getActiveDomReadCache,
     getCachedComputedStyle,
     getComposedParent,
@@ -868,6 +870,67 @@ function hasAllScopeSemanticOwner(
     return result;
 }
 
+function hasMeaningfulDirectTextSiblingInInlineRun(
+    child: ChildNode,
+    shouldStayOriginal?: (element: Element) => boolean,
+    protectionCache?: TranslationTextProtectionCache,
+    protectionOptions?: TranslationTextProtectionOptions,
+): boolean {
+    const textNodes: Text[] = [];
+    let count = 0;
+    const scanDirection = (step: (node: ChildNode) => ChildNode | null): void => {
+        for (let current = step(child); current && count < maxDirectRunNodes; current = step(current)) {
+            count += 1;
+            if (current.nodeType === 1) {
+                if (isBlockBoundary(current as Element)) break;
+                continue;
+            }
+            if (current.nodeType === 3 && readTranslationTextNode(current as Text, protectionOptions).trim().length > 0) {
+                textNodes.push(current as Text);
+            }
+        }
+    };
+    scanDirection((node) => node.previousSibling);
+    scanDirection((node) => node.nextSibling);
+    return textNodes.length > 0 && hasMeaningfulTranslationTextInNodes(
+        textNodes,
+        shouldStayOriginal,
+        protectionCache,
+        protectionOptions,
+    );
+}
+
+/**
+ * 通用 div 等无语义块标签内的行内交互链接（如论文文献引用），只要在同一内联 run 中
+ * 拥有有效直属文本兄弟，就归属为该正文段的行内成员，避免在引用链接处切碎整段。
+ */
+function hasInlineProseBlockOwner(
+    element: Element,
+    shouldStayOriginal?: (element: Element) => boolean,
+    protectionCache?: TranslationTextProtectionCache,
+    protectionOptions?: TranslationTextProtectionOptions,
+): boolean {
+    let current: Element = element;
+    let parent = getComposedParent(current);
+    let depth = 0;
+    let hasProseSiblingText = false;
+    while (parent && !isDocumentSurface(parent) && depth < maxComposedAncestorDepth) {
+        depth += 1;
+        if (isStructuralContainer(parent) ||
+            allScopeUIRoles.has(parent.getAttribute('role')?.trim().toLowerCase() ?? '')) {
+            return false;
+        }
+        if (!hasProseSiblingText && current.parentElement === parent &&
+            hasMeaningfulDirectTextSiblingInInlineRun(current, shouldStayOriginal, protectionCache, protectionOptions)) {
+            hasProseSiblingText = true;
+        }
+        if (isBlockBoundary(parent)) return hasProseSiblingText;
+        current = parent;
+        parent = getComposedParent(current);
+    }
+    return false;
+}
+
 function isCompactSensitiveAnchor(element: Element): boolean {
     return getElementTagName(element) === 'a' && !hasFocusableTabIndex(element);
 }
@@ -1326,7 +1389,7 @@ export function classifyGenericCandidate(
         (!skipStructuralAncestorCheck && hasStructuralAncestor(element, regionOptions) && !semanticHeading)))) {
         return null;
     }
-    if (shouldStayOriginal?.(element)) return null;
+    if (shouldStayOriginal?.(element) || isAccessibleSplitHeadingLine(element)) return null;
 
     // 按钮型 input 的标签写在 value 属性里，元素内部没有任何 Text 节点，因此必须先于
     // 表单文本保护判定，交由控件属性渲染路径处理。
@@ -1350,8 +1413,12 @@ export function classifyGenericCandidate(
         isInteractiveSurface(element, protectionOptions) &&
         isControlLabelSurface(element, shouldStayOriginal, protectionCache, protectionOptions);
     const interactiveControl = scopeAllInteractive || labelInteractive;
+    let semanticOwner: boolean | undefined;
+    const hasSemanticOwner = () => (semanticOwner ??=
+        hasAllScopeSemanticOwner(element, shouldStayOriginal, protectionCache, protectionOptions) ||
+        (!blockBoundary && hasInlineProseBlockOwner(element, shouldStayOriginal, protectionCache, protectionOptions)));
     const ownsInteractiveControl = interactiveControl &&
-        !hasAllScopeSemanticOwner(element, shouldStayOriginal, protectionCache, protectionOptions) &&
+        !hasSemanticOwner() &&
         (scopeAllInteractive ||
             !isCompactSensitiveAnchor(element) ||
             isCompactAnchorControl(element, shouldStayOriginal, protectionCache, protectionOptions));
@@ -1379,10 +1446,9 @@ export function classifyGenericCandidate(
     const orphanReadableAnchor = !block && scope === 'content' &&
         labelInteractive &&
         isCompactSensitiveAnchor(element) &&
-        !hasAllScopeSemanticOwner(element, shouldStayOriginal, protectionCache, protectionOptions) &&
+        !hasSemanticOwner() &&
         isOrphanReadableAnchor(element, shouldStayOriginal, protectionCache, protectionOptions);
-    if (!block && !orphanReadableAnchor && (scope === 'content' ||
-        hasAllScopeSemanticOwner(element, shouldStayOriginal, protectionCache, protectionOptions))) return null;
+    if (!block && !orphanReadableAnchor && (scope === 'content' || hasSemanticOwner())) return null;
     if (scope === 'content' && !hasRawControlSemantics && blockBoundary &&
         shouldYieldToInlineFlexAnchor(element, shouldStayOriginal, protectionCache, protectionOptions)) {
         return null;
@@ -1399,7 +1465,8 @@ export function classifyGenericCandidate(
     )) return null;
     // 含可读块级子节点的容器是结构边界，不是回退目标。若悬浮时选中它，实际命中位于
     // header/aside 子节点时可能误翻译整个应用外壳。
-    if (hasReadableBlockChild(element, shouldStayOriginal, protectionCache, protectionOptions)) return null;
+    if (!hasAccessibleSplitHeading(element) &&
+        hasReadableBlockChild(element, shouldStayOriginal, protectionCache, protectionOptions)) return null;
     return {
         kind: controlOwner ? 'control' : proseWrappingControl ? 'content' : scope === 'all' ? getAllScopeCandidateKind(element) : 'content',
         reason: controlOwner ? 'generic-control-label' : block ? 'generic-readable-block' : 'generic-readable-label',

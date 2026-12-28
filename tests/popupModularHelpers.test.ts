@@ -331,5 +331,7 @@ describe('popup.css 设计系统与防溢出布局守卫', () => {
         const switch2 = 5 * 11 + 3 + 4 + 8 + 2; // "此网站禁用" (5 CJK @ 11px) + gap + dot + padding + border
         const tools3 = 3 * 22 + 2 * 2; // 3 icons @ 22px + 2px gaps
         expect(switch1 + 3 + switch2 + 3 + tools3).toBeLessThanOrEqual(winInnerBudget);
+        const tools4 = 4 * 19 + 3 * 1; // 4 icons (incl. highlight eye toggle) @ 19px + 1px gaps
+        expect(switch1 + 3 + switch2 + 3 + tools4).toBeLessThanOrEqual(winInnerBudget);
     });
 });

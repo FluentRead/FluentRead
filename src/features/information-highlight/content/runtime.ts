@@ -40,6 +40,8 @@ export interface InformationHighlightController {
     updatePreferences(preferences: InformationHighlightPreferences): void;
     refresh(): void;
     refreshTheme(): void;
+    setVisualHidden(hidden: boolean): void;
+    isVisualHidden(): boolean;
     dispose(): void;
 }
 export interface InformationHighlightPorts {
@@ -70,7 +72,7 @@ export function installInformationHighlight(document: Document, initial: Informa
     const corpus = createInformationDocumentCorpus();
     let seeded = false;
     let paintedRanges = 0;
-    let preferences = {...initial}, disposed = false, enabled = false, generation = 0, session = 0;
+    let preferences = {...initial}, disposed = false, enabled = false, generation = 0, session = 0, visualHidden = false;
     let timer: number | undefined, frame: number | undefined, wake: (() => void) | undefined;
     let work: Generator<InformationParagraph | undefined, InformationReadingScan> | undefined;
     let pending: InformationParagraph[] = [];
@@ -141,7 +143,7 @@ export function installInformationHighlight(document: Document, initial: Informa
     const translateClickedHighlight = (event: MouseEvent) => {
         const down = lastClickPointerDown;
         lastClickPointerDown = undefined;
-        if (!current() || !preferences.clickToTranslate || !event.isTrusted || event.defaultPrevented
+        if (!current() || visualHidden || !preferences.clickToTranslate || !event.isTrusted || event.defaultPrevented
             || event.button !== 0 || event.detail !== 1 || event.ctrlKey || event.altKey || event.metaKey || event.shiftKey
             || (down && Math.hypot(event.clientX - down.x, event.clientY - down.y) > CLICK_DRAG_CANCEL_PX)
             || document.getSelection?.()?.isCollapsed === false) return;
@@ -216,6 +218,12 @@ export function installInformationHighlight(document: Document, initial: Informa
         work?.return({roots: [document]}); work = undefined; pending = [];
     };
     const css = () => {
+        if (visualHidden) {
+            const hiddenRules = Array.from({length: INFORMATION_HIGHLIGHT_LEVELS}, (_, level) =>
+                `::highlight(${INFORMATION_HIGHLIGHT_NAME}-${level}) { background-color: transparent; }`);
+            hiddenRules.push(`::highlight(${INFORMATION_HIGHLIGHT_NAME}) { background-color: transparent; text-decoration-line: none; }`);
+            return hiddenRules.join('\n');
+        }
         const color = INFORMATION_HIGHLIGHT_PALETTES[preferences.color].rgb, style = preferences.style;
         if (style === 'heatmap') return Array.from({length: INFORMATION_HIGHLIGHT_LEVELS}, (_, level) =>
             `::highlight(${INFORMATION_HIGHLIGHT_NAME}-${level}) { background-color: rgb(${color} / ${informationHighlightOpacity(style, level, preferences.intensity, dark)}); }`).join('\n');
@@ -298,8 +306,7 @@ export function installInformationHighlight(document: Document, initial: Informa
     }
     async function analyze(paragraphs: InformationParagraph[], version: number, started: number, completed: InformationReadingScan): Promise<void> {
         let budgetStarted = started;
-        const nextCss = css();
-        for (const paragraph of paragraphs) {observe(paragraph.root); styleRoot(paragraph.root, nextCss);}
+        for (const paragraph of paragraphs) {observe(paragraph.root); styleRoot(paragraph.root);}
         notify({phase: paragraphs.length ? 'analyzing' : 'active', queuedParagraphs: paragraphs.length, errorCode: undefined});
         if (!seeded && ports.seedTexts) {
             budgetStarted = await ensureSeeded(version, budgetStarted);
@@ -388,7 +395,7 @@ export function installInformationHighlight(document: Document, initial: Informa
             }
         }
         if (current() && version === generation) {
-            sweep(); reconcileRoots(completed.roots, nextCss);
+            sweep(); reconcileRoots(completed.roots, css());
             notify({phase: 'active', processedParagraphs: processed, queuedParagraphs: 0, highlightedSpans: totalSpans});
             const again = wanted; active = -1; quiet = touched ? 0 : Math.min(quiet + 1, 3);
             if (again) schedule(false, 180 << quiet);
@@ -480,6 +487,14 @@ export function installInformationHighlight(document: Document, initial: Informa
             const nextCss = css();
             for (const root of styles.keys()) styleRoot(root, nextCss);
         },
+        setVisualHidden(hidden) {
+            const next = hidden === true;
+            if (visualHidden === next) return;
+            visualHidden = next;
+            const nextCss = css();
+            for (const root of styles.keys()) styleRoot(root, nextCss);
+        },
+        isVisualHidden: () => visualHidden,
         dispose() {if (disposed) return; enabled = false; disposed = true; teardown(); for (const style of styles.values()) style.remove(); styles.clear(); cache.clear(); cachedCharacters = 0; notify({phase: 'idle', queuedParagraphs: 0});},
     };
 }

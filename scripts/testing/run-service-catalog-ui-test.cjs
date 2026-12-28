@@ -28,7 +28,7 @@ const timeout = Number(argument('timeout', '30000'));
 const expectedFilters = ['全部分类', '机器翻译', '云服务厂商', '模型服务商', '聚合平台与接口'];
 const expectedSections = ['machine-services', 'cloud-services', 'ai-providers', 'ai-platforms'];
 const expectedMachineServices = [
-  'freeTranslation', 'myMemory', 'microsoft', 'google', 'deepL', 'deeplx', 'xiaoniu', 'youdao', 'localTranslation',
+  'freeTranslation', 'bilibili', 'myMemory', 'microsoft', 'google', 'deepL', 'deeplx', 'xiaoniu', 'youdao', 'localTranslation',
 ];
 // Chrome 内置 AI 翻译只在浏览器提供 Translator API 时出现，位置固定在有道翻译与本地模型之间。
 const expectedMachineServicesWithChromeTranslator = [
@@ -44,7 +44,7 @@ const expectedProviderServices = [
 ];
 const expectedPlatformServices = [
   'siliconCloud', 'newapi', 'infini', 'openrouter', 'groq', 'azureOpenai',
-  'mistral', 'cohere', 'cerebras', 'togetherai', 'fireworks', 'deepinfra', 'perplexity', 'runcrate', 'cloudgpu', 'cheaperinference', 'cheapaimodel', 'opencodeZen', 'opencodeGo', 'commandcode', 'opendesign', 'ollama', 'rapidmlx',
+  'mistral', 'cohere', 'cerebras', 'togetherai', 'fireworks', 'deepinfra', 'perplexity', 'runcrate', 'cloudgpu', 'cheaperinference', 'cheapaimodel', 'opencodeZen', 'opencodeGo', 'commandcode', 'opendesign', 'xindu', 'ollama', 'rapidmlx',
 ];
 const expectedFreeCandidates = [
   'microsoft', 'bilibiliFree', 'google', 'volcengineFree', 'alibabaFree', 'youdaoFree', 'icibaFree', 'laraFree', 'yandexFree', 'myMemory', 'so360Free', 'itranslateFree', 'translateComFree', 'ponsFree', 'wikimediaMintFree', 'iflyrecFree', 'glosbeFree', 'lindatFree', 'tartuNlpFree', 'vivaldiFree', 'duckDuckGoFree', 'miraiFree',
@@ -181,7 +181,18 @@ async function main() {
     }
     assertSameOrder(byId['cloud-services'].services, expectedCloudServices, '云服务厂商');
     assertSameOrder(byId['ai-providers'].services, expectedProviderServices, '模型服务商');
-    assertSameOrder(byId['ai-platforms'].services, expectedPlatformServices, '聚合平台');
+    // 新装时部分第三方平台只在恢复列表中显示，分别核对两个入口与目录顺序。
+    const initiallyHidden = ['runcrate', 'cloudgpu', 'cheaperinference', 'cheapaimodel', 'xindu'];
+    assertSameOrder(byId['ai-platforms'].services, expectedPlatformServices.filter(id => !initiallyHidden.includes(id)), '聚合平台');
+    await catalog.getByTestId('custom-service-add').click();
+    await page.getByTestId('custom-service-type-restore').click();
+    const restoreDialog = page.getByTestId('custom-service-dialog');
+    await restoreDialog.locator('[data-service-restore="xindu"]').waitFor({state: 'visible', timeout});
+    const restorable = await restoreDialog.locator('[data-service-restore]').evaluateAll(items =>
+      items.map(item => item.dataset.serviceRestore));
+    assertSameOrder(restorable, initiallyHidden, '默认收起的聚合平台');
+    await page.keyboard.press('Escape');
+    await restoreDialog.waitFor({state: 'hidden', timeout});
     const allServiceCount = sections.reduce((sum, section) => sum + section.services.length, 0);
     const allViewCount = Number(await catalog.locator('.service-count').textContent());
     if (allViewCount !== allServiceCount) throw new Error('完整服务计数不一致');

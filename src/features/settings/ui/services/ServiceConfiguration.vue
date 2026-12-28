@@ -543,7 +543,7 @@
 
           <div v-if="compute.showAI && compute.showProxy" class="connection-field"><div class="connection-field-label"><strong>代理地址</strong><FieldHelp :content="translateLegacy('可选的代理地址；填写后，当前 AI 服务请求会优先发送到这里')" /></div><div class="connection-field-control"><el-input :model-value="config.proxy[service]" :onUpdate:modelValue="fieldActions.proxy" aria-label="代理地址" placeholder="默认直连自定义接口" /></div></div>
 
-        <div v-if="compute.showAI && usesApiKeyList" class="connection-field" data-api-key-requirement-row>
+        <div v-if="compute.showAI && usesApiKeyList && service !== services.xindu" class="connection-field" data-api-key-requirement-row>
           <div class="connection-field-label"><strong>{{ t('settings.services.keys.requirement') }}</strong><FieldHelp :content="t('settings.services.keys.requirementHelp')" /></div>
           <div class="connection-field-control">
             <SegmentedControl

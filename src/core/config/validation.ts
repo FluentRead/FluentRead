@@ -87,6 +87,7 @@ export function getApiKeyRequirementKey(service: string, config: CredentialConfi
 export function isApiKeyRequired(service: string, config: CredentialConfig): boolean {
     // ChatGPT 套餐通过用户 OAuth 授权；残留的 API Key 开关不改变此凭证边界。
     if (service === services.chatgptPlan) return false;
+    if (service === services.xindu) return true;
     // 脚本服务的 Key 只在用户脚本需要时才有意义；缺 Key 由脚本或上游报错，不在预检阶段强制拦截。
     if (isCustomScriptProviderId(service)) return false;
     if (!servicesType.isAI(service)) return true;

@@ -301,6 +301,7 @@ describe.each([['locked SDK', translateWithSdk], ['standalone HTTP', translateWi
     {service: services.opencodeGo, model: 'deepseek-v4.1-flash', endpoint: 'https://opencode.ai/inference/go/openai/v1/chat/completions', sessionHeader: 'x-opencode-session'},
     {service: services.commandcode, model: 'deepseek/deepseek-v4.1-flash', endpoint: 'https://api.commandcode.ai/provider/v1/chat/completions', sessionHeader: 'CommandCode-Session-Id'},
     {service: services.opendesign, model: 'deepseek-v4.1-flash', endpoint: 'https://amr-link.open-design.ai/v1/chat/completions'},
+    {service: services.xindu, model: 'gpt-6.3-astra', endpoint: 'https://xindu.xyz/v1/chat/completions'},
   ].flatMap(provider => ['', 'https://gateway.example/v1/chat/completions'].map(proxy => ({
     ...provider,
     proxy,
@@ -337,6 +338,17 @@ describe.each([['locked SDK', translateWithSdk], ['standalone HTTP', translateWi
       }
     }
     expect(JSON.parse(String(init.body))).toMatchObject({model, stream: false});
+  });
+
+  it('does not send a Xindu translation without its own key', async () => {
+    mockConfig.service = services.xindu;
+    mockConfig.token = {[services.xindu]: '  ', [services.openai]: 'fixture-openai-only'};
+    mockConfig.model = {[services.xindu]: 'gpt-6.3-astra'};
+    const fetchMock = vi.fn();
+    setRuntimeFetch(fetchMock);
+    await expect(translateWithOpenAICompatibleAiSdk(withProviderSnapshot({origin: 'hello'}, mockConfig)))
+      .rejects.toMatchObject({kind: 'bad-request', retryable: false});
+    expect(fetchMock).not.toHaveBeenCalled();
   });
 
   it.each(['', '   ', 'local-test-key'])('Rapid-MLX uses its local endpoint and optional key "%s"', async token => {

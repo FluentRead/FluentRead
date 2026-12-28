@@ -69,6 +69,7 @@ export const services = {
     opencodeGo: "opencodeGo", // OpenCode Go（订阅套餐）
     commandcode: "commandcode", // Command Code
     opendesign: "opendesign", // OpenDesign
+    xindu: "xindu", // Xindu
 };
 
 /**
@@ -124,6 +125,7 @@ export const referenceAiPlatformServices = Object.freeze([
     services.opencodeGo,
     services.commandcode,
     services.opendesign,
+    services.xindu,
 ]);
 
 export const customModelString = '自定义模型' as const;

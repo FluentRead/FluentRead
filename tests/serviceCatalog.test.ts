@@ -88,6 +88,8 @@ describe('service catalog helpers', () => {
     }
     expect(getServiceWebsite(services.openai, {endpoint: 'https://proxy.example.com/v1'})?.url)
       .toBe('https://platform.openai.com/')
+    expect(getServiceWebsite(services.xindu, {endpoint: 'https://proxy.example.com/v1'}))
+      .toEqual({url: 'https://xindu.xyz', kind: 'website'})
   })
 
   it('falls back to a setup guide for incomplete or non-web service addresses', () => {

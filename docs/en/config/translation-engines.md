@@ -27,7 +27,9 @@ FluentRead is free and open source, while third-party services bill separately. 
 3. Click **Check connection** to verify credentials and endpoint access.
 4. Click **Set as default service**, or assign per feature in **General settings → Translation service selection**. Unassigned features inherit **Follow default**.
 
-Click **×** on any row to hide engines you do not use. Restore them anytime under **Custom providers → Restore removed providers** with keys and models intact.
+Click **×** on any row to hide engines you do not use. Restore them anytime under **Custom service → Restore removed services** with keys and models intact.
+
+On a new installation, [Xindu](https://xindu.xyz) is in that list. Search for Xindu, click **Add service**, and enter your own API key. The default model is `gpt-6.3-astra`. Translation uses `/v1/chat/completions`. Refreshing the model list uses `/v1/models`.
 
 In desktop Chrome, Edge, or Firefox, favorite the services you use and assign a key to **Cycle favorite translation services** in the browser's extension shortcut settings. Each press on a webpage selects the next available favorite and briefly shows the list with the active choice marked. A composite service needs at least one available member to appear in the cycle. The next full-page translation session and hover translation that follows the default use the new service.
 

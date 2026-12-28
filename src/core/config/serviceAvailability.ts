@@ -17,6 +17,7 @@ export const DEFAULT_DISABLED_AI_PLATFORM_SERVICES = [
   'cheaperinference',
   'cheapaimodel',
   'standardcompute',
+  'xindu',
 ] as const
 
 export const TRANSLATION_SERVICE_DISABLED_MESSAGE = '所选翻译服务已关闭。请在翻译服务设置的「自定义服务」中恢复，或选择其他服务。'

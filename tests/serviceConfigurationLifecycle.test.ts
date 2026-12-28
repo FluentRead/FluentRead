@@ -1027,6 +1027,16 @@ it('toggles omitSystemRole for custom OpenAI providers, disables the system prom
     expect(field('system').props.active).toBe(true);
   }finally{await h.finish()}
 })
+it('does not offer keyless requests for Xindu', async () => {
+  const h = await mountServiceClient('xindu')
+  try {
+    h.source.compute = {...h.source.compute, showAI: true, showToken: true, requireApiKey: true}
+    await settle()
+    await selectServiceTab(h, 'custom-request')
+    expect(h.allNodes().some(node => Object.hasOwn(node.props, 'data-api-key-auth-policy'))).toBe(false)
+  } finally {await h.finish()}
+})
+
 it('updates API-key rotation and model authentication policies through their actual parent controls',async()=>{
   const h=await mountServiceClient('deepseek');try{
     h.source.compute={...h.source.compute,showAI:true,showToken:true,requireApiKey:true};h.source.config.apiKeys.deepseek=['fixture-first','fixture-second'];await settle();

@@ -532,6 +532,9 @@ async function translateSingle(
     kind: 'bad-request', retryable: false,
   });
   const apiKey = current.token[service]?.trim() || '';
+  if (service === services.xindu && !apiKey) {
+    throw new LlmTransportError('Xindu 需要 API Key，请先在设置中填写。', {kind: 'bad-request', retryable: false});
+  }
   const templateInput = buildAiTemplateInput(request, origin, service, current);
   const body = buildOpenAIChatPayload(templateInput);
   // 默认请求直接交给 transport 序列化；高级 JSON 保留原有线格式归一化。

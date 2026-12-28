@@ -86,6 +86,7 @@ export const defaultModelIds = {
     [services.opencodeGo]: "deepseek-v4.1-flash",
     [services.commandcode]: "deepseek/deepseek-v4.1-flash",
     [services.opendesign]: "deepseek-v4.1-flash",
+    [services.xindu]: "gpt-6.3-astra",
     [services.ollama]: "gemma3:4b",
 } as const;
 
@@ -143,6 +144,7 @@ export const models = new Map<string, Array<string>>([
     [services.opencodeGo, [defaultModelIds[services.opencodeGo], "glm-5.3", "kimi-k3.2-flash", "minimax-m4", "hy4-flash", "mimo-v2.6-flash", customModelString]],
     [services.commandcode, [defaultModelIds[services.commandcode], "google/gemini-3.5-flash-lite", "gpt-5.4-mini", "gpt-6-luna", "z-ai/glm-5.3-flash", "Qwen/Qwen3.8-Flash", "moonshotai/Kimi-K3", "minimax/minimax-m4", customModelString]],
     [services.opendesign, [defaultModelIds[services.opendesign], "deepseek-v4.1-flash-eco", "deepseek-v4-flash", "glm-5.3-flash", "mimo-v2.6-flash", "gpt-6-luna", "kimi-k2.7-code", "minimax-m3.1-flash", customModelString]],
+    [services.xindu, [defaultModelIds[services.xindu], "claude-opus-5-6", "gemini-4-argon", customModelString]],
     [services.ollama, [defaultModelIds[services.ollama], "qwen3:8b", "gemma3:12b", "qwen3.8:27b", "qwen3.8-flash-next:125b-a6b-q4_K_M", "qwen3.8-flash-next:125b-mlx", customModelString]],
     [services.rapidmlx, [customModelString]],
 ]);

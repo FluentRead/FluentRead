@@ -288,6 +288,7 @@ export async function fetchProviderModelCatalog(
         throw new Error('服务配置已更改，请重新刷新模型列表');
     }
     const apiKey = selectCatalogApiKey(snapshot, service, options.keyIndex);
+    if (service === services.xindu && !apiKey) throw new Error('Xindu 需要 API Key，请先在设置中填写。');
     const plan = resolveCatalogPlan(service, snapshot, apiKey);
     if (!plan) {
         return {supported: false, models: [], durationMs: Math.max(0, now() - startedAt)};

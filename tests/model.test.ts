@@ -168,6 +168,10 @@ describe('AI 模型编号列表', () => {
         expect(models.get(services.commandcode)).toContain('google/gemini-3.5-flash-lite');
         expect(defaultModelIds[services.opendesign]).toBe('deepseek-v4.1-flash');
         expect(models.get(services.opendesign)).toContain('deepseek-v4.1-flash-eco');
+        expect(defaultModelIds[services.xindu]).toBe('gpt-6.3-astra');
+        expect(models.get(services.xindu)).toEqual([
+            'gpt-6.3-astra', 'claude-opus-5-6', 'gemini-4-argon', customModelString,
+        ]);
         expect(models.get(services.yiyan)).toContain('ernie-5.1');
         expect(models.get(services.yiyan)).not.toContain('ernie-speed-128k');
         expect(models.get(services.minimax)).toEqual(['MiniMax-M3.1-flash', 'MiniMax-M3', customModelString]);
@@ -236,6 +240,7 @@ describe('AI 模型编号列表', () => {
             services.opencodeGo,
             services.commandcode,
             services.opendesign,
+            services.xindu,
             services.ollama,
             services.rapidmlx,
             services.custom,
@@ -262,6 +267,7 @@ describe('AI 模型编号列表', () => {
             services.opencodeGo,
             services.commandcode,
             services.opendesign,
+            services.xindu,
             services.ollama,
             services.rapidmlx,
             services.custom,

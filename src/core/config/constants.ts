@@ -117,6 +117,7 @@ export const urls: any = {
     [services.opencodeGo]: "https://opencode.ai/inference/go/openai/v1/chat/completions",
     [services.commandcode]: "https://api.commandcode.ai/provider/v1/chat/completions",
     [services.opendesign]: "https://amr-link.open-design.ai/v1/chat/completions",
+    [services.xindu]: "https://xindu.xyz/v1/chat/completions",
     [services.ollama]: DEFAULT_OLLAMA_ENDPOINT,
     [services.rapidmlx]: DEFAULT_RAPIDMLX_ENDPOINT,
     // 云服务厂商机器翻译。Azure、阿里云与火山引擎的实际域名由所选地域决定，

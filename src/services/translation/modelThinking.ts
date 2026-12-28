@@ -127,6 +127,7 @@ const GENERIC_OPENAI_EFFORT_SERVICES = new Set<string>([
     services.opencodeGo,
     services.commandcode,
     services.opendesign,
+    services.xindu,
     services.mistral,
     services.infini,
     services.ollama,

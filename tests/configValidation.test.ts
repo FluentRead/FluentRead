@@ -117,6 +117,17 @@ describe('翻译服务凭据校验', () => {
         })).toBeNull();
     });
 
+    it('Xindu 始终要求本服务的 Key，忽略导入配置中的免密开关', () => {
+        const model = 'gpt-6.3-astra';
+        const config = {
+            model: {[services.xindu]: model},
+            requireApiKey: {[createApiKeyRequirementKey(services.xindu, model)]: false},
+            token: {[services.openai]: 'fixture-other-key'},
+        };
+        expect(isApiKeyRequired(services.xindu, config)).toBe(true);
+        expect(getMissingCredentialMessage(services.xindu, config)).toContain('Xindu 需要 API Key');
+    });
+
     it('ChatGPT 套餐使用 OAuth 授权且不受残留 API Key 开关影响', () => {
         const config = {
             token: {},

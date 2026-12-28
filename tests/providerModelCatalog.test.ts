@@ -324,11 +324,30 @@ describe('fetchProviderModelCatalog', () => {
         await assertion;
     });
 
+    it('uses only the selected Xindu key for discovery, including through a proxy', async () => {
+        const config = new Config();
+        config.token.openai = 'other-service-key';
+        config.apiKeys.xindu = ['first-key', 'second-key'];
+        config.proxy.xindu = 'https://gateway.example/v1/chat/completions';
+        const snapshot = createTranslationProviderConfigSnapshot(config);
+        await expect(fetchProviderModelCatalog(services.xindu, {config: snapshot, keyIndex: 2}))
+            .rejects.toThrow('API Key');
+        expect(runtimeFetchMock).not.toHaveBeenCalled();
+        runtimeFetchMock.mockResolvedValueOnce(jsonResponse({data: [{id: 'gpt-6.3-astra'}]}));
+        await fetchProviderModelCatalog(services.xindu, {config: snapshot, keyIndex: 1});
+        expect(runtimeFetchMock).toHaveBeenCalledOnce();
+        const [url, init] = runtimeFetchMock.mock.calls[0];
+        expect(url).toBe('https://gateway.example/v1/models');
+        expect(init.method).toBe('GET');
+        expect(init.headers.get('authorization')).toBe('Bearer second-key');
+    });
+
     it.each([
         [services.opencodeZen, 'https://opencode.ai/inference/openai/v1/models', 'gemini-3.5-flash-lite'],
         [services.opencodeGo, 'https://opencode.ai/inference/go/openai/v1/models', 'deepseek-v4.1-flash'],
         [services.commandcode, 'https://api.commandcode.ai/provider/v1/models', 'deepseek/deepseek-v4.1-flash'],
         [services.opendesign, 'https://amr-link.open-design.ai/v1/models', 'deepseek-v4.1-flash'],
+        [services.xindu, 'https://xindu.xyz/v1/models', 'gpt-6.3-astra'],
     ])('fetches %s model catalog from %s', async (service, expectedUrl, modelId) => {
         const config = new Config();
         config.token[service] = `key-${service}`;

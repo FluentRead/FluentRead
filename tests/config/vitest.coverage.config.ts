@@ -1693,6 +1693,9 @@ export default defineConfig({
                 'src/features/full-page-translation/content/sameOriginIframes.ts',
                 'src/features/full-page-translation/content/sameOriginIframeSession.ts',
                 'src/features/full-page-translation/sameOriginFrameRules.ts',
+                'src/features/selection-translation/content/chinesePinyinClient.ts',
+                'src/features/selection-translation/domain/chinesePinyin.ts',
+                'src/features/selection-translation/ui/ChinesePinyinRow.vue',
             ],
             exclude: ['**/*.d.ts'],
             thresholds: {

@@ -90,6 +90,7 @@ export const ruRUMessages: Record<keyof typeof enUSMessages, string> = {
     "popup.compact.restore": "Вернуть",
     "selection.targetLanguage": "Переключить язык перевода",
     "selection.targetLanguageHint": "Переключить язык перевода только для этого выделения; настройки по умолчанию не изменятся",
+    "selection.pinyin": "Пиньинь",
     ...videoLearningText,
     ...selfHelpText,
     ...compositeTranslationMessages['ru-RU'],

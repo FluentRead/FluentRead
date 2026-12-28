@@ -91,6 +91,7 @@ export const enUSMessages = {
     "popup.compact.restore": "Restore",
     "selection.targetLanguage": "Switch target language",
     "selection.targetLanguageHint": "Switch the target language for this selection only; default settings stay unchanged",
+    "selection.pinyin": "Pinyin",
     ...videoLearningText,
     ...selfHelpText,
     ...compositeTranslationMessages['en-US'],

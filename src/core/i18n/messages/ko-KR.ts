@@ -90,6 +90,7 @@ export const koKRMessages: Record<keyof typeof enUSMessages, string> = {
     "popup.compact.restore": "복원",
     "selection.targetLanguage": "번역 언어 전환",
     "selection.targetLanguageHint": "이 선택 번역의 대상 언어만 전환하며 기본 설정은 유지됩니다",
+    "selection.pinyin": "병음",
     ...videoLearningText,
     ...selfHelpText,
     ...compositeTranslationMessages['ko-KR'],

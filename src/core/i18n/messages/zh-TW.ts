@@ -99,6 +99,7 @@ export const zhTWMessages: MessageCatalog = {
     "popup.compact.restore": "還原",
     "selection.targetLanguage": "切換譯文語言",
     "selection.targetLanguageHint": "切換本次劃詞的譯文語言，不修改預設設定",
+    "selection.pinyin": "拼音",
     ...videoLearningText,
     ...selfHelpText,
     ...compositeTranslationMessages['zh-TW'],

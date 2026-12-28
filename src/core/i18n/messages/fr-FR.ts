@@ -90,6 +90,7 @@ export const frFRMessages: Record<keyof typeof enUSMessages, string> = {
     "popup.compact.restore": "Rétablir",
     "selection.targetLanguage": "Changer la langue cible",
     "selection.targetLanguageHint": "Changer la langue cible pour cette sélection uniquement ; les réglages par défaut restent inchangés",
+    "selection.pinyin": "Pinyin",
     ...videoLearningText,
     ...selfHelpText,
     ...compositeTranslationMessages['fr-FR'],

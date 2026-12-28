@@ -87,6 +87,7 @@
                     </button>
                   </div>
                 </div>
+                <ChinesePinyinRow :text="selectedText" :source-language="effectiveSourceLanguage" :active="showTooltip && !readingMode" />
                 <div v-if="hasDistinctTranslationResult" class="fr-word-translation">
                   <pre dir="auto"><template v-for="(part, index) in translatedTextParts" :key="index"><code v-if="part.kind === 'code'" class="fr-inline-code">{{ part.text }}</code><SpeechFollowText v-else :text="part.text" :offset="part.offset" :progress="translationAudioProgress" /></template></pre>
                   <div class="fr-word-translation-header">
@@ -153,6 +154,7 @@
               </div>
             </div>
             <pre dir="auto"><template v-for="(part, index) in sourceTextParts" :key="index"><code v-if="part.kind === 'code'" class="fr-inline-code">{{ part.text }}</code><SpeechFollowText v-else :text="part.text" :offset="part.offset" :progress="sourceAudioProgress" /></template></pre>
+            <ChinesePinyinRow :text="selectedText" :source-language="effectiveSourceLanguage" :active="showTooltip && !readingMode" />
           </div>
           <div v-if="(selectionSettings.mode === 'bilingual' || selectionSettings.mode === 'translation-only') && hasDistinctTranslationResult && !isWordCardVisible" class="fr-text-block fr-translation-result">
             <div class="fr-text-block-header">
@@ -323,6 +325,7 @@ import {
   useSelectionPopupGeometry,
 } from './useSelectionPopupGeometry';
 import {openShareCard, isShareCardMounted} from '@/src/features/share-card/public';
+import ChinesePinyinRow from './ChinesePinyinRow.vue';
 import {createClickSelectionController} from '@/src/features/selection-translation/content/clickSelection';
 import {findClickSelectionHotkeyConflict, isClickSelectionAvailable, matchesClickSelectionShortcut} from '@/src/core/config/clickSelection';
 import { config, configReady, requestConfigPatch, subscribeConfig } from '@/src/services/config/store';

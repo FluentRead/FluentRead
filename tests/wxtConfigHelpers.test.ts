@@ -756,7 +756,7 @@ describe('wxt.config extracted helpers', () => {
         expect(uiWithBgBridge.build?.rollupOptions?.output?.entryFileNames?.({name: 'localTtsWorker'})).toBe('localTtsWorker.js');
     });
 
-    it('共享内容脚本 ESM 构建组正确分组、改写 ENTRYPOINT/Shadow CSS 并重建各入口 CSS 与轻量 classic 加载器', () => {
+    it('共享内容脚本 ESM 构建组正确分组、改写 ENTRYPOINT/Shadow CSS 并重建各入口 CSS 与轻量 classic 加载器', async () => {
         const makeEntry = (name: string, type = 'content-script', cssInjectionMode?: string) => ({
             name,
             type,
@@ -1004,7 +1004,7 @@ describe('wxt.config extracted helpers', () => {
         expect(emittedByName['content-scripts/content.js']).toContain('__fluentReadBoot');
         expect(emittedByName['content-scripts/content.js']).toContain('res.ok');
         expect(emittedByName['content-scripts/content.js']).toContain('origin==="null"');
-        expect(emittedByName['content-scripts/content.js']).toContain('imap|mailbox|imap-message|mailbox-message|news|snews|nntp');
+        expect(emittedByName['content-scripts/content.js']).toContain('imap|mailbox|imap-message|mailbox-message|news|snews|nntp|file');
         expect(emittedByName['content-scripts/content.js']).toContain('location?.protocol');
         expect(emittedByName['content-scripts/content.js']).toContain('pagehide');
         expect(emittedByName['content-scripts/content.js']).toContain('fr_retry=');
@@ -1042,6 +1042,23 @@ describe('wxt.config extracted helpers', () => {
         expect(runLoader({contentType: 'application/json', documentElement: null})).toEqual([]);
         expect(runLoader({contentType: '', documentElement: {namespaceURI: 'http://www.w3.org/2000/svg'}})).toEqual([]);
         expect(runLoader({contentType: 'text/html', documentElement: null})).toEqual(['content-scripts/chunks/content.esm.js']);
+
+        // Verify file:// with opaque origin ("null") still boots __fluentReadBoot (#1827)
+        let fileBootCount = 0;
+        const fileBoot = () => { fileBootCount += 1; };
+        const fileLoaderCode = emittedByName['content-scripts/content.js']!.replace(
+            'import(u)',
+            'Promise.resolve({__fluentReadBoot: globalThis.__testBoot})',
+        );
+        new Function('browser', 'document', 'globalThis', fileLoaderCode)(
+            {runtime: {id: 'ext-id', getURL: (p: string) => `chrome-extension://id/${p}`}},
+            {contentType: 'text/html', documentElement: null},
+            {location: {origin: 'null', protocol: 'file:'}, __testBoot: fileBoot},
+        );
+        await Promise.resolve();
+        await Promise.resolve();
+        await Promise.resolve();
+        expect(fileBootCount).toBe(1);
 
         // When content has zero static CSS, loader omits fetch entirely and returns ""
         const emptyCssEmitted: Array<{type: 'asset'; fileName: string; source: string}> = [];

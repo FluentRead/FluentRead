@@ -314,7 +314,7 @@
                 :aria-busy="Boolean(pageState.highlightBusy)"
                 :aria-label="t('informationHighlight.currentPage')"
                 :aria-description="informationHighlightButton.statusLabel"
-                :title="!config.on ? pluginDisabledHint : currentSiteExtensionDisabled ? t('informationHighlight.siteDisabled') : !currentSiteSupported || pageState.highlightSupported === false ? t('informationHighlight.phase.unsupported') : undefined"
+                :title="!config.on ? pluginDisabledHint : currentSiteExtensionDisabled ? t('informationHighlight.siteDisabled') : !currentPageSupported || pageState.highlightSupported === false ? informationHighlightButton.statusLabel : undefined"
                 :disabled="informationHighlightButton.disabled"
                 :onClick="pageButtons.highlight"
               >
@@ -893,6 +893,7 @@ const visiblePopupInlineToolIds = computed(() => [
   displayModeEntryVisible.value ? 'displayMode' : null,
 ].filter((id): id is 'highlight' | 'pageFont' | 'displayMode' => id !== null));
 const translationToolCount = computed(() => visiblePopupInlineToolIds.value.length);
+const currentPageSupported = computed(() => !isThunderbird && currentTabId.value !== null && /^(?:https?|file):/iu.test(pageState.url));
 const currentSiteSupported = computed(() => !isThunderbird && currentTabId.value !== null && Boolean(currentSiteDomain.value));
 const currentSiteRuleEnabled = computed(() => currentSiteSupported.value
   && (config.value.alwaysTranslateDomains ?? []).includes(currentSiteDomain.value));
@@ -1275,12 +1276,14 @@ async function openSidebarTranslation() {
 }
 // 快捷模式属于整个弹窗；服务、显示模式或在途操作变化会淘汰旧按钮回调。
 const informationHighlightButton = computed(() => {
-  const disabled = !config.value.on || currentSiteExtensionDisabled.value || !currentSiteSupported.value
+  const disabled = !config.value.on || currentSiteExtensionDisabled.value || !currentPageSupported.value
     || Boolean(pageState.highlightBusy) || pageState.savingRule || pageState.highlightSupported === false;
   const statusLabel = currentSiteExtensionDisabled.value
     ? t('informationHighlight.siteDisabled')
-    : !currentSiteSupported.value || pageState.highlightSupported === false
-      ? t('informationHighlight.phase.unsupported')
+    : !currentPageSupported.value || pageState.highlightSupported === false
+      ? pageDiagnostic.value?.code === 'local-file-access-required' && /^file:/iu.test(pageState.url)
+        ? t(pageDiagnostic.value.titleKey)
+        : t('informationHighlight.phase.unsupported')
       : pageState.highlightBusy
         ? t(pageState.highlightEnabled ? 'informationHighlight.stopping' : 'informationHighlight.starting')
         : t(pageState.highlightEnabled ? 'informationHighlight.phase.active' : 'informationHighlight.phase.idle');

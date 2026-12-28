@@ -36,7 +36,7 @@ let locale:import('vue').Ref<string>,bundleRevision:import('vue').Ref<number>,lo
 const catalogs:Record<string,Readonly<Record<string,string>>>={'zh-CN':zhCNMessages,'en-US':enUSMessages}
 function permissionEvent(kind:'added'|'removed'){for(const listener of permissionEvents)listener(kind)}
 function permissionText(key:string,params:Record<string,unknown>={}){void bundleRevision.value;if(!localized)return key;const id=locale.value==='en-US'&&englishLoaded?'en-US':'zh-CN';let text=catalogs[id][key]||key;for(const[k,v]of Object.entries(params))text=text.replaceAll('{'+k+'}',String(v));return text}
-const close=vi.fn(),noticeFocus=vi.fn(),patches=vi.fn(),handoff=vi.fn(),getTab=vi.fn(),getSourceTab=vi.fn(),send=vi.fn(),createTab=vi.fn(),openOptions=vi.fn(),runtimeSend=vi.fn(),reloadTab=vi.fn(),openSidepanel=vi.fn()
+const close=vi.fn(),noticeFocus=vi.fn(),patches=vi.fn(),handoff=vi.fn(),getTab=vi.fn(),getSourceTab=vi.fn(),send=vi.fn(),createTab=vi.fn(),openOptions=vi.fn(),runtimeSend=vi.fn(),reloadTab=vi.fn(),openSidepanel=vi.fn(),isAllowedFileSchemeAccess=vi.fn()
 const applyInterfaceSkinMock=vi.fn(),applyInterfaceReducedMotionMock=vi.fn(),persistPopupStartupAppearanceMock=vi.fn(),resolveRuntimeInterfaceSkinMock=vi.fn((skin:unknown,_mode?:unknown,_options?:{forceReroll?:boolean})=>skin||'default')
 let config:Config,subscribe:(value:Config)=>void,vmSubscribe:(value:PopupViewModelV1)=>void,vmRevision=1,tabEvents:Record<string,Set<(...args:any[])=>void>>,runtimeEvents:Set<(...args:any[])=>void>
 type ConfigStore = typeof import('@/src/services/config/store')
@@ -75,7 +75,7 @@ function button(name:string){return document.querySelector(`[data-testid="${name
 function commands(){return send.mock.calls.filter(call=>call[1].type==='contextMenuTranslate')}
 beforeEach(async()=>{
   permissionEvents=new Set();locale=runtime.ref('zh-CN');bundleRevision=runtime.ref(0);localized=false;englishLoaded=false;
-  vi.clearAllMocks();executeServicePicker=false;for(const mock of [getTab,getSourceTab,send,createTab,openOptions,runtimeSend,patches,handoff,reloadTab,readAccess,requestAccess,hasOriginAccess,requestOriginAccess,applyInterfaceSkinMock,applyInterfaceReducedMotionMock,persistPopupStartupAppearanceMock])mock.mockReset();resolveRuntimeInterfaceSkinMock.mockReset().mockImplementation((skin:unknown)=>skin||'default');events=new Map();runtimeEvents=new Set();tabEvents={onUpdated:new Set(),onActivated:new Set(),onRemoved:new Set()};const parsed=parseHTML('<html><body><div id="app"></div></body></html>');win=parsed.window;document=win.document;focused=document.body
+  vi.clearAllMocks();executeServicePicker=false;for(const mock of [getTab,getSourceTab,send,createTab,openOptions,runtimeSend,patches,handoff,reloadTab,readAccess,requestAccess,hasOriginAccess,requestOriginAccess,applyInterfaceSkinMock,applyInterfaceReducedMotionMock,persistPopupStartupAppearanceMock])mock.mockReset();isAllowedFileSchemeAccess.mockReset().mockResolvedValue(true);resolveRuntimeInterfaceSkinMock.mockReset().mockImplementation((skin:unknown)=>skin||'default');events=new Map();runtimeEvents=new Set();tabEvents={onUpdated:new Set(),onActivated:new Set(),onRemoved:new Set()};const parsed=parseHTML('<html><body><div id="app"></div></body></html>');win=parsed.window;document=win.document;focused=document.body
   vi.stubGlobal('location',{search:''})
   Object.defineProperty(document,'activeElement',{configurable:true,get:()=>focused});win.close=close;win.matchMedia=()=>fixture.darkMode
   viewport=Object.assign(document.createElement('div'),{width:320,height:600,offsetLeft:0,offsetTop:0});win.visualViewport=viewport;win.innerWidth=320;win.innerHeight=600;viewportFrames=new Map();let frame=0
@@ -93,6 +93,7 @@ beforeEach(async()=>{
   vi.resetModules()
   vi.doMock('webextension-polyfill',()=>({default:{i18n:{getUILanguage:()=>fixture.browserLocale?.()},tabs:{query:getTab,get:getSourceTab,sendMessage:send,create:createTab,reload:reloadTab,
     ...Object.fromEntries(Object.entries(tabEvents).map(([name,set])=>[name,{addListener:(fn:any)=>set.add(fn),removeListener:(fn:any)=>set.delete(fn)}]))},
+    extension:{isAllowedFileSchemeAccess:()=>isAllowedFileSchemeAccess()},
     runtime:{id:'fixture-extension',onMessage:{addListener:(fn:any)=>runtimeEvents.add(fn),removeListener:(fn:any)=>runtimeEvents.delete(fn)},getManifest:()=>({version:'0.0.35'}),getURL:(path:string)=>'extension://'+path,sendMessage:runtimeSend,openOptionsPage:openOptions}}}))
   vi.doMock('@/src/services/config/store',()=>({config,configReady:fixture.ready,subscribeConfig:(_fn:typeof subscribe)=>()=>{},requestConfigPatch:async(value:unknown)=>patches(value),handoffPendingConfigPatches:(...args:unknown[])=>Promise.resolve(handoff(...args))}))
   vi.doMock('@/src/app/popup/popupVmClient',()=>({
@@ -1746,6 +1747,44 @@ describe('Popup 快捷键提示与能力边界',()=>{
     win.dispatchEvent(new win.Event('pagehide'));await drain()
     pendingSet.resolve({success:true,state:{enabled:true,phase:'active'}});await setClick;await drain()
     expect(btn().getAttribute('aria-checked')).toBe('false')
+
+    // 7) file:// 本地 HTML 页面：domain 为空但页面支持智能高亮，且不含已移除的眼睛按钮 (#1827)
+    app?.unmount();await settle();send.mockClear()
+    getTab.mockResolvedValue([{id:12,windowId:4,url:'file:///D:/docs/07_session.html'}])
+    send.mockImplementation(async(_id,message)=>{
+      if(message.type==='getFullPageTranslationState') return {status:'success',isTranslated:false,documentToken:'doc-file-1',informationHighlight:{enabled:false,phase:'idle'},informationHighlightSupported:true}
+      if(message.type==='SET_INFORMATION_HIGHLIGHT_ENABLED') return {success:true,state:{enabled:message.enabled,phase:message.enabled?'active':'idle'}}
+      return {status:'success'}
+    })
+    await mount()
+    expect(state.currentSiteDomain).toBe('')
+    expect(btn().hasAttribute('disabled')).toBe(false)
+    expect(btn().getAttribute('aria-description')).toBe('informationHighlight.phase.idle')
+    expect(document.querySelector('[data-testid="popup-information-highlight-visibility"]')).toBeNull()
+    expect(document.querySelector('[data-tool-count]')?.getAttribute('data-tool-count')).toBe('3')
+    await eventOf(btn())();await drain()
+    expect(send).toHaveBeenCalledWith(12,{type:'SET_INFORMATION_HIGHLIGHT_ENABLED',enabled:true},{frameId:0})
+    expect(btn().getAttribute('aria-checked')).toBe('true')
+    await eventOf(btn())();await drain()
+    expect(send).toHaveBeenCalledWith(12,{type:'SET_INFORMATION_HIGHLIGHT_ENABLED',enabled:false},{frameId:0})
+    expect(btn().getAttribute('aria-checked')).toBe('false')
+
+    // 8) file:// 未授权访问文件 URL -> 禁用按钮并显示本地文件权限提示
+    app?.unmount();await settle();send.mockClear()
+    isAllowedFileSchemeAccess.mockResolvedValueOnce(false)
+    send.mockRejectedValueOnce(new Error('Could not establish connection. Receiving end does not exist.'))
+    await mount()
+    expect(btn().hasAttribute('disabled')).toBe(true)
+    expect(btn().getAttribute('title')).toBe('diagnostics.local-file-access-required.title')
+    expect(btn().getAttribute('aria-description')).toBe('diagnostics.local-file-access-required.title')
+
+    // 9) chrome:// 内部页面仍保持禁用并显示 unsupported
+    app?.unmount();await settle();send.mockClear()
+    getTab.mockResolvedValue([{id:13,windowId:4,url:'chrome://extensions'}])
+    send.mockRejectedValueOnce(new Error('access denied'))
+    await mount()
+    expect(btn().hasAttribute('disabled')).toBe(true)
+    expect(btn().getAttribute('title')).toBe('informationHighlight.phase.unsupported')
   })
   it('插件关闭时展示内联开启横幅，一键开启持久化 on:true 并保留通用设置入口',async()=>{
     config.on=false;await mount()

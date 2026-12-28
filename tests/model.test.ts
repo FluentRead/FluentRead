@@ -160,6 +160,14 @@ describe('AI 模型编号列表', () => {
             'deepseek-v4-1-flash', 'glm-5.3-flash', 'glm-5.3', customModelString,
         ]);
         expect(defaultModelIds[services.cheapaimodel]).toBe('deepseek-v4-1-flash');
+        expect(defaultModelIds[services.opencodeZen]).toBe('gemini-3.5-flash-lite');
+        expect(models.get(services.opencodeZen)).toContain('deepseek-v4.1-flash');
+        expect(defaultModelIds[services.opencodeGo]).toBe('deepseek-v4.1-flash');
+        expect(models.get(services.opencodeGo)).toContain('kimi-k3.2-flash');
+        expect(defaultModelIds[services.commandcode]).toBe('deepseek/deepseek-v4.1-flash');
+        expect(models.get(services.commandcode)).toContain('google/gemini-3.5-flash-lite');
+        expect(defaultModelIds[services.opendesign]).toBe('deepseek-v4.1-flash');
+        expect(models.get(services.opendesign)).toContain('deepseek-v4.1-flash-eco');
         expect(models.get(services.yiyan)).toContain('ernie-5.1');
         expect(models.get(services.yiyan)).not.toContain('ernie-speed-128k');
         expect(models.get(services.minimax)).toEqual(['MiniMax-M3.1-flash', 'MiniMax-M3', customModelString]);
@@ -224,6 +232,10 @@ describe('AI 模型编号列表', () => {
             services.cloudgpu,
             services.cheaperinference,
             services.cheapaimodel,
+            services.opencodeZen,
+            services.opencodeGo,
+            services.commandcode,
+            services.opendesign,
             services.ollama,
             services.rapidmlx,
             services.custom,
@@ -246,6 +258,10 @@ describe('AI 模型编号列表', () => {
             services.cloudgpu,
             services.cheaperinference,
             services.cheapaimodel,
+            services.opencodeZen,
+            services.opencodeGo,
+            services.commandcode,
+            services.opendesign,
             services.ollama,
             services.rapidmlx,
             services.custom,

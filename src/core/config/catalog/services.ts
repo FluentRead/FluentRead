@@ -65,6 +65,10 @@ export const services = {
     cloudgpu: "cloudgpu", // CloudGPU
     cheaperinference: "cheaperinference", // Cheaper Inference
     cheapaimodel: "cheapaimodel", // cheapaimodel
+    opencodeZen: "opencodeZen", // OpenCode Zen（按量付费 / Console）
+    opencodeGo: "opencodeGo", // OpenCode Go（订阅套餐）
+    commandcode: "commandcode", // Command Code
+    opendesign: "opendesign", // OpenDesign
 };
 
 /**
@@ -116,6 +120,10 @@ export const referenceAiPlatformServices = Object.freeze([
     services.cloudgpu,
     services.cheaperinference,
     services.cheapaimodel,
+    services.opencodeZen,
+    services.opencodeGo,
+    services.commandcode,
+    services.opendesign,
 ]);
 
 export const customModelString = '自定义模型' as const;

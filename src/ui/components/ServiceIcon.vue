@@ -103,7 +103,7 @@ const tone = computed(() => {
   if (['deepseek', 'deepL', 'deeplx', 'microsoft', 'freeTranslation', 'myMemory', 'iflyrecFree', 'lindatFree', 'tartuNlpFree'].includes(props.service)) return 'blue'
   if (['gemini', 'google', 'chromeTranslator', 'localTranslation', 'ollama', 'rapidmlx', 'googleCloudTranslation', 'glosbeFree'].includes(props.service)) return 'green'
   if (['azureTranslator', 'tencent', 'baiduTranslation'].includes(props.service)) return 'blue'
-  if (['mistral', 'cohere', 'cerebras', 'togetherai', 'fireworks', 'deepinfra', 'perplexity', 'runcrate', 'cloudgpu', 'cheaperinference', 'cheapaimodel'].includes(props.service)) return 'violet'
+  if (['mistral', 'cohere', 'cerebras', 'togetherai', 'fireworks', 'deepinfra', 'perplexity', 'runcrate', 'cloudgpu', 'cheaperinference', 'cheapaimodel', 'opencodeZen', 'opencodeGo', 'commandcode', 'opendesign'].includes(props.service)) return 'violet'
   return 'rose'
 })
 
@@ -286,6 +286,22 @@ const brandIcon = computed(() => {
 .service-brand-icon[data-service='siliconCloud'] {
   color: #16825c;
   background: #e8f8f0;
+}
+
+.service-brand-icon[data-service='opencodeZen'],
+.service-brand-icon[data-service='opencodeGo'] {
+  color: rgb(255 255 255);
+  background: rgb(19 16 16);
+}
+
+.service-brand-icon[data-service='commandcode'] {
+  color: rgb(255 255 255);
+  background: rgb(0 0 0);
+}
+
+.service-brand-icon[data-service='opendesign'] {
+  color: rgb(255 255 255);
+  background: rgb(38 37 30);
 }
 
 .service-brand-icon svg {

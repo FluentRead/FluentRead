@@ -75,6 +75,10 @@ const serviceWebsites = {
   cloudgpu: 'https://cloudgpu.app/api/console',
   cheaperinference: 'https://cheaperinference.com',
   cheapaimodel: 'https://console.cheapaimodel.ai/keys',
+  opencodeZen: 'https://opencode.ai/console',
+  opencodeGo: 'https://opencode.ai/docs/console/go/',
+  commandcode: 'https://commandcode.ai/docs/provider',
+  opendesign: 'https://open-design.ai/',
 } satisfies Record<keyof typeof services, string>
 
 /**

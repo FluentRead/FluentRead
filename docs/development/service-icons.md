@@ -42,6 +42,10 @@
 | `cloudgpu` | Lobe Icons 未收录；单色路径取自 CloudGPU 官网图标 [`icon.svg`](https://cloudgpu.app/icon.svg)（三道圆头线，与站内标记同几何），描边转为填充以便统一着色 |
 | `cheaperinference` | Lobe Icons 未收录；单色路径取自 Cheaper Inference 官方标记（24×24，`fill="currentColor"`） |
 | `cheapaimodel` | Lobe Icons 未收录；单色路径取自 cheapaimodel 官网图标 [`favicon.svg`](https://cheapaimodel.ai/favicon.svg)（三道斜顶竖条），去掉底色方块后缩放到 24 网格 |
+| `opencodeZen` | Lobe Icons 未收录；单色路径取自 OpenCode 官方文档页顶栏 SVG 标识（240×300 等比缩放居中到 24×24 网格） |
+| `opencodeGo` | 复用 OpenCode 官方单色标识路径（同 `opencodeZen`） |
+| `commandcode` | Lobe Icons 未收录；单色路径取自 Command Code 官网图标（`⌘` 符号，去除外框方块后规整到 24×24 网格） |
+| `opendesign` | Lobe Icons 未收录；单色路径取自 OpenDesign 官网 SVG 标识（291×291 等比缩放到 24×24 网格） |
 | `googleCloudTranslation` | [`googlecloud.svg`](https://github.com/lobehub/lobe-icons/blob/53ead06d734cc6c003db5a87860907c4bbadfbc0/packages/static-svg/icons/googlecloud.svg) |
 | `azureTranslator` | [`azure.svg`](https://github.com/lobehub/lobe-icons/blob/53ead06d734cc6c003db5a87860907c4bbadfbc0/packages/static-svg/icons/azure.svg) |
 | `aliyunTranslation` | [`alibabacloud.svg`](https://github.com/lobehub/lobe-icons/blob/53ead06d734cc6c003db5a87860907c4bbadfbc0/packages/static-svg/icons/alibabacloud.svg) |

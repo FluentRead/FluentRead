@@ -379,6 +379,7 @@ describe('CORE-03 lazy informationHighlight dynamic import edge cases', () => {
                         retry: () => ({enabled: false, phase: 'idle', sessionId: '0', processedParagraphs: 0, queuedParagraphs: 0, highlightedSpans: 0, mode: 'keyword'}),
                         getState: () => ({enabled: false, phase: 'unsupported', sessionId: '0', processedParagraphs: 0, queuedParagraphs: 0, highlightedSpans: 0, mode: 'keyword'}),
                         updatePreferences: () => undefined,
+                        setVisualHidden: () => undefined,
                         dispose: () => undefined,
                     };
                 },

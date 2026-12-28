@@ -414,7 +414,10 @@ describe('reading action ownership and reuse', () => {
     props.selection = {...props.selection, context: 'Same words in a different paragraph.'}; await tick();
     panel.startAction('meaning'); expect(calls).toHaveLength(3); finish('New context');
     props.targetLanguage = 'ja'; await tick(); panel.startAction('meaning'); expect(calls).toHaveLength(4); finish('Japanese');
-    Object.assign(props, {modelRevision: 1}); await tick(); panel.startAction('meaning'); expect(calls).toHaveLength(5);
+    expect(calls[3].request.targetLanguage).toBe('ja');
+    props.targetLanguage = '   '; await tick(); panel.startAction('meaning'); expect(calls).toHaveLength(5); finish('Fallback');
+    expect(calls[4].request).not.toHaveProperty('targetLanguage');
+    Object.assign(props, {modelRevision: 1}); await tick(); panel.startAction('meaning'); expect(calls).toHaveLength(6);
   });
 
   it('restores completed actions from a saved session and does not include the failed answer in retry history', async () => {

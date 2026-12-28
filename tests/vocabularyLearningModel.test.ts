@@ -184,6 +184,17 @@ describe('context-grounded vocabulary study', () => {
     expect(prompt).toContain('用户当前问题中的文字就是需要反馈的造句');
   });
 
+  it('provides English vocabulary study prompts for non-Chinese target languages', () => {
+    for (const mode of ['sentence', 'understand', 'use'] as const) {
+      const prompt = vocabularyStudyPrompt(mode, true);
+      expect(prompt.length).toBeGreaterThan(100);
+      expect(prompt).not.toMatch(/[\u4e00-\u9fff]/u);
+    }
+    expect(vocabularyStudyPrompt('sentence', true)).toContain('at most three concise sentences');
+    expect(vocabularyStudyPrompt('understand', true)).toContain('self-authored example');
+    expect(vocabularyStudyPrompt('use', true)).toContain('smallest fix');
+  });
+
   it('keeps long collected AI explanations as a short list preview without losing the original', () => {
     expect(vocabularyReferencePreview('### 用法\n**on time** > `按时`')).toBe('用法 on time 按时');
     expect(vocabularyReferencePreview('字'.repeat(500))).toHaveLength(120);

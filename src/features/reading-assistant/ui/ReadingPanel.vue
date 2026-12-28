@@ -482,7 +482,9 @@ async function run(prompt: string, turns: ReadingTurn[], retrying = false): Prom
     streamHandle = streamReading({
       type: 'fluentReadHarness', action: 'run', requestId,
       selection: {text: activeText.value, context: props.preferences.contextMode === 'paragraph' ? historicalContext.value || props.selection.context : '', sentence: ''},
-      intent: intent.value, question: prompt, history: turns, ...(sessionId ? {sessionId} : {}),
+      intent: intent.value,
+      ...(props.targetLanguage?.trim() ? {targetLanguage: props.targetLanguage.trim()} : {}),
+      question: prompt, history: turns, ...(sessionId ? {sessionId} : {}),
       ...(sessionId && requestAnchor ? {anchorTurnId: requestAnchor} : {}),
     }, {
       progress: progress => {

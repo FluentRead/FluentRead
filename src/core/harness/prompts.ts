@@ -5,6 +5,8 @@
  * 模块边界：内置模板按界面语言选择，自定义正文保持原样，模板不参与界面文案自动翻译；本模块不读写配置、不发起请求，也不接收网页正文。
  */
 import {normalizeUiLanguage, UI_LANGUAGE_OPTIONS} from '../i18n/language';
+import {getChineseScript} from '../language/chinese';
+import {normalizeLanguageCode} from '../language/codes';
 import {HARNESS_TRANSLATED_PROMPTS} from './promptLocales';
 import {DEFAULT_HARNESS_ACTION_PROMPTS, DEFAULT_HARNESS_SYSTEM_PROMPT, GRAMMAR_CARD_FORMAT, type HarnessPromptKind} from './promptDefaults';
 
@@ -26,6 +28,16 @@ export function resolveHarnessPrompt(value: string, kind: HarnessPromptKind, lan
         return getDefaultHarnessPrompt(kind, language);
     }
     return value;
+}
+
+/** 将非中文目标语言码格式化为「Italian (it)」，避免模型把短代码（如 it）误读为英文代词。 */
+export function formatHarnessTargetLanguage(targetLanguage: string): string {
+    const trimmed = targetLanguage.trim();
+    if (!trimmed || getChineseScript(trimmed)) return trimmed;
+    const normalized = normalizeLanguageCode(trimmed);
+    if (!normalized) return trimmed;
+    const name = new Intl.DisplayNames(['en'], {type: 'language'}).of(normalized);
+    return name && name !== normalized ? `${name} (${trimmed})` : trimmed;
 }
 
 /** 仅替换已登记的设置变量，单次替换避免把替换值当成另一个模板执行。 */

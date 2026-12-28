@@ -216,6 +216,39 @@ describe('word dictionary online backups', () => {
         expect(warningSpy).toHaveBeenCalledTimes(4);
     });
 
+    it('skips Chinese-only youdao-web in auto mode for non-Chinese target languages while keeping explicit and Chinese lookups', async () => {
+        const requestedUrls: string[] = [];
+        vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+            const url = String(input);
+            requestedUrls.push(url);
+            if (url.includes('dictionaryapi.dev')) {
+                return response([{
+                    word: 'hello',
+                    meanings: [{partOfSpeech: 'noun', definitions: [{definition: 'a greeting'}]}],
+                }]);
+            }
+            if (url.includes('dict.youdao.com')) {
+                return response({ec: {word: {trs: [{pos: 'int.', tran: '你好'}]}}});
+            }
+            return response({message: 'unavailable'}, false);
+        }));
+
+        const italianCard = await lookupWord('hello', 'auto', 'it');
+        expect(italianCard?.meanings[0]?.definitions[0]?.definition).toBe('a greeting');
+        expect(requestedUrls.some(url => url.includes('dict.youdao.com'))).toBe(false);
+
+        requestedUrls.length = 0;
+        const explicitYoudao = await lookupWord('hello', 'youdao-web', 'it');
+        expect(explicitYoudao?.sources.map(item => item.id)).toEqual(['youdao-web']);
+        expect(requestedUrls).toHaveLength(1);
+        expect(requestedUrls[0]).toContain('dict.youdao.com');
+
+        requestedUrls.length = 0;
+        const chineseCard = await lookupWord('hello', 'auto', 'zh-Hans');
+        expect(chineseCard).not.toBeNull();
+        expect(requestedUrls.some(url => url.includes('dict.youdao.com'))).toBe(true);
+    });
+
     it('merges missing pronunciation fields from a backup without duplicating definitions', () => {
         const first = parseFreeDictionaryEntry({
             word: 'hello',

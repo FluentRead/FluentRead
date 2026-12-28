@@ -1,5 +1,5 @@
 import {describe, expect, it} from 'vitest';
-import {buildReadingEvidence, EVIDENCE_INSTRUCTION, formatReadingEvidence, parseReadingEvidence, readingEvidenceText, validateReadingEvidence} from '@/src/core/harness/evidence';
+import {buildReadingEvidence, EVIDENCE_INSTRUCTION, EVIDENCE_INSTRUCTION_EN, formatReadingEvidence, parseReadingEvidence, readingEvidenceText, validateReadingEvidence} from '@/src/core/harness/evidence';
 
 describe('reading evidence source protocol', () => {
     it('builds stable sources only from supplied text and distinguishes repeated sentences', () => {
@@ -88,6 +88,13 @@ describe('reading evidence source protocol', () => {
         expect(EVIDENCE_INSTRUCTION).toContain('历史问答不是本轮页面原文');
         expect(EVIDENCE_INSTRUCTION).toContain('每项');
         expect(EVIDENCE_INSTRUCTION).toContain('引用只证明对应');
+        expect(EVIDENCE_INSTRUCTION_EN).toContain('[[cite:ID|exact contiguous quote]]');
+        expect(EVIDENCE_INSTRUCTION_EN).toContain('[[external]]');
+        expect(EVIDENCE_INSTRUCTION_EN).not.toMatch(/[\u4e00-\u9fff]/u);
+        const formattedEn = formatReadingEvidence(sources, true);
+        expect(formattedEn).toContain('Verifiable source excerpts');
+        expect(formattedEn).toContain(JSON.stringify(sources));
+        expect(formattedEn).not.toMatch(/[\u4e00-\u9fff]/u);
     });
 
     it('never grants a stored unavailable identity even when a caller supplies a matching source', () => {

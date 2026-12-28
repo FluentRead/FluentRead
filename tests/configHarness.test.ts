@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import { getHarnessModelCacheKey, getHarnessRequestConfigKey, resolveHarnessModel, HARNESS_ACTIONS, DEFAULT_HARNESS_ACTION_PROMPTS, DEFAULT_HARNESS_SYSTEM_PROMPT, HARNESS_PROMPT_MAX_LENGTH, isHarnessService, isReadingService, isReadingActionSupported, isReadingFollowUpSupported, normalizeHarnessPreferences } from '@/src/core/config/harness'
 import {UI_LANGUAGE_OPTIONS} from '@/src/core/i18n/language'
-import {getDefaultHarnessPrompt, resolveHarnessPrompt, renderHarnessPrompt} from '@/src/core/harness/prompts'
+import {formatHarnessTargetLanguage, getDefaultHarnessPrompt, resolveHarnessPrompt, renderHarnessPrompt} from '@/src/core/harness/prompts'
 import {type HarnessPromptKind} from '@/src/core/harness/promptDefaults'
 import { Config, normalizeConfig } from '@/src/core/config/model'
 import {getApiKeyRequirementKey, isApiKeyRequired} from '@/src/core/config/validation'
@@ -381,5 +381,21 @@ describe('旧中文品牌系统默认提示词兼容', () => {
       for (const custom of customPrompts) expect(resolveHarnessPrompt(custom, 'system', locale)).toBe(custom);
       for (const {id} of HARNESS_ACTIONS) expect(resolveHarnessPrompt(oldSystemPrompt, id, locale)).toBe(oldSystemPrompt);
     }
+  });
+});
+
+describe('formatHarnessTargetLanguage', () => {
+  it('formats non-Chinese codes with English names and leaves Chinese/empty/invalid codes unchanged', () => {
+    expect(formatHarnessTargetLanguage('it')).toBe('Italian (it)');
+    expect(formatHarnessTargetLanguage('it-IT')).toBe('Italian (it-IT)');
+    expect(formatHarnessTargetLanguage('de')).toBe('German (de)');
+    expect(formatHarnessTargetLanguage('en')).toBe('English (en)');
+    expect(formatHarnessTargetLanguage('zh-Hans')).toBe('zh-Hans');
+    expect(formatHarnessTargetLanguage('zh-Hant')).toBe('zh-Hant');
+    expect(formatHarnessTargetLanguage('zh-CN')).toBe('zh-CN');
+    expect(formatHarnessTargetLanguage('auto')).toBe('auto');
+    expect(formatHarnessTargetLanguage('')).toBe('');
+    expect(formatHarnessTargetLanguage('  ')).toBe('');
+    expect(formatHarnessTargetLanguage('qzz')).toBe('qzz');
   });
 });

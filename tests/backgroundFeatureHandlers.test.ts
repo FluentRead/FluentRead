@@ -606,7 +606,7 @@ describe('后台 feature handlers', () => {
 
         await expect(handler.handle({type: SELECTION_WORD_LOOKUP_MESSAGE_TYPE, word: ''}))
             .resolves.toEqual({success: true, data: null});
-        expect(lookupWord).toHaveBeenCalledWith('');
+        expect(lookupWord).toHaveBeenCalledWith('', 'zh-Hans');
         expect(translate).not.toHaveBeenCalled();
 
         lookupWord.mockResolvedValueOnce(wordCard([]));
@@ -615,6 +615,7 @@ describe('后台 feature handlers', () => {
             word: 'run',
             targetLanguage: 'ja',
         });
+        expect(lookupWord).toHaveBeenLastCalledWith('run', 'ja');
         expect(cardWithoutDefinitions.data?.meanings[0].definitions).toEqual([]);
 
         await expect(handler.handle({type: SELECTION_WORD_LOOKUP_MESSAGE_TYPE, word: 7}))

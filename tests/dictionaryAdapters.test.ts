@@ -12,7 +12,8 @@ import {createDictionaryRuntimeHandler,lookupSelectionDictionary} from '@/src/ap
 afterEach(()=>{vi.unstubAllGlobals();});
 describe('dictionary composition and build adapters',()=>{
     it('uses built-in lookup by default and injects private recipe headers only in the background',async()=>{
-        await lookupSelectionDictionary('word');expect(state.lookup).toHaveBeenCalledWith('word','auto');
+        await lookupSelectionDictionary('word');expect(state.lookup).toHaveBeenCalledWith('word','auto',undefined);
+        await lookupSelectionDictionary('word','it');expect(state.lookup).toHaveBeenLastCalledWith('word','auto','it');
         state.config.selectionDictionaryRecipe='a';const recipe={id:'a',kind:'json',name:'Fixture',url:'https://example.test/{{word}}',headers:{},fields:EMPTY_DICTIONARY_FIELDS,script:'',localId:''};state.config.selectionDictionaryWorkspace={recipes:[recipe],anki:defaultDictionaryWorkspace().anki};
         await lookupSelectionDictionary('word');expect(state.recipe).toHaveBeenLastCalledWith('word',recipe);
         state.config.customHeaders['dictionary:a']='{"X-Fixture":"private"}';await lookupSelectionDictionary('word');expect(state.recipe).toHaveBeenLastCalledWith('word',{...recipe,headers:{'x-fixture':'private'}});

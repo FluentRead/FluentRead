@@ -5,6 +5,7 @@
  * 模块边界：本服务只编排词典查询与结果缓存，不渲染词卡、不翻译释义或加入词书；数据结构与合并归 wordCardMerge，原始响应解析归 wordDictionaryParsers。
  */
 import {normalizeWordDictionarySource, type WordDictionaryProviderId, type WordDictionarySourceSetting} from '@/src/core/config/selectionDictionary';
+import {getChineseScript} from '@/src/core/language/chinese';
 import {readJsonResponse} from '@/src/platform/http/errors';
 import {cancelUnreadResponseBody, createRuntimeAbortContext, runtimeFetch} from '@/src/platform/http/runtime';
 import {canCacheOptionalEcdict, downloadFullEcdict, readCachedFullEcdict, type EcdictCompactRow} from './ecdictAsset';
@@ -228,7 +229,7 @@ export interface WordDictionaryLookupOptions {
 }
 
 export interface WordDictionaryLookup {
-    lookup(value: string, source?: WordDictionarySourceSetting): Promise<WordCardData | null>;
+    lookup(value: string, source?: WordDictionarySourceSetting, targetLanguage?: string): Promise<WordCardData | null>;
     clearCache(): void;
 }
 
@@ -256,8 +257,10 @@ export function createWordDictionaryLookup(options: WordDictionaryLookupOptions 
         return result;
     };
 
-    const performLookup = (normalizedWord: string, source: WordDictionarySourceSetting): Promise<WordCardData | null> => new Promise((resolve, reject) => {
-        const selectedProviders = source === 'auto' ? providers : providers.filter(provider => provider.id === source);
+    const performLookup = (normalizedWord: string, source: WordDictionarySourceSetting, skipChineseOnly = false): Promise<WordCardData | null> => new Promise((resolve, reject) => {
+        const selectedProviders = source === 'auto'
+            ? (skipChineseOnly ? providers.filter(provider => provider.id !== 'youdao-web') : providers)
+            : providers.filter(provider => provider.id === source);
         const controller = new AbortController();
         let merged: WordCardData | null = null;
         let settled = false;
@@ -294,16 +297,21 @@ export function createWordDictionaryLookup(options: WordDictionaryLookupOptions 
     });
 
     return {
-        async lookup(value, source) {
+        async lookup(value, source, targetLanguage) {
             const normalizedWord = normalizeEnglishWord(value);
             if (!normalizedWord) return null;
             const dictionarySource = normalizeWordDictionarySource(source);
-            const cacheKey = `${dictionarySource}:${normalizedWord}`;
+            const skipChineseOnly = dictionarySource === 'auto'
+                && Boolean(targetLanguage?.trim())
+                && !getChineseScript(targetLanguage!);
+            const cacheKey = skipChineseOnly
+                ? `${dictionarySource}:non-zh:${normalizedWord}`
+                : `${dictionarySource}:${normalizedWord}`;
             if (resultCache.has(cacheKey)) return resultCache.get(cacheKey) ?? null;
             const activeLookup = inFlight.get(cacheKey);
             if (activeLookup) return activeLookup;
 
-            const pending = performLookup(normalizedWord, dictionarySource);
+            const pending = performLookup(normalizedWord, dictionarySource, skipChineseOnly);
             inFlight.set(cacheKey, pending);
             try {
                 return cacheResult(cacheKey, await pending);
@@ -320,8 +328,8 @@ export function createWordDictionaryLookup(options: WordDictionaryLookupOptions 
 const defaultWordDictionaryLookup = createWordDictionaryLookup();
 
 /** 按配置来源查询英语单词，缺省时保持本地优先的自动策略。 */
-export function lookupWord(value: string, source?: WordDictionarySourceSetting): Promise<WordCardData | null> {
-    return defaultWordDictionaryLookup.lookup(value, source);
+export function lookupWord(value: string, source?: WordDictionarySourceSetting, targetLanguage?: string): Promise<WordCardData | null> {
+    return defaultWordDictionaryLookup.lookup(value, source, targetLanguage);
 }
 
 /** 清理默认查询实例的正/负结果缓存，不会中断已经发出的请求。 */

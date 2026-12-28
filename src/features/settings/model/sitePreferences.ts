@@ -18,6 +18,7 @@ export interface SitePreferences {
     translationOnlyDomains?: string[];
     informationHighlightEnabledDomains?: string[];
     informationHighlightDisabledDomains?: string[];
+    sameOriginIframeDisabledDomains?: string[];
     informationHighlight?: {enabled?: boolean};
     display?: number;
 }
@@ -29,6 +30,7 @@ export type SitePreferenceLists = Pick<
     | 'translationOnlyDomains'
     | 'informationHighlightEnabledDomains'
     | 'informationHighlightDisabledDomains'
+    | 'sameOriginIframeDisabledDomains'
 >;
 export interface SitePreferenceRow {
     domain: string;
@@ -36,6 +38,7 @@ export interface SitePreferenceRow {
     extensionDisabled: boolean;
     floatingBallHidden: boolean;
     translationOnly: boolean;
+    sameOriginIframeDisabled?: boolean;
     informationHighlight: SiteInformationHighlightPreference;
 }
 
@@ -47,13 +50,15 @@ export function listSitePreferences(config: SitePreferenceLists): SitePreference
     const single = new Set(normalizeSiteDomains(config.translationOnlyDomains));
     const highlightOn = new Set(normalizeSiteDomains(config.informationHighlightEnabledDomains));
     const highlightOff = new Set(normalizeSiteDomains(config.informationHighlightDisabledDomains));
-    return [...new Set([...always, ...disabled, ...hidden, ...single, ...highlightOn, ...highlightOff])]
+    const iframeOff = new Set(normalizeSiteDomains(config.sameOriginIframeDisabledDomains));
+    return [...new Set([...always, ...disabled, ...hidden, ...single, ...highlightOn, ...highlightOff, ...iframeOff])]
         .sort((a, b) => a.localeCompare(b)).map(domain => ({
             domain,
             alwaysTranslate: always.has(domain),
             extensionDisabled: disabled.has(domain),
             floatingBallHidden: hidden.has(domain),
             translationOnly: single.has(domain),
+            ...(iframeOff.has(domain) ? {sameOriginIframeDisabled: true} : {}),
             informationHighlight: highlightOff.has(domain) ? 'disabled' : highlightOn.has(domain) ? 'enabled' : 'default',
         }));
 }
@@ -78,6 +83,7 @@ export function updateSitePreference(
         translationOnlyDomains: update(config.translationOnlyDomains, row?.translationOnly === true),
         informationHighlightEnabledDomains: update(config.informationHighlightEnabledDomains, row?.informationHighlight === 'enabled'),
         informationHighlightDisabledDomains: update(config.informationHighlightDisabledDomains, row?.informationHighlight === 'disabled'),
+        sameOriginIframeDisabledDomains: update(config.sameOriginIframeDisabledDomains, row?.sameOriginIframeDisabled === true),
     };
 }
 

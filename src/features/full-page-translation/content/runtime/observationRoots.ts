@@ -64,6 +64,7 @@ export function createDisconnectedCandidatePruner(deps: ObservationRootDeps) {
         const now = performance.now();
         if (!session.pruneIterator) {
             pruneLastRunAt.set(session, now);
+            session.sameOriginIframes?.pruneDisconnected();
             session.pruneIterator = session.scheduled.values();
             session.pruneRequested = false;
             refreshFullPageObservationRoots(session, deps.processMutations);

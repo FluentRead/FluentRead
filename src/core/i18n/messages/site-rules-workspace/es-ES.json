@@ -7,6 +7,8 @@
   "prefs.disabledTip": "Desactivar la extensión en este sitio (tiene prioridad sobre la traducción automática y conserva las demás opciones)",
   "prefs.hiddenTip": "Ocultar solo el botón flotante en este sitio sin afectar otras funciones",
   "prefs.singleTip": "Mostrar solo la traducción en este sitio; los demás siguen el modo global",
+  "prefs.iframeDisabledLabel": "Omitir iframes del mismo origen",
+  "prefs.iframeDisabledTip": "Desactivar que los iframes visibles del mismo origen sigan la traducción completa en este sitio (activado por defecto; los de origen cruzado siguen en lista permitida)",
   "prefs.highlightLabel": "Resaltado inteligente",
   "prefs.highlightDefault": "Seguir global",
   "prefs.highlightOn": "Activar resaltado automáticamente",

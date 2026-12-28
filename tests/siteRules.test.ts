@@ -296,10 +296,12 @@ describe('统一网站偏好与生效解释', () => {
         expect(removed).toEqual({
             alwaysTranslateDomains: [], disabledExtensionDomains: [], floatingBallDisabledDomains: ['other.test'], translationOnlyDomains: [],
             informationHighlightEnabledDomains: [], informationHighlightDisabledDomains: [],
+            sameOriginIframeDisabledDomains: [],
         });
         expect(updateSitePreference(removed, row.domain, row)).toEqual({
             alwaysTranslateDomains: ['example.com'], disabledExtensionDomains: ['example.com'], floatingBallDisabledDomains: ['other.test', 'example.com'],
             translationOnlyDomains: [], informationHighlightEnabledDomains: [], informationHighlightDisabledDomains: [],
+            sameOriginIframeDisabledDomains: [],
         });
         expect(updateSitePreference(source, 'co.uk', row)).toBeNull();
         expect(source).toEqual(snapshot);

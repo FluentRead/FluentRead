@@ -202,12 +202,17 @@ export function clearOrphanedTranslationArtifacts(root: Node): void {
     });
 }
 
-/** 恢复真实原文后兼容升级前遗留的 wrapper/属性，覆盖开放 Shadow DOM。 */
-export function restorePageTranslationContent(): void {
+/** 恢复真实原文后兼容升级前遗留的 wrapper/属性，覆盖开放 Shadow DOM 与已挂载的同源 iframe 文档。 */
+export function restorePageTranslationContent(extraDocuments: readonly Document[] = []): void {
     resetPageDiscourseContext();
     resetAllBilingualArtifactHostWriteBudgets();
     restoreAllTranslations();
     cleanupSingleSlotCopy();
     const roots: Node[] = [document.documentElement, ...getOpenShadowRoots(document.documentElement)];
+    for (const extraDoc of extraDocuments) {
+        if (extraDoc?.documentElement) {
+            roots.push(extraDoc.documentElement, ...getOpenShadowRoots(extraDoc.documentElement));
+        }
+    }
     roots.forEach(clearOrphanedTranslationArtifacts);
 }

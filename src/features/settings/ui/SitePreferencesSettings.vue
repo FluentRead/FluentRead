@@ -56,6 +56,7 @@
             <el-option value="disabled" :label="tr('禁用扩展')" />
             <el-option value="hidden" :label="tr('隐藏悬浮球')" />
             <el-option value="single" :label="tr('仅显示译文')" />
+            <el-option value="iframe-disabled" :label="wt('prefs.iframeDisabledLabel')" />
             <el-option value="highlight-on" :label="wt('prefs.highlightOn')" />
             <el-option value="highlight-off" :label="wt('prefs.highlightOff')" />
           </UiSelect>
@@ -117,7 +118,7 @@
                 <strong data-i18n-ignore>{{ row.domain }}</strong>
                 <div v-if="settings.on" class="domain-notes">
                   <span
-                    v-if="row.extensionDisabled && (row.alwaysTranslate || row.floatingBallHidden || row.translationOnly || row.informationHighlight !== 'default')"
+                    v-if="row.extensionDisabled && (row.alwaysTranslate || row.floatingBallHidden || row.translationOnly || row.sameOriginIframeDisabled || row.informationHighlight !== 'default')"
                     class="rule-badge is-warning"
                   >
                     {{ tr('已禁用扩展，其他偏好暂不生效') }}
@@ -209,6 +210,21 @@
               />
               <UiIcon name="file-text" :size="13" />
               <span>{{ tr('仅显示译文') }}</span>
+            </label>
+            <label
+              class="preference-chip"
+              :class="{'is-active': row.sameOriginIframeDisabled, 'is-dimmed': row.extensionDisabled}"
+              :title="wt('prefs.iframeDisabledTip')"
+            >
+              <input
+                type="checkbox"
+                :checked="row.sameOriginIframeDisabled === true"
+                :disabled="saving"
+                :aria-label="`${wt('prefs.iframeDisabledLabel')} ${row.domain}`"
+                @change="change(row, 'sameOriginIframeDisabled', $event)"
+              />
+              <UiIcon name="layout" :size="13" />
+              <span>{{ wt('prefs.iframeDisabledLabel') }}</span>
             </label>
             <div
               class="preference-tristate"
@@ -307,6 +323,7 @@ const filterOptions = computed(() => [
   {id: 'disabled' as const, label: tr('禁用扩展'), count: summary.value.disabled},
   {id: 'hidden' as const, label: tr('隐藏悬浮球'), count: summary.value.hidden},
   {id: 'single' as const, label: tr('仅显示译文'), count: summary.value.single},
+  {id: 'iframe-disabled' as const, label: wt('prefs.iframeDisabledLabel'), count: summary.value.iframeDisabled},
   {id: 'highlight-on' as const, label: wt('prefs.highlightOn'), count: summary.value.highlightOn},
   {id: 'highlight-off' as const, label: wt('prefs.highlightOff'), count: summary.value.highlightOff},
 ]);
@@ -359,6 +376,7 @@ async function addSite() {
       extensionDisabled: existing?.extensionDisabled ?? false,
       floatingBallHidden: existing?.floatingBallHidden ?? false,
       translationOnly: existing?.translationOnly ?? false,
+      sameOriginIframeDisabled: existing?.sameOriginIframeDisabled ?? false,
       informationHighlight: highlightMode,
     };
     const patch = updateSitePreference(props.settings, domain, row)!;
@@ -375,7 +393,9 @@ async function addSite() {
       ? 'floatingBallHidden'
       : initialPreference.value === 'single'
         ? 'translationOnly'
-        : 'alwaysTranslate';
+        : initialPreference.value === 'iframe-disabled'
+          ? 'sameOriginIframeDisabled'
+          : 'alwaysTranslate';
   if (existing?.[field]) {
     error.value = '该网站已有此偏好，可在下方直接调整';
     activeFilter.value = 'all';
@@ -388,6 +408,7 @@ async function addSite() {
     extensionDisabled: existing?.extensionDisabled ?? false,
     floatingBallHidden: existing?.floatingBallHidden ?? false,
     translationOnly: existing?.translationOnly ?? false,
+    sameOriginIframeDisabled: existing?.sameOriginIframeDisabled ?? false,
     informationHighlight: existing?.informationHighlight ?? 'default',
     [field]: true,
   };
@@ -407,13 +428,13 @@ async function changeHighlight(row: SitePreferenceRow, mode: SiteInformationHigh
 
 async function change(
   row: SitePreferenceRow,
-  field: 'alwaysTranslate' | 'extensionDisabled' | 'floatingBallHidden' | 'translationOnly',
+  field: 'alwaysTranslate' | 'extensionDisabled' | 'floatingBallHidden' | 'translationOnly' | 'sameOriginIframeDisabled',
   event: Event,
 ) {
   const inputElement = event.target as HTMLInputElement;
   // 行来自 listSitePreferences，域名已通过相同规则规范化。
   const patch = updateSitePreference(props.settings, row.domain, {...row, [field]: inputElement.checked})!;
-  if (!await commit(patch)) inputElement.checked = row[field];
+  if (!await commit(patch)) inputElement.checked = row[field] === true;
 }
 
 async function remove(row: SitePreferenceRow) {

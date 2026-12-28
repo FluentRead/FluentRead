@@ -193,6 +193,14 @@ export function isFloatingBallDisabledOnSite(
     return isSiteInDomainList(input, domains);
 }
 
+/** 可见同源 iframe 默认跟随全文翻译；命中站点禁用名单或关闭名单时跳过。 */
+export function isSameOriginIframeDisabledOnSite(
+    input: string | URL,
+    domains: unknown,
+): boolean {
+    return isSiteInDomainList(input, domains);
+}
+
 /** 解析网站译文显示偏好所需的全局模式与仅译文名单。 */
 export interface SiteTranslationDisplayConfig {
     display: number;

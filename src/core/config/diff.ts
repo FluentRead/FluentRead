@@ -390,6 +390,7 @@ const FIELD_DEFINITIONS: Record<string, FieldDefinition> = {
     floatingBallDisabledDomains: {group: 'siteRules', label: '禁用悬浮球网站'},
     informationHighlightEnabledDomains: {group: 'siteRules', label: '自动开启智能高亮网站'},
     informationHighlightDisabledDomains: {group: 'siteRules', label: '自动关闭智能高亮网站'},
+    sameOriginIframeDisabledDomains: {group: 'siteRules', label: '禁用同源 iframe 翻译网站'},
     siteAdaptation: {group: 'siteRules', label: '网站适配', format: formatSiteAdaptation},
 
     imageTranslationMangaEnabled: {group: 'imageTranslation', label: '漫画连续翻译入口', format: formatBoolean},

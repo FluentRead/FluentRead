@@ -123,6 +123,7 @@ const NON_RESETTABLE_FIELDS: ReadonlySet<string> = new Set([
   'floatingBallDisabledDomains',
   'informationHighlightEnabledDomains',
   'informationHighlightDisabledDomains',
+  'sameOriginIframeDisabledDomains',
   'imageTranslationMangaSites',
   'requestHeaderRules',
   'selectionDictionaryWorkspace',
@@ -233,6 +234,7 @@ const TRUNCATED_PLAIN_ARRAY_FIELDS: ReadonlySet<string> = new Set([
   'floatingBallDisabledDomains',
   'informationHighlightEnabledDomains',
   'informationHighlightDisabledDomains',
+  'sameOriginIframeDisabledDomains',
   'excludedTags',
 ]);
 

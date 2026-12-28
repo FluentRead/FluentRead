@@ -503,15 +503,23 @@ export function createMutationProcessor(deps: MutationProcessorDeps) {
                 if (!siteAttributeMutation && mutationElement && !(statefulTarget = resolveStatefulMutationTarget(mutationElement)) && core.shouldIgnoreMutation(mutationElement)) continue;
                 if (!preservesContext) invalidateContextSensitiveRequestCache(session);
                 if (mutation.type === "childList") {
+                    if (session.sameOriginIframes && mutation.addedNodes.length > 0) {
+                        for (let index = 0; index < mutation.addedNodes.length; index += 1) {
+                            const added = mutation.addedNodes[index];
+                            if (added && added.nodeType === 1) session.sameOriginIframes.observeContainer(added);
+                        }
+                    }
+                    const mutationDoc = mutationElement?.ownerDocument ?? document;
+                    const mutationDocRoot = mutationDoc.documentElement;
                     for (const adapter of siteChildListAdapters) {
                         const root = adapter.childListRescanRoot?.(mutation, {url: core.url});
-                        if (root && root.ownerDocument === document && root.isConnected && !siteChildListRoots!.has(root)) {
+                        if (root && root.ownerDocument === mutationDoc && root.isConnected && !siteChildListRoots!.has(root)) {
                             siteChildListRoots!.add(root);
                             enqueueFullPageRescan(session, root);
                         }
                     }
                     if (core.adapters.length && mutationElement && !allMutationNodesMatch(mutation, n => n.nodeType !== 1 || isTranslationArtifact(n))) {
-                        for (const scopedRoot of resolveSiteAttributeMutationRoots(mutationElement, siteAttributes, hasScopeAnchors, document.documentElement)) adapterScopeRoots.add(scopedRoot);
+                        for (const scopedRoot of resolveSiteAttributeMutationRoots(mutationElement, siteAttributes, hasScopeAnchors, mutationDocRoot)) adapterScopeRoots.add(scopedRoot);
                     }
                     const changedTarget = statefulTarget ?? false;
                     const changedState = changedTarget ? getTranslationState(changedTarget) : undefined;
@@ -567,7 +575,7 @@ export function createMutationProcessor(deps: MutationProcessorDeps) {
                         }
                     }
                     const affectedRoots = siteAttributeMutation
-                        ? resolveSiteAttributeMutationRoots(mutationElement, siteAttributes, hasScopeAnchors, document.documentElement)
+                        ? resolveSiteAttributeMutationRoots(mutationElement, siteAttributes, hasScopeAnchors, mutationElement.ownerDocument.documentElement)
                         : [mutationElement];
                     for (const affectedRoot of affectedRoots) attributeBatch.process(affectedRoot, mutationElement, mutation.target, mutation.attributeName, siteAttributeMutation);
                 }

@@ -6,6 +6,6 @@
  */
 export {readVisibleTranslationRoot} from './visibleTranslation';
 export {releaseDocumentBilingualRenderingContainment} from './state';
-export {subscribeTranslationStyleRoots} from './styleRoots';
+export {subscribeTranslationDocumentStyles, subscribeTranslationStyleRoots} from './styleRoots';
 export {subscribeTranslationFontStyleRoots, type TranslationFontStyleRoot} from './fontStyleRoots';
 export {describeParagraphDiagnosis} from './paragraphDiagnosis';

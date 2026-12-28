@@ -53,7 +53,8 @@ export function removeCandidateObservation(session: FullPageSession, key: Node):
     observed?.delete(key);
     if (observed?.size === 0) {
         session.observedCandidates.delete(anchor);
-        session.observer.unobserve(anchor);
+        const docObserver = session.iframeObservers.get(anchor.ownerDocument);
+        (docObserver ?? session.observer).unobserve(anchor);
     }
 }
 

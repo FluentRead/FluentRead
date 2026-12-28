@@ -810,7 +810,8 @@
       "tests/youtubeShortsCaptions.test.ts",
       "tests/youtubeShortsLayout.test.ts",
       "tests/mangaSettingsVisionSwitcher.test.ts",
-      "tests/videoSubtitlePlaybackSettings.test.ts"
+      "tests/videoSubtitlePlaybackSettings.test.ts",
+      "tests/sameOriginIframeTranslation.test.ts"
     ],
     "functional": [
       "tests/affectedTests.test.ts",

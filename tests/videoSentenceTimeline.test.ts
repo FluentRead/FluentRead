@@ -241,4 +241,27 @@ describe('原字幕完整句学习时间轴', () => {
     }
     expect(rangeReads).toBe(0);
   });
+
+  it('YouTube 自动字幕跳过纯音效标签，按 >> 说话人标记断句并清理前缀，合并多段碎片为完整句', () => {
+    const cues = [
+      cue('[Music]', 0, 1000),
+      cue('>> So if you want', 1200, 1200),
+      cue('to understand how this', 2400, 1200),
+      cue('entire pipeline actually works', 3600, 1400),
+      cue('under the hood when', 5000, 1200),
+      cue('the model is running.', 6200, 1400),
+      cue('>> Yes exactly.', 7800, 1000),
+      cue('♪', 9000, 800),
+    ];
+    const {phrases, byCue, context} = buildAsrTranslationTrack(cues);
+    expect(context.map(item => item.text)).toEqual([
+      'So if you want to understand how this entire pipeline actually works under the hood when the model is running.',
+      'Yes exactly.',
+    ]);
+    expect(phrases).toEqual(context);
+    expect(byCue.get(cues[0])).toBeUndefined(); // [Music] skipped from translation track
+    expect(byCue.get(cues[1])?.text).toBe(context[0]?.text);
+    expect(byCue.get(cues[6])?.text).toBe('Yes exactly.');
+    expect(byCue.get(cues[7])).toBeUndefined(); // ♪ skipped from translation track
+  });
 });

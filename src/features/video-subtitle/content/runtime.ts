@@ -37,7 +37,7 @@ import {createVideoTrackCacheHydrator} from './trackCacheHydration';
 import {createVideoReadingPlayer} from './readingAnnotationPlayer';
 import {VideoPretranslationController, filterStabilizedPretranslationCues} from './pretranslationController';
 import {buildAsrTranslationTrack} from './sentenceTimeline';
-import {selectVideoSubtitleCueAtOffset, findProgressiveVideoCaptionCue} from './subtitleLogic';
+import {cleanVideoCaptionForTranslation, findProgressiveVideoCaptionCue, isPureNonSpeechCaption, selectVideoSubtitleCueAtOffset} from './subtitleLogic';
 import {config, requestConfigPatch, subscribeConfig} from '@/src/services/config/store';
 import {type Config, normalizeVideoSubtitleOffsetMs} from '@/src/core/config/model';
 import {translateVideoText} from '@/src/services/translation/client';
@@ -282,6 +282,8 @@ function mountFallbackVideoSubtitleRuntime(): () => void {
   };
 
   const getCachedVideoTranslation = (source: string, prefetch = false, cue?: VideoSubtitleCue): Promise<string> => {
+    const cleaned = cleanVideoCaptionForTranslation(source, config.videoSkipNonSpeechTags !== false);
+    if (!cleaned) return Promise.resolve('');
     if (prefHuman() && isYouTubeVideoPage()) {
       const currentMs = getCurrentVideoTimeMs() - subtitleOffsetMs;
       const active = cue || findProgressiveVideoCaptionCue(pretranslationCues, source, currentMs);
@@ -289,7 +291,7 @@ function mountFallbackVideoSubtitleRuntime(): () => void {
       const human = humanCaptions.at(time);
       if (human) return Promise.resolve(human);
     }
-    return videoTranslator.request(source, prefetch);
+    return videoTranslator.request(cleaned, prefetch);
   };
 
   const pipeline = createRuntimeTranslationPipeline({
@@ -360,7 +362,10 @@ function mountFallbackVideoSubtitleRuntime(): () => void {
     if (isXVideoPage() && !ai.act() && !xCaptionSource.isNativeCaptionActive()) return;
     const currentMs = curCueMs();
     const activeTrack = translationCues();
-    const cues = isMediaSubtitlePage() && ai.act() ? filterStabilizedPretranslationCues(activeTrack) : activeTrack;
+    const stabilized = isMediaSubtitlePage() && ai.act() ? filterStabilizedPretranslationCues(activeTrack) : activeTrack;
+    const cues = config.videoSkipNonSpeechTags !== false
+      ? stabilized.filter(cue => !isPureNonSpeechCaption(cue.text))
+      : stabilized;
     if (canTranslateVideo() && cues.length > 0) {
       videoTranslator.primeUpcoming(cues, currentMs, preWinMs(), observedVideo.playbackRate, getCachedVideoTranslation);
     }

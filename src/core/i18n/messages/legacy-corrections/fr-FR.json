@@ -722,5 +722,8 @@
   "详细讲解": "Explication détaillée",
   "简洁讲解": "Explication concise",
   "仅选区": "Sélection uniquement",
-  "学习记忆开启": "Mémoire d’apprentissage activée"
+  "学习记忆开启": "Mémoire d’apprentissage activée",
+  "AI 字幕预翻译窗口": "Fenêtre de pré-traduction IA des sous-titres",
+  "跳过非语音音效标签": "Ignorer les balises sonores non vocales",
+  "视频字幕思考强度": "Effort de réflexion des sous-titres vidéo"
 }

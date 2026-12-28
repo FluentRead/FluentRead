@@ -5,6 +5,11 @@
  * 模块边界：不生成译文或 cue 子时间，不调用播放器、网络或存储；快照仅在字幕材料改变时重建，公开数组查询仍反映调用时的内容。
  */
 import type {VideoSubtitleCue} from './youtubeSubtitleData';
+import {
+  hasVideoCaptionSpeakerChevron,
+  isPureNonSpeechCaption,
+  stripVideoCaptionSpeakerChevrons,
+} from './subtitleLogic';
 
 export type VideoSentenceBoundary = 'punctuation' | 'gap' | 'limit' | 'end';
 
@@ -178,18 +183,50 @@ function joinWhisperFragments(cues: readonly VideoSubtitleCue[]) {
   return {phrases: cues.map(cue => byCue.get(cue) ?? cue), byCue, context};
 }
 
-/** 自动字幕按时间换行，常把一个短语切成两半。翻译按短句合并，播放器仍按原 cue 匹配。 */
+/** 自动字幕按时间换行，常把一个短语切成两半。翻译按完整短句合并，跳过非语音标签并在 `>>` 说话人切换处断句，播放器仍按原 cue 匹配。 */
 export function buildAsrTranslationTrack(cues: readonly VideoSubtitleCue[], source: 'youtube' | 'whisper' = 'youtube') {
   if (source === 'whisper') return joinWhisperFragments(cues);
   const byCue = new Map<VideoSubtitleCue, VideoSubtitleCue>();
-  const phrases = buildVideoSentenceTimeline(cues, {
-    maxGapMs: 600, maxDurationMs: 6000, maxCharacters: 90, maxCues: 4,
-  }).map(({text, startMs, endMs, cueIndices}) => {
-    if (cueIndices.length === 1) return cues[cueIndices[0]];
-    const phrase = {text, startMs, durationMs: endMs - startMs};
-    for (const index of cueIndices) byCue.set(cues[index], phrase);
-    return phrase;
-  });
+  const speechSegments: VideoSubtitleCue[][] = [];
+  let currentSegment: VideoSubtitleCue[] = [];
+  const flushSegment = () => {
+    if (currentSegment.length > 0) {
+      speechSegments.push(currentSegment);
+      currentSegment = [];
+    }
+  };
+  for (const cue of cues) {
+    if (isPureNonSpeechCaption(cue.text)) {
+      flushSegment();
+      continue;
+    }
+    if (hasVideoCaptionSpeakerChevron(cue.text)) flushSegment();
+    currentSegment.push(cue);
+  }
+  flushSegment();
+
+  const phrases: VideoSubtitleCue[] = [];
+  for (const segment of speechSegments) {
+    const cleanedSegment = segment.map(cue => ({...cue, text: stripVideoCaptionSpeakerChevrons(cue.text)}));
+    const timeline = buildVideoSentenceTimeline(cleanedSegment, {
+      maxGapMs: 900, maxDurationMs: 10_000, maxCharacters: 160, maxCues: 8,
+    });
+    for (const {text, startMs, endMs, cueIndices} of timeline) {
+      if (cueIndices.length === 1) {
+        const original = segment[cueIndices[0]!]!;
+        const cleanedText = cleanedSegment[cueIndices[0]!]!.text;
+        const phrase = cleanedText === original.text ? original : {...original, text: cleanedText};
+        if (phrase !== original) byCue.set(original, phrase);
+        phrases.push(phrase);
+        continue;
+      }
+      const phrase = {text, startMs, durationMs: endMs - startMs};
+      phrases.push(phrase);
+      for (const index of cueIndices) {
+        byCue.set(segment[index]!, phrase);
+      }
+    }
+  }
   return {phrases, byCue, context: phrases};
 }
 

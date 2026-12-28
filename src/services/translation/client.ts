@@ -18,7 +18,7 @@ import {resolveConfiguredModel, services, servicesType} from '@/src/core/config/
 import {getFeatureModelById} from '@/src/core/config/featureServices';
 import {hasCompositeTranslationAIContext} from '@/src/core/config/compositeTranslation';
 import {isTranslationServiceDisabled, TRANSLATION_SERVICE_DISABLED_MESSAGE} from '@/src/core/config/serviceAvailability';
-import {resolveModelThinkingPreference, type ModelThinkingPreference} from '@/src/core/config/modelThinking';
+import {resolveModelThinkingPreference, resolveVideoModelThinkingPreference, type ModelThinkingPreference} from '@/src/core/config/modelThinking';
 import {isNativeTranslationBatchEnabled} from '@/src/core/config/nativeBatch';
 import {normalizeAiRequestTimeoutMs} from '@/src/core/config/aiRequestTimeout';
 import {createGlossaryRevisionMemoizer} from '@/src/core/glossary';
@@ -923,7 +923,7 @@ async function prepareVideoTranslationRequest(
     : 20_000;
   const enableNativeBatch = isNativeTranslationBatchEnabled(service, config.nativeBatchTranslationEnabled);
   const model = getFeatureModelById(config, 'video', service);
-  const thinking = resolveModelThinkingPreference(config.modelThinking, service, model);
+  const thinking = resolveVideoModelThinkingPreference(config.modelThinking, config.videoThinkingEffort, service, model);
   const languages = getTranslationLanguages({sourceLanguage});
   const useCache = config.useCache;
   const pageContext = await resolvePageContext(undefined, service, model, undefined, signal);

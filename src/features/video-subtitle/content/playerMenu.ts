@@ -747,12 +747,12 @@ function createTranslationStatus(language: UiLanguage): HTMLElement {
 }
 
 export interface VideoTranslationStatusState {
-    readonly status: 'idle' | 'error' | 'retrying';
+    readonly status: 'idle' | 'loading' | 'slow' | 'error' | 'retrying';
     readonly message?: string;
     readonly canRetry?: boolean;
 }
 
-/** 同步翻译错误/退避重试状态到播放器入口按钮与非本地 AI 菜单行，无变化不触发 DOM 写入。 */
+/** 同步翻译等待/慢响应/错误/退避重试状态到播放器入口按钮与非本地 AI 菜单行，无变化不触发 DOM 写入。 */
 export function renderVideoTranslationStatus(
     menu: HTMLElement | null,
     button: HTMLElement | null,
@@ -776,11 +776,15 @@ export function renderVideoTranslationStatus(
     setDataIfChanged(row, 'error', String(state.status === 'error'));
     setDataIfChanged(row, 'status', state.status);
     const hint = row.querySelector<HTMLElement>('[data-translation-status-hint]')!;
-    const defaultText = state.status === 'retrying'
-        ? localizeVideoUiText('翻译服务暂时没有响应，将自动重试', language)
-        : state.status === 'error'
-            ? translateVideoUi('video.translationFailedHint', language)
-            : '';
+    const defaultText = state.status === 'loading'
+        ? translateVideoUi('video.translationLoadingHint', language)
+        : state.status === 'slow'
+            ? translateVideoUi('video.translationSlowHint', language)
+            : state.status === 'retrying'
+                ? localizeVideoUiText('翻译服务暂时没有响应，将自动重试', language)
+                : state.status === 'error'
+                    ? translateVideoUi('video.translationFailedHint', language)
+                    : '';
     const text = visible ? (state.message ? localizeVideoUiText(state.message, language) : defaultText) : '';
     const textChanged = hint.textContent !== text;
     if (textChanged) hint.textContent = text;

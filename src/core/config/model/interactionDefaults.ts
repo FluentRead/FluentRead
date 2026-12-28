@@ -9,6 +9,10 @@
 import type {FloatingBallClickAction, FloatingBallToolsDisplay} from './types';
 
 export const DEFAULT_VIDEO_SUBTITLE_FONT_SIZE = 100;
+export const DEFAULT_VIDEO_PRETRANSLATION_WINDOW_SECONDS = 60;
+export const VIDEO_PRETRANSLATION_WINDOW_SECONDS_MIN = 30;
+export const VIDEO_PRETRANSLATION_WINDOW_SECONDS_MAX = 90;
+export const VIDEO_PRETRANSLATION_WINDOW_SECONDS_STEP = 10;
 export const DEFAULT_NEW_API_URL = 'http://localhost:3000';
 export const VIDEO_SOURCE_LANGUAGE_OPTIONS = [
     {value: 'auto', label: '自动检测'},
@@ -42,6 +46,18 @@ export function normalizeVideoSubtitleFontSize(value: unknown): number {
 export function normalizeVideoSubtitleOffsetMs(value: unknown): number {
     const number = typeof value === 'number' ? value : Number(value);
     return Number.isFinite(number) ? Math.min(10_000, Math.max(-10_000, Math.round(number / 500) * 500)) || 0 : 0;
+}
+
+/** 视频字幕 AI 预翻译提前量（秒），默认 60 秒，限定在 30～90 秒范围内。 */
+export function normalizeVideoPretranslationWindowSeconds(value: unknown): number {
+    const number = typeof value === 'number'
+        ? value
+        : typeof value === 'string' && value.trim() !== ''
+            ? Number(value)
+            : Number.NaN;
+    if (!Number.isFinite(number)) return DEFAULT_VIDEO_PRETRANSLATION_WINDOW_SECONDS;
+    const rounded = Math.round(number / VIDEO_PRETRANSLATION_WINDOW_SECONDS_STEP) * VIDEO_PRETRANSLATION_WINDOW_SECONDS_STEP;
+    return Math.min(VIDEO_PRETRANSLATION_WINDOW_SECONDS_MAX, Math.max(VIDEO_PRETRANSLATION_WINDOW_SECONDS_MIN, rounded));
 }
 
 export function normalizeMouseHoverTranslationDelay(value: unknown): number {

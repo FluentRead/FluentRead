@@ -1,8 +1,24 @@
 import {describe, expect, it} from 'vitest';
-import {Config} from '@/src/core/config/model';
+import {Config, normalizeVideoPretranslationWindowSeconds} from '@/src/core/config/model';
 import {services} from '@/src/core/config/catalog';
 import {createGlossaryLibrary} from '@/src/core/glossary';
-import {getVideoTranslationConfigFingerprint, mergeBilingualVideoSubtitleCues, normalizeVideoCaptionText, revealVideoSubtitleTranslation, translateVideoSubtitleCues, selectYoutubeCaptionCue, selectVideoSubtitleCueAtOffset, VideoSubtitlePretranslationWindow, findProgressiveVideoCaptionCue, findActiveVideoCaptionCue, selectProgressiveVideoCaptionCue} from '@/src/features/video-subtitle/content/subtitleLogic';
+import {
+  cleanVideoCaptionForTranslation,
+  getVideoTranslationConfigFingerprint,
+  hasVideoCaptionSpeakerChevron,
+  isPureNonSpeechCaption,
+  mergeBilingualVideoSubtitleCues,
+  normalizeVideoCaptionText,
+  revealVideoSubtitleTranslation,
+  stripVideoCaptionSpeakerChevrons,
+  translateVideoSubtitleCues,
+  selectYoutubeCaptionCue,
+  selectVideoSubtitleCueAtOffset,
+  VideoSubtitlePretranslationWindow,
+  findProgressiveVideoCaptionCue,
+  findActiveVideoCaptionCue,
+  selectProgressiveVideoCaptionCue,
+} from '@/src/features/video-subtitle/content/subtitleLogic';
 
 describe('video subtitle logic', () => {
   it('组合成员连接或策略更新使字幕缓存失效，无关服务不会改变成员摘要', () => {
@@ -680,5 +696,53 @@ describe('video subtitle logic', () => {
     await expect(chunkAbort).rejects.toMatchObject({name: 'AbortError'});
     resolveC1('late-c1');
     await Promise.resolve();
+  });
+
+  it('清理行首 >> 说话人标记，识别纯非语音标签，保留行内 >> 运算符', () => {
+    expect(hasVideoCaptionSpeakerChevron('>> Hello')).toBe(true);
+    expect(hasVideoCaptionSpeakerChevron('a >> b')).toBe(false);
+    expect(stripVideoCaptionSpeakerChevrons('>>> First speaker\n>> Second')).toBe('First speaker Second');
+    expect(stripVideoCaptionSpeakerChevrons('value = a >> 2')).toBe('value = a >> 2');
+    expect(stripVideoCaptionSpeakerChevrons('plain text')).toBe('plain text');
+
+    expect(isPureNonSpeechCaption('[Music]')).toBe(true);
+    expect(isPureNonSpeechCaption('>> [Applause]')).toBe(true);
+    expect(isPureNonSpeechCaption('(Laughter)')).toBe(true);
+    expect(isPureNonSpeechCaption('♪ ♪')).toBe(true);
+    expect(isPureNonSpeechCaption('♪ - ♪')).toBe(true);
+    expect(isPureNonSpeechCaption('[音乐]')).toBe(true);
+    expect(isPureNonSpeechCaption('[Music] Hello everyone')).toBe(false);
+    expect(isPureNonSpeechCaption('   ')).toBe(false);
+    expect(isPureNonSpeechCaption('Normal line')).toBe(false);
+
+    expect(cleanVideoCaptionForTranslation('>> [Music]', true)).toBe('');
+    expect(cleanVideoCaptionForTranslation('>> [Music]', false)).toBe('[Music]');
+    expect(cleanVideoCaptionForTranslation('>> Hello world', true)).toBe('Hello world');
+    expect(cleanVideoCaptionForTranslation('   ', true)).toBe('');
+  });
+
+  it('60s/90s AI 预翻译窗口按时长放大 upcoming 上限（上限 48），且指纹覆盖 videoThinkingEffort 与 videoSkipNonSpeechTags', () => {
+    const cues = Array.from({length: 60}, (_, i) => ({startMs: i * 2000, durationMs: 2000, text: `Line ${i}`}));
+    const win = new VideoSubtitlePretranslationWindow();
+    // 60s window -> active (1) + 30 upcoming = 31
+    expect(win.select(cues, 0, 60_000, 1)).toHaveLength(31);
+    win.clear();
+    // 90s window -> active (1) + 45 upcoming = 46
+    expect(win.select(cues, 0, 90_000, 1)).toHaveLength(46);
+
+    const cfg = new Config();
+    const base = getVideoTranslationConfigFingerprint(cfg);
+    cfg.videoThinkingEffort = 'low';
+    expect(getVideoTranslationConfigFingerprint(cfg)).not.toBe(base);
+    cfg.videoThinkingEffort = 'inherit';
+    cfg.videoSkipNonSpeechTags = false;
+    expect(getVideoTranslationConfigFingerprint(cfg)).not.toBe(base);
+
+    expect(normalizeVideoPretranslationWindowSeconds(undefined)).toBe(60);
+    expect(normalizeVideoPretranslationWindowSeconds('   ')).toBe(60);
+    expect(normalizeVideoPretranslationWindowSeconds('45')).toBe(50);
+    expect(normalizeVideoPretranslationWindowSeconds(15)).toBe(30);
+    expect(normalizeVideoPretranslationWindowSeconds(120)).toBe(90);
+    expect(normalizeVideoPretranslationWindowSeconds('invalid')).toBe(60);
   });
 });

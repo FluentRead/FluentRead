@@ -290,4 +290,26 @@ describe('liveCaptionDebounce', () => {
       baseMaxWaitMs: 240,
     })).toEqual({delayMs: 0, resetStartedAt: true});
   });
+
+  it('视频字幕流式批译尊重 videoThinkingEffort 独立覆盖并在 inherit 时回落到模型默认', async () => {
+    mocks.config.videoService = 'gemini';
+    mocks.config.model = {gemini: 'gemini-3.8-flash'};
+    mocks.config.modelThinking = {gemini: {'gemini-3.8-flash': 'high'}};
+    mocks.config.videoThinkingEffort = 'low';
+    await translateVideoTextBatchWithFallback(['One', 'Two'], undefined, 'en', {prefetch: true}, vi.fn());
+    expect(mocks.translateTextBatchStreaming).toHaveBeenLastCalledWith(
+      ['One', 'Two'],
+      expect.any(String),
+      expect.objectContaining({thinkingOverride: 'low'}),
+      expect.any(Function),
+    );
+    mocks.config.videoThinkingEffort = 'inherit';
+    await translateVideoTextBatchWithFallback(['One', 'Two'], undefined, 'en', {prefetch: true}, vi.fn());
+    expect(mocks.translateTextBatchStreaming).toHaveBeenLastCalledWith(
+      ['One', 'Two'],
+      expect.any(String),
+      expect.objectContaining({thinkingOverride: 'high'}),
+      expect.any(Function),
+    );
+  });
 });

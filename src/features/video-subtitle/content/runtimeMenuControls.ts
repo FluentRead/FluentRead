@@ -87,7 +87,7 @@ export interface VideoRuntimeMenuPorts {
     getPretranslationTrackKey: () => string;
     getProgressiveCueText: () => string;
     readCurrentCaptionText: (container: Element | null) => string;
-    videoTranslator: Pick<VideoTranslationCache, 'getFailureStatus' | 'hasFailure' | 'retryFailures'>;
+    videoTranslator: Pick<VideoTranslationCache, 'getFailureStatus' | 'hasFailure' | 'retryFailures'> & Partial<Pick<VideoTranslationCache, 'getPendingElapsedMs'>>;
     reading: {
         syncMenu(menu: HTMLElement, enabled: boolean, selectedMode: VideoMenuMode): void;
         handleAction(action: string | undefined): boolean;
@@ -204,6 +204,7 @@ export function createVideoRuntimeMenuControls(ports: VideoRuntimeMenuPorts): Vi
         const translationStatus = resolveVideoTranslationUiStatus(
             enabled && visible && ports.canTranslateVideo(), failureStatus,
             () => { const text = readActiveCaptionText(); return Boolean(text) && ports.videoTranslator.hasFailure(text); },
+            () => { const text = readActiveCaptionText(); return text ? ports.videoTranslator.getPendingElapsedMs?.(text) ?? null : null; },
         );
         refreshVideoUiAccessibility(menu.hidden ? null : menu, button, document, language, status);
         if (menu.hidden) { renderVideoTranslationStatus(null, button, translationStatus, language); return; }

@@ -266,7 +266,10 @@ export class VideoSubtitlePretranslationWindow {
     if (previous?.cues === cues && previous.spanMs === spanMs && currentMs >= previous.currentMs
       && currentMs < previous.nextChangeMs && windowEndMs < previous.nextOutsideStartMs) return previous.selected;
 
-    const maxUpcoming = Math.ceil(BASE_PRETRANSLATION_UPCOMING_LIMIT * Math.min(MAX_PRETRANSLATION_RATE_SCALE, rate));
+    const baseUpcomingLimit = windowMs > 30_000
+      ? Math.max(BASE_PRETRANSLATION_UPCOMING_LIMIT, Math.min(48, Math.ceil(windowMs / 2_000)))
+      : BASE_PRETRANSLATION_UPCOMING_LIMIT;
+    const maxUpcoming = Math.ceil(baseUpcomingLimit * Math.min(MAX_PRETRANSLATION_RATE_SCALE, rate));
     const refillLeadMs = Math.max(STEADY_REFILL_MIN_LEAD_MS, spanMs * STEADY_REFILL_LEAD_RATIO);
     const isSteadyAdvance = Boolean(
       previous
@@ -646,6 +649,7 @@ export function getVideoTranslationConfigFingerprint(value: Config): string {
     from: value.from,
     videoSourceLanguage: value.videoSourceLanguage,
     videoPreferHumanSubtitles: value.videoPreferHumanSubtitles,
+    videoSkipNonSpeechTags: value.videoSkipNonSpeechTags,
     glossaryRevision: readGlossaryRevision(value.glossaryLibraries, value.glossaryEnabled),
     videoGlossaryIds: value.videoGlossaryIds,
     to: value.to,
@@ -671,6 +675,7 @@ export function getVideoTranslationConfigFingerprint(value: Config): string {
     tencentSecretId: value.tencentSecretId, tencentSecretKey: value.tencentSecretKey,
     customOpenAIProviders: value.customOpenAIProviders,
     modelThinking: value.modelThinking,
+    videoThinkingEffort: value.videoThinkingEffort,
     systemRole: value.system_role[service] || '',
     userRole: value.user_role[service] || '',
     deepseekApiType: value.deepseekApiType,
@@ -686,6 +691,45 @@ const NEEDS_WHITESPACE_NORMALIZE = /[^\S ]|  /;
 
 export function normalizeVideoCaptionText(value: string): string {
   return (NEEDS_WHITESPACE_NORMALIZE.test(value) ? value.replace(/[\s\u3000]+/g, ' ') : value).trim();
+}
+
+const SPEAKER_CHEVRON_PREFIX_PATTERN = /^(?:\s*(?:>{2,}|»+)\s*)+/u;
+const PURE_MUSIC_SYMBOLS_PATTERN = /^[\s♪♫♬♩🎵🎶•·\-–—.,!?;:()\[\]{}（）【】「」『』]+$/u;
+const NON_SPEECH_TAG_CONTENT = '(?:music|applause|laughter|laughs?|laughing|cheers?|cheering|sighs?|sighing|coughs?|coughing|gasps?|snorts?|groans?|grunts?|chuckles?|giggles?|screams?|screaming|sobs?|crying|silence|inaudible|unintelligible|crosstalk|bells?|horns?|buzz(?:ing)?|clicks?|beeps?|static|theme|intro|outro|sfx|sound\\s*effects?|singing|humming|whistling|clapping|booing|snoring|yawning|sneezing|clears?\\s*throat|background\\s*music|音乐|掌声|笑声|欢呼|叹气|沉默|背景音|背景音乐|音效|歌唱|音樂|掌聲|笑聲|歡呼|嘆氣|音楽|拍手|笑い|笑い声|음악|박수|웃음|musique|applaudissements|rires|m[úu]sica|aplausos|risas|музыка|аплодисменты|смех)';
+const PURE_NON_SPEECH_TAG_PATTERN = new RegExp(
+  `^(?:\\s*(?:\\[${NON_SPEECH_TAG_CONTENT}(?:\\s+playing|\\s+fading|\\s+continues)?\\]|\\(${NON_SPEECH_TAG_CONTENT}(?:\\s+playing|\\s+fading|\\s+continues)?\\)|[♪♫♬♩🎵🎶]+)\\s*)+$`,
+  'iu',
+);
+
+/** 检测并剥离字幕行首的说话人切换标记（如 `>>`、`>>>`、`»`），保留行内数学符号。 */
+export function hasVideoCaptionSpeakerChevron(value: string): boolean {
+  return SPEAKER_CHEVRON_PREFIX_PATTERN.test(value);
+}
+
+/** 清理每行开头的 `>>` 等说话人标记并合并多余空白。 */
+export function stripVideoCaptionSpeakerChevrons(value: string): string {
+  if (!value.includes('>') && !value.includes('»')) return normalizeVideoCaptionText(value);
+  const cleaned = value
+    .split('\n')
+    .map(line => line.replace(SPEAKER_CHEVRON_PREFIX_PATTERN, ''))
+    .join(' ');
+  return normalizeVideoCaptionText(cleaned);
+}
+
+/** 判断整条字幕是否仅包含纯非语音标签或音符（如 `[Music]`、`[Applause]`、`(Laughter)`、`♪`）。 */
+export function isPureNonSpeechCaption(value: string): boolean {
+  const stripped = stripVideoCaptionSpeakerChevrons(value);
+  if (!stripped) return false;
+  if (PURE_NON_SPEECH_TAG_PATTERN.test(stripped)) return true;
+  return /[♪♫♬♩🎵🎶]/u.test(stripped) && PURE_MUSIC_SYMBOLS_PATTERN.test(stripped);
+}
+
+/** 生成用于翻译请求的清洗后原文；关闭过滤时仍剥离行首说话人标记。 */
+export function cleanVideoCaptionForTranslation(value: string, skipNonSpeechTags = true): string {
+  const stripped = stripVideoCaptionSpeakerChevrons(value);
+  if (!stripped) return '';
+  if (skipNonSpeechTags && isPureNonSpeechCaption(stripped)) return '';
+  return stripped;
 }
 
 function getVideoCaptionPrefixProgress(visibleSource: string, fullSource: string): number | null {

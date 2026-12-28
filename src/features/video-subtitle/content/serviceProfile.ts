@@ -17,21 +17,26 @@ import {
   type CompositeTranslationProvider,
 } from '@/src/core/config/compositeTranslation';
 import {getFeatureModelById} from '@/src/core/config/featureServices';
+import {
+  DEFAULT_VIDEO_PRETRANSLATION_WINDOW_SECONDS,
+  normalizeVideoPretranslationWindowSeconds,
+} from '@/src/core/config/model/interactionDefaults';
 import type {Config} from '@/src/core/config/model';
 import {config} from '@/src/services/config/store';
 
 export const VIDEO_PRETRANSLATION_MACHINE_WINDOW_MS = 10_000;
-export const VIDEO_PRETRANSLATION_AI_WINDOW_MS = 30_000;
+export const VIDEO_PRETRANSLATION_AI_WINDOW_MS = DEFAULT_VIDEO_PRETRANSLATION_WINDOW_SECONDS * 1_000;
 
 export function getVideoPretranslationWindowMs(
   service: string,
   providers: readonly CustomOpenAIProvider[] = config.customOpenAIProviders,
   composites: readonly CompositeTranslationProvider[] = config.compositeTranslationProviders,
+  aiWindowSeconds: number = config.videoPretranslationWindowSeconds,
 ): number {
   const composite = getCompositeTranslationProvider(composites, service);
   return servicesType.isAI(service) || isConfiguredCustomOpenAIProvider(providers, service)
     || composite?.services.some(member => servicesType.isAI(member) || isConfiguredCustomOpenAIProvider(providers, member))
-    ? VIDEO_PRETRANSLATION_AI_WINDOW_MS
+    ? normalizeVideoPretranslationWindowSeconds(aiWindowSeconds) * 1_000
     : VIDEO_PRETRANSLATION_MACHINE_WINDOW_MS;
 }
 

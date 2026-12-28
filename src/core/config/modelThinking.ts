@@ -30,8 +30,24 @@ export type ModelThinkingMode = (typeof MODEL_THINKING_MODES)[number];
 export type ModelThinkingPreference = boolean | ModelThinkingMode;
 export type ModelThinkingMapping = Record<string, Record<string, ModelThinkingPreference>>;
 
+export const VIDEO_THINKING_EFFORTS = [
+    'inherit',
+    ...MODEL_THINKING_MODES,
+] as const;
+
+export type VideoThinkingEffort = (typeof VIDEO_THINKING_EFFORTS)[number];
+
 const EFFORT_SET: ReadonlySet<string> = new Set(MODEL_THINKING_EFFORTS);
 const MODE_SET: ReadonlySet<string> = new Set(MODEL_THINKING_MODES);
+const VIDEO_THINKING_SET: ReadonlySet<string> = new Set(VIDEO_THINKING_EFFORTS);
+
+export function isVideoThinkingEffort(value: unknown): value is VideoThinkingEffort {
+    return typeof value === 'string' && VIDEO_THINKING_SET.has(value);
+}
+
+export function normalizeVideoThinkingEffort(value: unknown): VideoThinkingEffort {
+    return isVideoThinkingEffort(value) ? value : 'inherit';
+}
 
 export function isModelThinkingEffort(value: unknown): value is ModelThinkingEffort {
     return typeof value === 'string' && EFFORT_SET.has(value);
@@ -85,6 +101,19 @@ export function resolveModelThinkingPreference(
     model: string,
 ): ModelThinkingPreference {
     return getModelThinkingPreference(mapping, service, model) ?? false;
+}
+
+/** 读取视频字幕独立 Thinking 偏好；为 `inherit` 或未设置时回落到当前服务模型的全局偏好。 */
+export function resolveVideoModelThinkingPreference(
+    mapping: ModelThinkingMapping | undefined,
+    override: VideoThinkingEffort | undefined,
+    service: string,
+    model: string,
+): ModelThinkingPreference {
+    if (override && override !== 'inherit' && isModelThinkingMode(override)) {
+        return override;
+    }
+    return resolveModelThinkingPreference(mapping, service, model);
 }
 
 export function isModelThinkingPreferenceEnabled(preference: ModelThinkingPreference | undefined): boolean {

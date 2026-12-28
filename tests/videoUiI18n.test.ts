@@ -1810,6 +1810,21 @@ describe('video player menu composition', () => {
     expect(hint.textContent).toBe('自定义限流提示');
     expect(retry.hidden).toBe(false);
 
+    renderVideoTranslationStatus(menu, button, {status: 'loading', canRetry: false}, 'en-US');
+    expect(row.hidden).toBe(false);
+    expect(row.dataset.error).toBe('false');
+    expect(row.dataset.status).toBe('loading');
+    expect(hint.textContent).toBe('Translating subtitles…');
+    expect(retry.hidden).toBe(true);
+    expect(button.getAttribute('data-fluent-read-video-status')).toBe('loading');
+
+    renderVideoTranslationStatus(menu, button, {status: 'slow', canRetry: false}, 'zh-CN');
+    expect(row.hidden).toBe(false);
+    expect(row.dataset.status).toBe('slow');
+    expect(hint.textContent).toBe('模型响应较慢，请稍候…');
+    expect(retry.hidden).toBe(true);
+    expect(button.getAttribute('data-fluent-read-video-status')).toBe('slow');
+
     renderVideoTranslationStatus(menu, button, {status: 'idle'}, 'zh-CN');
     expect(row.hidden).toBe(true);
     expect(hint.textContent).toBe('');

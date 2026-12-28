@@ -1689,6 +1689,7 @@ export default defineConfig({
                 'src/features/video-subtitle/content/platformControlMenu.ts',
                 'src/features/video-subtitle/offscreen/streamingAsrOrchestrator.ts',
                 'src/features/video-subtitle/content/video-ai/webStreamAudio.ts',
+                'src/features/settings/ui/VideoSubtitlePlaybackSettings.vue',
             ],
             exclude: ['**/*.d.ts'],
             thresholds: {

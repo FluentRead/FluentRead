@@ -439,7 +439,7 @@ export function createImageTranslationBackgroundHandlers(
                                         if (options.signal.aborted) throw error;
                                         if (error instanceof VisionUnlocalizedResponseError) {
                                             const fallback = buildUnlocalizedVisionFallback(error.rawText, message.manga === true);
-                                            if (fallback) return {rendered: fallback};
+                                            if (fallback) return {rendered: {...fallback}};
                                         }
                                         return {error};
                                     }

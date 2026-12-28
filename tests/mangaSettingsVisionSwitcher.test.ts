@@ -35,7 +35,7 @@ vi.mock('webextension-polyfill', () => ({
 vi.mock('@/src/services/config/store', () => ({
     config: mocks.configState,
     requestConfigPatch: mocks.requestConfigPatch,
-    subscribeConfig: (listener: (snapshot: typeof configState) => void) => {
+    subscribeConfig: (listener: (snapshot: typeof mocks.configState) => void) => {
         mocks.subscribers.add(listener);
         return () => mocks.subscribers.delete(listener);
     },

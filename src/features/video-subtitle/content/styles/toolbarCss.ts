@@ -166,7 +166,9 @@ font: inherit !important;
 }
 #${translationMenuId} .fluent-read-video-menu-source[data-error="true"] .fluent-read-video-menu-source-hint,
 #${translationMenuId} .fluent-read-video-menu-translation-status[data-error="true"] .fluent-read-video-menu-source-hint,
-#${translationMenuId} .fluent-read-video-menu-translation-status[data-status="retrying"] .fluent-read-video-menu-source-hint { color: #ebca84 !important; }
+#${translationMenuId} .fluent-read-video-menu-translation-status[data-status="retrying"] .fluent-read-video-menu-source-hint,
+#${translationMenuId} .fluent-read-video-menu-translation-status[data-status="slow"] .fluent-read-video-menu-source-hint { color: #ebca84 !important; }
+#${translationMenuId} .fluent-read-video-menu-translation-status[data-status="loading"] .fluent-read-video-menu-source-hint { color: var(--fr-video-menu-brand-text) !important; }
 #${translationMenuId} .fluent-read-video-menu-source-actions { display: flex !important; flex-wrap: wrap !important; gap: 4px 12px !important; }
 #${translationMenuId} .fluent-read-video-menu-secondary {
 min-height: 30px !important;

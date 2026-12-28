@@ -8,8 +8,11 @@ import {
     isModelThinkingMode,
     isModelThinkingPreference,
     isModelThinkingPreferenceEnabled,
+    isVideoThinkingEffort,
     normalizeModelThinkingMapping,
+    normalizeVideoThinkingEffort,
     resolveModelThinkingPreference,
+    resolveVideoModelThinkingPreference,
     withModelThinkingPreference,
     withoutModelThinkingPreference,
     type ModelThinkingPreference,
@@ -548,5 +551,18 @@ describe('模型 Thinking 协议映射', () => {
             expect(applyOff('openai-chat', service, 'gemini-2.5-flash'))
                 .toEqual({effect: 'unsupported', payload: {model: 'gemini-2.5-flash'}});
         }
+    });
+
+    it('支持视频字幕独立 Thinking 偏好覆盖与回退 inherit', () => {
+        expect(isVideoThinkingEffort('inherit')).toBe(true);
+        expect(isVideoThinkingEffort('minimal')).toBe(true);
+        expect(isVideoThinkingEffort('invalid')).toBe(false);
+        expect(normalizeVideoThinkingEffort('low')).toBe('low');
+        expect(normalizeVideoThinkingEffort('bogus')).toBe('inherit');
+        const mapping = {gemini: {'gemini-3.8-flash': 'high' as const}};
+        expect(resolveVideoModelThinkingPreference(mapping, 'inherit', 'gemini', 'gemini-3.8-flash')).toBe('high');
+        expect(resolveVideoModelThinkingPreference(mapping, undefined, 'gemini', 'gemini-3.8-flash')).toBe('high');
+        expect(resolveVideoModelThinkingPreference(mapping, 'low', 'gemini', 'gemini-3.8-flash')).toBe('low');
+        expect(resolveVideoModelThinkingPreference(mapping, 'off', 'gemini', 'gemini-3.8-flash')).toBe('off');
     });
 });

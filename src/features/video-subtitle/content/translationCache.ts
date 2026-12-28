@@ -35,6 +35,7 @@ function readVideoFingerprintInputs(value: Config, readGlossaryRevision: ReturnT
   const service = value.videoService || value.service;
   return [
     service, value.from, value.to, value.videoSourceLanguage, value.videoPreferHumanSubtitles,
+    value.videoSkipNonSpeechTags,
     readGlossaryRevision(value.glossaryLibraries, value.glossaryEnabled),
     Array.isArray(value.videoGlossaryIds) ? value.videoGlossaryIds.join('\0') : value.videoGlossaryIds,
     getFeatureModelById(value, 'video', service),
@@ -45,7 +46,7 @@ function readVideoFingerprintInputs(value: Config, readGlossaryRevision: ReturnT
     value.minimaxRegion, value.minimaxBillingPlan, value.mimoRegion, value.mimoBillingPlan,
     value.deeplApiPlan, value.ak, value.sk, value.youdaoAppKey, value.youdaoAppSecret,
     value.tencentSecretId, value.tencentSecretKey, value.customOpenAIProviders,
-    value.compositeTranslationProviders, value.modelThinking,
+    value.compositeTranslationProviders, value.modelThinking, value.videoThinkingEffort,
     value.system_role[service], value.user_role[service],
     value.deepseekApiType, value.deepseekThinkingMode, value.token[service],
     value.appid, value.key, value.useCache,
@@ -94,6 +95,7 @@ export interface VideoTranslationCacheOptions {
 export class VideoTranslationCache {
   private readonly translatedVideoCache = new Map<string, string>();
   private readonly inFlightVideoTranslations = new Map<string, Promise<string>>();
+  private readonly inFlightStartedAt = new Map<string, number>();
   private readonly videoTranslationFailures = new Map<string, {attempts: number; retryAt: number}>();
   private readonly translationScheduler: VideoTranslationScheduler;
   private readonly pretranslationWindow = new VideoSubtitlePretranslationWindow();
@@ -176,6 +178,7 @@ export class VideoTranslationCache {
   cancelPending(): void {
     this.pretranslationCacheVersion += 1;
     this.inFlightVideoTranslations.clear();
+    this.inFlightStartedAt.clear();
     this.videoTranslationFailures.clear();
     this.resetCircuitState();
     this.lastPrimedSelected = undefined;
@@ -210,6 +213,14 @@ export class VideoTranslationCache {
     return this.videoTranslationFailures.has(normalizeVideoCaptionText(source));
   }
 
+  /** 返回指定字幕在途请求的已等待毫秒数；未在途时返回 null。 */
+  getPendingElapsedMs(source: string, nowMs: number = Date.now()): number | null {
+    const key = normalizeVideoCaptionText(source);
+    const startedAt = this.inFlightStartedAt.get(key);
+    if (startedAt === undefined) return null;
+    return Math.max(0, nowMs - startedAt);
+  }
+
   peek(source: string): string | undefined {
     const key = normalizeVideoCaptionText(source);
     const cached = this.translatedVideoCache.get(key);
@@ -220,6 +231,7 @@ export class VideoTranslationCache {
   private retainPrefetchesFromKeys(keys: ReadonlySet<string>): void {
     for (const source of this.translationScheduler.retainPrefetches(keys)) {
       this.inFlightVideoTranslations.delete(source);
+      this.inFlightStartedAt.delete(source);
     }
   }
 
@@ -232,6 +244,7 @@ export class VideoTranslationCache {
     const keys = new Set(sources.map(source => normalizeVideoCaptionText(source)));
     for (const source of this.translationScheduler.abortPrefetchesNotIn(keys)) {
       this.inFlightVideoTranslations.delete(source);
+      this.inFlightStartedAt.delete(source);
     }
   }
 
@@ -351,10 +364,14 @@ export class VideoTranslationCache {
       })
       .finally(() => {
         if (this.activeProbe === pendingRequest) this.activeProbe = null;
-        if (this.inFlightVideoTranslations.get(key) === pendingRequest) this.inFlightVideoTranslations.delete(key);
+        if (this.inFlightVideoTranslations.get(key) === pendingRequest) {
+          this.inFlightVideoTranslations.delete(key);
+          this.inFlightStartedAt.delete(key);
+        }
       });
     if (isProbe) this.activeProbe = pendingRequest;
     this.inFlightVideoTranslations.set(key, pendingRequest);
+    this.inFlightStartedAt.set(key, now);
     return pendingRequest;
   }
 }

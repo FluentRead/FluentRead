@@ -42,7 +42,7 @@ describe('videoSubtitleStyles split byte identity', () => {
     expect(css).toContain('#fr-trans-menu');
     expect(css).toContain('--fr-k-fill');
     expect(css.includes('${')).toBe(false);
-    expect(digest).toBe('3cd8576da730af34f2da1b2a39f47df3e897200c3ac9fb517017c0d54b18b66e');
+    expect(digest).toBe('9263dc278f7eff45b80b48d638b6b0e135c098b52b6c76a17d434f53ec16c35c');
   });
 
   it('uses a balanced 2x2 grid for local ASR model options while keeping 3 columns for downloads', () => {

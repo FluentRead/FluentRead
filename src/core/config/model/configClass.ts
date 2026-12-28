@@ -62,7 +62,7 @@ import {
 } from '../interfaceAppearance';
 import {DEFAULT_LOCAL_TTS_MODE, DEFAULT_LOCAL_TTS_VOICE, type LocalTtsMode, type LocalTtsVoiceId} from '../localTts';
 import type {MangaSiteRule} from '../mangaNormalization';
-import type {ModelThinkingMapping} from '../modelThinking';
+import type {ModelThinkingMapping, VideoThinkingEffort} from '../modelThinking';
 import {DEFAULT_NATIVE_ASR_BASE_URL} from '../nativeAsr';
 import {DEFAULT_NATIVE_BATCH_TRANSLATION_ENABLED} from '../nativeBatch';
 import {DEFAULT_EAGER_TRANSLATION_CHARACTERS, DEFAULT_MIN_TRANSLATION_TEXT_LENGTH} from '../pageTranslation';
@@ -149,6 +149,7 @@ import {
     DEFAULT_MOUSE_HOVER_TRANSLATION_DELAY,
     DEFAULT_NEW_API_URL,
     DEFAULT_SELECTION_TRANSLATOR_DELAY,
+    DEFAULT_VIDEO_PRETRANSLATION_WINDOW_SECONDS,
     DEFAULT_VIDEO_SUBTITLE_FONT_SIZE,
 } from './interactionDefaults';
 import type {
@@ -241,6 +242,9 @@ export class Config {
     videoMeetingAutoEnabled: boolean; // 自动开启会议平台的本地字幕显示
     videoCourseAutoStart: VideoCourseAutoStart; // 每个课程站点分别决定新视频是否自动翻译
     videoPreferHumanSubtitles: boolean; // 优先使用目标语言人工字幕
+    videoPretranslationWindowSeconds: number; // AI 视频字幕预翻译提前窗口（秒，30-90，默认 60）
+    videoSkipNonSpeechTags: boolean; // 自动跳过 [Music]、[Applause]、♪ 等纯非语音音效标签
+    videoThinkingEffort: VideoThinkingEffort; // 视频字幕独立思考强度覆盖，inherit 表示跟随全局模型设置
     videoService: string; // 字幕服务，空值跟随网页默认
     videoLocalModel: VideoLocalTranscriptionModel; // X 无原生字幕时使用的本地 Whisper 模型
     videoTranscriptionProvider: VideoTranscriptionProvider; // 本机 Qwen 仅在明确选择后启用
@@ -507,6 +511,9 @@ export class Config {
         this.videoMeetingAutoEnabled = true;
         this.videoCourseAutoStart = normalizeVideoCourseAutoStart(undefined);
         this.videoPreferHumanSubtitles = true;
+        this.videoPretranslationWindowSeconds = DEFAULT_VIDEO_PRETRANSLATION_WINDOW_SECONDS;
+        this.videoSkipNonSpeechTags = true;
+        this.videoThinkingEffort = 'inherit';
         this.videoService = ''; // 默认跟随网页服务
         this.videoLocalModel = 'small';
         this.videoTranscriptionProvider = 'browser';

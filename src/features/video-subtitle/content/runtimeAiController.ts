@@ -128,6 +128,7 @@ export function createVideoRuntimeAiController(ports: RuntimeAiControllerPorts):
     let aiFullPhase: VideoAiFullCapturePhase = 'idle';
     let aiFullProgress: VideoAiFullCaptureProgress = createIdleProgress();
     let aiCaptureError = '';
+    let prepareFailure: {sessionId: number; message: string} | null = null;
     let aiCues: VideoSubtitleCue[] = [];
     let regenerateAiRequested = false;
     const normModel = (c = cfg) => normalizeVideoLocalTranscriptionModel(c.videoLocalModel);
@@ -195,10 +196,29 @@ export function createVideoRuntimeAiController(ports: RuntimeAiControllerPorts):
     };
 
     const prepareAiTranscription = (sessionId: number) => {
+        prepareFailure = null;
         const identity = aiRequests.start(sessionId, activeRecognitionModel(), activeVideoLanguage,
             {provider: activeAiProvider, nativeBaseUrl: activeNativeBaseUrl});
         if (identity) {
-            void sendVideoSubtitleRequest(send, {type: 'fluentReadPrepareLocalVideoModel', ...identity, keepWarm: true}).catch(() => undefined);
+            void sendVideoSubtitleRequest(send, {type: 'fluentReadPrepareLocalVideoModel', ...identity, keepWarm: true})
+                .then(response => {
+                    if (response?.success === false && isCurrentAiCaptureSession(sessionId)) {
+                        const message = typeof response.error === 'string' && response.error.trim()
+                            ? response.error.trim()
+                            : '本地 AI 模型准备失败，请重试';
+                        prepareFailure = {sessionId, message};
+                        console.warn('[FluentRead] 本地 AI 模型预热返回失败', message);
+                    }
+                })
+                .catch(error => {
+                    if (isCurrentAiCaptureSession(sessionId)) {
+                        const message = error instanceof Error && error.message.trim()
+                            ? error.message.trim()
+                            : '本地 AI 模型准备失败，请重试';
+                        prepareFailure = {sessionId, message};
+                        console.warn('[FluentRead] 本地 AI 模型预热失败', error);
+                    }
+                });
         }
     };
 
@@ -224,16 +244,22 @@ export function createVideoRuntimeAiController(ports: RuntimeAiControllerPorts):
 
     const handleCaptureError = (error: Error) => {
         if (dead() || !isCurMedia()) return;
+        const sessionPrepareMessage = prepareFailure !== null && prepareFailure.sessionId === ctrl()?.getSessionId()
+            ? prepareFailure.message
+            : '';
+        prepareFailure = null;
         clrAi();
         resetAiSubtitleCues();
         aiSubtitleSession.reset();
         aiFullPhase = 'error';
         aiFullProgress = {...aiFullProgress, phase: 'error', progress: 0};
-        aiCaptureError = isX() && /扫描副本.*X 视频音频|没有可复制的音频源/.test(error.message)
-            ? '暂时无法生成 AI 字幕，可尝试打开帖子或刷新页面后重试'
-            : /decode|解码|audio data/i.test(error.message)
-                ? '当前视频音频格式暂不支持，请重试或使用桌面版 Chrome/Edge'
-                : error.message;
+        aiCaptureError = /generation 已取消/.test(error.message)
+            ? (sessionPrepareMessage || '字幕生成已中断，请重试')
+            : isX() && /扫描副本.*X 视频音频|没有可复制的音频源/.test(error.message)
+                ? '暂时无法生成 AI 字幕，可尝试打开帖子或刷新页面后重试'
+                : /decode|解码|audio data/i.test(error.message)
+                    ? '当前视频音频格式暂不支持，请重试或使用桌面版 Chrome/Edge'
+                    : error.message;
         console.warn(isHtml() ? '[FluentRead] 本地媒体 AI 字幕请求失败' : '[FluentRead] X AI 完整字幕请求失败', error);
         onChange();
     };
@@ -343,6 +369,7 @@ export function createVideoRuntimeAiController(ports: RuntimeAiControllerPorts):
     const stopFull = () => {
         startToken += 1;
         pendingStart = false;
+        prepareFailure = null;
         clrAi();
         aiSubtitleSession.reset();
         aiCaptureError = '';
@@ -453,6 +480,7 @@ export function createVideoRuntimeAiController(ports: RuntimeAiControllerPorts):
         destroy: () => {
             startToken += 1;
             pendingStart = false;
+            prepareFailure = null;
             modelSetup.reset();
             aiSubtitleSession.dispose();
             transcriptCache.dispose();

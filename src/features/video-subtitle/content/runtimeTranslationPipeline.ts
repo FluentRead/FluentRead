@@ -8,6 +8,7 @@ import type {Config} from '@/src/core/config/model';
 import {hasDistinctTranslation} from '@/src/core/translation/result';
 import {resolveCaptionStabilityDelay, isYoutubeLivePlayer} from './liveCaptionDebounce';
 import {
+    cleanVideoCaptionForTranslation,
     findActiveVideoCaptionCue,
     normalizeVideoCaptionText,
     revealVideoSubtitleTranslation,
@@ -216,7 +217,8 @@ export function createRuntimeTranslationPipeline(ports: RuntimeTranslationPipeli
             deactivateNormalizedCaption();
             progressiveCueKey = cueKey;
             progressiveCue = cue;
-            progressiveTranslation = tr.peek(cue.text) || '';
+            const cleanedCueText = cleanVideoCaptionForTranslation(cue.text, cfg.videoSkipNonSpeechTags !== false);
+            progressiveTranslation = cleanedCueText ? (tr.peek(cleanedCueText) || '') : '';
             ++generation;
             lastTranslatedSource = '';
             lastTranslatedText = '';
@@ -235,6 +237,7 @@ export function createRuntimeTranslationPipeline(ports: RuntimeTranslationPipeli
             else draw(player, container, cue.text, progressiveTranslation ? visibleTranslation(progressiveTranslation, cue.text).trim() : '');
         } else renderProgressiveCaption(cue, source, overlay, container);
         if (progressiveTranslation) return true;
+        if (!cleanVideoCaptionForTranslation(cue.text, cfg.videoSkipNonSpeechTags !== false)) return true;
 
         const requestGeneration = generation;
         const requestCueKey = cueKey;
@@ -322,7 +325,13 @@ export function createRuntimeTranslationPipeline(ports: RuntimeTranslationPipeli
             draw(player, container, isMedia() ? '' : source, '');
             normalizedCaptionActive = true;
         }
-        const cached = tr.peek(source);
+        const cleanedSource = cleanVideoCaptionForTranslation(source, cfg.videoSkipNonSpeechTags !== false);
+        if (!cleanedSource) {
+            pendingTranslationSource = '';
+            pendingTranslationOverlay = null;
+            return;
+        }
+        const cached = tr.peek(cleanedSource);
         if (cached !== undefined) {
             lastTranslatedSource = source;
             lastTranslatedText = cached;

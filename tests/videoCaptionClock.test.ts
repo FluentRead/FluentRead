@@ -168,5 +168,12 @@ describe('video captionClock helpers', () => {
             canRetry: true,
         });
         expect(probe).toHaveBeenCalledTimes(1);
+
+        // Loading / slow thresholds when failure state is ok
+        expect(resolveVideoTranslationUiStatus(true, {state: 'ok', retryAt: 0, message: ''}, () => false, () => null)).toEqual({status: 'idle'});
+        expect(resolveVideoTranslationUiStatus(true, {state: 'ok', retryAt: 0, message: ''}, () => false, () => 499)).toEqual({status: 'idle'});
+        expect(resolveVideoTranslationUiStatus(true, {state: 'ok', retryAt: 0, message: ''}, () => false, () => 500)).toEqual({status: 'loading', canRetry: false});
+        expect(resolveVideoTranslationUiStatus(true, {state: 'ok', retryAt: 0, message: ''}, () => false, () => 3999)).toEqual({status: 'loading', canRetry: false});
+        expect(resolveVideoTranslationUiStatus(true, {state: 'ok', retryAt: 0, message: ''}, () => false, () => 4000)).toEqual({status: 'slow', canRetry: false});
     });
 });

@@ -1939,4 +1939,131 @@ describe('runtimeTranslationPipeline & platform split helpers', () => {
         }
         warn.mockRestore();
     });
+
+    it('surfaces real prepare failure or friendly retry hint instead of raw generation 已取消 (issue #1731)', async () => {
+        const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+        const video = document.createElement('video');
+        const guard = new VideoMediaSwitchGuard();
+        guard.bindAiSession(video);
+        let prepareHandler: () => Promise<unknown> = async () => ({success: false, error: 'Model cache unavailable'});
+        const send = vi.fn(async (msg: {type: string}) => {
+            if (msg.type === 'fluentReadPrepareLocalVideoModel') return prepareHandler();
+            return {success: true};
+        });
+        const cfg = new Config();
+        Object.assign(cfg, {on: true, videoTranslationEnabled: true, videoLocalModel: 'tiny', videoTranscriptionProvider: 'browser'});
+        const ctrl = createVideoRuntimeAiController({
+            cfg,
+            dead: () => false, isMedia: () => true, isX: () => true, isHtml: () => false,
+            canRead: () => true, video: () => video,
+            id: () => ({tweetId: '2135813918438363433', statusUrl: 'https://x.com/SAeNcSA/status/2135813918438363433', mediaId: '999'}),
+            href: () => 'https://x.com/SAeNcSA/status/2135813918438363433', pageKey: () => 'x:2135813918438363433', guard,
+            hasTracks: () => false, hasCue: () => false, hasSidecar: () => false,
+            replay: vi.fn(), resolveX: vi.fn(async () => null), readX: vi.fn(async () => null),
+            worklet: () => '/w.js', msgTarget: () => null, persist: vi.fn(),
+            resetTrack: vi.fn(), publish: vi.fn(), onChange: vi.fn(), onUi: vi.fn(),
+            send: send as never,
+            load: async () => ({createVideoAiCaptureToolkit}),
+        });
+        mocks.controllerInstance.isRequested.mockReturnValue(true);
+        mocks.controllerInstance.getSessionId.mockReturnValue(7);
+        ctrl.start();
+        await flush();
+        const opts = mocks.controllerOptions!;
+        (opts.onSessionStart as (id: number) => void)(7);
+        await flush();
+        (opts.onError as (error: Error) => void)(new Error('本地视频 AI 字幕 generation 已取消'));
+        expect(ctrl.menu().error).toBe('Model cache unavailable');
+
+        // Empty prepare error falls back to default message
+        guard.bindAiSession(video);
+        prepareHandler = async () => ({success: false, error: '   '});
+        (opts.onSessionStart as (id: number) => void)(7);
+        await flush();
+        (opts.onError as (error: Error) => void)(new Error('本地视频 AI 字幕 generation 已取消'));
+        expect(ctrl.menu().error).toBe('本地 AI 模型准备失败，请重试');
+
+        // Bare generation 已取消 without prepare error falls back to friendly message
+        guard.bindAiSession(video);
+        (opts.onError as (error: Error) => void)(new Error('本地视频 AI 字幕 generation 已取消'));
+        expect(ctrl.menu().error).toBe('字幕生成已中断，请重试');
+
+        // Rejected prepare promise also captures real message and fallback for non-Error
+        guard.bindAiSession(video);
+        prepareHandler = async () => { throw new Error('Offscreen crashed'); };
+        (opts.onSessionStart as (id: number) => void)(7);
+        await flush();
+        (opts.onError as (error: Error) => void)(new Error('本地视频 AI 字幕 generation 已取消'));
+        expect(ctrl.menu().error).toBe('Offscreen crashed');
+
+        guard.bindAiSession(video);
+        prepareHandler = async () => { throw 'raw-reject'; };
+        (opts.onSessionStart as (id: number) => void)(7);
+        await flush();
+        (opts.onError as (error: Error) => void)(new Error('本地视频 AI 字幕 generation 已取消'));
+        expect(ctrl.menu().error).toBe('本地 AI 模型准备失败，请重试');
+        ctrl.destroy();
+        warn.mockRestore();
+    });
+
+    it('skips non-speech tags cleanly in commitStableCaption without requesting translation', async () => {
+        const player = document.createElement('div');
+        player.className = 'html5-video-player';
+        const container = document.createElement('div');
+        container.className = 'ytp-caption-window-container';
+        container.textContent = '[Music]';
+        player.appendChild(container);
+        document.body.appendChild(player);
+        const cfg = new Config();
+        Object.assign(cfg, {on: true, videoTranslationEnabled: true, videoSubtitleVisible: true, videoSubtitleDisplayMode: 'bilingual', videoSkipNonSpeechTags: true});
+        const tx = vi.fn(async () => 'should not be called');
+        const pipe = createRuntimeTranslationPipeline({
+            doc: document, cfg, dead: () => false, isYt: () => false, isMedia: () => true,
+            canTx: () => true, hide: () => false, video: () => null, player: () => player,
+            epoch: () => 0, trackVer: () => 0, cues: () => [], offset: () => 0, now: () => 0,
+            adj: () => false, adjCue: () => null, mapCue: c => c,
+            readText: el => el?.textContent || '', syncX: () => container, human: () => '',
+            tx, tr: {peek: () => undefined, hasFailure: () => false, cancelPending: vi.fn()},
+            reading: {enabled: () => false, state: {status: 'idle'}, clear: vi.fn(), renderCaption: vi.fn()},
+            coarse: () => false, clock: vi.fn(), unobs: vi.fn(), ui: vi.fn(),
+        });
+        pipe.update(container);
+        expect(tx).not.toHaveBeenCalled();
+        pipe.destroy();
+        player.remove();
+    });
+
+    it('skips non-speech progressive cue when videoSkipNonSpeechTags is enabled and translates when disabled', async () => {
+        const player = document.createElement('div');
+        player.className = 'html5-video-player';
+        const container = document.createElement('div');
+        container.className = 'ytp-caption-window-container';
+        container.textContent = '[Music]';
+        player.appendChild(container);
+        document.body.appendChild(player);
+        const cfg = new Config();
+        Object.assign(cfg, {on: true, videoTranslationEnabled: true, videoSubtitleVisible: true, videoSubtitleDisplayMode: 'bilingual', videoSkipNonSpeechTags: true});
+        const tx = vi.fn(async () => '音乐');
+        const musicCue = {startMs: 0, durationMs: 2000, text: '[Music]'};
+        const pipe = createRuntimeTranslationPipeline({
+            doc: document, cfg, dead: () => false, isYt: () => true, isMedia: () => false,
+            canTx: () => true, hide: () => false, video: () => null, player: () => player,
+            epoch: () => 0, trackVer: () => 0, cues: () => [musicCue], offset: () => 0, now: () => 500,
+            adj: () => false, adjCue: () => null, mapCue: c => c,
+            readText: el => el?.textContent || '', syncX: () => null, human: () => '',
+            tx, tr: {peek: () => undefined, hasFailure: () => false, cancelPending: vi.fn()},
+            reading: {enabled: () => false, state: {status: 'idle'}, clear: vi.fn(), renderCaption: vi.fn()},
+            coarse: () => false, clock: vi.fn(), unobs: vi.fn(), ui: vi.fn(),
+        });
+        pipe.update(container);
+        expect(tx).not.toHaveBeenCalled();
+
+        cfg.videoSkipNonSpeechTags = false;
+        pipe.reset();
+        pipe.update(container);
+        expect(tx).toHaveBeenCalledWith('[Music]', false, musicCue);
+        await flush();
+        pipe.destroy();
+        player.remove();
+    });
 });

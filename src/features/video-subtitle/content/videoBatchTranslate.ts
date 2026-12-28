@@ -14,7 +14,7 @@ import {
   type CustomOpenAIProvider,
 } from '@/src/core/config/customOpenAI';
 import {getFeatureModelById} from '@/src/core/config/featureServices';
-import {resolveModelThinkingPreference} from '@/src/core/config/modelThinking';
+import {resolveVideoModelThinkingPreference} from '@/src/core/config/modelThinking';
 import {config} from '@/src/services/config/store';
 import * as translationClient from '@/src/services/translation/client';
 import type {VideoTranslateContextOptions} from '@/src/services/translation/client';
@@ -67,7 +67,7 @@ export function translateVideoTextBatchWithFallback(
         nonBlankCount >= 2
         && (servicesType.isUseAIContext(service, model) || isConfiguredCustomOpenAIProvider(config.customOpenAIProviders, service))
       ) {
-        const thinkingOverride = resolveModelThinkingPreference(config.modelThinking, service, model);
+        const thinkingOverride = resolveVideoModelThinkingPreference(config.modelThinking, config.videoThinkingEffort, service, model);
         const title = typeof document === 'undefined' ? '' : document.title;
         const subtitleContext = contextOptions?.subtitleContext?.trim();
         const discourseContext = contextOptions?.discourseContext?.trim();

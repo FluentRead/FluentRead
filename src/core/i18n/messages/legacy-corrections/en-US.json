@@ -722,5 +722,8 @@
   "详细讲解": "Detailed explanation",
   "简洁讲解": "Concise explanation",
   "仅选区": "Selection only",
-  "学习记忆开启": "Learning memory on"
+  "学习记忆开启": "Learning memory on",
+  "AI 字幕预翻译窗口": "AI subtitle pre-translation window",
+  "跳过非语音音效标签": "Skip non-speech sound tags",
+  "视频字幕思考强度": "Video subtitle thinking effort"
 }

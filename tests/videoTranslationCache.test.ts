@@ -597,4 +597,47 @@ describe('VideoTranslationCache', () => {
     await expect(p2).resolves.toBe('终:s2');
     expect(cache.peek('s2')).toBe('终:s2');
   });
+
+  it('tracks pending elapsed milliseconds across request lifecycle and cancellation', async () => {
+    vi.useFakeTimers();
+    try {
+      vi.setSystemTime(10_000);
+      let resolveReq!: (value: string) => void;
+      const cache = new VideoTranslationCache(
+        (_text, signal) => new Promise<string>((resolve, reject) => {
+          resolveReq = resolve;
+          signal.addEventListener('abort', () => {
+            reject(Object.assign(new Error('aborted'), {name: 'AbortError'}));
+          }, {once: true});
+        }),
+      );
+      expect(cache.getPendingElapsedMs('missing')).toBeNull();
+      const pending = cache.request('hello');
+      await Promise.resolve();
+      vi.setSystemTime(11_500);
+      expect(cache.getPendingElapsedMs('hello')).toBe(1_500);
+      expect(cache.getPendingElapsedMs('hello', 9_000)).toBe(0);
+      resolveReq('你好');
+      await expect(pending).resolves.toBe('你好');
+      expect(cache.getPendingElapsedMs('hello')).toBeNull();
+
+      // Retain clears unstarted queued prefetch timestamps; abort clears started prefetch timestamps
+      const b1 = cache.request('block-1', true);
+      const b2 = cache.request('block-2', true);
+      const p2 = cache.request('old-prefetch', true);
+      vi.setSystemTime(12_000);
+      expect(cache.getPendingElapsedMs('old-prefetch')).toBe(500);
+      cache.retainPrefetches(['block-1', 'block-2']);
+      await expect(p2).rejects.toMatchObject({name: 'AbortError'});
+      expect(cache.getPendingElapsedMs('old-prefetch')).toBeNull();
+
+      cache.abortPrefetchesNotIn([]);
+      await expect(b1).rejects.toMatchObject({name: 'AbortError'});
+      await expect(b2).rejects.toMatchObject({name: 'AbortError'});
+      expect(cache.getPendingElapsedMs('block-1')).toBeNull();
+      expect(cache.getPendingElapsedMs('block-2')).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

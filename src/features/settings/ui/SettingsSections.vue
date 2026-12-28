@@ -421,9 +421,8 @@
             <SettingsItem label="会议平台自动开启双语字幕" description="支持 Teams、Zoom、Google Meet">
               <el-switch v-model="config.videoMeetingAutoEnabled" class="settings-toggle" aria-label="会议平台自动开启双语字幕" />
             </SettingsItem>
-            <SettingsItem label="优先使用人工字幕" description="适用于 YouTube、Udemy、Disney+">
-              <el-switch v-model="config.videoPreferHumanSubtitles" class="settings-toggle" aria-label="优先使用人工字幕" />
-            </SettingsItem>
+            <SettingsItem label="优先使用人工字幕" description="适用于 YouTube、Udemy、Disney+"><el-switch v-model="config.videoPreferHumanSubtitles" class="settings-toggle" aria-label="优先使用人工字幕" /></SettingsItem>
+            <VideoSubtitlePlaybackSettings :config="config" />
             <SettingsItem
               v-if="config.glossaryLibraries.length || config.glossaryEnabled"
               :label="t('glossary.title')"
@@ -732,6 +731,7 @@ const TranslationStatsDashboard = import.meta.env.BROWSER === 'userscript' ? nul
 const InterfaceSettings = defineAsyncComponent(() => import('./InterfaceSettings.vue'));
 const AreaTranslationSettings = import.meta.env.BROWSER === 'userscript' ? null : defineAsyncComponent(() => import('./AreaTranslationSettings.vue'));
 const InputTranslationSettings = defineAsyncComponent(() => import('./InputTranslationSettings.vue'));
+import VideoSubtitlePlaybackSettings from './VideoSubtitlePlaybackSettings.vue';
 import {browserCapabilities} from '@/src/platform/browser/capabilities';
 const selectionTranslatorTriggers = options.selectionTranslatorTriggers.filter(item => (browserCapabilities.browser !== 'thunderbird' && browserCapabilities.browser !== 'userscript') || item.value !== 'contextMenu');
 const ParagraphCopySettings = defineAsyncComponent(() => import('./ParagraphCopySettings.vue'));

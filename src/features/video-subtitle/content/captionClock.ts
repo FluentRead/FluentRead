@@ -88,11 +88,15 @@ export function computeSeekKeepSources(
     return keep;
 }
 
-/** 将视频翻译缓存故障状态映射为播放器入口与菜单的非侵入状态提示。 */
+export const VIDEO_TRANSLATION_LOADING_HINT_DELAY_MS = 500;
+export const VIDEO_TRANSLATION_SLOW_HINT_DELAY_MS = 4_000;
+
+/** 将视频翻译缓存故障与等待状态映射为播放器入口与菜单的非侵入状态提示。 */
 export function resolveVideoTranslationUiStatus(
     active: boolean,
     failureStatus: VideoTranslationFailureStatus,
     hasActiveCueFailure: () => boolean,
+    getActiveCuePendingMs?: () => number | null,
 ): VideoTranslationStatusState {
     if (!active) return {status: 'idle'};
     if (failureStatus.state === 'permanent') {
@@ -103,6 +107,13 @@ export function resolveVideoTranslationUiStatus(
     }
     if (failureStatus.state === 'retrying' && hasActiveCueFailure()) {
         return {status: 'error', message: failureStatus.message, canRetry: true};
+    }
+    const pendingMs = getActiveCuePendingMs?.() ?? null;
+    if (pendingMs !== null && pendingMs >= VIDEO_TRANSLATION_SLOW_HINT_DELAY_MS) {
+        return {status: 'slow', canRetry: false};
+    }
+    if (pendingMs !== null && pendingMs >= VIDEO_TRANSLATION_LOADING_HINT_DELAY_MS) {
+        return {status: 'loading', canRetry: false};
     }
     return {status: 'idle'};
 }

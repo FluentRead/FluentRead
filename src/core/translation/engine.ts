@@ -76,7 +76,14 @@ import {
 import {normalizeExcludedTags} from '@/src/core/config/pageTranslation';
 
 const maxHoverBarrierDiscoverySteps = 256;
+const splitOnBrNestedContainerSelector = 'blockquote, p, ul, ol, table';
 const PASS_ADAPTER_DECISION: AdapterDecisionResult = {decision: {kind: 'pass'}};
+
+function shouldProbeSplitOnBrChild(child: Element): boolean {
+    return isBlockBoundary(child) ||
+        safeMatches(child, splitOnBrNestedContainerSelector) ||
+        child.querySelector(splitOnBrNestedContainerSelector) !== null;
+}
 
 export interface TranslationCoreInspection {
     candidate: TranslationCandidate | null;
@@ -476,16 +483,18 @@ export class TranslationCandidateCore {
         decision: AdapterDecision,
         textProtectionCache: TranslationTextProtectionCache,
         evaluationContext?: ResolutionEvaluationContext,
+        childBarriers?: ReadonlySet<Element>,
     ): TranslationCandidate[] {
         if (decision.kind !== 'force-target' || !decision.splitOnBr) return [candidate];
-        // 未出现显式换行时仍使用完整段落；超宽节点由下层预算拒绝物化。
-        if (candidate.element.childNodes.length <= 2048 &&
+        // 未出现显式换行且未发现子候选时仍使用完整段落；超宽节点由下层预算拒绝物化。
+        if (!childBarriers?.size && candidate.element.childNodes.length <= 2048 &&
             !Array.from(candidate.element.children).some((child) => child.localName === 'br')) return [candidate];
         // 老式站点可能把按 <br> 分段的正文直接放在 inline <font>/<span> 内；
         // force-target 已通过硬守卫与站点规则核准，允许该容器按直接子级 br 拆分。
         const runs = getDirectInlineRuns(
             candidate.element, this.shouldStayOriginal, true,
-            (child) => child.localName === 'br' || isTranslationControlElement(child),
+            (child) => child.localName === 'br' || isTranslationControlElement(child) ||
+                childBarriers?.has(child) === true,
             textProtectionCache, evaluationContext?.textProtectionOptions ?? this.textOptions(), this.scope,
             true, this.structuralRegionOptions(),
         );
@@ -643,6 +652,7 @@ export class TranslationCandidateCore {
         element: Element,
         discoveredBarriers?: ReadonlySet<Element>,
         includeBlockChildren = false,
+        shouldProbeChild?: (child: Element) => boolean,
     ): ReadonlySet<Element> {
         const barriers = new Set<Element>();
         let remainingSteps = maxHoverBarrierDiscoverySteps;
@@ -660,6 +670,7 @@ export class TranslationCandidateCore {
             // 通用候选已由 layout.ts 拒绝可读块子节点；显式非原子容器还需复核这些
             // 子树是否拥有候选，否则 force-target 的回退路径仍可能吞掉整组段落。
             if (!includeBlockChildren && isBlockBoundary(child)) continue;
+            if (shouldProbeChild && !shouldProbeChild(child)) continue;
             if (remainingSteps <= 0) {
                 // 有界悬浮探测耗尽预算时，绝不能仅因此移动尚未检查的子树。既有屏障也要
                 // 保守保留；只有后续能重新验证实时子树时，才不再盲目信任旧结果。
@@ -794,7 +805,23 @@ export class TranslationCandidateCore {
                     evaluationContext,
                 ).candidate;
                 if (exact) {
-                    const candidates = this.splitForcedCandidate(exact, ownDecision, textProtectionCache, evaluationContext);
+                    const childBarriers = ownDecision.splitOnBr &&
+                        (ownDecision.target ?? current) === current &&
+                        exact.element.querySelector(splitOnBrNestedContainerSelector)
+                        ? this.probeHoverCandidateChildBarriers(
+                            exact.element,
+                            this.discoveredCandidateChildBarriers.get(exact.element),
+                            true,
+                            shouldProbeSplitOnBrChild,
+                        )
+                        : undefined;
+                    const candidates = this.splitForcedCandidate(
+                        exact,
+                        ownDecision,
+                        textProtectionCache,
+                        evaluationContext,
+                        childBarriers,
+                    );
                     if (!ownDecision.splitOnBr) return exact;
                     if (hit === exact.element) return candidates[0] ?? null;
                     return candidates.find((candidate) => !candidate.nodes || candidate.nodes.some((node) =>
@@ -930,7 +957,12 @@ export class TranslationCandidateCore {
                     ).candidate ?? undefined;
                 }
                 frame.forcedAtomic = ownAdapter.decision.atomic !== false;
-                if (frame.forcedCandidate && ownAdapter.decision.atomic !== false) frame.phase = 'exit';
+                // splitOnBr 原子目标仅在包含独立正文容器时继续下探，避免所有换行规则都扩大遍历范围。
+                if (frame.forcedCandidate && frame.forcedAtomic &&
+                    !(ownAdapter.decision.splitOnBr && target === frame.element &&
+                        frame.element.querySelector(splitOnBrNestedContainerSelector))) {
+                    frame.phase = 'exit';
+                }
             }
         };
         if (getActiveDomReadCache()) run();
@@ -954,7 +986,13 @@ export class TranslationCandidateCore {
                         explicitContainer,
                         frame.candidateChildBarriers,
                     )
-                    : this.splitForcedCandidate(frame.forcedCandidate, decision, textProtectionCache);
+                    : this.splitForcedCandidate(
+                        frame.forcedCandidate,
+                        decision,
+                        textProtectionCache,
+                        undefined,
+                        frame.candidateChildBarriers,
+                    );
             }
             if (decision.kind === 'skip-self' || decision.kind === 'prune-subtree' || frame.pruned) {
                 return [];

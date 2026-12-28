@@ -113,17 +113,92 @@ export function extractVisionJsonPayload(raw: string): string | undefined {
     return findBalancedJson(trimmed);
 }
 
+/** 当视觉模型返回不含 JSON 坐标的纯文本时抛出，供上层平滑降级到文字阅读面板。 */
+export class VisionUnlocalizedResponseError extends Error {
+    readonly rawText: string;
+
+    constructor(rawText: string, message = 'AI 视觉响应不是有效的 JSON') {
+        super(message);
+        this.name = 'VisionUnlocalizedResponseError';
+        this.rawText = rawText;
+    }
+}
+
+const BARE_JSON_LITERAL_RE = /^(?:null|true|false|-?\d+(?:\.\d+)?(?:e[+-]?\d+)?)$/iu;
+
+/** 将视觉模型未附带坐标的纯文本响应按行提取为阅读面板条目，忽略空行与裸 JSON 字面量。 */
+export function extractUnlocalizedVisionLines(raw: string): string[] {
+    if (typeof raw !== 'string') return [];
+    const stripped = raw
+        .replace(/```[\s\S]*?```/gu, block => block.replace(/^```[^\n]*\n?|\n?```$/gu, ''))
+        .replace(/\r\n?/gu, '\n');
+    return stripped
+        .split('\n')
+        .map(line => line.replace(/[ \t]+/gu, ' ').trim())
+        .filter(line => line.length > 0 && !BARE_JSON_LITERAL_RE.test(line));
+}
+
+export interface UnlocalizedVisionFallbackLine {
+    readonly text: string;
+    readonly sourceText: '';
+    readonly bbox: {readonly x0: 0; readonly y0: 0; readonly x1: 0; readonly y1: 0};
+    readonly backgroundColor: 'transparent';
+    readonly renderSkipped: true;
+}
+
+export interface UnlocalizedVisionFallbackPayload {
+    readonly image: '';
+    readonly mangaPatches?: {readonly width: 1; readonly height: 1; readonly patches: never[]};
+    readonly imageUnchanged?: true;
+    readonly lines: UnlocalizedVisionFallbackLine[];
+    readonly ocrProvider: 'vision-llm';
+    readonly renderSkipped: true;
+}
+
+/** 构造视觉模型返回无坐标纯文本时的阅读面板降级响应（保持原图不变）。 */
+export function buildUnlocalizedVisionFallback(
+    raw: string,
+    manga: boolean,
+): UnlocalizedVisionFallbackPayload | undefined {
+    const unlocalizedLines = extractUnlocalizedVisionLines(raw);
+    if (unlocalizedLines.length === 0) return undefined;
+    const lines: UnlocalizedVisionFallbackLine[] = unlocalizedLines.map(text => ({
+        text,
+        sourceText: '',
+        bbox: {x0: 0, y0: 0, x1: 0, y1: 0},
+        backgroundColor: 'transparent',
+        renderSkipped: true,
+    }));
+    return {
+        image: '',
+        ...(manga
+            ? {mangaPatches: {width: 1, height: 1, patches: []}}
+            : {imageUnchanged: true as const}),
+        lines,
+        ocrProvider: 'vision-llm',
+        renderSkipped: true,
+    };
+}
+
 function clampNormalizedCoord(value: number): number {
     return Math.round(Math.max(0, Math.min(1000, value)));
+}
+
+function isUnitNormalizedBbox(raw: readonly [number, number, number, number]): boolean {
+    return raw.every(value => value >= 0 && value <= 1) && raw.some(value => !Number.isInteger(value));
 }
 
 function normalizeBbox(raw: unknown): [number, number, number, number] | undefined {
     if (!Array.isArray(raw) || raw.length !== 4) return undefined;
     if (!raw.every(value => typeof value === 'number' && Number.isFinite(value))) return undefined;
-    const x0 = clampNormalizedCoord(raw[0]);
-    const y0 = clampNormalizedCoord(raw[1]);
-    const x1 = clampNormalizedCoord(raw[2]);
-    const y1 = clampNormalizedCoord(raw[3]);
+    const coords = raw as [number, number, number, number];
+    const scaled: [number, number, number, number] = isUnitNormalizedBbox(coords)
+        ? [coords[0] * 1000, coords[1] * 1000, coords[2] * 1000, coords[3] * 1000]
+        : coords;
+    const x0 = clampNormalizedCoord(scaled[0]);
+    const y0 = clampNormalizedCoord(scaled[1]);
+    const x1 = clampNormalizedCoord(scaled[2]);
+    const y1 = clampNormalizedCoord(scaled[3]);
     if (x0 >= x1 || y0 >= y1) return undefined;
     return [x0, y0, x1, y1];
 }
@@ -173,7 +248,7 @@ export function parseVisionResponse(raw: string, options: VisionParseOptions = {
     const mode = options.mode ?? 'translate';
     const payload = extractVisionJsonPayload(raw);
     if (!payload) {
-        throw new Error('AI 视觉响应不是有效的 JSON');
+        throw new VisionUnlocalizedResponseError(raw);
     }
     let parsed: unknown;
     try {

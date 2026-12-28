@@ -16,5 +16,11 @@
   "engineCompactTitlePaddle": "PaddleOCR (local rapide)",
   "engineCompactTitleHybrid": "Hybride intelligent (recommandé)",
   "engineCompactTitleVision": "Vision cloud (IA Vision)",
-  "engineSaveError": "Échec du changement de moteur. Veuillez réessayer."
+  "engineSaveError": "Échec du changement de moteur. Veuillez réessayer.",
+  "visionProviderReady": "IA Vision prête : {provider} · {model}",
+  "visionProviderUnknown": "Capacité visuelle non vérifiée : {provider} · {model} (vérifiez dans les paramètres de service)",
+  "visionProviderUnsupported": "Ce modèle ne prend pas en charge l’IA Vision : {provider} (choisissez un modèle compatible ou passez en Local rapide)",
+  "visionProviderNoModel": "aucun modèle sélectionné",
+  "visionPrivacyCostNotice": "Hybride intelligent et Vision cloud envoient les images à votre fournisseur IA cloud et consomment des crédits. Local rapide fonctionne hors ligne.",
+  "mangaEngineNotice": "Les mangas et les images web partagent ce moteur de reconnaissance."
 }

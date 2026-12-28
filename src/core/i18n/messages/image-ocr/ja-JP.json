@@ -16,5 +16,11 @@
   "engineCompactTitlePaddle": "PaddleOCR（ローカル高速）",
   "engineCompactTitleHybrid": "スマートハイブリッド（推奨）",
   "engineCompactTitleVision": "クラウドビジョン（AI ビジョン）",
-  "engineSaveError": "認識エンジンの切り替えに失敗しました。もう一度お試しください。"
+  "engineSaveError": "認識エンジンの切り替えに失敗しました。もう一度お試しください。",
+  "visionProviderReady": "AI ビジョン準備完了：{provider} · {model}",
+  "visionProviderUnknown": "画像の認識能力が未確認です：{provider} · {model}（サービス設定で確認またはテストしてください）",
+  "visionProviderUnsupported": "現在のモデルは AI ビジョン非対応です：{provider}（対応モデルを選ぶかローカル高速に切り替えてください）",
+  "visionProviderNoModel": "モデル未選択",
+  "visionPrivacyCostNotice": "スマートハイブリッド／クラウドビジョンでは画像が選択したクラウド AI に送信され、ビジョンモデルの利用枠を消費します。ローカル高速はオフラインで処理されます。",
+  "mangaEngineNotice": "漫画とウェブ画像は同じ認識エンジンを共有します。"
 }

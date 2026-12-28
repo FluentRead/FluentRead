@@ -56,8 +56,10 @@ function copyLine(value: unknown): MangaReadingLine | undefined {
         || (numericUncertain !== undefined && numericUncertain !== true)) return;
     if (!box || typeof box !== 'object' || Array.isArray(box)) return;
     const {x0, y0, x1, y1} = box as Record<string, unknown>;
+    const unlocalizedSentinel = renderSkipped === true && x0 === 0 && y0 === 0 && x1 === 0 && y1 === 0;
     if (typeof x0 !== 'number' || typeof y0 !== 'number' || typeof x1 !== 'number' || typeof y1 !== 'number'
-        || ![x0, y0, x1, y1].every(Number.isFinite) || x0 < 0 || y0 < 0 || x1 <= x0 || y1 <= y0) return;
+        || ![x0, y0, x1, y1].every(Number.isFinite) || x0 < 0 || y0 < 0
+        || (!unlocalizedSentinel && (x1 <= x0 || y1 <= y0))) return;
     return {text, bbox: {x0, y0, x1, y1},
         ...(sourceText !== undefined ? {sourceText} : {}),
         ...(backgroundColor !== undefined ? {backgroundColor} : {}),

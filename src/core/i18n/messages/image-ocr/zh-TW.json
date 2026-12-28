@@ -16,5 +16,11 @@
   "engineCompactTitlePaddle": "PaddleOCR（本機極速）",
   "engineCompactTitleHybrid": "智慧混合（推薦）",
   "engineCompactTitleVision": "雲端視覺（AI 視覺）",
-  "engineSaveError": "辨識引擎切換失敗，請重試"
+  "engineSaveError": "辨識引擎切換失敗，請重試",
+  "visionProviderReady": "目前 AI 視覺模型已就緒：{provider} · {model}",
+  "visionProviderUnknown": "目前模型尚未確認識圖能力：{provider} · {model}（請前往服務設定探測或確認）",
+  "visionProviderUnsupported": "目前模型不支援 AI 視覺：{provider}（請更換支援識圖的 AI 模型或改用本機極速）",
+  "visionProviderNoModel": "未選擇模型",
+  "visionPrivacyCostNotice": "使用智慧混合或雲端視覺時，圖片將傳送至所選雲端 AI 服務並消耗視覺模型額度；本機極速僅於裝置離線處理。",
+  "mangaEngineNotice": "漫畫與網頁圖片共用同一辨識引擎。"
 }

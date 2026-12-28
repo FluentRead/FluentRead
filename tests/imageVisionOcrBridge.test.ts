@@ -1055,5 +1055,84 @@ describe('createIndexedDbVisionCache', () => {
         await txAbort.set('a1', entry);
         expect(await txAbort.get('a1')).toEqual(entry);
     });
+
+    it('falls back cleanly to reading-panel lines when Vision LLM returns unlocalized prose without bboxes', async () => {
+        const {VisionUnlocalizedResponseError} = await import('@/src/features/image-translation/cloud/visionParser');
+        const translateImage = vi.fn(async () => ({image: 'data:image/png;base64,local', lines: []}));
+        let visionError: Error = new VisionUnlocalizedResponseError('第一行对白\n第二行对白');
+        const handlers = createImageTranslationBackgroundHandlers({
+            translateImage,
+            fetchImage: vi.fn(),
+            translateTexts: vi.fn(),
+            getTranslationService: () => 'openai',
+            isVisionOcrConfigured: () => true,
+            isPrivacyImageAllowed: () => true,
+            translateWithVision: vi.fn(async () => { throw visionError; }),
+            renderPreRecognizedImage: vi.fn(),
+            supportsBatchTranslation: () => false,
+            downloadLanguages: vi.fn(),
+            markLanguagesDownloaded: vi.fn(),
+        });
+        const translate = handlers.find(h => h.type === 'fluentReadImageTranslate')!;
+
+        const mangaFallback = await translate.handle({
+            type: 'fluentReadImageTranslate',
+            image: 'data:image/png;base64,manga-prose',
+            sourceLanguage: 'ja',
+            manga: true,
+            ocrEngine: 'vision',
+        }) as {lines: unknown[]};
+        expect(mangaFallback).toEqual({
+            success: true,
+            image: '',
+            mangaPatches: {width: 1, height: 1, patches: []},
+            lines: [
+                {text: '第一行对白', sourceText: '', bbox: {x0: 0, y0: 0, x1: 0, y1: 0}, backgroundColor: 'transparent', renderSkipped: true},
+                {text: '第二行对白', sourceText: '', bbox: {x0: 0, y0: 0, x1: 0, y1: 0}, backgroundColor: 'transparent', renderSkipped: true},
+            ],
+            ocrProvider: 'vision-llm',
+            renderSkipped: true,
+        });
+        const {prepareMangaReadingLines} = await import('@/src/features/image-translation/content/mangaReadingSnapshots');
+        expect(prepareMangaReadingLines(mangaFallback.lines)).toMatchObject({
+            status: 'ready',
+            lines: [
+                {text: '第一行对白', sourceText: '', bbox: {x0: 0, y0: 0, x1: 0, y1: 0}, backgroundColor: 'transparent', renderSkipped: true},
+                {text: '第二行对白', sourceText: '', bbox: {x0: 0, y0: 0, x1: 0, y1: 0}, backgroundColor: 'transparent', renderSkipped: true},
+            ],
+        });
+        // Non-skipped zero-area bbox remains strictly rejected
+        expect(prepareMangaReadingLines([{text: 'bad', bbox: {x0: 0, y0: 0, x1: 0, y1: 0}}])).toEqual({status: 'invalid'});
+        expect(translateImage).not.toHaveBeenCalled();
+
+        const webFallback = await translate.handle({
+            type: 'fluentReadImageTranslate',
+            image: 'data:image/png;base64,web-prose',
+            sourceLanguage: 'en',
+            ocrEngine: 'vision',
+        });
+        expect(webFallback).toEqual({
+            success: true,
+            image: '',
+            imageUnchanged: true,
+            lines: [
+                {text: '第一行对白', sourceText: '', bbox: {x0: 0, y0: 0, x1: 0, y1: 0}, backgroundColor: 'transparent', renderSkipped: true},
+                {text: '第二行对白', sourceText: '', bbox: {x0: 0, y0: 0, x1: 0, y1: 0}, backgroundColor: 'transparent', renderSkipped: true},
+            ],
+            ocrProvider: 'vision-llm',
+            renderSkipped: true,
+        });
+        expect(translateImage).not.toHaveBeenCalled();
+
+        // Bare JSON literal ('null') produces no meaningful unlocalized lines and falls through to local OCR
+        visionError = new VisionUnlocalizedResponseError('null');
+        await translate.handle({
+            type: 'fluentReadImageTranslate',
+            image: 'data:image/png;base64,bare-null',
+            sourceLanguage: 'en',
+            ocrEngine: 'vision',
+        });
+        expect(translateImage).toHaveBeenCalledOnce();
+    });
 });
 

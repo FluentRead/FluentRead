@@ -808,7 +808,8 @@
       "tests/singleSlotCopy.test.ts",
       "tests/selectDropdownLayout.test.ts",
       "tests/youtubeShortsCaptions.test.ts",
-      "tests/youtubeShortsLayout.test.ts"
+      "tests/youtubeShortsLayout.test.ts",
+      "tests/mangaSettingsVisionSwitcher.test.ts"
     ],
     "functional": [
       "tests/affectedTests.test.ts",

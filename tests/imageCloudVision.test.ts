@@ -26,9 +26,11 @@ import {
     type VisionCachePort,
 } from '@/src/features/image-translation/cloud/visionEngine';
 import {
+    extractUnlocalizedVisionLines,
     extractVisionJsonPayload,
     parseVisionResponse,
     scaleNormalizedBox,
+    VisionUnlocalizedResponseError,
 } from '@/src/features/image-translation/cloud/visionParser';
 import {
     buildVisionTranscribePrompt,
@@ -867,5 +869,35 @@ describe('Hybrid-B anchored SoM prompts and visionEngine grounding', () => {
         expect(empty.regions).toHaveLength(0);
         expect(empty.droppedCount).toBe(0);
         expect(setSpy).toHaveBeenCalledOnce();
+    });
+
+    it('scales fractional [0..1] unit-normalized bboxes, rejects inverted unit boxes, and exposes VisionUnlocalizedResponseError lines', () => {
+        const parsed = parseVisionResponse(JSON.stringify({
+            regions: [
+                {bbox: [0.1, 0.2, 0.5, 0.6], source: 'Unit', translation: '单位坐标', role: 'body', align: 'left'},
+                {bbox: [0, 0, 0.5, 0.5], source: 'Origin', translation: '原点框', role: 'label', align: 'center'},
+                {bbox: [0.6, 0.2, 0.1, 0.6], source: 'Inverted', translation: '倒置框', role: 'body', align: 'left'},
+            ],
+        }));
+        expect(parsed.droppedCount).toBe(1);
+        expect(parsed.regions.map(region => region.bbox)).toEqual([
+            [100, 200, 500, 600],
+            [0, 0, 500, 500],
+        ]);
+
+        let caught: unknown;
+        try {
+            parseVisionResponse('```text\n第一句译文\n\n第二句译文\n```\nnull\n123');
+        } catch (error) {
+            caught = error;
+        }
+        expect(caught).toBeInstanceOf(VisionUnlocalizedResponseError);
+        expect((caught as Error).message).toBe('AI 视觉响应不是有效的 JSON');
+        expect(extractUnlocalizedVisionLines((caught as VisionUnlocalizedResponseError).rawText)).toEqual([
+            '第一句译文',
+            '第二句译文',
+        ]);
+        expect(extractUnlocalizedVisionLines(null as unknown as string)).toEqual([]);
+        expect(extractUnlocalizedVisionLines('  null \n true \n 42 ')).toEqual([]);
     });
 });

@@ -11,6 +11,7 @@ import {imageTranslationFailureCode, imageTranslationFailureResponse} from '../f
 import {IMAGE_PROGRESS_MESSAGE_TYPE, isImageTranslationStage, normalizeImageProgress, type ImageTranslationStage} from '../progress';
 import {getUnsupportedLocalOcrLanguageLabel, type ImageOcrLanguageCode, type ImageOcrDownloadState} from '@/src/features/image-translation/ocrLanguages';
 import {routeImageTranslationTier, type ImageComplexityHints, type ImageOcrEngineMode} from '../cloud/hybridRouter';
+import {buildUnlocalizedVisionFallback, VisionUnlocalizedResponseError} from '../cloud/visionParser';
 import type {VisionEngineResult} from '../cloud/visionEngine';
 import type {ImageBox} from '../core/sceneIr';
 import {isImageReferrerEligible, isRemoteImageForbiddenError, resolveFallbackImageReferrer} from './pixivImageReferrer';
@@ -436,6 +437,10 @@ export function createImageTranslationBackgroundHandlers(
                                         return {};
                                     } catch (error) {
                                         if (options.signal.aborted) throw error;
+                                        if (error instanceof VisionUnlocalizedResponseError) {
+                                            const fallback = buildUnlocalizedVisionFallback(error.rawText, message.manga === true);
+                                            if (fallback) return {rendered: {...fallback}};
+                                        }
                                         return {error};
                                     }
                                 };

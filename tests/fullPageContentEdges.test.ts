@@ -39,7 +39,6 @@ const hoisted = vi.hoisted(() => ({
         setEnabled: ReturnType<typeof vi.fn>;
         retry: ReturnType<typeof vi.fn>;
         updatePreferences: ReturnType<typeof vi.fn>;
-        setVisualHidden: ReturnType<typeof vi.fn>;
         dispose: ReturnType<typeof vi.fn>;
     }),
 }));
@@ -351,7 +350,6 @@ describe('informationHighlight.ts changed() notice and disabled-before-load edge
                 setEnabled: setEnabledSpy,
                 retry: vi.fn(() => baseState),
                 updatePreferences: vi.fn(),
-                setVisualHidden: vi.fn(),
                 dispose: vi.fn(),
             };
         };
@@ -406,7 +404,6 @@ describe('informationHighlight.ts changed() notice and disabled-before-load edge
                 setEnabled: setEnabledSecond,
                 retry: vi.fn(() => baseState),
                 updatePreferences: vi.fn(),
-                setVisualHidden: vi.fn(),
                 dispose: vi.fn(),
             };
         };

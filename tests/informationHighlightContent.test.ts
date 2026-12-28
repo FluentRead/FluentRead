@@ -12,7 +12,7 @@ import {informationGraphemeBoundaries, informationSliceEnd} from '@/src/features
 import {collectInformationParagraphs, informationRangeFragments, isInformationParagraphCurrent} from '@/src/features/information-highlight/content/readingText';
 import {installInformationHighlight, INFORMATION_HIGHLIGHT_NAME} from '@/src/features/information-highlight/public';
 import {cleanupLegacyInformationHighlightModels, LEGACY_INFORMATION_HIGHLIGHT_MODEL_CACHES} from '@/src/features/information-highlight/services/legacyModelCleanup';
-import {DEFAULT_INFORMATION_HIGHLIGHT_PREFERENCES as defaultPreferences, INFORMATION_HIGHLIGHT_VISUAL_HIDDEN_KEY as visualHiddenKey} from '@/src/core/config/informationHighlight';
+import {DEFAULT_INFORMATION_HIGHLIGHT_PREFERENCES as defaultPreferences} from '@/src/core/config/informationHighlight';
 import {registerVisibleTranslationRoot, readVisibleTranslationRoot} from '@/src/features/full-page-translation/content/visibleTranslation';
 import {createInformationHighlightContentRuntime, createPageInformationHighlightRuntime, handleInformationHighlightMessage} from '@/src/app/content/informationHighlight';
 
@@ -22,7 +22,7 @@ const defaults = {...defaultPreferences, hotkeyEnabled: true, style: 'background
 const pageNotice = vi.hoisted(() => vi.fn());
 vi.mock('@/src/features/page-notice/public', () => ({showPageNotice: pageNotice}));
 
-function fixture(html = '<article><p id="paragraph">The extraordinary algorithm preserves original paragraphs and inline links.</p></article>', native = true, top = false) {
+function fixture(html = '<article><p id="paragraph">The extraordinary algorithm preserves original paragraphs and inline links.</p></article>', native = true) {
     const {document, window} = parseHTML(`<html><head></head><body>${html}</body></html>`);
     const registry = new Map<string, Set<Range>>(), frames = new Map<number, FrameRequestCallback>(); let frameId = 0, clock = 0, tick = 0;
     const observers: Array<{root?: Node; options?: MutationObserverInit; callback: MutationCallback; disconnect: ReturnType<typeof vi.fn>}> = [];
@@ -45,8 +45,7 @@ function fixture(html = '<article><p id="paragraph">The extraordinary algorithm 
         if (key === 'getComputedStyle') return (element: HTMLElement) => ({display: element.style.display || 'inline', visibility: element.style.visibility || 'visible', color: element.getAttribute('data-color') ?? undefined});
         return Reflect.get(target, key);
     }});
-    Object.defineProperty(document, 'defaultView', {value: view, configurable: true});
-    if (top) Reflect.set(window, 'top', view);
+    Object.defineProperty(document, 'defaultView', {value: view});
     Object.defineProperty(window.HTMLElement.prototype, 'getBoundingClientRect', {configurable: true, value() {
         const top = Number(this.getAttribute('data-top') || 20); return {top, bottom: top + Number(this.getAttribute('data-height') || 40)};
     }});
@@ -793,7 +792,7 @@ describe('content composition, runtime messages and legacy cache cleanup', () =>
     it('routes feature messages without swallowing others and preserves read/disable access across every page gate', () => {
         let site = false, paused = false;
         const snapshot = {enabled: false, phase: 'idle', sessionId: '0', processedParagraphs: 0, queuedParagraphs: 0, highlightedSpans: 0, mode: 'keywords'} as const;
-        const feature = {getState: vi.fn(() => snapshot), setEnabled: vi.fn((enabled: boolean) => ({...snapshot, enabled})), retry: vi.fn(() => snapshot), setVisualHidden: vi.fn()};
+        const feature = {getState: vi.fn(() => snapshot), setEnabled: vi.fn((enabled: boolean) => ({...snapshot, enabled})), retry: vi.fn(() => snapshot)};
         const state = {informationHighlight: feature, isSiteDisabled: () => site, isPageSuspended: () => paused};
         const respond = vi.fn();
         expect(handleInformationHighlightMessage({type: 'OTHER'}, state, false, respond)).toBeUndefined(); expect(respond).not.toHaveBeenCalled();
@@ -1173,236 +1172,5 @@ describe('content composition, runtime messages and legacy cache cleanup', () =>
         expect(runtime.getState().enabled).toBe(true);
         expect(runtime.getState().phase).toBe('active');
         ac.abort();
-    });
-});
-
-describe('highlight visibility toggle (no floating pill)', () => {
-    it('toggles visual hidden on the controller, restores css and suppresses click translation while hidden', async () => {
-        const f = fixture('<article><p id="paragraph">The extraordinary algorithm preserves original paragraphs and metrics.</p></article>');
-        const register = vi.spyOn(f.document, 'addEventListener');
-        const translateRange = vi.fn();
-        const runtime = createInformationHighlightContentRuntime({document: f.document, preferences: {...defaults, enabled: true, clickToTranslate: true}, translateRange});
-        expect(runtime.isVisualHidden()).toBe(false);
-        runtime.setVisualHidden(true);
-        expect(runtime.isVisualHidden()).toBe(true);
-        expect(runtime.getState()).toMatchObject({enabled: false, hidden: true});
-        runtime.setVisualHidden(false);
-        const activation = new AbortController();
-        runtime.mount(activation.signal, () => true);
-        await f.settle();
-        await f.settle();
-        const style = f.document.querySelector('style[data-fr-information-highlight-style]') as HTMLStyleElement;
-        const visibleCss = style.textContent;
-        expect(visibleCss).not.toContain('transparent');
-        const observer = vi.fn(), unsubscribe = runtime.subscribe(observer);
-        runtime.setVisualHidden(true);
-        expect(runtime.isVisualHidden()).toBe(true);
-        expect(runtime.getState().hidden).toBe(true);
-        expect(observer).toHaveBeenCalledWith(expect.objectContaining({hidden: true}));
-        expect(style.textContent).toContain('transparent');
-        expect(f.painted().length).toBeGreaterThan(0);
-        const clickListener = register.mock.calls.find(([name]) => name === 'click')![1] as EventListener;
-        const paragraph = f.document.querySelector('#paragraph')!;
-        const click = () => clickListener({isTrusted: true, button: 0, detail: 1, clientX: 50, clientY: 25, composedPath: () => [paragraph]} as unknown as Event);
-        click();
-        expect(translateRange).not.toHaveBeenCalled();
-        runtime.setVisualHidden(false);
-        expect(style.textContent).toBe(visibleCss);
-        click();
-        expect(translateRange).toHaveBeenCalledOnce();
-        runtime.setVisualHidden(false);
-        runtime.setVisualHidden(true);
-        expect(runtime.setEnabled(true).hidden).toBe(false);
-        expect(runtime.isVisualHidden()).toBe(false);
-        runtime.toggleVisualHidden();
-        expect(runtime.isVisualHidden()).toBe(true);
-        runtime.toggleVisualHidden();
-        expect(runtime.isVisualHidden()).toBe(false);
-        expect(runtime.retry().hidden).toBe(false);
-        unsubscribe();
-        runtime.unmount();
-        activation.abort();
-    });
-    it('handles visibility messages with restriction, enable branches and storage persistence failures', async () => {
-        const respond = vi.fn();
-        const snapshot = {enabled: false, phase: 'idle', sessionId: '0', processedParagraphs: 0, queuedParagraphs: 0, highlightedSpans: 0, mode: 'keywords'} as const;
-        let enabled = false, hidden = false;
-        const feature = {
-            getState: vi.fn(() => ({...snapshot, enabled, hidden})),
-            setEnabled: vi.fn((value: boolean) => {enabled = value; return {...snapshot, enabled, hidden};}),
-            retry: vi.fn(() => snapshot),
-            setVisualHidden: vi.fn((value: boolean) => {hidden = value;}),
-        };
-        const state = {informationHighlight: feature, isSiteDisabled: () => false, isPageSuspended: () => false};
-        expect(handleInformationHighlightMessage({type: 'SET_INFORMATION_HIGHLIGHT_VISUAL_HIDDEN', hidden: 'yes'}, state, false, respond)).toBe(false);
-        expect(respond).not.toHaveBeenCalled();
-        handleInformationHighlightMessage({type: 'SET_INFORMATION_HIGHLIGHT_VISUAL_HIDDEN', hidden: false}, state, true, respond);
-        expect(respond).toHaveBeenLastCalledWith({success: false, state: feature.getState(), error: 'INFORMATION_HIGHLIGHT_PAGE_DISABLED'});
-        handleInformationHighlightMessage({type: 'SET_INFORMATION_HIGHLIGHT_VISUAL_HIDDEN', hidden: true}, state, true, respond);
-        expect(feature.setVisualHidden).toHaveBeenLastCalledWith(true);
-        expect(respond).toHaveBeenLastCalledWith(expect.objectContaining({success: true}));
-        handleInformationHighlightMessage({type: 'SET_INFORMATION_HIGHLIGHT_VISUAL_HIDDEN', hidden: false, enable: true}, state, false, respond);
-        expect(feature.setEnabled).toHaveBeenCalledTimes(1);
-        expect(feature.setEnabled).toHaveBeenLastCalledWith(true);
-        handleInformationHighlightMessage({type: 'SET_INFORMATION_HIGHLIGHT_VISUAL_HIDDEN', hidden: false, enable: true}, state, false, respond);
-        expect(feature.setEnabled).toHaveBeenCalledTimes(1);
-        enabled = false;
-        handleInformationHighlightMessage({type: 'SET_INFORMATION_HIGHLIGHT_VISUAL_HIDDEN', hidden: false}, state, false, respond);
-        expect(feature.setEnabled).toHaveBeenCalledTimes(1);
-        const set = vi.fn((_items: Record<string, unknown>) => Promise.resolve());
-        vi.stubGlobal('chrome', {storage: {local: {get: vi.fn(() => Promise.resolve({})), set}, onChanged: {addListener: vi.fn(), removeListener: vi.fn()}}});
-        handleInformationHighlightMessage({type: 'SET_INFORMATION_HIGHLIGHT_VISUAL_HIDDEN', hidden: true}, state, false, respond);
-        expect(set).toHaveBeenCalledWith({[visualHiddenKey]: true});
-        const rejecting = vi.fn(() => Promise.reject(new Error('reject')));
-        vi.stubGlobal('chrome', {storage: {local: {get: vi.fn(), set: rejecting}}});
-        handleInformationHighlightMessage({type: 'SET_INFORMATION_HIGHLIGHT_VISUAL_HIDDEN', hidden: true}, state, false, respond);
-        await Promise.resolve(); await Promise.resolve();
-        const throwing = vi.fn(() => {throw new Error('sync');});
-        vi.stubGlobal('chrome', {storage: {local: {get: vi.fn(), set: throwing}}});
-        handleInformationHighlightMessage({type: 'SET_INFORMATION_HIGHLIGHT_VISUAL_HIDDEN', hidden: false}, state, false, respond);
-        vi.stubGlobal('chrome', {storage: {}});
-        handleInformationHighlightMessage({type: 'SET_INFORMATION_HIGHLIGHT_VISUAL_HIDDEN', hidden: false}, state, false, respond);
-        vi.stubGlobal('browser', {storage: {local: {get: vi.fn(() => Promise.resolve({})), set}}});
-        vi.stubGlobal('chrome', undefined);
-        handleInformationHighlightMessage({type: 'SET_INFORMATION_HIGHLIGHT_VISUAL_HIDDEN', hidden: false}, state, false, respond);
-    });
-    it('supports Alt+Shift+H shortcut and storage sync WITHOUT injecting any floating pill into webpages', async () => {
-        const storageListeners = new Set<(changes: Record<string, {newValue?: unknown}>, area: string) => void>();
-        const data: Record<string, unknown> = {};
-        const set = vi.fn((items: Record<string, unknown>) => {
-            Object.assign(data, items);
-            const changes = Object.fromEntries(Object.entries(items).map(([key, value]) => [key, {newValue: value}]));
-            storageListeners.forEach(listener => listener(changes, 'local'));
-            return Promise.resolve();
-        });
-        const get = vi.fn((key: string) => Promise.resolve({[key]: data[key]}));
-        const addListener = vi.fn((listener: (changes: Record<string, {newValue?: unknown}>, area: string) => void) => storageListeners.add(listener));
-        const removeListener = vi.fn((listener: (changes: Record<string, {newValue?: unknown}>, area: string) => void) => storageListeners.delete(listener));
-        vi.stubGlobal('chrome', {storage: {local: {get, set}, onChanged: {addListener, removeListener}}});
-        const f = fixture('<article><p id="paragraph">The extraordinary algorithm preserves original paragraphs and metrics.</p></article>', true, true);
-        const config = {on: true, uiLanguage: 'zh-CN', informationHighlight: {...defaults, hotkeyEnabled: false}};
-        const runtime = createPageInformationHighlightRuntime({document: f.document, config});
-        const aborted = new AbortController(); aborted.abort();
-        runtime.feature.mount({ctx: {} as never, signal: aborted.signal, isCurrent: () => true});
-        expect(f.document.getElementById('fluent-read-highlight-visibility-toggle')).toBeNull();
-        const activation = new AbortController();
-        runtime.feature.mount({ctx: {} as never, signal: activation.signal, isCurrent: () => true});
-        runtime.feature.mount({ctx: {} as never, signal: new AbortController().signal, isCurrent: () => true});
-        await Promise.resolve(); await Promise.resolve();
-        // Critically: NO intrusive always-on floating pill injected onto the page!
-        expect(f.document.getElementById('fluent-read-highlight-visibility-toggle')).toBeNull();
-        expect(addListener).toHaveBeenCalledTimes(1);
-        const press = (init: Partial<KeyboardEvent> = {}, path: Element[] = [], trusted = true) => {
-            const event = new f.window.Event('keydown', {bubbles: true, cancelable: true}) as KeyboardEvent;
-            Object.assign(event, {altKey: true, shiftKey: true, ctrlKey: false, metaKey: false, repeat: false, key: 'h', code: 'KeyH', ...init});
-            Object.defineProperty(event, 'isTrusted', {value: trusted});
-            Object.defineProperty(event, 'composedPath', {value: () => path});
-            f.document.dispatchEvent(event);
-            return event;
-        };
-        for (const event of [
-            press({}, [], false), press({repeat: true}), press({ctrlKey: true}), press({metaKey: true}),
-            press({altKey: false}), press({shiftKey: false}), press({code: 'KeyJ', key: 'j'}),
-        ]) expect(event.defaultPrevented).toBe(false);
-        const input = f.document.createElement('input');
-        f.document.body.appendChild(input);
-        expect(press({}, [input]).defaultPrevented).toBe(false);
-        pageNotice.mockClear();
-        // First Alt+Shift+H shows & enables
-        expect(press({}, [f.document.body]).defaultPrevented).toBe(true);
-        expect(runtime.getState()).toMatchObject({enabled: true, hidden: false});
-        expect(data[visualHiddenKey]).toBe(false);
-        expect(pageNotice).toHaveBeenLastCalledWith('词汇标注已显示', 'success', {key: 'information-highlight'});
-        // Second Alt+Shift+H hides
-        expect(press({code: 'Abc', key: 'h'}).defaultPrevented).toBe(true);
-        expect(runtime.getState().hidden).toBe(true);
-        expect(data[visualHiddenKey]).toBe(true);
-        expect(pageNotice).toHaveBeenLastCalledWith('词汇标注已隐藏', 'success', {key: 'information-highlight'});
-        // Third Alt+Shift+H shows again
-        expect(press({}, []).defaultPrevented).toBe(true);
-        expect(runtime.getState().hidden).toBe(false);
-        // Storage sync ignores unrelated keys and non-local areas
-        const [storageListener] = [...storageListeners];
-        storageListener({other: {newValue: 1}}, 'local');
-        storageListener({[visualHiddenKey]: {newValue: true}}, 'session');
-        expect(runtime.getState().hidden).toBe(false);
-        storageListener({[visualHiddenKey]: {newValue: true}}, 'local');
-        expect(runtime.getState().hidden).toBe(true);
-        storageListener({[visualHiddenKey]: {newValue: false}}, 'local');
-        expect(runtime.getState().hidden).toBe(false);
-        runtime.feature.unmount!();
-        expect(storageListeners.size).toBe(0);
-        expect(removeListener).toHaveBeenCalledTimes(1);
-        runtime.feature.unmount!();
-        data[visualHiddenKey] = true;
-        const second = new AbortController();
-        runtime.feature.mount({ctx: {} as never, signal: second.signal, isCurrent: () => true});
-        await Promise.resolve(); await Promise.resolve();
-        expect(runtime.getState().hidden).toBe(true);
-        expect(f.document.getElementById('fluent-read-highlight-visibility-toggle')).toBeNull();
-        second.abort();
-    });
-    it('guards storage reads, unsupported browsers, toggle port restrictions and storage listener failures', async () => {
-        const f = fixture('<article><p id="paragraph">The extraordinary algorithm preserves original paragraphs.</p></article>', true, false);
-        const runtime = createPageInformationHighlightRuntime({document: f.document, config: {on: true, uiLanguage: 'zh-CN', informationHighlight: {...defaults}}});
-        runtime.feature.mount({ctx: {} as never, signal: new AbortController().signal, isCurrent: () => true});
-        runtime.setVisualHidden(true);
-        runtime.feature.unmount!();
-        await Promise.resolve();
-        const deferredRead = (() => {let resolve!: (value: Record<string, unknown>) => void; const promise = new Promise<Record<string, unknown>>(res => {resolve = res;}); return {promise, resolve};})();
-        vi.stubGlobal('chrome', {storage: {local: {get: vi.fn(() => deferredRead.promise), set: vi.fn(() => Promise.resolve())}, onChanged: {addListener: vi.fn(), removeListener: vi.fn()}}});
-        const top = fixture('<article><p id="paragraph">The extraordinary algorithm preserves original paragraphs.</p></article>', true, true);
-        const pendingRuntime = createPageInformationHighlightRuntime({document: top.document, config: {on: true, uiLanguage: 'zh-CN', informationHighlight: {...defaults}}});
-        pendingRuntime.feature.mount({ctx: {} as never, signal: new AbortController().signal, isCurrent: () => true});
-        pendingRuntime.feature.unmount!();
-        deferredRead.resolve({});
-        await Promise.resolve(); await Promise.resolve();
-        const rejectingRuntime = createPageInformationHighlightRuntime({document: top.document, config: {on: true, uiLanguage: 'zh-CN', informationHighlight: {...defaults}}});
-        vi.stubGlobal('chrome', {storage: {local: {get: vi.fn(() => Promise.reject(new Error('fail'))), set: vi.fn(() => Promise.resolve())}, onChanged: {addListener: vi.fn(), removeListener: vi.fn()}}});
-        rejectingRuntime.feature.mount({ctx: {} as never, signal: new AbortController().signal, isCurrent: () => true});
-        await Promise.resolve(); await Promise.resolve();
-        rejectingRuntime.feature.unmount!();
-        const throwingRuntime = createPageInformationHighlightRuntime({document: top.document, config: {on: true, uiLanguage: 'zh-CN', informationHighlight: {...defaults}}});
-        vi.stubGlobal('chrome', {storage: {local: {get: vi.fn(() => {throw new Error('sync get');}), set: vi.fn()}, onChanged: {addListener: vi.fn(() => {throw new Error('add');}), removeListener: vi.fn(() => {throw new Error('remove');})}}});
-        throwingRuntime.feature.mount({ctx: {} as never, signal: new AbortController().signal, isCurrent: () => true});
-        expect(top.document.getElementById('fluent-read-highlight-visibility-toggle')).toBeNull();
-        throwingRuntime.feature.unmount!();
-        let allowed = true;
-        const restricted = fixture('<article><p id="paragraph">The extraordinary algorithm preserves original paragraphs.</p></article>', true, true);
-        const restrictedRuntime = createPageInformationHighlightRuntime({document: restricted.document, config: {on: true, uiLanguage: 'zh-CN', informationHighlight: {...defaults, hotkeyEnabled: false}}, canToggle: () => allowed});
-        restrictedRuntime.feature.mount({ctx: {} as never, signal: new AbortController().signal, isCurrent: () => true});
-        const press = (f2: ReturnType<typeof fixture>) => {
-            const event = new f2.window.Event('keydown', {bubbles: true, cancelable: true}) as KeyboardEvent;
-            Object.assign(event, {altKey: true, shiftKey: true, ctrlKey: false, metaKey: false, repeat: false, key: 'h', code: 'KeyH'});
-            Object.defineProperty(event, 'isTrusted', {value: true});
-            Object.defineProperty(event, 'composedPath', {value: () => []});
-            f2.document.dispatchEvent(event);
-            return event;
-        };
-        allowed = false;
-        expect(press(restricted).defaultPrevented).toBe(false);
-        allowed = true;
-        expect(press(restricted).defaultPrevented).toBe(true);
-        restrictedRuntime.feature.unmount!();
-        const unsupported = fixture('<article><p>Unsupported browser paragraph.</p></article>', false, true);
-        const unsupportedRuntime = createPageInformationHighlightRuntime({document: unsupported.document, config: {on: true, uiLanguage: 'zh-CN', informationHighlight: {...defaults, enabled: true, hotkeyEnabled: false}}});
-        unsupportedRuntime.feature.mount({ctx: {} as never, signal: new AbortController().signal, isCurrent: () => true});
-        expect(unsupported.document.getElementById('fluent-read-highlight-visibility-toggle')).toBeNull();
-        pageNotice.mockClear();
-        press(unsupported);
-        expect(pageNotice).toHaveBeenLastCalledWith('当前浏览器不支持智能高亮', 'error', {key: 'information-highlight'});
-        unsupportedRuntime.feature.unmount!();
-    });
-    it('reads controller visibility directly and tolerates a throwing defaultView getter', () => {
-        const direct = fixture();
-        const controller = installInformationHighlight(direct.document, {...defaults}, {});
-        expect(controller.isVisualHidden()).toBe(false);
-        controller.setVisualHidden(true);
-        expect(controller.isVisualHidden()).toBe(true);
-        controller.dispose();
-        const broken = fixture();
-        Object.defineProperty(broken.document, 'defaultView', {configurable: true, get() {throw new Error('no view');}});
-        const runtime = createPageInformationHighlightRuntime({document: broken.document, config: {on: true, informationHighlight: {...defaults}}});
-        expect(runtime.feature.id).toBe('information-highlight');
     });
 });

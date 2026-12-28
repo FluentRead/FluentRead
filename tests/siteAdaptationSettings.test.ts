@@ -468,7 +468,7 @@ describe('site adaptation settings persistence and editor behavior', () => {
             {domain: 'a.com', alwaysTranslate: true, extensionDisabled: false, floatingBallHidden: false, translationOnly: true, informationHighlight: 'enabled' as const},
             {domain: 'b.com', alwaysTranslate: false, extensionDisabled: true, floatingBallHidden: true, translationOnly: false, informationHighlight: 'disabled' as const},
         ];
-        expect(summarizeSitePreferences(prefRows)).toEqual({all: 2, always: 1, disabled: 1, hidden: 1, single: 1, highlightOn: 1, highlightOff: 1});
+        expect(summarizeSitePreferences(prefRows)).toEqual({all: 2, always: 1, disabled: 1, hidden: 1, single: 1, iframeDisabled: 0, highlightOn: 1, highlightOff: 1});
         expect(filterSitePreferences(prefRows, '', 'all')).toHaveLength(2);
         expect(filterSitePreferences(prefRows, '', 'always').map((row) => row.domain)).toEqual(['a.com']);
         expect(filterSitePreferences(prefRows, '', 'disabled').map((row) => row.domain)).toEqual(['b.com']);

@@ -4,7 +4,7 @@
  * 主要内容：复用 embeddedFrames.ts 的安全与资格判定，通过单一 IntersectionObserver 仅在 iframe 进入或接近视口时挂载其 contentDocument（共享主页面翻译队列与并发限制），监听 load 事件以在重新导航后卸载旧文档并重新校验同源/敏感表单/尺寸资格，并在 iframe 移除、禁用或会话销毁时释放所有观察器、样式与监听。
  * 模块边界：不直接访问全局 config、browser 或翻译 provider；只通过注入端口与 FullPageSession 协作，严格跳过跨源 iframe 且绝不读取表单输入值。
  */
-import {resolveSameOriginIframeEligibility} from '../embeddedFrames';
+import {resolveSameOriginIframeEligibility} from '../sameOriginFrameRules';
 
 export const MAX_SAME_ORIGIN_IFRAME_DEPTH = 3;
 

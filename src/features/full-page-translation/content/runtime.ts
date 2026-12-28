@@ -106,10 +106,8 @@ import {
     withCoreReadCache,
 } from '@/src/features/full-page-translation/content/translationStability';
 import {createTranslationRequest} from '@/src/features/full-page-translation/content/liveTextTranslation';
-import {clearOrphanedTranslationArtifacts, restorePageTranslationContent, normalizeOrphanedTranslationOwner} from '@/src/features/full-page-translation/content/orphanArtifacts';
-import {createSameOriginIframeCoordinator} from './sameOriginIframes';
-import {attachTranslationDocumentStyles} from './styleRoots';
-import {isExtensionDisabledOnSite, isSameOriginIframeDisabledOnSite} from '@/src/core/site-rules/domain';
+import {restorePageTranslationContent, normalizeOrphanedTranslationOwner} from '@/src/features/full-page-translation/content/orphanArtifacts';
+import {attachSameOriginIframesToSession, getCandidateIntersectionObserver, handleFullPageCandidateIntersection, isSameOriginIframeBlockedOnUrl} from './sameOriginIframeSession';
 import {
     bindFullPageRequestSessionAttempt,
     createAbortError,
@@ -365,7 +363,8 @@ function refreshCandidateVisibilityBinding(
     }
     observed.set(key, candidate);
     session.candidateAnchors.set(key, nextAnchor);
-    getCandidateIntersectionObserver(session, nextAnchor).observe(nextAnchor);
+    const onIntersect: IntersectionObserverCallback = (entries) => handleFullPageCandidateIntersection(session, entries, () => fullPageSession === session, () => scheduleFullPageProgressPublish(session), () => scheduleFullPageDrain(session));
+    getCandidateIntersectionObserver(session, nextAnchor, onIntersect).observe(nextAnchor);
     if (session.visibleCandidateAnchors.has(nextAnchor) &&
         (alreadyObserved || isAnchorNearViewport(nextAnchor))) {
         queueFullPageCandidate(session, key, candidate, candidateLifecycleSource(candidate));
@@ -865,95 +864,6 @@ function scheduleDiscoveredCandidate(session: FullPageSession, candidate: Transl
     scheduleFullPageProgressPublish(session);
 }
 
-function handleCandidateIntersection(session: FullPageSession, entries: IntersectionObserverEntry[]): void {
-    if (!session.active || fullPageSession !== session) return;
-    for (const entry of entries) {
-        const node = entry.target as HTMLElement;
-        const candidates = session.observedCandidates.get(node);
-        if (!candidates) continue;
-        if (entry.isIntersecting) session.visibleCandidateAnchors.add(node);
-        else session.visibleCandidateAnchors.delete(node);
-        candidates.forEach((candidate, key) => {
-            if (entry.isIntersecting) queueFullPageCandidate(session, key, candidate, candidateLifecycleSource(candidate));
-            else removeFullPagePending(session, key, candidate);
-        });
-    }
-    bumpFullPageQueueLayoutEpoch(session);
-    scheduleFullPageProgressPublish(session);
-    scheduleFullPageDrain(session);
-}
-
-function getCandidateIntersectionObserver(session: FullPageSession, anchor: HTMLElement): IntersectionObserver {
-    const ownerDoc = anchor.ownerDocument;
-    if (!ownerDoc || ownerDoc === document) return session.observer;
-    const existing = session.iframeObservers.get(ownerDoc);
-    if (existing) return existing;
-    const local = session.translationConfig.service === 'localTranslation';
-    const prefetchMargin = local ? 160 : FULL_PAGE_PREFETCH_MARGIN_PX;
-    const ObserverCtor = ownerDoc.defaultView?.IntersectionObserver ?? IntersectionObserver;
-    const docObserver = new ObserverCtor((entries) => handleCandidateIntersection(session, entries), {
-        root: null,
-        rootMargin: `${prefetchMargin}px 0px`,
-        threshold: 0.01,
-    });
-    session.iframeObservers.set(ownerDoc, docObserver);
-    return docObserver;
-}
-
-function unmountIframeDocument(session: FullPageSession, doc: Document, restore: boolean): void {
-    const docObserver = session.iframeObservers.get(doc);
-    if (docObserver) {
-        docObserver.disconnect();
-        session.iframeObservers.delete(doc);
-    }
-    for (const root of Array.from(session.roots)) {
-        if (root === doc || root.ownerDocument === doc) {
-            session.roots.delete(root);
-        }
-    }
-    for (const root of Array.from(session.dirtyRoots)) {
-        if (root === doc || root.ownerDocument === doc) {
-            session.dirtyRoots.delete(root);
-        }
-    }
-    if (session.activeDiscovery && (session.activeDiscovery.root === doc || session.activeDiscovery.root.ownerDocument === doc)) {
-        session.activeDiscovery = null;
-    }
-    for (const candidate of Array.from(session.scheduled.values())) {
-        if (candidate.element.ownerDocument === doc) {
-            forgetCandidate(session, candidate);
-        }
-    }
-    for (const [owner, keys] of Array.from(session.candidateOwnerKeys.entries())) {
-        if (owner.ownerDocument === doc) {
-            keys.forEach((key) => removeCandidateObservation(session, key));
-            session.candidateOwnerKeys.delete(owner);
-        }
-    }
-    for (const targets of Array.from(session.statefulTargetsByAncestor.values())) {
-        for (const target of Array.from(targets)) {
-            if (target.ownerDocument !== doc) continue;
-            unregisterSessionStatefulTarget(session, target);
-            if (restore && getTranslationState(target)) {
-                restoreTranslation(target);
-            }
-        }
-    }
-    if (restore && doc.documentElement) {
-        clearOrphanedTranslationArtifacts(doc.documentElement);
-        for (const shadowRoot of getOpenShadowRoots(doc.documentElement)) {
-            clearOrphanedTranslationArtifacts(shadowRoot);
-        }
-    }
-    scheduleFullPageProgressPublish(session);
-}
-
-function isSameOriginIframeBlockedOnTopPage(): boolean {
-    const href = typeof window === 'undefined' ? '' : window.location?.href ?? '';
-    return isExtensionDisabledOnSite(href, config.disabledExtensionDomains)
-        || isSameOriginIframeDisabledOnSite(href, config.sameOriginIframeDisabledDomains);
-}
-
 function createFullPageSession(
     root: HTMLElement,
     settings: {translationMode: FullPageTranslationMode; scope: TranslationScope; automatic: boolean; translationConfig: FullPageTranslationConfigSnapshot},
@@ -962,10 +872,8 @@ function createFullPageSession(
     let session!: FullPageSession;
     const local = settings.translationConfig.service === 'localTranslation';
     const prefetchMargin = local ? 160 : FULL_PAGE_PREFETCH_MARGIN_PX;
-    const observer = new IntersectionObserver(
-        (entries) => handleCandidateIntersection(session, entries),
-        {root: null, rootMargin: `${prefetchMargin}px 0px`, threshold: 0.01},
-    );
+    const onIntersect: IntersectionObserverCallback = (entries) => handleFullPageCandidateIntersection(session, entries, () => fullPageSession === session, () => scheduleFullPageProgressPublish(session), () => scheduleFullPageDrain(session));
+    const observer = new IntersectionObserver(onIntersect, {root: null, rootMargin: `${prefetchMargin}px 0px`, threshold: 0.01});
     const mutationObserver = new MutationObserver(mutations => mutationProcessor.processFullPageMutations(session, mutations));
     const scrollController = createFullPageScrollController({
         isActive: () => session.active && fullPageSession === session,
@@ -1103,25 +1011,14 @@ export function autoTranslateEnglishPage(invocation: PageTranslationInvocation =
     });
     observeFullPageRoot(session, root);
     for (const shadowRoot of getOpenShadowRoots(root)) observeFullPageRoot(session, shadowRoot);
-    if (window.top === window && !isSameOriginIframeBlockedOnTopPage()) {
-        const local = session.translationConfig.service === 'localTranslation';
-        session.sameOriginIframes = createSameOriginIframeCoordinator({
-            topDocument: document,
-            topUrl: () => window.location.href,
-            prefetchMarginPx: local ? 160 : FULL_PAGE_PREFETCH_MARGIN_PX,
-            eager: session.translationMode === 'all',
-            isActive: () => session.active && fullPageSession === session,
-            isSiteDisabled: isSameOriginIframeBlockedOnTopPage,
-            observeRoot: (frameRoot) => {
-                observeFullPageRoot(session, frameRoot);
-                for (const shadowRoot of getOpenShadowRoots(frameRoot)) observeFullPageRoot(session, shadowRoot);
-            },
-            enqueueRescan: (frameRoot) => mutationProcessor.enqueueFullPageRescan(session, frameRoot),
-            attachStyles: attachTranslationDocumentStyles,
-            onDocumentUnmounted: (doc, restore) => unmountIframeDocument(session, doc, restore),
-        });
-        session.sameOriginIframes.observeContainer(root);
-    }
+    attachSameOriginIframesToSession({
+        session, isCurrentSession: () => fullPageSession === session,
+        isDisabledOnTopPage: () => isSameOriginIframeBlockedOnUrl(window.location?.href ?? '', config.disabledExtensionDomains, config.sameOriginIframeDisabledDomains),
+        onIntersection: (entries) => handleFullPageCandidateIntersection(session, entries, () => fullPageSession === session, () => scheduleFullPageProgressPublish(session), () => scheduleFullPageDrain(session)),
+        observeRoot: (r) => observeFullPageRoot(session, r), enqueueRescan: (r) => mutationProcessor.enqueueFullPageRescan(session, r),
+        forgetCandidate: (c) => forgetCandidate(session, c), unregisterTarget: (t) => unregisterSessionStatefulTarget(session, t),
+        publishProgress: () => scheduleFullPageProgressPublish(session),
+    }, root);
     refreshFullPageModal(session);
     mutationProcessor.enqueueFullPageRescan(session, root);
     notifyFullPageTranslationState(true);

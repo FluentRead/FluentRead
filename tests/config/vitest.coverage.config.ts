@@ -1691,6 +1691,8 @@ export default defineConfig({
                 'src/features/video-subtitle/content/video-ai/webStreamAudio.ts',
                 'src/features/settings/ui/VideoSubtitlePlaybackSettings.vue',
                 'src/features/full-page-translation/content/sameOriginIframes.ts',
+                'src/features/full-page-translation/content/sameOriginIframeSession.ts',
+                'src/features/full-page-translation/sameOriginFrameRules.ts',
             ],
             exclude: ['**/*.d.ts'],
             thresholds: {

@@ -44,6 +44,14 @@ import {filterSitePreferences, summarizeSitePreferences} from '@/src/features/se
 import {createFullPageSessionState} from '@/src/features/full-page-translation/content/fullPageSession';
 import {restorePageTranslationContent} from '@/src/features/full-page-translation/content/orphanArtifacts';
 import {createMutationProcessor} from '@/src/features/full-page-translation/content/runtime/mutationProcessor';
+import {
+    attachSameOriginIframesToSession,
+    getCandidateIntersectionObserver,
+    handleFullPageCandidateIntersection,
+    isSameOriginIframeBlockedOnUrl,
+    unmountIframeDocument,
+} from '@/src/features/full-page-translation/content/sameOriginIframeSession';
+import {beginTranslation, getTranslationState} from '@/src/features/full-page-translation/content/state';
 
 const TOP_URL = 'https://www.alibabacloud.com/en/product/disk/pricing?_p_lc=1';
 const SAME_ORIGIN_FRAME_URL = 'https://www.alibabacloud.com/en/pricing-frame/disk-table';
@@ -789,5 +797,155 @@ describe('issue #1658 styleRoots document hook & site preferences', () => {
         session.dispose();
         expect(docObserver.disconnected).toBe(true);
         expect(session.iframeObservers.size).toBe(0);
+    });
+
+    it('covers sameOriginIframeSession helpers (intersection, per-doc observer, unmount, attach, site-block)', () => {
+        expect(isSameOriginIframeBlockedOnUrl(TOP_URL, ['alibabacloud.com'], [])).toBe(true);
+        expect(isSameOriginIframeBlockedOnUrl(TOP_URL, [], ['alibabacloud.com'])).toBe(true);
+        expect(isSameOriginIframeBlockedOnUrl(TOP_URL, [], [])).toBe(false);
+
+        const makeSession = (service = 'google', mode: 'viewport' | 'all' = 'viewport') => createFullPageSessionState({
+            root: document.documentElement,
+            translationMode: mode,
+            scope: 'content',
+            translationConfig: {
+                service, model: '', sourceLanguage: 'auto', targetLanguage: 'zh-Hans',
+                useCache: true, enableAIContext: false, enableAIMultiSegment: false,
+                displayMode: 'bilingual', style: 1, thinking: 'auto',
+            },
+            progressSessionId: 1,
+            observer: new FakeIntersectionObserver(() => undefined),
+            mutationObserver: {disconnect: vi.fn(), observe: vi.fn(), takeRecords: () => []} as unknown as MutationObserver,
+            scrollController: {isScrolling: false, note: vi.fn(), defer: () => false, dispose: vi.fn()},
+            createAbortError: () => new Error('aborted'),
+            clearTimeout: () => undefined,
+            clearModalPresentation: () => undefined,
+            releaseSourceStability: () => undefined,
+            finishProgress: () => undefined,
+        });
+
+        const session = makeSession();
+        const childDoc = createChildDocument(SAME_ORIGIN_FRAME_URL, '<p id="c">Pricing row</p><div id="owned" data-fr-translation-owned="true">x</div>');
+        const childP = childDoc.querySelector('#c') as HTMLElement;
+        const topP = document.createElement('p');
+        document.body.appendChild(topP);
+
+        // handleFullPageCandidateIntersection: inactive / non-current / untracked / intersecting / non-intersecting
+        const publishProgress = vi.fn();
+        const scheduleDrain = vi.fn();
+        handleFullPageCandidateIntersection(session, [], () => false, publishProgress, scheduleDrain);
+        expect(publishProgress).not.toHaveBeenCalled();
+
+        const candidate = {element: childP, kind: 'content' as const, reason: 'block' as const};
+        session.observedCandidates.set(childP, new Map([[childP, candidate]]));
+        handleFullPageCandidateIntersection(session, [
+            {target: topP, isIntersecting: true} as unknown as IntersectionObserverEntry,
+            {target: childP, isIntersecting: true} as unknown as IntersectionObserverEntry,
+            {target: childP, isIntersecting: false} as unknown as IntersectionObserverEntry,
+        ], () => true, publishProgress, scheduleDrain);
+        expect(publishProgress).toHaveBeenCalledTimes(1);
+        expect(scheduleDrain).toHaveBeenCalledTimes(1);
+
+        // getCandidateIntersectionObserver: top doc returns session.observer; child doc creates & caches per-doc IO
+        const origIO = globalThis.IntersectionObserver;
+        globalThis.IntersectionObserver = FakeIntersectionObserver as unknown as typeof IntersectionObserver;
+        try {
+            expect(getCandidateIntersectionObserver(session, topP, () => undefined)).toBe(session.observer);
+            const docIo1 = getCandidateIntersectionObserver(session, childP, () => undefined);
+            const docIo2 = getCandidateIntersectionObserver(session, childP, () => undefined);
+            expect(docIo1).toBe(docIo2);
+            expect(docIo1).not.toBe(session.observer);
+
+            // Also cover localTranslation margin branch & fallback ownerDoc.defaultView without IntersectionObserver
+            const localSession = makeSession('localTranslation', 'all');
+            const childDoc2 = createChildDocument(SAME_ORIGIN_FRAME_URL, '<p id="c2">Row 2</p>');
+            const childP2 = childDoc2.querySelector('#c2') as HTMLElement;
+            getCandidateIntersectionObserver(localSession, childP2, () => undefined);
+            expect(localSession.iframeObservers.has(childDoc2)).toBe(true);
+
+            // unmountIframeDocument: clears observer, roots, dirtyRoots, activeDiscovery, scheduled, ownerKeys, stateful targets, shadow orphans
+            const shadowHost = childDoc.createElement('div');
+            const fakeShadow = {nodeType: 11, host: shadowHost, querySelectorAll: () => [], childNodes: [], children: []} as unknown as ShadowRoot;
+            Object.defineProperty(shadowHost, 'shadowRoot', {value: fakeShadow, configurable: true});
+            childDoc.body.appendChild(shadowHost);
+
+            session.roots.add(childDoc.documentElement);
+            session.roots.add(document.documentElement);
+            session.dirtyRoots.add(childDoc);
+            session.dirtyRoots.add(document.documentElement);
+            session.activeDiscovery = {root: childDoc.documentElement, steps: (function* () {})()};
+            session.scheduled.set(childP, candidate);
+            session.candidateOwnerKeys.set(childP, new Set([childP]));
+            session.candidateOwnerKeys.set(topP, new Set([topP]));
+            session.candidateAnchors.set(childP, childP);
+            beginTranslation(childP, 'bilingual', 'content', false, 'Pricing row', []);
+            const targets = new Set<HTMLElement>([topP, childP]);
+            session.statefulTargetsByAncestor.set(childDoc.body, targets);
+
+            const forgetCandidate = vi.fn();
+            const unregisterTarget = vi.fn();
+            const ports = {
+                session,
+                isCurrentSession: () => true,
+                isDisabledOnTopPage: () => false,
+                onIntersection: () => undefined,
+                observeRoot: vi.fn(),
+                enqueueRescan: vi.fn(),
+                forgetCandidate,
+                unregisterTarget,
+                publishProgress: vi.fn(),
+            };
+            unmountIframeDocument(ports, childDoc, true);
+            expect(session.iframeObservers.has(childDoc)).toBe(false);
+            expect(session.roots.has(childDoc.documentElement)).toBe(false);
+            expect(session.roots.has(document.documentElement)).toBe(true);
+            expect(session.dirtyRoots.has(childDoc)).toBe(false);
+            expect(session.activeDiscovery).toBeNull();
+            expect(forgetCandidate).toHaveBeenCalledWith(candidate);
+            expect(unregisterTarget).toHaveBeenCalledWith(childP);
+            expect(getTranslationState(childP)).toBeUndefined();
+            expect(childDoc.querySelector('#owned')).toBeNull();
+
+            // Calling unmount without restore on already-unmounted doc & with non-matching activeDiscovery
+            session.activeDiscovery = {root: document.documentElement, steps: (function* () {})()};
+            session.scheduled.set(topP, {element: topP, kind: 'content', reason: 'block'});
+            unmountIframeDocument(ports, childDoc, false);
+            expect(session.activeDiscovery).not.toBeNull();
+
+            // attachSameOriginIframesToSession: disabled early exit + enabled mount (incl. shadow root & localTranslation)
+            const origTop = window.top;
+            try {
+                Object.defineProperty(window, 'top', {value: window, configurable: true});
+                attachSameOriginIframesToSession({...ports, isDisabledOnTopPage: () => true}, document.documentElement);
+                expect(session.sameOriginIframes).toBeNull();
+
+                document.body.innerHTML = '';
+                const mountedFrameDoc = createChildDocument(SAME_ORIGIN_FRAME_URL, '<p>Frame body</p>');
+                createIframe(document, mountedFrameDoc);
+                const shadowChild = mountedFrameDoc.createElement('div');
+                const shadowRootChild = {nodeType: 11, host: shadowChild, children: []} as unknown as ShadowRoot;
+                Object.defineProperty(shadowChild, 'shadowRoot', {value: shadowRootChild, configurable: true});
+                mountedFrameDoc.body.appendChild(shadowChild);
+                const origLocation = window.location;
+                Object.defineProperty(window, 'location', {value: {href: TOP_URL}, configurable: true});
+                try {
+                    const localPorts = {...ports, session: localSession};
+                    attachSameOriginIframesToSession(localPorts, document.documentElement);
+                    expect(localSession.sameOriginIframes?.hasMountedDocument(mountedFrameDoc)).toBe(true);
+                    expect(ports.observeRoot).toHaveBeenCalledWith(mountedFrameDoc.documentElement);
+                    localSession.sameOriginIframes?.dispose(true);
+
+                    attachSameOriginIframesToSession({...ports, session: makeSession('google', 'viewport')}, document.documentElement);
+                } finally {
+                    Object.defineProperty(window, 'location', {value: origLocation, configurable: true});
+                }
+            } finally {
+                Object.defineProperty(window, 'top', {value: origTop, configurable: true});
+            }
+            session.dispose();
+            localSession.dispose();
+        } finally {
+            globalThis.IntersectionObserver = origIO;
+        }
     });
 });

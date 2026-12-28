@@ -15,6 +15,7 @@ import {
     normalizeInterfaceSkin,
     normalizeInterfaceSkinMode,
     normalizeInterfaceVisibility,
+    normalizePopupInlineToolVisibility,
     normalizePopupModuleOrder,
     normalizePopupQuickFeatureOrder,
     normalizePopupQuickFeatureVisibility,
@@ -132,6 +133,7 @@ export function normalizeAppearanceAndReadingConfig(normalized: Config, source: 
     normalized.toolbarClickAction = source.toolbarClickAction === 'translate' ? 'translate' : 'popup';
     normalized.popupQuickFeatureOrder = normalizePopupQuickFeatureOrder(source.popupQuickFeatureOrder);
     normalized.popupQuickFeatureVisibility = normalizePopupQuickFeatureVisibility(source.popupQuickFeatureVisibility);
+    normalized.popupInlineToolVisibility = normalizePopupInlineToolVisibility(source.popupInlineToolVisibility);
 
     if (typeof normalized.pageTitleTranslationEnabled !== 'boolean') {
         normalized.pageTitleTranslationEnabled = true;

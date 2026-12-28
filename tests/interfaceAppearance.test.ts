@@ -5,6 +5,7 @@ import {
   DEFAULT_INTERFACE_FONT,
   DEFAULT_INTERFACE_SKIN_MODE,
   DEFAULT_INTERFACE_VISIBILITY,
+  DEFAULT_POPUP_INLINE_TOOL_VISIBILITY,
   DEFAULT_POPUP_MODULE_ORDER,
   DEFAULT_POPUP_QUICK_FEATURE_ORDER,
   DEFAULT_POPUP_QUICK_FEATURE_VISIBILITY,
@@ -20,12 +21,15 @@ import {
   normalizeInterfaceSkin,
   normalizeInterfaceSkinMode,
   normalizeInterfaceVisibility,
+  normalizePopupInlineToolVisibility,
   normalizePopupModuleOrder,
   normalizePopupQuickFeatureOrder,
   normalizePopupQuickFeatureVisibility,
+  popupInlineToolOptions,
   popupModuleOptions,
   popupQuickFeatureOptions,
   withInterfaceVisibility,
+  withPopupInlineToolVisibility,
   withPopupQuickFeatureVisibility,
 } from '@/src/core/config/interfaceAppearance'
 import {
@@ -196,6 +200,24 @@ describe('Popup 皮肤与栏目配置', () => {
     expect(updated).not.toBe(sharedVisibility)
     expect(sharedVisibility.popupQuickFeatures).toBe(true)
     expect(updated.popupQuickFeatures).toBe(false)
+  })
+
+  it('独立归一化行内工具按钮显隐，并以新对象更新单个开关（兼容旧配置默认全显）', () => {
+    expect(popupInlineToolOptions.map((item) => item.id)).toEqual(['highlight', 'pageFont', 'displayMode'])
+    expect(normalizePopupInlineToolVisibility(undefined)).toEqual(DEFAULT_POPUP_INLINE_TOOL_VISIBILITY)
+    expect(normalizePopupInlineToolVisibility(null)).toEqual(DEFAULT_POPUP_INLINE_TOOL_VISIBILITY)
+    expect(normalizePopupInlineToolVisibility({highlight: false, pageFont: 'false', unknown: false})).toEqual({
+      highlight: false,
+      pageFont: true,
+      displayMode: true,
+    })
+
+    const shared = {...DEFAULT_POPUP_INLINE_TOOL_VISIBILITY}
+    const updated = withPopupInlineToolVisibility(shared, 'displayMode', false)
+    expect(updated).not.toBe(shared)
+    expect(shared.displayMode).toBe(true)
+    expect(updated.displayMode).toBe(false)
+    expect(normalizeConfig({popupInlineToolVisibility: updated}).popupInlineToolVisibility).toEqual(updated)
   })
 
   it('独立归一化快捷卡片的顺序和显隐，并以新对象更新单张卡片', () => {

@@ -230,6 +230,8 @@ describe('PopupViewModelV1 security & pure contract (zero secrets)', () => {
         expect(isValidPopupViewModel({...base, on: 'yes'})).toBe(false);
         expect(isValidPopupViewModel({...base, popupModuleOrder: [123]})).toBe(false);
         expect(isValidPopupViewModel({...base, interfaceVisibility: null})).toBe(false);
+        expect(isValidPopupViewModel({...base, popupInlineToolVisibility: null})).toBe(false);
+        expect(isValidPopupViewModel({...base, popupInlineToolVisibility: {...base.popupInlineToolVisibility, highlight: 'no'}})).toBe(false);
         expect(isValidPopupViewModel({...base, serviceLabels: {openai: 42}})).toBe(false);
         expect(isValidPopupViewModel({...base, serviceLabels: null})).toBe(false);
         expect(isValidPopupViewModel({...base, quickTranslationProfiles: [null]})).toBe(false);

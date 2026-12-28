@@ -320,9 +320,16 @@
   border-top-color: currentColor;
 }
 
-/* 网站规则按钮与右侧工具（Aa / 双语显示模式） */
+/* 网站规则按钮与右侧工具（智能高亮 / Aa / 双语显示模式）：全皮肤统一单行 26px 高度 */
+:root[data-popup-root][data-interface-skin-kind="craft"][data-interface-skin] .site-rule-actions {
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+}
+
 :root[data-popup-root][data-interface-skin-kind="craft"][data-interface-skin] .site-rule-button,
 .popup-skin-scope[data-interface-skin-kind="craft"][data-interface-skin] .preview-site-rule-button {
+  min-height: 26px;
   border: var(--skin-tag-border, 1px solid color-mix(in srgb, var(--skin-brand) 28%, var(--skin-line)));
   border-radius: var(--skin-tag-radius, min(var(--skin-control-radius, 6px), 8px));
   color: var(--skin-brand-strong);

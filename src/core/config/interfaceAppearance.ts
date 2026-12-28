@@ -961,6 +961,14 @@ export const POPUP_QUICK_FEATURE_IDS = [
 
 export type PopupQuickFeatureId = typeof POPUP_QUICK_FEATURE_IDS[number]
 
+export const POPUP_INLINE_TOOL_IDS = [
+  'highlight',
+  'pageFont',
+  'displayMode',
+] as const
+
+export type PopupInlineToolId = typeof POPUP_INLINE_TOOL_IDS[number]
+
 export const INTERFACE_VISIBILITY_KEYS = [
   'popupQuickFeatures',
   'popupSiteRule',
@@ -970,6 +978,7 @@ export const INTERFACE_VISIBILITY_KEYS = [
 export type InterfaceVisibilityKey = typeof INTERFACE_VISIBILITY_KEYS[number]
 export type InterfaceVisibility = Record<InterfaceVisibilityKey, boolean>
 export type PopupQuickFeatureVisibility = Record<PopupQuickFeatureId, boolean>
+export type PopupInlineToolVisibility = Record<PopupInlineToolId, boolean>
 
 export interface PopupModuleOption {
   id: PopupModuleId
@@ -983,6 +992,14 @@ export interface PopupModuleOption {
 
 export interface PopupQuickFeatureOption {
   id: PopupQuickFeatureId
+  label: string
+  description: string
+  labelKey: string
+  descriptionKey: string
+}
+
+export interface PopupInlineToolOption {
+  id: PopupInlineToolId
   label: string
   description: string
   labelKey: string
@@ -1063,6 +1080,30 @@ export const popupQuickFeatureOptions: readonly PopupQuickFeatureOption[] = [
   },
 ] as const
 
+export const popupInlineToolOptions: readonly PopupInlineToolOption[] = [
+  {
+    id: 'highlight',
+    label: '此页面智能高亮',
+    description: '在翻译卡片工具栏中显示当前页面的智能高亮开关',
+    labelKey: 'settings.interface.popupInlineTools.highlight.label',
+    descriptionKey: 'settings.interface.popupInlineTools.highlight.description',
+  },
+  {
+    id: 'pageFont',
+    label: '使用浏览器默认字体',
+    description: '在翻译卡片工具栏中显示默认译文字体切换按钮',
+    labelKey: 'settings.interface.popupInlineTools.pageFont.label',
+    descriptionKey: 'settings.interface.popupInlineTools.pageFont.description',
+  },
+  {
+    id: 'displayMode',
+    label: '只显示译文',
+    description: '在翻译卡片工具栏中显示双语 / 仅译文模式切换按钮',
+    labelKey: 'settings.interface.popupInlineTools.displayMode.label',
+    descriptionKey: 'settings.interface.popupInlineTools.displayMode.description',
+  },
+] as const
+
 export const interfaceVisibilityOptions = /* @__PURE__ */ (() => INTERFACE_VISIBILITY_KEYS.map((key) => {
   const module = popupModuleOptions.find((item) => item.visibilityKey === key) as PopupModuleOption
   return {key, label: module.label, description: module.description}
@@ -1078,6 +1119,10 @@ export const DEFAULT_INTERFACE_VISIBILITY = /* @__PURE__ */ Object.fromEntries(
 export const DEFAULT_POPUP_QUICK_FEATURE_VISIBILITY = /* @__PURE__ */ Object.fromEntries(
   POPUP_QUICK_FEATURE_IDS.map((id) => [id, id !== 'appearance']),
 ) as PopupQuickFeatureVisibility
+
+export const DEFAULT_POPUP_INLINE_TOOL_VISIBILITY = /* @__PURE__ */ Object.fromEntries(
+  POPUP_INLINE_TOOL_IDS.map((id) => [id, true]),
+) as PopupInlineToolVisibility
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value)
@@ -1159,6 +1204,29 @@ export function withPopupQuickFeatureVisibility(
 ): PopupQuickFeatureVisibility {
   return {
     ...normalizePopupQuickFeatureVisibility(value),
+    [id]: visible,
+  }
+}
+
+/** 只保留已注册行内工具图标的布尔可见性；旧配置缺少时默认显示。 */
+export function normalizePopupInlineToolVisibility(value: unknown): PopupInlineToolVisibility {
+  const source = isRecord(value) ? value : {}
+  return Object.fromEntries(
+    POPUP_INLINE_TOOL_IDS.map((id) => [
+      id,
+      typeof source[id] === 'boolean' ? source[id] : DEFAULT_POPUP_INLINE_TOOL_VISIBILITY[id],
+    ]),
+  ) as PopupInlineToolVisibility
+}
+
+/** 用新对象更新单个行内工具图标的可见性，避免共享引用污染保存基线。 */
+export function withPopupInlineToolVisibility(
+  value: unknown,
+  id: PopupInlineToolId,
+  visible: boolean,
+): PopupInlineToolVisibility {
+  return {
+    ...normalizePopupInlineToolVisibility(value),
     [id]: visible,
   }
 }

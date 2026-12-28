@@ -63,7 +63,7 @@
             </span>
           </div>
 
-          <div class="preview-meta">
+          <div v-if="showPreviewMeta" class="preview-meta">
             <PopupLayoutPreviewItem
               v-if="siteModuleNestedInTranslation && siteModule"
               :item="siteModule"
@@ -75,9 +75,14 @@
               <span class="preview-site-rule-button" aria-hidden="true"><span>{{ translateLegacy('始终翻译此网站') }}</span><i /></span>
               <span class="preview-site-rule-button preview-site-disable" aria-hidden="true"><span>{{ translateLegacy('此网站禁用') }}</span><i /></span>
             </PopupLayoutPreviewItem>
-            <span class="preview-tools" aria-hidden="true">
-              <span>Aa</span>
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path :d="featurePath('appearance')" /></svg>
+            <span v-if="hasVisibleInlineTools" class="preview-tools" aria-hidden="true">
+              <span v-if="resolvedInlineTools.highlight" data-preview-inline-tool="highlight">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="m9 11-6 6v3h9l3-3m-6-6 7.5-7.5a2.12 2.12 0 1 1 3 3L12 14m-3-3 3 3" /></svg>
+              </span>
+              <span v-if="resolvedInlineTools.pageFont" data-preview-inline-tool="pageFont">Aa</span>
+              <span v-if="resolvedInlineTools.displayMode" data-preview-inline-tool="displayMode">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path :d="featurePath('appearance')" /></svg>
+              </span>
             </span>
           </div>
         </PopupLayoutPreviewItem>
@@ -158,10 +163,12 @@ import PopupBrandIcon from '@/src/ui/components/PopupBrandIcon.vue'
 import {browserCapabilities} from '@/src/platform/browser/capabilities'
 import {canOpenTranslationSidepanel} from '@/src/platform/browser/translationSidepanel'
 import {
+  DEFAULT_POPUP_INLINE_TOOL_VISIBILITY,
   POPUP_QUICK_FEATURE_IDS,
   popupModuleOptions,
   popupQuickFeatureOptions,
   type InterfaceSkinOption,
+  type PopupInlineToolVisibility,
   type PopupQuickFeatureId,
 } from '@/src/core/config/interfaceAppearance'
 import {popupQuickFeatureIconPaths, popupQuickFeatureIconTones} from '@/src/ui/popupQuickFeatureIcons'
@@ -180,6 +187,7 @@ const props = defineProps<{
   modules?: readonly PreviewLayoutItem[]
   /** 按显示顺序排列、且已排除隐藏项的快捷入口；不传时展示当前平台可用的范例入口。 */
   quickFeatures?: readonly PreviewLayoutItem[]
+  inlineToolVisibility?: PopupInlineToolVisibility
   editScope?: 'popupModule' | 'quickFeature'
   moduleDrag?: ReturnType<typeof usePopupLayoutReorder>
   featureDrag?: ReturnType<typeof usePopupLayoutReorder>
@@ -215,6 +223,9 @@ const siteModuleNestedInTranslation = computed(() => {
   const translationIndex = orderedModules.value.findIndex((item) => item.id === 'translation')
   return translationIndex >= 0 && orderedModules.value[translationIndex + 1]?.id === 'siteRule'
 })
+const resolvedInlineTools = computed<PopupInlineToolVisibility>(() => props.inlineToolVisibility ?? DEFAULT_POPUP_INLINE_TOOL_VISIBILITY)
+const hasVisibleInlineTools = computed(() => resolvedInlineTools.value.highlight || resolvedInlineTools.value.pageFont || resolvedInlineTools.value.displayMode)
+const showPreviewMeta = computed(() => Boolean(siteModuleNestedInTranslation.value && siteModule.value) || hasVisibleInlineTools.value)
 const lastModuleId = computed(() => orderedModules.value.at(-1)?.id)
 
 const isQuickFeatureId = (id: string): id is PopupQuickFeatureId => id in popupQuickFeatureIconPaths
@@ -305,24 +316,25 @@ const featureStatus = (id: string) => isQuickFeatureId(id) ? sampleStatus[id] : 
 }
 .preview-section-action svg { width: 15px; height: 15px; color: var(--brand); }
 
-.preview-meta { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.preview-meta { display: flex; flex-wrap: nowrap; align-items: center; gap: 3px; min-width: 0; }
 .preview-site-rules {
-  display: grid; grid-template-columns: minmax(0, 10fr) minmax(0, 11fr); align-items: center; gap: 4px;
-  min-height: 24px; padding: 0; border: 0; background: transparent;
+  display: flex; flex-wrap: nowrap; align-items: center; gap: 3px;
+  min-height: 26px; padding: 0; border: 0; background: transparent;
 }
-.preview-site-rules.nested { flex: 1; min-width: 0; }
+.preview-site-rules.nested { flex: 1 1 auto; min-width: 0; }
 .preview-site-rule-button {
-  display: inline-flex; min-width: 0; min-height: 24px; align-items: center; justify-content: space-between; gap: 5px; padding: 0 7px;
+  display: inline-flex; flex: 1 1 auto; min-width: 0; height: 26px; min-height: 26px; align-items: center; justify-content: space-between; gap: 3px; padding: 0 5px;
   border: 1px solid color-mix(in srgb, var(--brand) 26%, var(--line)); border-radius: 6px; color: var(--brand-strong);
-  background: var(--surface); font-size: var(--fr-text-xs, 11px); font-weight: 600; line-height: var(--fr-leading-ui, 1.45);
+  background: var(--surface); font-size: var(--fr-text-xs, 11px); font-weight: 500; line-height: 1.35;
 }
+.preview-site-rule-button > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .preview-site-rule-button.preview-site-disable { border-color: var(--line); color: var(--muted); }
-.preview-site-rule-button > i { width: 5.5px; height: 5.5px; flex: none; border-radius: 50%; background: color-mix(in srgb, var(--muted) 55%, transparent); }
+.preview-site-rule-button > i { width: 4px; height: 4px; flex: none; border-radius: 50%; background: color-mix(in srgb, var(--muted) 55%, transparent); }
 
-.preview-tools { display: flex; flex: none; gap: 4px; margin-inline-start: auto; color: var(--brand-strong); }
-.preview-tools > * { display: grid; width: 24px; height: 24px; place-items: center; border-radius: 6px; background: var(--surface-soft); }
-.preview-tools > span { font: 600 13px Georgia, serif; }
-.preview-tools > svg { padding: 3px; }
+.preview-tools { display: flex; flex: none; align-items: center; gap: 2px; margin-inline-start: auto; color: var(--brand-strong); }
+.preview-tools > * { display: grid; flex: none; width: 22px; height: 26px; place-items: center; border-radius: 6px; background: var(--surface-soft); }
+.preview-tools > span[data-preview-inline-tool="pageFont"] { font: 600 12px Georgia, serif; }
+.preview-tools svg { width: 14px; height: 14px; }
 
 .preview-quick-features { display: grid; gap: 6px; }
 .preview-features { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }

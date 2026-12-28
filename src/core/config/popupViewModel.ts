@@ -5,7 +5,7 @@
  * 模块边界：本模块属于纯 core 原语层，不导入完整 Config 模型、normalizeConfig、凭据模块或浏览器运行期 API，供 cs-ui-primitives、Popup 与后台镜像共同复用。
  */
 
-import type {InterfaceFont, InterfaceSkin, InterfaceSkinMode, PopupModuleId, PopupQuickFeatureId} from './interfaceAppearance';
+import type {InterfaceFont, InterfaceSkin, InterfaceSkinMode, PopupInlineToolId, PopupModuleId, PopupQuickFeatureId} from './interfaceAppearance';
 import type {UiLanguage} from '../i18n/language';
 import {canonicalizeHotkey} from '../hotkey';
 
@@ -47,6 +47,7 @@ export interface PopupViewModelV1 {
     popupModuleOrder: PopupModuleId[];
     popupQuickFeatureOrder: PopupQuickFeatureId[];
     popupQuickFeatureVisibility: Record<PopupQuickFeatureId, boolean>;
+    popupInlineToolVisibility: Record<PopupInlineToolId, boolean>;
     interfaceVisibility: PopupInterfaceVisibility;
     from: string;
     to: string;
@@ -144,6 +145,12 @@ const DEFAULT_POPUP_QUICK_FEATURE_VISIBILITY: Readonly<Record<PopupQuickFeatureI
     document: true,
 };
 
+const DEFAULT_POPUP_INLINE_TOOL_VISIBILITY: Readonly<Record<PopupInlineToolId, boolean>> = {
+    highlight: true,
+    pageFont: true,
+    displayMode: true,
+};
+
 export function createDefaultPopupViewModel(extVersion = ''): PopupViewModelV1 {
     return {
         v: 1,
@@ -160,6 +167,7 @@ export function createDefaultPopupViewModel(extVersion = ''): PopupViewModelV1 {
         popupModuleOrder: [...DEFAULT_POPUP_MODULE_ORDER],
         popupQuickFeatureOrder: [...DEFAULT_POPUP_QUICK_FEATURE_ORDER],
         popupQuickFeatureVisibility: {...DEFAULT_POPUP_QUICK_FEATURE_VISIBILITY},
+        popupInlineToolVisibility: {...DEFAULT_POPUP_INLINE_TOOL_VISIBILITY},
         interfaceVisibility: {
             popupQuickFeatures: true,
             popupSiteRule: true,
@@ -212,6 +220,7 @@ export function clonePopupViewModel(vm: PopupViewModelV1): PopupViewModelV1 {
         popupModuleOrder: [...vm.popupModuleOrder],
         popupQuickFeatureOrder: [...vm.popupQuickFeatureOrder],
         popupQuickFeatureVisibility: {...vm.popupQuickFeatureVisibility},
+        popupInlineToolVisibility: {...vm.popupInlineToolVisibility},
         interfaceVisibility: {...vm.interfaceVisibility},
         alwaysTranslateDomains: [...vm.alwaysTranslateDomains],
         disabledExtensionDomains: [...vm.disabledExtensionDomains],
@@ -301,6 +310,10 @@ export function isValidPopupViewModel(value: unknown, expectedExtVersion?: strin
     if (!isStringArray(value.popupModuleOrder)
         || !isStringArray(value.popupQuickFeatureOrder)
         || !isPlainRecord(value.popupQuickFeatureVisibility)
+        || !isPlainRecord(value.popupInlineToolVisibility)
+        || typeof value.popupInlineToolVisibility.highlight !== 'boolean'
+        || typeof value.popupInlineToolVisibility.pageFont !== 'boolean'
+        || typeof value.popupInlineToolVisibility.displayMode !== 'boolean'
         || !isPlainRecord(value.interfaceVisibility)
         || typeof value.interfaceVisibility.popupQuickFeatures !== 'boolean'
         || typeof value.interfaceVisibility.popupSiteRule !== 'boolean'

@@ -313,6 +313,23 @@ describe('popup.css 设计系统与防溢出布局守卫', () => {
         expect(withoutComments).not.toContain('.features-disclosure-count');
         expect(withoutComments).toMatch(/\.site-rule-row\s*\{[^}]*grid-template-columns:\s*minmax\(0,\s*1fr\)/u);
         expect(withoutComments).toMatch(/\.site-rule-row\s*\{[^}]*overflow:\s*hidden/u);
-        expect(withoutComments).toContain('.default-skin .site-rule-actions { display: grid; grid-template-columns: minmax(0, 9fr) minmax(0, 10fr); }');
+        // Issue #1672: keep both site switches + 3 right icons strictly single-row with uniform 26px height across ALL skins (incl. Windows 300px inner width)
+        expect(withoutComments).toMatch(/\.site-rule-actions\s*\{[^}]*display:\s*flex;\s*flex-wrap:\s*nowrap;/u);
+        expect(withoutComments).toMatch(/\.site-rule-button\s*\{[^}]*height:\s*26px;\s*min-height:\s*26px;/u);
+        expect(withoutComments).toMatch(/\.site-rule-button\s*>\s*span\s*\{[^}]*overflow:\s*hidden;\s*text-overflow:\s*ellipsis;\s*white-space:\s*nowrap;/u);
+        expect(withoutComments).toMatch(/\.translation-meta\s*\{[^}]*display:\s*flex;\s*flex-wrap:\s*nowrap;/u);
+        expect(withoutComments).toContain('.translation-meta.is-tools-only { justify-content: flex-end; }');
+        expect(withoutComments).toMatch(/\.display-mode-button\s*\{[^}]*flex:\s*none;[^}]*height:\s*26px;/u);
+        expect(withoutComments).not.toContain('.default-skin .site-rule-actions { display: grid; grid-template-columns: minmax(0, 9fr) minmax(0, 10fr); }');
+        const skinBaseCss = readFileSync(resolve(process.cwd(), 'src/ui/styles/interface-skins/popup-skins-base.css'), 'utf8');
+        expect(skinBaseCss).toContain('flex-wrap: nowrap;');
+
+        // Simulated Windows 300px client width (320px popup - 17px classic scrollbar ≈ 303px, using 300px worst case):
+        // shell padding 24px + hero-card padding 20px + hero-card border 2px = 46px → 254px inner row budget.
+        const winInnerBudget = 300 - 24 - 20 - 2;
+        const switch1 = 7 * 11 + 3 + 4 + 8 + 2; // "始终翻译此网站" (7 CJK @ 11px) + gap + dot + padding + border
+        const switch2 = 5 * 11 + 3 + 4 + 8 + 2; // "此网站禁用" (5 CJK @ 11px) + gap + dot + padding + border
+        const tools3 = 3 * 22 + 2 * 2; // 3 icons @ 22px + 2px gaps
+        expect(switch1 + 3 + switch2 + 3 + tools3).toBeLessThanOrEqual(winInnerBudget);
     });
 });

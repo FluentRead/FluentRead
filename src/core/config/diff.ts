@@ -27,6 +27,7 @@ import {
     formatMangaSiteRules,
     formatModelRequestLimits,
     formatNumber,
+    formatPopupInlineToolVisibility,
     formatPopupModuleOrder,
     formatPopupQuickFeatureOrder,
     formatPopupQuickFeatureVisibility,
@@ -235,6 +236,7 @@ const FIELD_DEFINITIONS: Record<string, FieldDefinition> = {
     toolbarClickAction: {group: 'general', label: '工具栏图标点击行为', format: value => formatEnum(value, TOOLBAR_CLICK_ACTION_LABELS)},
     translationSidepanelScope: {group: 'general', label: '侧边栏显示范围', format: (value) => formatEnum(value, SIDEPANEL_SCOPE_LABELS)},
     popupQuickFeatureVisibility: {group: 'general', label: '快捷功能卡片', format: formatPopupQuickFeatureVisibility},
+    popupInlineToolVisibility: {group: 'general', label: '行内工具按钮', format: formatPopupInlineToolVisibility},
     popupQuickFeatureOrder: {group: 'general', label: '快捷功能顺序', format: formatPopupQuickFeatureOrder},
 
     display: {group: 'general', label: '翻译模式', format: (value) => formatEnum(value, DISPLAY_LABELS)},

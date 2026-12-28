@@ -91,6 +91,7 @@ beforeEach(async () => {
     popupModuleOrder: ['translation', 'siteRule', 'quickFeatures', 'footer'],
     popupQuickFeatureOrder: ['hover', 'selection', 'appearance', 'image', 'document', 'highlight'],
     popupQuickFeatureVisibility: {hover: true, selection: true, appearance: false, image: true, document: true, highlight: true},
+    popupInlineToolVisibility: {highlight: true, pageFont: true, displayMode: true},
     informationHighlight: {mode: 'keywords', density: 'high', color: 'mint', style: 'underline'}}})
   visible = runtime.ref(true);app = renderer.createApp({setup: () => () => runtime.h(runtime.KeepAlive, null, {default: () => visible.value
     ? runtime.h(component, {...props, ref: (vm: any) => {if (vm) state = vm.$.setupState}}) : runtime.h({render: () => null}, {key: 'other'})})})
@@ -420,6 +421,42 @@ it('reorders and hides actual layout cards, then restores their order and keyboa
   await dispatchUi(moduleCard('quickFeatures').querySelector('.popup-layout-hide')!, 'click', {detail: 1});expect(host.querySelector('.popup-layout-section-hidden')).not.toBeNull();
   await dispatchUi(host.querySelector('.popup-layout-section-hidden button')!, 'click');expect(props.config.interfaceVisibility.popupQuickFeatures).toBe(true);
   expect(modules.querySelector('.popup-layout-announcement')?.textContent).toContain('settings.interface.popupLayout');
+  // Granular inline tool visibility switches (Issue #1672)
+  const highlightToggle = host.querySelector<HTMLButtonElement>('[data-popup-inline-tool-setting="highlight"] button[role="switch"]')!;
+  await dispatchUi(highlightToggle, 'click');
+  expect(props.config.popupInlineToolVisibility.highlight).toBe(false);
+  expect(highlightToggle.getAttribute('aria-checked')).toBe('false');
+  await dispatchUi(host.querySelector('[data-popup-inline-tool-setting="pageFont"] button[role="switch"]')!, 'click');
+  await dispatchUi(host.querySelector('[data-popup-inline-tool-setting="displayMode"] button[role="switch"]')!, 'click');
+  expect(props.config.popupInlineToolVisibility).toEqual({highlight: false, pageFont: false, displayMode: false});
+});
+it('PopupPreview mirrors inline tool visibility and omits .preview-meta when siteRule and all inline tools are hidden', async () => {
+  const previewComponent = PopupPreview as runtime.Component;
+  const renderer = createTestRenderer();
+  const visibility = runtime.reactive({highlight: true, pageFont: true, displayMode: true});
+  const modules = runtime.ref([{id: 'translation', label: '翻译控制'}]);
+  const previewHost = mountPoint();
+  const previewApp = renderer.createApp({
+    setup: () => () => runtime.h(previewComponent, {
+      skin: {value: 'default', label: '默认经典', kind: 'default', toneMode: 'light', popupWidth: 320, popupHeight: 'content'},
+      modules: modules.value,
+      inlineToolVisibility: visibility,
+    }),
+  });
+  previewApp.mount(previewHost);
+  await settle();
+  expect(previewHost.querySelector('[data-preview-inline-tool="highlight"]')).not.toBeNull();
+  expect(previewHost.querySelector('[data-preview-inline-tool="pageFont"]')).not.toBeNull();
+  expect(previewHost.querySelector('[data-preview-inline-tool="displayMode"]')).not.toBeNull();
+  visibility.highlight = false;
+  await settle();
+  expect(previewHost.querySelector('[data-preview-inline-tool="highlight"]')).toBeNull();
+  expect(previewHost.querySelector('.preview-meta')).not.toBeNull();
+  visibility.pageFont = false;
+  visibility.displayMode = false;
+  await settle();
+  expect(previewHost.querySelector('.preview-meta')).toBeNull();
+  previewApp.unmount();
 });
 it('drags actual module and feature cards using their geometry and rejects dragging a card action', async () => {
   props.activePanel = 'layout';await settle();

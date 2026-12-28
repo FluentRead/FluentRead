@@ -5,57 +5,19 @@
  * 模块边界：仅由 SelectionTranslator.vue 通过 scoped style 引入，隔离于宿主网页样式之外且不污染全局令牌。
  */
 .fr-selection-translator-root {
-  --fr-color-brand: #ef4776;
-  --fr-color-brand-action: #eb3a70;
-  --fr-color-brand-action-hover: #dc2d63;
-  --fr-color-brand-action-gradient: linear-gradient(135deg, #f45686, #e53268);
-  --fr-color-brand-action-gradient-hover: linear-gradient(135deg, #eb4677, #d6265c);
-  --fr-color-brand-strong: #d4235a;
-  --fr-color-brand-soft: #fff0f5;
-  --fr-color-canvas: #f6f7fa;
-  --fr-color-surface: #ffffff;
-  --fr-color-surface-soft: #f7f8fb;
-  --fr-color-surface-hover: #eff1f6;
-  --fr-color-ink: #172033;
-  --fr-color-muted: #5d6678;
-  --fr-color-line: #e7eaf1;
-  --fr-color-line-strong: #d2d7e2;
-  --fr-color-on-brand: #ffffff;
   --fr-dark-surface: #1c2028;
   --fr-dark-surface-brand-tint: #2b222a;
-  --fr-dark-line: #2f3542;
+  --fr-dark-line: #394152;
   --fr-dark-ink: #f1f3f7;
   --fr-dark-brand: #f46590;
   --fr-dark-brand-strong: #ff85ab;
-  --fr-radius-xs: 6px;
-  --fr-radius-sm: 8px;
-  --fr-radius-md: 10px;
-  --fr-radius-lg: 12px;
-  --fr-radius-full: 9999px;
-  --fr-text-xs: 11px;
-  --fr-text-sm: 12px;
-  --fr-text-base: 13px;
-  --fr-text-md: 14px;
-  --fr-text-lg: 15px;
-  --fr-text-xl: 18px;
-  --fr-text-2xl: 24px;
-  --fr-font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
-  --fr-font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "PingFang SC", "Microsoft YaHei", monospace;
-  --fr-shadow-brand-action: 0 4px 12px rgba(233, 50, 103, .20);
-  --fr-shadow-brand-action-hover: 0 5px 14px rgba(220, 45, 99, .26);
-  --fr-shadow-md: 0 8px 24px rgba(22, 27, 38, .10), 0 1px 3px rgba(22, 27, 38, .05);
-  --fr-shadow-lg: 0 18px 44px rgba(22, 27, 38, .16), 0 2px 8px rgba(22, 27, 38, .06);
-  --fr-ease-out: cubic-bezier(0.23, 1, 0.32, 1);
-  --fr-duration-instant: 120ms;
-  --fr-duration-fast: 160ms;
-  --fr-duration-normal: 220ms;
   position: fixed;
   inset: 0;
   z-index: 2147483647;
   width: 100vw;
   height: 100vh;
   pointer-events: none;
-  font-family: var(--fr-font-sans);
+  font-family: var(--fr-font-sans, var(--interface-font-family, -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif));
   font-kerning: normal;
   font-optical-sizing: auto;
   text-autospace: normal;
@@ -537,7 +499,7 @@
 .fr-error-state p { margin: 9px 0 0; max-width: 65ch; color: var(--fr-card-muted); font-size: var(--fr-text-base); line-height: 1.65; text-wrap: pretty; }
 .fr-recovery-actions { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 12px; margin-top: 20px; }
 .fr-error-state button { min-height: 36px; border: 0; border-radius: var(--fr-radius-sm); padding: 8px 14px; -webkit-appearance: none; appearance: none; background: transparent; color: inherit; font: inherit; font-size: var(--fr-text-sm); cursor: pointer; transition: background-color var(--fr-duration-instant) var(--fr-card-ease), transform var(--fr-duration-instant) var(--fr-card-ease); }
-.fr-error-state .fr-recovery-primary { color: var(--fr-color-on-brand); background-color: var(--fr-color-brand-action); background-image: var(--fr-color-brand-action-gradient); box-shadow: var(--fr-shadow-brand-action); font-weight: 600; }
+.fr-error-state .fr-recovery-primary { color: var(--fr-on-brand); background-color: var(--fr-color-brand-action); background-image: var(--fr-color-brand-action-gradient); box-shadow: var(--fr-shadow-brand-action); font-weight: 600; }
 .fr-error-state .fr-recovery-primary:hover:not(:disabled) { background-color: var(--fr-color-brand-action-hover); background-image: var(--fr-color-brand-action-gradient-hover); box-shadow: var(--fr-shadow-brand-action-hover); }
 .fr-error-state .fr-recovery-primary:active:not(:disabled) { transform: scale(.985); }
 .fr-error-state .fr-recovery-primary:disabled { opacity: .55; cursor: default; }
@@ -763,9 +725,9 @@
   --fr-color-surface-soft: #232833;
   --fr-color-surface-hover: #2b313e;
   --fr-color-ink: #f1f3f7;
-  --fr-color-muted: #a5aebf;
-  --fr-color-line: #2f3542;
-  --fr-color-line-strong: #434b5c;
+  --fr-color-muted: #b0b9ca;
+  --fr-color-line: #394152;
+  --fr-color-line-strong: #525d73;
   --fr-shadow-brand-action: 0 4px 14px rgba(239, 71, 118, .24);
   --fr-shadow-brand-action-hover: 0 5px 16px rgba(239, 71, 118, .32);
   --fr-shadow-md: 0 10px 30px rgba(0, 0, 0, .34), 0 2px 6px rgba(0, 0, 0, .18);

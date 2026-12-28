@@ -3101,6 +3101,7 @@ defineExpose({
 }
 
 .fr-doc-workspace-body {
+  position: relative;
   flex: 1 1 0;
   display: flex;
   min-width: 0;
@@ -3211,7 +3212,7 @@ defineExpose({
 @media (max-width: 760px) {
   .fr-doc-sidebar {
     position: absolute;
-    top: 52px;
+    top: 0;
     bottom: 0;
     left: 0;
     z-index: 60;

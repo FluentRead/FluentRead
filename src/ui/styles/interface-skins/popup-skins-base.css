@@ -113,6 +113,12 @@
   --fr-color-muted: var(--skin-muted);
   --fr-color-line: var(--skin-line);
   --fr-color-line-strong: var(--skin-line-strong);
+  --fr-border-subtle: color-mix(in srgb, var(--skin-line) 72%, transparent);
+  --fr-card-border: var(--fr-border-subtle);
+  --fr-field-bg: var(--skin-surface-soft);
+  --fr-field-hover: var(--skin-surface-hover);
+  --fr-nav-hover: color-mix(in srgb, var(--skin-ink) 5%, transparent);
+  --fr-nav-picked: color-mix(in srgb, var(--skin-ink) 9%, transparent);
   --fr-color-brand: var(--skin-brand);
   --fr-color-brand-strong: var(--skin-brand-strong);
   --fr-color-brand-soft: var(--skin-brand-soft);

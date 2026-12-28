@@ -541,4 +541,56 @@ describe('FluentRead Design System tokens & editorial guardrails', () => {
     expect(settingsPageCss).toContain('width: fit-content;')
     expect(popupCss).not.toContain('.popup-shell[data-interface-skin="default"] .section-translate-button {\n  border-color: transparent;\n  background: var(--fr-field-bg')
   })
+
+  it('guards post-merge cross-PR UI fixes across craft skins, document pages, learning center, and selection tokens', () => {
+    const skinBaseCss = read('src/ui/styles/interface-skins/popup-skins-base.css')
+    const docLanding = read('src/app/document-translation/DocumentLanding.vue')
+    const docWorkspace = read('src/app/document-translation/DocumentWorkspace.vue')
+    const docTopbar = read('src/app/document-translation/components/WorkspaceTopbar.vue')
+    const docCss = read('src/app/document-translation/document-page.css')
+    const learningCenter = read('src/features/settings/ui/LearningCenter.vue')
+    const selectionCss = read('src/features/selection-translation/ui/selection-translator.css')
+    const selectionPageCss = read('src/app/selection/selection-page.css')
+
+    // Layer 3 craft skins rebind PR #1781 tokens so always-dark and warm light drawers stay readable
+    for (const token of [
+      '--fr-border-subtle: color-mix(in srgb, var(--skin-line) 72%, transparent);',
+      '--fr-card-border: var(--fr-border-subtle);',
+      '--fr-field-bg: var(--skin-surface-soft);',
+      '--fr-field-hover: var(--skin-surface-hover);',
+      '--fr-nav-hover: color-mix(in srgb, var(--skin-ink) 5%, transparent);',
+      '--fr-nav-picked: color-mix(in srgb, var(--skin-ink) 9%, transparent);',
+    ]) {
+      expect(skinBaseCss).toContain(token)
+    }
+
+    // DocumentLanding inset focus ring, semantic AA history badges, and V10 workspace responsive sidebar
+    expect(docLanding).toContain('.doc-landing-drop:focus-visible{outline-offset:-3px}')
+    expect(docLanding).toContain('.doc-landing-history-badge[data-tone="coral"]{background:var(--fr-color-brand-soft);color:var(--fr-color-brand-on-soft)}')
+    expect(docLanding).toContain('.doc-landing-history-badge[data-tone="teal"]{background:var(--fr-info-soft);color:var(--fr-info)}')
+    expect(docLanding).toContain('.doc-landing-history-badge[data-tone="violet"]{background:var(--fr-success-soft);color:var(--fr-success)}')
+    expect(docWorkspace).toContain('.fr-doc-workspace-body {\n  position: relative;')
+    expect(docWorkspace).toContain('.fr-doc-sidebar {\n    position: absolute;\n    top: 0;')
+    expect(docCss).toContain('.doc-landing, .doc-landing-sheet, .pdf-menu-panel')
+    expect(docCss).toContain('.fr-doc-topbar-icon-btn, .fr-doc-split-caret')
+    expect(docCss).toContain('.document-app :is(.fr-doc-split-primary, .fr-doc-segmented-item){min-height:44px;}')
+    expect(docCss).toContain('.document-app .fr-doc-split-cta{height:auto;}')
+
+    // WorkspaceTopbar continuous split-CTA hover border and divider
+    expect(docTopbar).toContain('.fr-doc-split-cta:is([data-emphasis="running"],[data-emphasis="secondary"]):has(> :is(.fr-doc-split-primary,.fr-doc-split-caret):hover:not(:disabled)) .fr-doc-split-divider{background:var(--fr-color-line-strong)}')
+
+    // LearningCenter keeps all narrow-viewport tabs unclipped
+    expect(learningCenter).toContain('.fr-learning-tab > :deep(svg) {\n    display: none;')
+
+    // Selection Shadow DOM and standalone page align with PR #1781 dark tokens without stale light overrides
+    expect(selectionCss).not.toContain('--fr-color-canvas: #f6f7fa;')
+    expect(selectionCss).not.toContain('--fr-color-on-brand')
+    expect(selectionCss).not.toContain('#2f3542')
+    expect(selectionCss).not.toContain('#434b5c')
+    expect(selectionCss).toContain('--fr-dark-line: #394152;')
+    expect(selectionCss).toContain('--fr-color-muted: #b0b9ca;')
+    expect(selectionCss).toContain('var(--fr-on-brand)')
+    expect(selectionPageCss).toContain('--fr-color-line: #394152;')
+    expect(selectionPageCss).toContain('--fr-color-line-strong: #525d73;')
+  })
 })

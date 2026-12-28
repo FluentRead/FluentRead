@@ -86,6 +86,7 @@ export const zhCNMessages = {
     "popup.compact.restore": "还原",
     "selection.targetLanguage": "切换译文语言",
     "selection.targetLanguageHint": "切换本次划词的译文语言，不修改默认设置",
+    "selection.pinyin": "拼音",
     ...videoLearningText,
     ...selfHelpText,
     ...compositeTranslationChineseMessages,

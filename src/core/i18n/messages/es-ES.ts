@@ -90,6 +90,7 @@ export const esESMessages: Record<keyof typeof enUSMessages, string> = {
     "popup.compact.restore": "Restaurar",
     "selection.targetLanguage": "Cambiar idioma de destino",
     "selection.targetLanguageHint": "Cambiar el idioma de destino solo para esta selección; los ajustes predeterminados no cambian",
+    "selection.pinyin": "Pinyin",
     ...videoLearningText,
     ...selfHelpText,
     ...compositeTranslationMessages['es-ES'],

@@ -90,6 +90,7 @@ export const jaJPMessages: Record<keyof typeof enUSMessages, string> = {
     "popup.compact.restore": "戻す",
     "selection.targetLanguage": "翻訳先の言語を切り替え",
     "selection.targetLanguageHint": "この選択翻訳のみ翻訳先を切り替えます（既定設定は変更されません）",
+    "selection.pinyin": "ピンイン",
     ...videoLearningText,
     ...selfHelpText,
     ...compositeTranslationMessages['ja-JP'],

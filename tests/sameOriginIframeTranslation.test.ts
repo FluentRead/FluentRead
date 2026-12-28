@@ -38,6 +38,7 @@ import {
     subscribeTranslationStyleRoots,
 } from '@/src/features/full-page-translation/content/styleRoots';
 import {isSameOriginIframeDisabledOnSite} from '@/src/core/site-rules/domain';
+import {isSameOriginIframeDisabledOnSite as isSubframeSameOriginIframeDisabledOnSite} from '@/src/core/site-rules/subframeDomain';
 import {listSitePreferences, updateSitePreference} from '@/src/features/settings/model/sitePreferences';
 import {filterSitePreferences, summarizeSitePreferences} from '@/src/features/settings/model/siteRuleWorkspace';
 import {createFullPageSessionState} from '@/src/features/full-page-translation/content/fullPageSession';
@@ -675,6 +676,8 @@ describe('issue #1658 styleRoots document hook & site preferences', () => {
     it('matches per-site sameOriginIframeDisabledDomains and integrates with sitePreferences & workspace', () => {
         expect(isSameOriginIframeDisabledOnSite(TOP_URL, ['alibabacloud.com'])).toBe(true);
         expect(isSameOriginIframeDisabledOnSite('https://example.com/', ['alibabacloud.com'])).toBe(false);
+        expect(isSubframeSameOriginIframeDisabledOnSite(TOP_URL, ['alibabacloud.com'])).toBe(true);
+        expect(isSubframeSameOriginIframeDisabledOnSite('https://example.com/', ['alibabacloud.com'])).toBe(false);
 
         const updated = updateSitePreference({
             alwaysTranslateDomains: [],

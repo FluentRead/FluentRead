@@ -148,6 +148,11 @@ export function isFloatingBallDisabledOnSite(input: string | URL, domains: unkno
     return isSiteInDomainList(input, domains);
 }
 
+/** 与 domain.ts 保持 1:1 签名：命中同源 iframe 关闭名单时跳过跟随全文翻译。 */
+export function isSameOriginIframeDisabledOnSite(input: string | URL, domains: unknown): boolean {
+    return isSiteInDomainList(input, domains);
+}
+
 export function resolveSiteTranslationDisplay(config: SiteTranslationDisplayConfig, input: string | URL): number {
     return config.translationOnlyDomains?.length && isSiteInDomainList(input, config.translationOnlyDomains)
         ? 0 : config.display;

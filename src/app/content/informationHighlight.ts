@@ -173,7 +173,7 @@ export function createInformationHighlightContentRuntime(ports: {
                 const enable = !snapshot().enabled;
                 announce = enable;
                 const state = applyEnabled(enable);
-                if (state.enabled === enable && state.phase !== 'unsupported') ports.notice?.(enable ? 'on' : 'off');
+                if (state.enabled === enable && state.phase !== 'unsupported' && state.phase !== 'error') ports.notice?.(enable ? 'on' : 'off');
             }, {capture: true, signal});
             signal.addEventListener('abort', () => {if (mountEpoch === epoch) unmount();}, {once: true});
         },

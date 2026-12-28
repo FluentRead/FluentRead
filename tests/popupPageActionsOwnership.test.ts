@@ -445,4 +445,85 @@ describe('本地 file:// 页面始终支持并按浏览器文件权限诊断引�
     await fGlobal.actions.section()
     expect(fGlobal.send).toHaveBeenLastCalledWith(7, {type: 'contextMenuTranslate', action: 'section'})
   })
+  it('handles file:// highlight hydrate, toggle, file-access-denied, and invalidation cleanly (#1827)', async () => {
+    const fileUrl = 'file:///D:/docs/07_session.html'
+    const cfg = new Config(); cfg.on = true
+    const state: PopupPageState = {tabId: null, url: '', domain: '', translated: false, busy: false, savingRule: false}
+    let active = true
+    const getTab = vi.fn(async (): Promise<PopupActiveTab> => ({id: 11, url: fileUrl}))
+    const send = vi.fn()
+    const notice = vi.fn(), failure = vi.fn(), isAllowed = vi.fn()
+    const actions = createPopupPageActions({
+      state, config: () => cfg, active: () => active, warning: () => '', getTab, send,
+      persistRule: async () => undefined, notice, close: vi.fn(), translate: key => key,
+      onFailure: failure, isAllowedFileSchemeAccess: isAllowed, thunderbird: false,
+    })
+
+    // 1. hydrate fails on file:// with file access denied -> marks highlightSupported=false and reports local-file-access-required
+    send.mockRejectedValueOnce(new Error('Could not establish connection. Receiving end does not exist.'))
+    isAllowed.mockResolvedValueOnce(false)
+    await actions.hydrate()
+    expect(state).toMatchObject({tabId: 11, url: fileUrl, domain: '', translated: false, highlightSupported: false})
+    expect(failure).toHaveBeenLastCalledWith(expect.objectContaining({code: 'local-file-access-required'}))
+
+    // 2. hydrate fails on file:// with file access granted (stale tab) -> keeps highlightSupported=true, no access-denied diagnostic
+    failure.mockClear()
+    send.mockRejectedValueOnce(new Error('Could not establish connection. Receiving end does not exist.'))
+    isAllowed.mockResolvedValueOnce(true)
+    await actions.hydrate()
+    expect(state).toMatchObject({tabId: 11, url: fileUrl, highlightSupported: true})
+    expect(failure).not.toHaveBeenCalled()
+
+    // 3. hydrate invalidated while awaiting isAllowedFileSchemeAccess -> drops late diagnostic and state write
+    const pendingHydrateAllowed = deferred<boolean>()
+    send.mockRejectedValueOnce(new Error('no receiver'))
+    isAllowed.mockReturnValueOnce(pendingHydrateAllowed.promise)
+    const hydrating = actions.hydrate(); await settle()
+    actions.invalidate()
+    pendingHydrateAllowed.resolve(false); await hydrating
+    expect(failure).not.toHaveBeenCalled()
+    expect(state.highlightSupported).toBe(true)
+
+    // 4. hydrate succeeds on file:// -> enables toggleHighlight cleanly
+    send.mockResolvedValueOnce({
+      status: 'success', isTranslated: false, documentToken: 'file-doc-1',
+      informationHighlight: {enabled: false, phase: 'idle'},
+      informationHighlightSupported: true,
+    })
+    await actions.hydrate()
+    expect(state).toMatchObject({highlightSupported: true, highlightKnown: true, highlightEnabled: false})
+
+    send.mockResolvedValueOnce({success: true, state: {enabled: true, phase: 'active'}})
+    await actions.toggleHighlight()
+    expect(state.highlightEnabled).toBe(true)
+
+    // 5. toggleHighlight failures on file:// distinguish denied vs granted
+    failure.mockClear(); notice.mockClear()
+    send.mockRejectedValueOnce(new Error('disconnected'))
+    isAllowed.mockResolvedValueOnce(false)
+    await actions.toggleHighlight()
+    expect(state.highlightSupported).toBe(false)
+    expect(failure).toHaveBeenLastCalledWith(expect.objectContaining({code: 'local-file-access-required'}))
+    expect(notice).toHaveBeenLastCalledWith('diagnostics.local-file-access-required.title', 'error')
+
+    state.highlightSupported = true; failure.mockClear(); notice.mockClear()
+    send.mockRejectedValueOnce(new Error('disconnected'))
+    isAllowed.mockResolvedValueOnce(true)
+    await actions.toggleHighlight()
+    expect(state.highlightSupported).toBe(false)
+    expect(failure).not.toHaveBeenCalled()
+    expect(notice).toHaveBeenLastCalledWith('informationHighlight.pageUnavailable', 'error')
+
+    // 6. invalidation while awaiting isAllowedFileSchemeAccess in handleHighlightFailure drops late notice
+    state.highlightSupported = true; failure.mockClear(); notice.mockClear()
+    const pendingFailAllowed = deferred<boolean>()
+    send.mockRejectedValueOnce(new Error('disconnected'))
+    isAllowed.mockReturnValueOnce(pendingFailAllowed.promise)
+    const failing = actions.toggleHighlight(); await settle()
+    actions.invalidate()
+    pendingFailAllowed.resolve(false); await failing
+    expect(failure).not.toHaveBeenCalled()
+    expect(notice).not.toHaveBeenCalled()
+    expect(active).toBe(true)
+  })
 })

@@ -160,7 +160,19 @@ export function createPopupPageActions(ports: PopupPagePorts) {
           applyHighlightSnapshot(response?.informationHighlight, response?.informationHighlightSupported)
           acceptStatus(response)
         }
-      } catch {if (current() && sequence === readSequence && statusVersion === stateSequence) state.translated = false}
+      } catch {
+        if (current() && sequence === readSequence && statusVersion === stateSequence) {
+          state.translated = false
+          if (isLocalFileUrl(state.url)) {
+            const allowed = await isFileSchemeAccessAllowed(ports)
+            if (!stillHydrating()) return
+            if (allowed !== true) {
+              state.highlightSupported = false
+              ports.onFailure?.(diagnoseFailure(undefined, {reason: 'local-file-access-required'}))
+            }
+          }
+        }
+      }
     } catch (error) {if (current() && sequence === readSequence && statusVersion === stateSequence) {
       ports.onFailure?.(diagnoseFailure(error))
       console.warn('[FluentRead] 无法读取当前网站', error)
@@ -260,6 +272,22 @@ export function createPopupPageActions(ports: PopupPagePorts) {
     if (!ports.active() || state.busy || !ports.config().on || disabled()) return
     return translate('section', () => ports.close(), ports.translate('popup.sectionTranslationUnavailable'), true)
   }
+  async function handleHighlightFailure(current: () => boolean): Promise<void> {
+    if (!current()) return
+    state.highlightSupported = false
+    if (isLocalFileUrl(state.url)) {
+      const allowed = await isFileSchemeAccessAllowed(ports)
+      if (!current()) return
+      if (allowed !== true) {
+        state.highlightSupported = false
+        const diagnostic = diagnoseFailure(undefined, {reason: 'local-file-access-required'})
+        ports.onFailure?.(diagnostic)
+        ports.notice(ports.translate(diagnostic.titleKey), 'error')
+        return
+      }
+    }
+    ports.notice(ports.translate('informationHighlight.pageUnavailable'), 'error')
+  }
   async function toggleHighlight() {
     if (!ports.active() || state.highlightBusy || state.savingRule || !ports.config().on || disabled() || state.highlightSupported === false) return
     const current = capture()
@@ -287,10 +315,7 @@ export function createPopupPageActions(ports: PopupPagePorts) {
         ports.notice(ports.translate('informationHighlight.pageUnavailable'), 'error')
       }
     } catch {
-      if (current()) {
-        state.highlightSupported = false
-        ports.notice(ports.translate('informationHighlight.pageUnavailable'), 'error')
-      }
+      await handleHighlightFailure(current)
     } finally {
       if (current()) state.highlightBusy = false
     }

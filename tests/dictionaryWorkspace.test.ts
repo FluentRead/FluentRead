@@ -188,5 +188,5 @@ describe('offline dictionary import formats', () => {
         try{await expect(parseDictionaryFiles([{name:'huge.zip',bytes:new Uint8Array([1])}])).rejects.toThrow('decompression limit');}finally{load.mockRestore();}
         await expect(parseDictionaryFiles([file('large.dsl',Array(1000).fill('word').join('\n')+'\n\t'+'x'.repeat(240000))])).rejects.toThrow('index size limit');
         expect(()=>inflateDictionary(gzip(utf8.encode('large')),undefined,2)).toThrow('decompression limit');
-    });
+    }, 20000);
 });

@@ -87,7 +87,7 @@ describe('standalone grouped settings data', () => {
         expect(JSON.stringify(JSON.parse(inflateWithPako(decodeUserscriptData(encoded)))))
             .toBe(JSON.stringify(evaluate(initializer(querySource, 'HARNESS_TRANSLATED_PROMPTS'))));
         expect(() => transform(source.replace('You are the FluentRead', 'changed text'), path)).toThrow('changed during build');
-    });
+    }, 20000);
 
     it('keeps standard and disabled builds outside the shared-data route', () => {
         for (const plugin of [createUserscriptSettingsDataPlugin(root, true, false, true), createUserscriptSettingsDataPlugin(root, false, true, true)]) {

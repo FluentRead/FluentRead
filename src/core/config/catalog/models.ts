@@ -82,6 +82,10 @@ export const defaultModelIds = {
     [services.cloudgpu]: "deepseek-v4.1-flash",
     [services.cheaperinference]: "gpt-5.4-mini",
     [services.cheapaimodel]: "deepseek-v4-1-flash",
+    [services.opencodeZen]: "gemini-3.5-flash-lite",
+    [services.opencodeGo]: "deepseek-v4.1-flash",
+    [services.commandcode]: "deepseek/deepseek-v4.1-flash",
+    [services.opendesign]: "deepseek-v4.1-flash",
     [services.ollama]: "gemma3:4b",
 } as const;
 
@@ -135,6 +139,10 @@ export const models = new Map<string, Array<string>>([
     [services.cloudgpu, [defaultModelIds[services.cloudgpu], "kimi-k3", "qwen3.6-35b", customModelString]],
     [services.cheaperinference, [defaultModelIds[services.cheaperinference], "deepseek-v4-flash", "glm-5.3", "claude-sonnet-5", customModelString]],
     [services.cheapaimodel, [defaultModelIds[services.cheapaimodel], "glm-5.3-flash", "glm-5.3", customModelString]],
+    [services.opencodeZen, [defaultModelIds[services.opencodeZen], "deepseek-v4.1-flash", "gpt-5.4-mini", "claude-haiku-5-5", "glm-5.3-flash", "kimi-k3", "qwen3.8-max", customModelString]],
+    [services.opencodeGo, [defaultModelIds[services.opencodeGo], "glm-5.3", "kimi-k3.2-flash", "minimax-m4", "hy4-flash", "mimo-v2.6-flash", customModelString]],
+    [services.commandcode, [defaultModelIds[services.commandcode], "google/gemini-3.5-flash-lite", "gpt-5.4-mini", "gpt-6-luna", "z-ai/glm-5.3-flash", "Qwen/Qwen3.8-Flash", "moonshotai/Kimi-K3", "minimax/minimax-m4", customModelString]],
+    [services.opendesign, [defaultModelIds[services.opendesign], "deepseek-v4.1-flash-eco", "deepseek-v4-flash", "glm-5.3-flash", "mimo-v2.6-flash", "gpt-6-luna", "kimi-k2.7-code", "minimax-m3.1-flash", customModelString]],
     [services.ollama, [defaultModelIds[services.ollama], "qwen3:8b", "gemma3:12b", "qwen3.8:27b", "qwen3.8-flash-next:125b-a6b-q4_K_M", "qwen3.8-flash-next:125b-mlx", customModelString]],
     [services.rapidmlx, [customModelString]],
 ]);

@@ -323,6 +323,22 @@ describe('fetchProviderModelCatalog', () => {
         await vi.advanceTimersByTimeAsync(60);
         await assertion;
     });
+
+    it.each([
+        [services.opencodeZen, 'https://opencode.ai/inference/openai/v1/models', 'gemini-3.5-flash-lite'],
+        [services.opencodeGo, 'https://opencode.ai/inference/go/openai/v1/models', 'deepseek-v4.1-flash'],
+        [services.commandcode, 'https://api.commandcode.ai/provider/v1/models', 'deepseek/deepseek-v4.1-flash'],
+        [services.opendesign, 'https://amr-link.open-design.ai/v1/models', 'deepseek-v4.1-flash'],
+    ])('fetches %s model catalog from %s', async (service, expectedUrl, modelId) => {
+        const config = new Config();
+        config.token[service] = `key-${service}`;
+        runtimeFetchMock.mockResolvedValueOnce(jsonResponse({data: [{id: modelId}]}));
+        const result = await fetchProviderModelCatalog(service, {config: createTranslationProviderConfigSnapshot(config)});
+        expect(result.supported).toBe(true);
+        expect(result.models).toEqual([modelId]);
+        expect(runtimeFetchMock.mock.calls[0][0]).toBe(expectedUrl);
+        expect((runtimeFetchMock.mock.calls[0][1].headers as Headers).get('authorization')).toBe(`Bearer key-${service}`);
+    });
 });
 
 describe('createModelCatalogHandler', () => {

@@ -11,6 +11,7 @@ import {LlmTransportError as SharedError} from '@/src/providers/translation/ai-s
 import {translateWithOpenAICompatibleAiSdk as direct} from '@/userscript/openaiCompatible';
 import {translateWithOpenAICompatibleAiSdk as sdk} from '@/src/providers/translation/ai-sdk/openai-compatible';
 import * as endpoints from '@/src/providers/translation/ai-sdk/endpoints';
+import * as chatCompletionRequest from '@/src/providers/translation/ai-sdk/chatCompletionRequest';
 import {setRuntimeFetch} from '@/src/platform/http/runtime';
 import {attachTranslationImageInput, attachTranslationModelUsageObserver, attachTranslationRequestScheduler, attachTranslationProviderConfig, requireTranslationProviderConfig} from '@/src/services/translation/requestSnapshot';
 import {createTranslationRequestScheduler} from '@/src/services/translation/requestScheduler';
@@ -571,4 +572,24 @@ it('bounds non-streaming 200 OK JSON reads and rejects oversized responses while
     expect(await response.json()).toMatchObject({choices: [{message: {content: 'bodyless-ok'}}]});
     return 'ok';
   }));
+});
+
+it('omits vendor session headers when endpoint URL is invalid', async () => {
+  vi.spyOn(endpoints, 'resolveOpenAICompatibleEndpoint').mockReturnValue({
+    service: 'opencodeZen',
+    route: 'opencodeZen',
+    baseURL: 'not-a-valid-url',
+    endpoint: 'not-a-valid-url',
+  } as ReturnType<typeof endpoints.resolveOpenAICompatibleEndpoint>);
+  vi.spyOn(endpoints, 'resolveOfficialMimoModel').mockImplementation((_, model) => model);
+  vi.spyOn(chatCompletionRequest, 'normalizeChatCompletionRequest').mockImplementation((_, body) => body);
+  let capturedHeaders: Record<string, string> | undefined;
+  await translateOpenAICompatible(
+    request({serviceOverride: 'opencodeZen'}, {model: {opencodeZen: 'gemini-3.5-flash-lite'}, token: {opencodeZen: 'key'}}),
+    execution(async call => {
+      capturedHeaders = call.headers;
+      return 'ok';
+    }),
+  );
+  expect(capturedHeaders?.['x-opencode-session']).toBeUndefined();
 });

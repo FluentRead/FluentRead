@@ -23,6 +23,7 @@
     :data-popup-quick-features-visible="String(config.interfaceVisibility.popupQuickFeatures)"
     :data-popup-site-rule-visible="String(config.interfaceVisibility.popupSiteRule)"
     :data-popup-footer-visible="String(config.interfaceVisibility.popupFooter)"
+    :data-popup-inline-tools="visiblePopupInlineToolIds.join(',')"
     :inert="!hydrated"
   >
     <UiLanguageOnboarding
@@ -272,9 +273,9 @@
         :on-dismiss="() => diagnosticAction('dismiss')"
       />
 
-      <div class="translation-meta">
+      <div v-if="showTranslationMeta" class="translation-meta" :class="{ 'is-tools-only': !showNestedSiteRule && !isThunderbird }">
         <PopupSiteRule
-          v-if="siteModuleNestedInTranslation && isSiteModuleVisible"
+          v-if="showNestedSiteRule"
           v-bind="siteRuleModuleProps"
           :onSetAlwaysTranslated="pageButtons.always"
           :onSetExtensionDisabled="pageButtons.disabled"
@@ -295,7 +296,7 @@
             <i aria-hidden="true" />
           </button>
         </div>
-        <div :ref="setPageFontFocusAnchor" class="translation-tools" tabindex="-1">
+        <div v-if="translationToolCount > 0" :ref="setPageFontFocusAnchor" class="translation-tools" tabindex="-1">
           <span class="display-mode-slot" :class="{'with-page-font': pageFontEntryVisible, 'with-highlight': informationHighlightEntryVisible}" :data-tool-count="translationToolCount" data-i18n-ignore>
             <UiTooltip v-if="informationHighlightEntryVisible" :ref="setInformationHighlightTooltip" :trigger="['hover', 'focus']" :trigger-keys="[]" :show-after="350" :hide-after="0"
               :persistent="false" :show-arrow="false" :disabled="!popupContext.active.value || !config.on || drawerVisible || donationVisible" placement="top-end" effect="light" popper-class="translation-tool-tooltip">
@@ -338,7 +339,7 @@
                 </svg>
               </button>
             </UiTooltip>
-            <UiTooltip :ref="setDisplayModeTooltip" :trigger="['hover', 'focus']" :trigger-keys="[]" :show-after="350" :hide-after="0"
+            <UiTooltip v-if="displayModeEntryVisible" :ref="setDisplayModeTooltip" :trigger="['hover', 'focus']" :trigger-keys="[]" :show-after="350" :hide-after="0"
               :persistent="false" :show-arrow="false" :disabled="!popupContext.active.value || !config.on || drawerVisible || donationVisible" placement="top-end" effect="light" popper-class="translation-tool-tooltip">
               <template #content><span class="translation-tool-tooltip-copy" data-testid="display-mode-tooltip">{{ displayModeButton.label }}</span></template>
               <button class="display-mode-button" type="button" data-testid="popup-display-mode"
@@ -883,9 +884,15 @@ const thunderbirdPopupCopy = computed(() => getThunderbirdPopupMessages(language
 const thunderbirdPageNotice = computed(() => isThunderbird && !drawerVisible.value && Boolean(notice.value) && noticeType.value === 'error');
 const browserHighlightSupported = typeof CSS === 'undefined'
   || Boolean((globalThis as {Highlight?: unknown}).Highlight && (CSS as {highlights?: unknown}).highlights);
-const informationHighlightEntryVisible = computed(() => !isThunderbird && !currentPdfSource.value && browserHighlightSupported);
-const pageFontEntryVisible = computed(() => !isThunderbird && !currentPdfSource.value && /^(?:https?|file):/u.test(pageState.url));
-const translationToolCount = computed(() => 1 + (informationHighlightEntryVisible.value ? 1 : 0) + (pageFontEntryVisible.value ? 1 : 0));
+const informationHighlightEntryVisible = computed(() => !isThunderbird && !currentPdfSource.value && browserHighlightSupported && config.value.popupInlineToolVisibility.highlight);
+const pageFontEntryVisible = computed(() => !isThunderbird && !currentPdfSource.value && /^(?:https?|file):/u.test(pageState.url) && config.value.popupInlineToolVisibility.pageFont);
+const displayModeEntryVisible = computed(() => config.value.popupInlineToolVisibility.displayMode);
+const visiblePopupInlineToolIds = computed(() => [
+  informationHighlightEntryVisible.value ? 'highlight' : null,
+  pageFontEntryVisible.value ? 'pageFont' : null,
+  displayModeEntryVisible.value ? 'displayMode' : null,
+].filter((id): id is 'highlight' | 'pageFont' | 'displayMode' => id !== null));
+const translationToolCount = computed(() => visiblePopupInlineToolIds.value.length);
 const currentSiteSupported = computed(() => !isThunderbird && currentTabId.value !== null && Boolean(currentSiteDomain.value));
 const currentSiteRuleEnabled = computed(() => currentSiteSupported.value
   && (config.value.alwaysTranslateDomains ?? []).includes(currentSiteDomain.value));
@@ -929,6 +936,8 @@ const siteModuleNestedInTranslation = computed(() => {
   const translationIndex = visiblePopupModuleOrder.value.indexOf('translation');
   return translationIndex >= 0 && visiblePopupModuleOrder.value[translationIndex + 1] === 'siteRule';
 });
+const showNestedSiteRule = computed(() => siteModuleNestedInTranslation.value && isSiteModuleVisible.value);
+const showTranslationMeta = computed(() => showNestedSiteRule.value || isThunderbird || translationToolCount.value > 0);
 const lastVisiblePopupModule = computed(() => visiblePopupModuleOrder.value.at(-1));
 const activeInterfaceSkin = ref<InterfaceSkin>(
   resolveRuntimeInterfaceSkin(config.value.interfaceSkin, config.value.interfaceSkinMode),
@@ -937,7 +946,8 @@ const popupUsesContentHeight = computed(() => interfaceSkinUsesContentHeight(act
   || !config.value.interfaceVisibility.popupQuickFeatures
   || !config.value.interfaceVisibility.popupSiteRule
   || !config.value.interfaceVisibility.popupFooter
-  || Object.values(config.value.popupQuickFeatureVisibility).some((visible) => !visible));
+  || Object.values(config.value.popupQuickFeatureVisibility).some((visible) => !visible)
+  || Object.values(config.value.popupInlineToolVisibility).some((visible) => !visible));
 const siteSwitchLabels = computed(() => buildPopupSiteSwitchLabels({
   supported: currentSiteSupported.value,
   domain: currentSiteDomain.value,

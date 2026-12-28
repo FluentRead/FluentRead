@@ -262,6 +262,7 @@
               :module-order="props.config.popupModuleOrder"
               :quick-feature-items="popupQuickFeatureEditorItems"
               :quick-feature-order="props.config.popupQuickFeatureOrder"
+              :inline-tool-visibility="props.config.popupInlineToolVisibility"
               :edit-scope="activeLayoutPanel"
               :app-dark="appDark"
               @update:module-order="setPopupModuleOrder"
@@ -287,6 +288,40 @@
                 @update:order="setPopupModuleOrder"
                 @update:visibility="setPopupModuleVisibility"
               />
+              <section
+                v-if="!isThunderbird"
+                class="popup-inline-tools-editor"
+                :aria-label="t('settings.interface.popupInlineTools.title')"
+              >
+                <header class="popup-inline-tools-header">
+                  <strong>{{ t('settings.interface.popupInlineTools.title') }}</strong>
+                  <p>{{ t('settings.interface.popupInlineTools.description') }}</p>
+                </header>
+                <ul class="popup-inline-tools-list">
+                  <li
+                    v-for="tool in popupInlineToolEditorItems"
+                    :key="tool.id"
+                    class="popup-inline-tools-item"
+                    :data-popup-inline-tool-setting="tool.id"
+                  >
+                    <div class="popup-inline-tools-copy">
+                      <span>{{ tool.label }}</span>
+                      <small>{{ tool.description }}</small>
+                    </div>
+                    <button
+                      type="button"
+                      role="switch"
+                      class="popup-inline-tool-switch"
+                      :class="{ 'is-checked': tool.visible }"
+                      :aria-checked="tool.visible"
+                      :aria-label="tool.label"
+                      @click="setPopupInlineToolVisibility(tool.id, !tool.visible)"
+                    >
+                      <span class="popup-inline-tool-thumb" aria-hidden="true" />
+                    </button>
+                  </li>
+                </ul>
+              </section>
             </div>
 
             <div
@@ -419,14 +454,17 @@ import {
   normalizeInterfaceSkinMode,
   normalizePopupModuleOrder,
   normalizePopupQuickFeatureOrder,
+  popupInlineToolOptions,
   popupModuleOptions,
   popupQuickFeatureOptions,
   withInterfaceVisibility,
+  withPopupInlineToolVisibility,
   withPopupQuickFeatureVisibility,
   type InterfaceFont,
   type InterfaceSkin,
   type InterfaceSkinGroupId,
   type InterfaceSkinMode,
+  type PopupInlineToolId,
 } from '@/src/core/config/interfaceAppearance'
 import {
   formatLocalDateKey,
@@ -911,6 +949,13 @@ const popupQuickFeatureEditorItems = computed(() => popupQuickFeatureOptions.map
   visible: props.config.popupQuickFeatureVisibility[feature.id],
 })).filter((feature) => !isThunderbird.value || ['hover', 'selection', 'appearance'].includes(feature.id)))
 
+const popupInlineToolEditorItems = computed(() => popupInlineToolOptions.map((tool) => ({
+  id: tool.id,
+  label: t(tool.labelKey),
+  description: t(tool.descriptionKey),
+  visible: props.config.popupInlineToolVisibility[tool.id],
+})))
+
 function setPopupModuleOrder(order: string[]) {
   if (!layoutEditorActive.value) return
   props.config.popupModuleOrder = normalizePopupModuleOrder(order)
@@ -939,6 +984,15 @@ function setPopupQuickFeatureVisibility(featureId: string, visible: boolean) {
   props.config.popupQuickFeatureVisibility = withPopupQuickFeatureVisibility(
     props.config.popupQuickFeatureVisibility,
     feature.id,
+    visible,
+  )
+}
+
+function setPopupInlineToolVisibility(toolId: PopupInlineToolId, visible: boolean) {
+  if (!layoutEditorActive.value) return
+  props.config.popupInlineToolVisibility = withPopupInlineToolVisibility(
+    props.config.popupInlineToolVisibility,
+    toolId,
     visible,
   )
 }

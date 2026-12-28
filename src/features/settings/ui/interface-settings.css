@@ -1299,7 +1299,96 @@
   .skin-card-footer { padding: 6px 7px; }
 }
 
+.popup-inline-tools-editor {
+  display: grid;
+  gap: 10px;
+  margin-top: 14px;
+  padding-top: 14px;
+  border-top: 1px solid var(--fr-border-subtle, var(--line));
+}
+.popup-inline-tools-header {
+  display: grid;
+  gap: 2px;
+}
+.popup-inline-tools-header strong {
+  color: var(--ink);
+  font-size: var(--fr-text-sm, 12px);
+  font-weight: 600;
+}
+.popup-inline-tools-header p {
+  margin: 0;
+  color: var(--muted);
+  font-size: var(--fr-text-xs, 11px);
+  line-height: var(--fr-leading-ui, 1.45);
+}
+.popup-inline-tools-list {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.popup-inline-tools-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 9px 11px;
+  border: 1px solid var(--fr-border-subtle, var(--line));
+  border-radius: var(--fr-radius-sm, 8px);
+  background: var(--fr-field-bg, var(--surface-soft));
+}
+.popup-inline-tools-copy {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+.popup-inline-tools-copy span {
+  color: var(--ink);
+  font-size: var(--fr-text-sm, 12px);
+  font-weight: 500;
+}
+.popup-inline-tools-copy small {
+  color: var(--muted);
+  font-size: var(--fr-text-xs, 11px);
+  line-height: 1.4;
+}
+.popup-inline-tool-switch {
+  position: relative;
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  width: 34px;
+  height: 20px;
+  padding: 2px;
+  border: 0;
+  border-radius: var(--fr-radius-full, 9999px);
+  background: var(--fr-color-line-strong, var(--line));
+  cursor: pointer;
+  transition: background-color var(--fr-duration-fast, 160ms) var(--fr-ease-out, ease);
+}
+.popup-inline-tool-switch.is-checked {
+  background: var(--fr-color-brand, var(--brand));
+}
+.popup-inline-tool-switch:focus-visible {
+  outline: 2px solid var(--brand-strong);
+  outline-offset: 2px;
+}
+.popup-inline-tool-thumb {
+  width: 16px;
+  height: 16px;
+  border-radius: var(--fr-radius-full, 9999px);
+  background: var(--fr-thumb-bg, var(--surface));
+  box-shadow: var(--fr-shadow-thumb, none);
+  transition: transform var(--fr-duration-fast, 160ms) var(--fr-ease-out, ease);
+}
+.popup-inline-tool-switch.is-checked .popup-inline-tool-thumb {
+  transform: translate3d(14px, 0, 0);
+}
+
 @media (prefers-reduced-motion: reduce) {
+  .popup-inline-tool-switch,
+  .popup-inline-tool-thumb,
   .interface-skin-option,
   .skin-mini-popup,
   .skin-card-check,

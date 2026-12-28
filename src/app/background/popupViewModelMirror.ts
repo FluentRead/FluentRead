@@ -144,6 +144,7 @@ export function projectPopupViewModel(
         popupModuleOrder: config.popupModuleOrder.filter(id => VALID_POPUP_MODULE_IDS.has(id)),
         popupQuickFeatureOrder: config.popupQuickFeatureOrder.filter(id => VALID_POPUP_QUICK_FEATURE_IDS.has(id)),
         popupQuickFeatureVisibility: {...config.popupQuickFeatureVisibility},
+        popupInlineToolVisibility: {...config.popupInlineToolVisibility},
         interfaceVisibility: {
             popupQuickFeatures: config.interfaceVisibility.popupQuickFeatures,
             popupSiteRule: config.interfaceVisibility.popupSiteRule,

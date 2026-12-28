@@ -931,6 +931,21 @@ describe('实际 Popup 缓存模板与页面操作',()=>{
     expect([...document.querySelectorAll('[data-popup-module]')].map(el=>el.getAttribute('data-popup-module'))).toEqual(expected)
     expect(document.querySelector('.popup-shell')!.getAttribute('data-popup-module-order')).toBe(config.popupModuleOrder.join(','))
   })
+  it('隐藏当前网站栏目与全部行内工具按钮时不渲染残留的 .translation-meta 行，并支持单独隐藏工具按钮',async()=>{
+    config.interfaceVisibility.popupSiteRule=false
+    config.popupInlineToolVisibility={highlight:false,pageFont:false,displayMode:false}
+    await mount()
+    expect(document.querySelector('.translation-meta')).toBeNull()
+    expect(document.querySelector('.popup-shell')!.getAttribute('data-popup-inline-tools')).toBe('')
+    state.config.popupInlineToolVisibility={highlight:false,pageFont:true,displayMode:false}
+    await drain()
+    const meta=document.querySelector('.translation-meta')!
+    expect(meta.classList.contains('is-tools-only')).toBe(true)
+    expect(document.querySelector('[data-testid="popup-information-highlight"]')).toBeNull()
+    expect(document.querySelector('[data-testid="page-font-entry"]')).not.toBeNull()
+    expect(document.querySelector('[data-testid="popup-display-mode"]')).toBeNull()
+    expect(document.querySelector('.popup-shell')!.getAttribute('data-popup-inline-tools')).toBe('pageFont')
+  })
   it.each(['authentication','model-configuration','configuration'])('%s修复后明确重试恢复旧会话再翻译，不改变主按钮正常恢复语义',async code=>{
     await mount();runtimeEvent({type:'fullPageTranslationState',isTranslated:true,toolbarStatus:'error',documentToken:'popup-fixture-document',diagnostic:{code}},{id:'fixture-extension',url:'https://example.com/a',tab:{id:7,url:'https://example.com/a'},frameId:0});await drain()
     expect(button('page-translation').getAttribute('aria-pressed')).toBe('true');expect(commands()).toHaveLength(0)

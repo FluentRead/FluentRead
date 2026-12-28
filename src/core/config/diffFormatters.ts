@@ -36,7 +36,7 @@ import {
     WRITING_TONE_LABELS,
     serviceName,
 } from './diffLabels';
-import {interfaceVisibilityOptions, popupQuickFeatureOptions} from './interfaceAppearance';
+import {interfaceVisibilityOptions, popupInlineToolOptions, popupQuickFeatureOptions} from './interfaceAppearance';
 
 export type ConfigRecord = Record<string, unknown>;
 export type ValueFormatter = (value: unknown) => string;
@@ -225,6 +225,13 @@ export function formatPopupModuleOrder(value: unknown): string {
 export function formatPopupQuickFeatureVisibility(value: unknown): string {
     if (!isRecord(value)) return formatValue(value);
     return popupQuickFeatureOptions
+        .map(({id, label}) => `${label}：${value[id] === false ? '隐藏' : '显示'}`)
+        .join('、');
+}
+
+export function formatPopupInlineToolVisibility(value: unknown): string {
+    if (!isRecord(value)) return formatValue(value);
+    return popupInlineToolOptions
         .map(({id, label}) => `${label}：${value[id] === false ? '隐藏' : '显示'}`)
         .join('、');
 }

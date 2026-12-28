@@ -49,6 +49,7 @@ import {
     DEFAULT_INTERFACE_FONT,
     DEFAULT_INTERFACE_SKIN_MODE,
     DEFAULT_INTERFACE_VISIBILITY,
+    DEFAULT_POPUP_INLINE_TOOL_VISIBILITY,
     DEFAULT_POPUP_MODULE_ORDER,
     DEFAULT_POPUP_QUICK_FEATURE_ORDER,
     DEFAULT_POPUP_QUICK_FEATURE_VISIBILITY,
@@ -56,6 +57,7 @@ import {
     type InterfaceSkin,
     type InterfaceSkinMode,
     type InterfaceVisibility,
+    type PopupInlineToolVisibility,
     type PopupModuleId,
     type PopupQuickFeatureId,
     type PopupQuickFeatureVisibility,
@@ -314,6 +316,7 @@ export class Config {
     translationSidepanelScope: TranslationSidepanelScope; // Chromium 原生侧边栏的显示范围
     popupQuickFeatureOrder: PopupQuickFeatureId[]; // 快捷功能卡片的显示顺序
     popupQuickFeatureVisibility: PopupQuickFeatureVisibility; // 单张快捷功能卡片的可见性
+    popupInlineToolVisibility: PopupInlineToolVisibility; // 翻译卡片右下角行内工具图标的可见性
     privacyProtection: PrivacyProtectionPolicy; // 翻译出口的本地隐私防护策略
     privacyProtectionSecretTerms: string[]; // 自定义敏感词，存入凭据区，不广播给网页或写入普通备份
     useCache: boolean; // 是否使用缓存
@@ -583,6 +586,7 @@ export class Config {
         this.toolbarClickAction = 'popup';
         this.popupQuickFeatureOrder = [...DEFAULT_POPUP_QUICK_FEATURE_ORDER];
         this.popupQuickFeatureVisibility = {...DEFAULT_POPUP_QUICK_FEATURE_VISIBILITY};
+        this.popupInlineToolVisibility = {...DEFAULT_POPUP_INLINE_TOOL_VISIBILITY};
         this.privacyProtection = normalizePrivacyPolicy(undefined);
         this.privacyProtectionSecretTerms = [];
         this.useCache = true; // 默认开启缓存

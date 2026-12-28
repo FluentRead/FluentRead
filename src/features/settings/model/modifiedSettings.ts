@@ -287,6 +287,7 @@ const EXACT_FIELD_DESTINATIONS: Readonly<Record<string, ModifiedSettingDestinati
   interfaceVisibility: {sectionId: 'settings-interface', panelId: 'layout'},
   popupModuleOrder: {sectionId: 'settings-interface', panelId: 'layout'},
   popupQuickFeatureVisibility: {sectionId: 'settings-interface', panelId: 'layout'},
+  popupInlineToolVisibility: {sectionId: 'settings-interface', panelId: 'layout'},
   popupQuickFeatureOrder: {sectionId: 'settings-interface', panelId: 'layout'},
   translationSidepanelScope: {sectionId: 'settings-interface', panelId: 'layout'},
   interfaceFont: {sectionId: 'settings-interface', panelId: 'font'},

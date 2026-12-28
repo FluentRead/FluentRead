@@ -20,6 +20,7 @@
       :skin="skin"
       :modules="visibleModules"
       :quick-features="visibleQuickFeatures"
+      :inline-tool-visibility="inlineToolVisibility"
       :edit-scope="editScope"
       :module-drag="moduleDrag"
       :feature-drag="featureDrag"
@@ -33,7 +34,7 @@
 import {computed, ref, watch} from 'vue'
 import PopupPreview from './PopupPreview.vue'
 import {usePopupLayoutReorder} from '../usePopupLayoutReorder'
-import type {InterfaceSkinOption} from '@/src/core/config/interfaceAppearance'
+import type {InterfaceSkinOption, PopupInlineToolVisibility} from '@/src/core/config/interfaceAppearance'
 import {useUiI18n} from '@/src/ui/i18n'
 
 interface PreviewLayoutItem {
@@ -49,6 +50,7 @@ const props = withDefaults(defineProps<{
   moduleOrder: readonly string[]
   quickFeatureItems: readonly PreviewLayoutItem[]
   quickFeatureOrder: readonly string[]
+  inlineToolVisibility?: PopupInlineToolVisibility
   editScope: 'popupModule' | 'quickFeature'
   appDark?: boolean
 }>(), {

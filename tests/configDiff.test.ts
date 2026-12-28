@@ -480,6 +480,11 @@ describe('配置差异预览', () => {
                 document: true,
             },
             popupQuickFeatureOrder: ['hover', 'selection', 'appearance', 'image', 'video', 'document'],
+            popupInlineToolVisibility: {
+                highlight: true,
+                pageFont: true,
+                displayMode: true,
+            },
         }, {
             interfaceSkin: 'liquid-glass',
             interfaceVisibility: {
@@ -497,6 +502,11 @@ describe('配置差异预览', () => {
                 document: true,
             },
             popupQuickFeatureOrder: ['document', 'hover', 'selection', 'appearance', 'image', 'video'],
+            popupInlineToolVisibility: {
+                highlight: false,
+                pageFont: true,
+                displayMode: false,
+            },
         });
 
         expect(group(result, 'general')?.changes).toEqual(expect.arrayContaining([
@@ -525,7 +535,23 @@ describe('配置差异预览', () => {
                 before: '鼠标悬停翻译 → 划词翻译 → 译文显示 → 图片翻译 → video → 文档翻译',
                 after: '文档翻译 → 鼠标悬停翻译 → 划词翻译 → 译文显示 → 图片翻译 → video',
             },
+            {
+                key: 'popupInlineToolVisibility',
+                label: '行内工具按钮',
+                before: '此页面智能高亮：显示、使用浏览器默认字体：显示、只显示译文：显示',
+                after: '此页面智能高亮：隐藏、使用浏览器默认字体：显示、只显示译文：隐藏',
+            },
         ]));
+
+        expect(buildConfigDiff({popupInlineToolVisibility: null}, {popupInlineToolVisibility: true}).groups).toEqual(
+            expect.arrayContaining([
+                expect.objectContaining({
+                    changes: expect.arrayContaining([
+                        expect.objectContaining({key: 'popupInlineToolVisibility', label: '行内工具按钮'}),
+                    ]),
+                }),
+            ]),
+        );
 
         const fontResult = buildConfigDiff(
             {interfaceFont: 'inter'},

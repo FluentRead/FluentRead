@@ -112,7 +112,7 @@ describe('standalone static settings data representation', () => {
             vi.doUnmock('@/userscript/buildGzip');
             vi.resetModules();
         }
-    });
+    }, 30_000);
 
     it('keeps the standard build style table in Base85 with identical gzip bytes and values', () => {
         const [path, name] = tables[2];

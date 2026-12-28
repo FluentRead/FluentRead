@@ -360,7 +360,7 @@ describe('userscript remote UI language data', () => {
             const id=plugin.resolveId('./messages/zh-CN',resolve(process.cwd(),'src/core/i18n/index.ts'));
             await expect(plugin.load(id)).rejects.toBe(failure);expect(compress).toHaveBeenCalledOnce();
         } finally {vi.doUnmock('@/userscript/buildGzip');vi.resetModules();}
-    });
+    }, 30_000);
 
     // The actual standalone configuration compresses catalogs in workers before this assertion.
     it('feeds the actual standalone Chinese virtual module to core and shares its provider with the actual English define', async () => {

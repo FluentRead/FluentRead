@@ -15,7 +15,6 @@ export interface InformationHighlightState {
     highlightedSpans: number;
     mode: InformationHighlightMode;
     errorCode?: string;
-    hidden?: boolean;
 }
 export interface InformationHighlightSpan {start: number; end: number; score: number}
 export interface InformationHighlightResult {spans: InformationHighlightSpan[]; engine: string}

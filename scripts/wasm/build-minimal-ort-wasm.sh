@@ -21,6 +21,7 @@ OPS_CONFIG="${PROJECT_ROOT}/scripts/wasm/ort-minimal-ops.config"
 EXTRACT_MODELS_DIR=""
 SKIP_WASM_OPT="0"
 DISABLE_WEBGPU="0"
+ENABLE_RELAXED_SIMD="0"
 OFFLINE="0"
 PARALLEL_JOBS="$(nproc 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null || echo 4)"
 
@@ -41,8 +42,9 @@ Options:
                                   to regenerate exact ops config before compilation
   --offline                       Reuse existing source directory without network git fetch
   --disable-webgpu                Build CPU-SIMD-only ORT without Dawn/WebGPU EP (~400 KB smaller compressed)
+  --enable_wasm_relaxed_simd      Enable WebAssembly Relaxed SIMD (FMA/dot) for faster MLAS CPU kernels
   --jobs <n>                      Parallel build jobs (default: ${PARALLEL_JOBS})
-  --skip-wasm-opt                 Skip Binaryen wasm-opt -Oz post-processing
+  --skip-wasm-opt                 Skip Binaryen wasm-opt post-processing
   -h, --help                      Show this help message
 EOF
 }
@@ -87,6 +89,10 @@ while [[ $# -gt 0 ]]; do
       ;;
     --disable-webgpu)
       DISABLE_WEBGPU="1"
+      shift
+      ;;
+    --enable_wasm_relaxed_simd|--enable-wasm-relaxed-simd)
+      ENABLE_RELAXED_SIMD="1"
       shift
       ;;
     --jobs)
@@ -258,6 +264,9 @@ if command -v ninja >/dev/null 2>&1; then
   BUILD_ARGS+=(--cmake_generator Ninja)
 fi
 
+if [[ "${ENABLE_RELAXED_SIMD}" == "1" ]]; then
+  BUILD_ARGS+=(--cmake_extra_defines "onnxruntime_ENABLE_WASM_RELAXED_SIMD=ON")
+fi
 if [[ "${DISABLE_WEBGPU}" != "1" ]]; then
   BUILD_ARGS+=(--use_webgpu)
   if [[ "${VARIANT}" == "jspi" ]]; then
@@ -798,9 +807,9 @@ if (bad) {
 if [[ "${SKIP_WASM_OPT}" == "1" ]]; then
   cp "${BUILT_WASM}" "${OUTPUT_DIR}/${WASM_NAME}"
 else
+  # Use -O2 (not -Oz --converge) so Binaryen preserves -O3 MLAS SIMD kernel unrolling and layout.
   WASM_OPT_FLAGS=(
-    -Oz
-    --converge
+    -O2
     --low-memory-unused
     --strip-debug
     --strip-producers
@@ -814,7 +823,10 @@ else
     --enable-reference-types
     --enable-multivalue
   )
-  echo "[build-minimal-ort-wasm] Optimizing ${WASM_NAME} with wasm-opt -Oz..."
+  if [[ "${ENABLE_RELAXED_SIMD}" == "1" ]]; then
+    WASM_OPT_FLAGS+=(--enable-relaxed-simd)
+  fi
+  echo "[build-minimal-ort-wasm] Optimizing ${WASM_NAME} with wasm-opt -O2..."
   wasm-opt "${WASM_OPT_FLAGS[@]}" "${BUILT_WASM}" -o "${OUTPUT_DIR}/${WASM_NAME}"
 fi
 

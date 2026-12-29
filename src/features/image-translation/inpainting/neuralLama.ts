@@ -127,8 +127,9 @@ export function buildNeuralCropMapping(
     const scale = Math.min(1, maxSide / Math.max(sourceWidth, sourceHeight));
     const contentWidth = Math.max(1, Math.round(sourceWidth * scale));
     const contentHeight = Math.max(1, Math.round(sourceHeight * scale));
-    const patchWidth = Math.ceil(contentWidth / align) * align;
-    const patchHeight = Math.ceil(contentHeight / align) * align;
+    const snapLamaBucket = (side: number): number => side <= 128 ? 128 : side <= 256 ? 256 : side <= 384 ? 384 : 512;
+    const patchWidth = align === DEFAULT_ALIGN ? snapLamaBucket(contentWidth) : Math.ceil(contentWidth / align) * align;
+    const patchHeight = align === DEFAULT_ALIGN ? snapLamaBucket(contentHeight) : Math.ceil(contentHeight / align) * align;
 
     const count = patchWidth * patchHeight;
     const count2 = count * 2;

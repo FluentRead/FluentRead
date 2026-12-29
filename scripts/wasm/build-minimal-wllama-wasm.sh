@@ -26,6 +26,7 @@ THREAD_MODE="stock"
 ENABLE_WEBGPU="1"
 PRUNE_QUANTS="1"
 STUB_MTMD="1"
+ENABLE_RELAXED_SIMD="0"
 SKIP_WASM_OPT="0"
 OFFLINE="0"
 PARALLEL_JOBS="$(nproc 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null || echo 4)"
@@ -41,9 +42,10 @@ Options:
   --disable-webgpu                Build CPU-only SIMD wllama.wasm (drops ~2.1 MB Dawn shaders)
   --keep-all-quants               Keep all GGML quantization kernels instead of pruning unused ones
   --keep-mtmd                     Keep full multimodal mtmd vision/audio encoders instead of stubbing
+  --enable-relaxed-simd           Enable WebAssembly Relaxed SIMD (-mrelaxed-simd) for faster GGML math kernels
   --offline                       Reuse existing local checkout in --work-dir without git fetch
   --jobs <n>                      Parallel build jobs (default: ${PARALLEL_JOBS})
-  --skip-wasm-opt                 Skip Binaryen wasm-opt -Oz post-processing
+  --skip-wasm-opt                 Skip Binaryen wasm-opt post-processing
   -h, --help                      Show this help message
 EOF
 }
@@ -72,6 +74,10 @@ while [[ $# -gt 0 ]]; do
       ;;
     --keep-mtmd)
       STUB_MTMD="0"
+      shift
+      ;;
+    --enable-relaxed-simd)
+      ENABLE_RELAXED_SIMD="1"
       shift
       ;;
     --offline)
@@ -170,6 +176,21 @@ cmake = cmake.replace(
     "-O3 -msimd128 -DNDEBUG",
     "-Oz -msimd128 -DNDEBUG -ffunction-sections -fdata-sections",
 )
+# Compile hot ggml-cpu math translation units at -O3 so quantization and dot-product kernels are not shrunk to -Oz.
+hot_math_override = """
+# FLUENTREAD_GGML_CPU_HOT_O3
+file(GLOB_RECURSE _fr_ggml_hot_tus
+    "${CMAKE_CURRENT_SOURCE_DIR}/llama.cpp/ggml/src/ggml-cpu/*quants.c"
+    "${CMAKE_CURRENT_SOURCE_DIR}/llama.cpp/ggml/src/ggml-cpu/*vec.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/llama.cpp/ggml/src/ggml-cpu/*ops.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/llama.cpp/ggml/src/ggml-cpu/ggml-cpu.c"
+)
+if(_fr_ggml_hot_tus)
+    set_source_files_properties(${_fr_ggml_hot_tus} PROPERTIES COMPILE_OPTIONS "-O3")
+endif()
+"""
+if "FLUENTREAD_GGML_CPU_HOT_O3" not in cmake:
+    cmake = cmake + hot_math_override
 cmake = cmake.replace(
     "-sEXPORTED_FUNCTIONS=_main,_wllama_malloc,_wllama_start,_wllama_action,_wllama_exit,_wllama_debug",
     "-sEXPORTED_FUNCTIONS=_main,_malloc,_free,_memalign,_wllama_malloc,_wllama_start,_wllama_action,_wllama_exit,_wllama_debug",
@@ -1208,11 +1229,16 @@ BUILD_DIR="${WLLAMA_SRC_DIR}/build-minimal"
 rm -rf "${BUILD_DIR}"
 mkdir -p "${BUILD_DIR}"
 
+RELAXED_SIMD_FLAG=""
+if [[ "${ENABLE_RELAXED_SIMD}" == "1" ]]; then
+  RELAXED_SIMD_FLAG=" -mrelaxed-simd"
+fi
+
 CMAKE_FLAGS=(
   -DCMAKE_BUILD_TYPE=MinSizeRel
   -DCMAKE_SYSTEM_PROCESSOR=wasm64
-  "-DCMAKE_C_FLAGS_MINSIZEREL=-Oz -DNDEBUG -ffunction-sections -fdata-sections"
-  "-DCMAKE_CXX_FLAGS_MINSIZEREL=-Oz -DNDEBUG -ffunction-sections -fdata-sections"
+  "-DCMAKE_C_FLAGS_MINSIZEREL=-Oz -DNDEBUG -ffunction-sections -fdata-sections${RELAXED_SIMD_FLAG}"
+  "-DCMAKE_CXX_FLAGS_MINSIZEREL=-Oz -DNDEBUG -ffunction-sections -fdata-sections${RELAXED_SIMD_FLAG}"
   -DWLLAMA_TEST_BACKEND=OFF
   -DGGML_LLAMAFILE=OFF
   -DGGML_OPENMP=OFF
@@ -1278,9 +1304,9 @@ WASM_NAME="wllama.wasm"
 if [[ "${SKIP_WASM_OPT}" == "1" ]]; then
   cp "${BUILT_WASM}" "${OUTPUT_DIR}/${WASM_NAME}"
 else
+  # Use -O2 (not -Oz --converge) so Binaryen preserves -O3 ggml-cpu math kernel unrolling and layout.
   WASM_OPT_FLAGS=(
-    -Oz
-    --converge
+    -O2
     --low-memory-unused
     --strip-debug
     --strip-producers
@@ -1295,7 +1321,10 @@ else
     --enable-reference-types
     --enable-multivalue
   )
-  echo "[build-minimal-wllama-wasm] Optimizing ${WASM_NAME} with wasm-opt -Oz..."
+  if [[ "${ENABLE_RELAXED_SIMD}" == "1" ]]; then
+    WASM_OPT_FLAGS+=(--enable-relaxed-simd)
+  fi
+  echo "[build-minimal-wllama-wasm] Optimizing ${WASM_NAME} with wasm-opt -O2..."
   wasm-opt "${WASM_OPT_FLAGS[@]}" "${BUILT_WASM}" -o "${OUTPUT_DIR}/${WASM_NAME}"
 fi
 

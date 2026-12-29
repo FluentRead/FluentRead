@@ -277,3 +277,164 @@ export function decodeFusedCtcRow(
         },
     };
 }
+
+/** 从图内 ArgMax/ReduceMax/Gather 输出的紧凑 `[B, T]` 向量直接解码 CTC 行，语义与 decodeFusedCtcRow 完全一致。 */
+export function decodeCompactCtcRow(
+    argmaxRow: ArrayLike<number | bigint>,
+    maxProbRow: Float32Array,
+    spaceProbRow: Float32Array,
+    rowOffset: number,
+    sequenceLength: number,
+    numClasses: number,
+    dictionary: readonly string[],
+    options: FusedCtcDecodeOptions = {},
+): FusedCtcDecodedRow {
+    const dict = alignCtcDictionary(dictionary, numClasses);
+    const dictLen = dict.length;
+    if (sequenceLength <= 0 || numClasses <= 0 || dictLen === 0) {
+        return {
+            text: '',
+            confidence: 0,
+            positions: [],
+            hasSpaceAmbiguity: false,
+            gapPositions: [],
+            trace: {indices: new Uint32Array(0), spaces: new Float32Array(0), validSteps: 0},
+        };
+    }
+    const spaceRecovery = options.spaceRecovery ?? false;
+    const spaceThreshold = options.spaceThreshold ?? FUSED_CTC_DEFAULT_SPACE_THRESHOLD;
+    const ambiguitySpaceFloor = options.ambiguitySpaceFloor ?? FUSED_CTC_DEFAULT_SPACE_THRESHOLD;
+    const lastDictIndex = dictLen - 1;
+    const indices = new Uint32Array(sequenceLength);
+    const spaces = new Float32Array(sequenceLength);
+    const emitted: string[] = [];
+    const positions: number[] = [];
+    const emittedSteps: number[] = [];
+    const emittedFlags: number[] = [];
+    let lastCharIndex = -1;
+    let confidenceSum = 0;
+    let confidenceCount = 0;
+    let allFinite = true;
+    for (let t = 0; t < sequenceLength; t++) {
+        const idx = rowOffset + t;
+        const maxIndex = Number(argmaxRow[idx]);
+        const maxProb = maxProbRow[idx];
+        const spaceProb = spaceProbRow[idx];
+        if (!Number.isFinite(maxIndex) || !Number.isFinite(maxProb) || !Number.isFinite(spaceProb)) {
+            allFinite = false;
+        }
+        indices[t] = maxIndex;
+        spaces[t] = spaceProb;
+        if (maxIndex === 0 || maxIndex === lastCharIndex) {
+            lastCharIndex = maxIndex;
+            continue;
+        }
+        if (maxIndex < dictLen) {
+            if (spaceRecovery && maxIndex !== lastDictIndex && spaceProb > spaceThreshold && emitted[emitted.length - 1] !== ' ') {
+                emitted.push(' ');
+                positions.push((t + 0.5) / sequenceLength);
+                emittedSteps.push(-1);
+                emittedFlags.push(FLAG_RECOVERY_SPACE);
+            }
+            const char = dict[maxIndex];
+            if (maxIndex === lastDictIndex) {
+                if (char !== UNK_TOKEN) {
+                    emitted.push(' ');
+                    confidenceSum += maxProb;
+                    confidenceCount++;
+                    positions.push((t + 0.5) / sequenceLength);
+                    emittedSteps.push(t);
+                    emittedFlags.push(FLAG_ARGMAX_SPACE);
+                }
+            } else {
+                emitted.push(char);
+                confidenceSum += maxProb;
+                confidenceCount++;
+                positions.push((t + 0.5) / sequenceLength);
+                emittedSteps.push(t);
+                emittedFlags.push(FLAG_CHAR);
+            }
+        }
+        lastCharIndex = maxIndex;
+    }
+    if (emitted.length >= 4) {
+        const deltas: number[] = [];
+        for (let i = 1; i < positions.length; i++) deltas.push(positions[i] - positions[i - 1]);
+        deltas.sort((a, b) => a - b);
+        const median = deltas[deltas.length >> 1];
+        if (median > 0) {
+            const quantum = deltas.find(d => d > 0) as number;
+            for (let i = emitted.length - 1; i >= 1; i--) {
+                const prev = positions[i - 1];
+                const curr = positions[i];
+                const k = charClass(emitted[i]) === charClass(emitted[i - 1]) ? GAP_QUANTA_SAME_CLASS : GAP_QUANTA_CROSS_CLASS;
+                if (curr - prev > median + k * quantum && emitted[i] !== ' ' && emitted[i - 1] !== ' ' && emitted[i] !== emitted[i - 1]) {
+                    emitted.splice(i, 0, ' ');
+                    positions.splice(i, 0, (prev + curr) / 2);
+                    emittedSteps.splice(i, 0, -1);
+                    emittedFlags.splice(i, 0, FLAG_INJECTED_SPACE);
+                }
+            }
+        }
+    }
+    for (let i = emitted.length - 1; i >= 1; i--) {
+        if (emitted[i] === ' ' && emitted[i - 1] === ' ') {
+            emitted.splice(i, 1);
+            positions.splice(i, 1);
+            emittedSteps.splice(i, 1);
+            emittedFlags.splice(i, 1);
+        }
+    }
+    const joined = emitted.join('');
+    if (!FUSED_CTC_CJK_PATTERN.test(joined)) {
+        for (let i = 0; i < emitted.length; i++) {
+            const code = emitted[i].charCodeAt(0);
+            if (code >= 65281 && code <= 65374) emitted[i] = String.fromCodePoint(code - FULLWIDTH_OFFSET);
+        }
+    }
+    const gapPositions: FusedCtcGapPosition[] = [];
+    let charCount = 0;
+    let prevChar = '';
+    let prevCharStep = -1;
+    let prevEmittedIndex = -1;
+    let sawSpace = false;
+    let sawInjected = false;
+    let injectedPos = 0;
+    for (let i = 0; i < emitted.length; i++) {
+        const token = emitted[i];
+        if (token === ' ') {
+            if (emittedFlags[i] === FLAG_INJECTED_SPACE) {
+                sawInjected = true;
+                injectedPos = positions[i];
+            }
+            sawSpace = true;
+            continue;
+        }
+        const currStep = emittedSteps[i];
+        if (charCount > 0) {
+            if (sawInjected) {
+                const {maxSpaceProb} = maxSpaceInRange(indices, spaces, prevCharStep, currStep, false);
+                gapPositions.push({afterCharIndex: charCount, position: injectedPos, maxSpaceProb, injectedGap: true});
+            } else if (!sawSpace && ASCII_ALNUM_PATTERN.test(prevChar) && ASCII_ALNUM_PATTERN.test(token) && currStep > prevCharStep + 1) {
+                const {maxSpaceProb, hasBlank} = maxSpaceInRange(indices, spaces, prevCharStep + 1, currStep - 1, true);
+                if (hasBlank && maxSpaceProb > ambiguitySpaceFloor) {
+                    gapPositions.push({afterCharIndex: charCount, position: (positions[prevEmittedIndex] + positions[i]) / 2, maxSpaceProb, injectedGap: false});
+                }
+            }
+        }
+        prevChar = token;
+        prevCharStep = currStep;
+        prevEmittedIndex = i;
+        charCount++;
+        sawSpace = false;
+        sawInjected = false;
+    }
+    return {
+        text: emitted.join(''),
+        confidence: confidenceCount > 0 ? confidenceSum / confidenceCount : 0,
+        positions,
+        hasSpaceAmbiguity: gapPositions.length > 0,
+        gapPositions,
+        trace: {indices, spaces, validSteps: allFinite ? sequenceLength : 0},
+    };
+}

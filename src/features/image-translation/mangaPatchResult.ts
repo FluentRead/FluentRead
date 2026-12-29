@@ -120,8 +120,13 @@ export function parseMangaPatchPacket(value: unknown): MangaPatchPacket {
 }
 
 export function compressMangaPage(packet: MangaPatchPacket, lines: MangaCompressedPage['lines']): MangaCompressedPage {
+    const nativeFromBase64 = (Uint8Array as unknown as {fromBase64?: (input: string) => Uint8Array}).fromBase64;
     return {width: packet.width, height: packet.height, lines, patches: packet.patches.map(({image, ...rect}) => {
-        const decoded = atob(image.slice(22));
+        const base64 = image.slice(22);
+        if (typeof nativeFromBase64 === 'function') {
+            return {...rect, bytes: nativeFromBase64.call(Uint8Array, base64)};
+        }
+        const decoded = atob(base64);
         const bytes = new Uint8Array(decoded.length);
         for (let index = 0; index < decoded.length; index++) bytes[index] = decoded.charCodeAt(index);
         return {...rect, bytes};

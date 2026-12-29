@@ -284,9 +284,13 @@ export function createMangaInferenceClient(createWorker: () => Worker, options?:
             }
             if ((callerOwns || cpu)
                 && message.type === 'inpaint'
-                && message.patch?.image instanceof Float32Array
-                && isTransferableFullBuffer(message.patch.image)) {
-                transferList.push(message.patch.image.buffer);
+                && message.patch?.image instanceof Float32Array) {
+                if (isTransferableFullBuffer(message.patch.image)) {
+                    transferList.push(message.patch.image.buffer);
+                }
+                if (message.patch.mask instanceof Float32Array && isTransferableFullBuffer(message.patch.mask)) {
+                    transferList.push(message.patch.mask.buffer);
+                }
             } else if (message.type === 'apply-patch' && message.applyPatch) {
                 const {pixels, output} = message.applyPatch;
                 for (const view of [pixels, output]) {
@@ -345,7 +349,10 @@ export function createMangaInferenceClient(createWorker: () => Worker, options?:
                 cpu = true; progress?.('initializing');
                 const next = materialize?await owned():input();
                 if (!materialize && (
-                    (next.type === 'inpaint' && next.patch?.image instanceof Float32Array && next.patch.image.byteLength === 0)
+                    (next.type === 'inpaint' && (
+                        (next.patch?.image instanceof Float32Array && next.patch.image.byteLength === 0)
+                        || (next.patch?.mask instanceof Float32Array && next.patch.mask.byteLength === 0)
+                    ))
                     || (next.type === 'segment' && next.source?.pixels instanceof Uint8ClampedArray && next.source.pixels.byteLength === 0)
                     || (next.type === 'apply-patch' && next.applyPatch !== undefined && (next.applyPatch.pixels.byteLength === 0 || next.applyPatch.output.byteLength === 0))
                 )) {

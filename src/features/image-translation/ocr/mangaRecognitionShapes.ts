@@ -7,6 +7,10 @@
  */
 import {rewriteMangaOnnxFields,type MangaOnnxFieldRecipe} from './mangaOnnxFields';
 export const MANGA_RECOGNITION_SOURCE_SHA='5435fd747c9e0efe15a96d0b378d5bd157e9492ed8fd80edf08f30d02fa24634';
+export const MANGA_REC_ARGMAX_OUTPUT='__fr_rec_argmax';
+export const MANGA_REC_MAXPROB_OUTPUT='__fr_rec_maxprob';
+export const MANGA_REC_SPACEPROB_OUTPUT='__fr_rec_spaceprob';
+export const MANGA_REC_DEFAULT_SPACE_INDEX=18709;
 const SOURCE_BYTES=21159378;
 function hex(value:string):Uint8Array {return Uint8Array.from({length:value.length/2},(_,index)=>parseInt(value.slice(index*2,index*2+2),16));}
 // 配方只含形状节点/标量的原字段，不含任何特征权重；精确字段顺序和属性也必须匹配。
@@ -42,12 +46,111 @@ export const MANGA_RECOGNITION_SHAPE_RECIPE:MangaOnnxFieldRecipe={
     append:["2a28080310074208436f6e6361742e334a1800000000000000000000000000000000ffffffffffffffff","2a3408041007420c6175746f2e636173742e39364a2000000000000000000100000000000000ffffffffffffffff7800000000000000"].map(hex),
 };
 function active(signal?:AbortSignal):void {if(signal?.aborted)throw new DOMException('漫画识别已取消','AbortError');}
+const UTF8_ENC=new TextEncoder();
+const UTF8_DEC=new TextDecoder();
+const INT64_MINUS_ONE=Uint8Array.from([0xff,0xff,0xff,0xff,0xff,0xff,0xff,0xff,0xff,0x01]);
+function varint(value:number):Uint8Array {
+    const out:number[]=[];
+    do {const b=value%128;value=Math.floor(value/128);out.push(b+(value?128:0));} while(value);
+    return new Uint8Array(out);
+}
+function readVarint(bytes:Uint8Array,pos:{at:number},end:number):number|null {
+    let val=0,shift=0;
+    while(pos.at<end){
+        const b=bytes[pos.at++];val+=(b&127)*2**shift;
+        if(b<128)return val;
+        shift+=7;if(shift>=35)return null;
+    }
+    return null;
+}
+function join(parts:readonly Uint8Array[]):Uint8Array {
+    let n=0;for(const p of parts)n+=p.byteLength;
+    const out=new Uint8Array(n);let at=0;
+    for(const p of parts){out.set(p,at);at+=p.byteLength;}
+    return out;
+}
+function pbField(num:number,wire:number,body:Uint8Array):Uint8Array {
+    const tag=varint((num<<3)|wire);
+    return wire===2?join([tag,varint(body.byteLength),body]):join([tag,body]);
+}
+const pbStr=(num:number,text:string)=>pbField(num,2,UTF8_ENC.encode(text));
+const pbInt=(num:number,val:number)=>pbField(num,0,varint(val));
+function int64LE(value:number):Uint8Array {
+    const buf=new Uint8Array(8),view=new DataView(buf.buffer);
+    view.setBigInt64(0,BigInt(value),true);
+    return buf;
+}
+interface ProtoSlice {number:number;wire:number;start:number;body:number;end:number}
+function parseProto(bytes:Uint8Array,start:number,end:number):ProtoSlice[]|null {
+    const pos={at:start},out:ProtoSlice[]=[];
+    while(pos.at<end){
+        const fieldStart=pos.at,key=readVarint(bytes,pos,end);
+        if(key===null||key===0)return null;
+        const number=key>>>3,wire=key&7;
+        let body=pos.at;
+        if(wire===2){const len=readVarint(bytes,pos,end);if(len===null||pos.at+len>end)return null;body=pos.at;pos.at+=len;}
+        else if(wire===0){let ok=false;for(let i=0;i<10&&pos.at<end;i++){if(bytes[pos.at++]<128){ok=true;break;}}if(!ok)return null;}
+        else if(wire===1)pos.at+=8;
+        else if(wire===5)pos.at+=4;
+        else return null;
+        if(pos.at>end)return null;
+        out.push({number,wire,start:fieldStart,body,end:pos.at});
+    }
+    return out;
+}
+/** 在已完成形状优化的 PP-OCRv6 识别图尾部追加 ArgMax/ReduceMax/Gather(spaceIdx)，将 64 MiB logits 读回降至 ~10 KB。 */
+export function appendMangaRecognitionCtcNodes(buffer:ArrayBuffer,spaceIndex=MANGA_REC_DEFAULT_SPACE_INDEX):ArrayBuffer {
+    const bytes=new Uint8Array(buffer),modelFields=parseProto(bytes,0,bytes.byteLength);
+    if(!modelFields)return buffer;
+    let opset:number|null=null;
+    for(const f of modelFields){
+        if(f.number!==8||f.wire!==2)continue;
+        const sub=parseProto(bytes,f.body,f.end);if(!sub)return buffer;
+        const dField=sub.find(s=>s.number===1&&s.wire===2);
+        const domain=dField?UTF8_DEC.decode(bytes.subarray(dField.body,dField.end)):'';
+        if(domain!==''&&domain!=='ai.onnx')continue;
+        const vField=sub.find(s=>s.number===2&&s.wire===0);if(!vField)return buffer;
+        opset=readVarint(bytes,{at:vField.body},vField.end);
+    }
+    if(opset===null||opset<11)return buffer;
+    const graphs=modelFields.filter(f=>f.number===7&&f.wire===2);
+    if(graphs.length!==1)return buffer;
+    const graph=graphs[0],members=parseProto(bytes,graph.body,graph.end);
+    if(!members)return buffer;
+    const outputs=members.filter(m=>m.number===12&&m.wire===2);
+    if(outputs.length!==1)return buffer;
+    const outSub=parseProto(bytes,outputs[0].body,outputs[0].end);
+    const outNameField=outSub?.find(s=>s.number===1&&s.wire===2);
+    if(!outNameField)return buffer;
+    const outName=UTF8_DEC.decode(bytes.subarray(outNameField.body,outNameField.end));
+    if(!outName)return buffer;
+
+    const spaceInitName='__fr_rec_space_idx';
+    const spaceInit=pbField(5,2,join([pbInt(2,7),pbStr(8,spaceInitName),pbField(9,2,int64LE(spaceIndex))]));
+    const axisAttr=pbField(5,2,join([pbStr(1,'axis'),pbField(3,0,INT64_MINUS_ONE),pbInt(20,2)]));
+    const axesAttr=pbField(5,2,join([pbStr(1,'axes'),pbField(8,0,INT64_MINUS_ONE),pbInt(20,7)]));
+    const keepdimsAttr=pbField(5,2,join([pbStr(1,'keepdims'),pbInt(3,0),pbInt(20,2)]));
+    const argMaxNode=pbField(1,2,join([pbStr(1,outName),pbStr(2,MANGA_REC_ARGMAX_OUTPUT),pbStr(3,'__fr_rec_argmax_node'),pbStr(4,'ArgMax'),axisAttr,keepdimsAttr]));
+    const reduceMaxNode=pbField(1,2,join([pbStr(1,outName),pbStr(2,MANGA_REC_MAXPROB_OUTPUT),pbStr(3,'__fr_rec_maxprob_node'),pbStr(4,'ReduceMax'),axesAttr,keepdimsAttr]));
+    const gatherNode=pbField(1,2,join([pbStr(1,outName),pbStr(1,spaceInitName),pbStr(2,MANGA_REC_SPACEPROB_OUTPUT),pbStr(3,'__fr_rec_spaceprob_node'),pbStr(4,'Gather'),axisAttr]));
+    const makeOut=(name:string,elemType:number)=>pbField(12,2,join([pbStr(1,name),pbField(2,2,pbField(1,2,pbInt(1,elemType)))]));
+
+    const parts:Uint8Array[]=[];
+    for(const m of members){
+        if(m===outputs[0])parts.push(makeOut(MANGA_REC_ARGMAX_OUTPUT,7),makeOut(MANGA_REC_MAXPROB_OUTPUT,1),makeOut(MANGA_REC_SPACEPROB_OUTPUT,1));
+        else parts.push(bytes.subarray(m.start,m.end));
+    }
+    parts.push(spaceInit,argMaxNode,reduceMaxNode,gatherNode);
+    return join([bytes.subarray(0,graph.start),pbField(7,2,join(parts)),bytes.subarray(graph.end)]).buffer as ArrayBuffer;
+}
 /** 仅供资源层校验完成后调用；派生缓冲只交给会话，原始缓存仍保留原 SHA 对应文件。 */
 export function optimizeVerifiedMangaRecognition(buffer:ArrayBuffer,asset:{bytes:number;sha256:string},signal?:AbortSignal):ArrayBuffer {
     active(signal);
     if(asset.sha256!==MANGA_RECOGNITION_SOURCE_SHA)return buffer;
     if(asset.bytes!==SOURCE_BYTES||buffer.byteLength!==SOURCE_BYTES)throw new Error('漫画识别模型形状优化的固定来源容量不匹配');
-    const result=rewriteMangaOnnxFields(buffer,MANGA_RECOGNITION_SHAPE_RECIPE);
+    const shaped=rewriteMangaOnnxFields(buffer,MANGA_RECOGNITION_SHAPE_RECIPE);
+    active(signal);
+    const result=appendMangaRecognitionCtcNodes(shaped);
     active(signal);return result;
 }
 /** 当前私有 SDK 只生成 float32 x[N,3,48,W]；不接受零尺寸、外部任意张量或未来未证明的宽高。 */

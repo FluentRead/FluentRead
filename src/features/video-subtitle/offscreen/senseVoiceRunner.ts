@@ -84,8 +84,9 @@ export interface SenseVoiceTranscribeResult extends SenseVoiceDecodeResult {
 }
 
 export interface SenseVoiceTensorLike {
-  readonly data: ArrayLike<number>;
+  readonly data: ArrayLike<number | bigint>;
   readonly dims?: readonly number[];
+  readonly type?: string;
   dispose?(): void;
 }
 
@@ -210,6 +211,193 @@ function parseFloatVectorProp(props: ReadonlyMap<string, string>, name: string, 
   return vector;
 }
 
+function writeVarint(value: number): Uint8Array {
+  const out: number[] = [];
+  let v = value;
+  do {
+    const byte = v % 128;
+    v = Math.floor(v / 128);
+    out.push(v > 0 ? byte | 0x80 : byte);
+  } while (v > 0);
+  return Uint8Array.from(out);
+}
+
+function encodeField(fieldNumber: number, wireType: number, payload: Uint8Array): Uint8Array {
+  const tag = writeVarint((fieldNumber << 3) | wireType);
+  if (wireType === 2) {
+    const len = writeVarint(payload.byteLength);
+    const out = new Uint8Array(tag.byteLength + len.byteLength + payload.byteLength);
+    out.set(tag, 0);
+    out.set(len, tag.byteLength);
+    out.set(payload, tag.byteLength + len.byteLength);
+    return out;
+  }
+  const out = new Uint8Array(tag.byteLength + payload.byteLength);
+  out.set(tag, 0);
+  out.set(payload, tag.byteLength);
+  return out;
+}
+
+function encodeStringField(fieldNumber: number, text: string): Uint8Array {
+  return encodeField(fieldNumber, 2, new TextEncoder().encode(text));
+}
+
+function encodeIntField(fieldNumber: number, value: number): Uint8Array {
+  return encodeField(fieldNumber, 0, writeVarint(value));
+}
+
+function concatBytes(parts: readonly Uint8Array[]): Uint8Array {
+  let total = 0;
+  for (const part of parts) total += part.byteLength;
+  const out = new Uint8Array(total);
+  let offset = 0;
+  for (const part of parts) {
+    out.set(part, offset);
+    offset += part.byteLength;
+  }
+  return out;
+}
+
+interface ProtoFieldSlice {
+  readonly number: number;
+  readonly wire: number;
+  readonly start: number;
+  readonly keyEnd: number;
+  readonly body: number;
+  readonly end: number;
+}
+
+function scanProtoFields(bytes: Uint8Array, start: number, end: number): ProtoFieldSlice[] | null {
+  const out: ProtoFieldSlice[] = [];
+  let pos = start;
+  while (pos < end) {
+    const fieldStart = pos;
+    const key = readVarint(bytes, pos, end);
+    if (!key || key.value === 0) return null;
+    const number = key.value >>> 3;
+    const wire = key.value & 7;
+    if (number === 0) return null;
+    const keyEnd = key.next;
+    pos = keyEnd;
+    let body = keyEnd;
+    if (wire === 2) {
+      const len = readVarint(bytes, pos, end);
+      if (!len || len.next + len.value > end) return null;
+      body = len.next;
+      pos = len.next + len.value;
+    } else if (wire === 0) {
+      let ok = false;
+      for (let i = 0; i < 10 && pos < end; i += 1) {
+        const b = bytes[pos++]!;
+        if ((b & 0x80) === 0) { ok = true; break; }
+      }
+      if (!ok) return null;
+    } else if (wire === 1) {
+      pos += 8;
+    } else if (wire === 5) {
+      pos += 4;
+    } else {
+      return null;
+    }
+    if (pos > end) return null;
+    out.push({number, wire, start: fieldStart, keyEnd, body, end: pos});
+  }
+  return out;
+}
+
+function readValueInfoName(bytes: Uint8Array, field: ProtoFieldSlice): string | null {
+  const sub = scanProtoFields(bytes, field.body, field.end);
+  if (!sub) return null;
+  const nameField = sub.find(f => f.number === 1 && f.wire === 2);
+  if (!nameField) return null;
+  return UTF8_DECODER.decode(bytes.subarray(nameField.body, nameField.end));
+}
+
+function readOpsetVersion(bytes: Uint8Array, modelFields: readonly ProtoFieldSlice[]): number | null {
+  let defaultVersion: number | null = null;
+  for (const field of modelFields) {
+    if (field.number !== 8 || field.wire !== 2) continue;
+    const sub = scanProtoFields(bytes, field.body, field.end);
+    if (!sub) return null;
+    const domainField = sub.find(f => f.number === 1 && f.wire === 2);
+    const domain = domainField ? UTF8_DECODER.decode(bytes.subarray(domainField.body, domainField.end)) : '';
+    if (domain !== '' && domain !== 'ai.onnx') continue;
+    const versionField = sub.find(f => f.number === 2 && f.wire === 0);
+    if (!versionField) return null;
+    const parsed = readVarint(bytes, versionField.body, versionField.end);
+    if (!parsed) return null;
+    defaultVersion = parsed.value;
+  }
+  return defaultVersion;
+}
+
+const SENSEVOICE_ARGMAX_OUTPUT_NAME = '__fr_sv_argmax';
+const INT64_MINUS_ONE = Uint8Array.from([0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x01]);
+
+/**
+ * 在内存中向合法 ONNX SenseVoice 图尾部追加 ArgMax(axis=-1, keepdims=0)，
+ * 将 WASM->JS logits 传输从 ~50 MB 降至 ~2 KB；结构或 opset 不符时安全回退原图。
+ */
+export function appendSenseVoiceArgMaxNode(modelBytes: Uint8Array): {bytes: Uint8Array; appended: boolean} {
+  const modelFields = scanProtoFields(modelBytes, 0, modelBytes.byteLength);
+  if (!modelFields) return {bytes: modelBytes, appended: false};
+  const opset = readOpsetVersion(modelBytes, modelFields);
+  if (opset === null || opset < 11) return {bytes: modelBytes, appended: false};
+  const graphs = modelFields.filter(f => f.number === 7 && f.wire === 2);
+  if (graphs.length !== 1) return {bytes: modelBytes, appended: false};
+  const graph = graphs[0]!;
+  const graphMembers = scanProtoFields(modelBytes, graph.body, graph.end);
+  if (!graphMembers) return {bytes: modelBytes, appended: false};
+
+  const outputs = graphMembers.filter(f => f.number === 12 && f.wire === 2);
+  if (outputs.length !== 1) return {bytes: modelBytes, appended: false};
+  const logitsOutput = outputs[0]!;
+  const logitsName = readValueInfoName(modelBytes, logitsOutput);
+  if (!logitsName || logitsName !== 'logits') return {bytes: modelBytes, appended: false};
+
+  const axisAttr = concatBytes([
+    encodeStringField(1, 'axis'),
+    encodeField(3, 0, INT64_MINUS_ONE),
+    encodeIntField(20, 2),
+  ]);
+  const keepdimsAttr = concatBytes([
+    encodeStringField(1, 'keepdims'),
+    encodeIntField(3, 0),
+    encodeIntField(20, 2),
+  ]);
+  const argMaxNode = encodeField(1, 2, concatBytes([
+    encodeStringField(1, logitsName),
+    encodeStringField(2, SENSEVOICE_ARGMAX_OUTPUT_NAME),
+    encodeStringField(3, '__fr_sv_argmax_node'),
+    encodeStringField(4, 'ArgMax'),
+    encodeField(5, 2, axisAttr),
+    encodeField(5, 2, keepdimsAttr),
+  ]));
+  const argMaxOutput = encodeField(12, 2, concatBytes([
+    encodeStringField(1, SENSEVOICE_ARGMAX_OUTPUT_NAME),
+    encodeField(2, 2, encodeField(1, 2, encodeIntField(1, 7))),
+  ]));
+
+  const graphParts: Uint8Array[] = [];
+  for (const member of graphMembers) {
+    if (member === logitsOutput) {
+      graphParts.push(argMaxOutput);
+    } else {
+      graphParts.push(modelBytes.subarray(member.start, member.end));
+    }
+  }
+  graphParts.push(argMaxNode);
+  const newGraphPayload = concatBytes(graphParts);
+  const newGraphField = encodeField(7, 2, newGraphPayload);
+
+  const output = concatBytes([
+    modelBytes.subarray(0, graph.start),
+    newGraphField,
+    modelBytes.subarray(graph.end),
+  ]);
+  return {bytes: output, appended: true};
+}
+
 /** 扫描 ONNX ModelProto 尾部 64 KB 提取 metadata_props（field 14, tag 0x72）。 */
 export function parseSenseVoiceOnnxMetadata(modelBytes: Uint8Array): SenseVoiceMetadata {
   const tail = modelBytes.subarray(Math.max(0, modelBytes.byteLength - METADATA_TAIL_BYTES));
@@ -290,25 +478,35 @@ export function resolveSenseVoiceLanguageId(sourceLanguage: string | undefined, 
   return metadata.langIds.auto;
 }
 
-// 预计算 400 点 Hamming 窗、512 点基-2 FFT 旋转表与 80 通道 Kaldi Mel 滤波器（20–8000 Hz）。
+// 预计算 400 点 Hamming 窗、256 点复数 FFT 旋转表（供 512 点实数 FFT 复用）与 80 通道 Kaldi Mel 滤波器（20–8000 Hz）。
+// 使用 Float64Array 避免 V8 TurboFan 在蝶形运算内层循环中频繁执行 Float32<->Float64 转换。
 const HAMMING_400 = new Float64Array(SENSEVOICE_FRAME_LENGTH_SAMPLES);
 for (let i = 0; i < SENSEVOICE_FRAME_LENGTH_SAMPLES; i += 1) {
   HAMMING_400[i] = 0.54 - 0.46 * Math.cos((2 * Math.PI * i) / (SENSEVOICE_FRAME_LENGTH_SAMPLES - 1));
 }
 
-const FFT_LOG2 = 9; // 2^9 = 512
-const FFT_BIT_REV = new Uint16Array(SENSEVOICE_FFT_SIZE);
-for (let i = 0; i < SENSEVOICE_FFT_SIZE; i += 1) {
+const RFFT_HALF = SENSEVOICE_FFT_SIZE / 2; // 256
+const RFFT_LOG2 = 8; // 2^8 = 256
+const RFFT_BIT_REV = new Uint16Array(RFFT_HALF);
+for (let i = 0; i < RFFT_HALF; i += 1) {
   let rev = 0;
   let value = i;
-  for (let bit = 0; bit < FFT_LOG2; bit += 1) {
+  for (let bit = 0; bit < RFFT_LOG2; bit += 1) {
     rev = (rev << 1) | (value & 1);
     value >>= 1;
   }
-  FFT_BIT_REV[i] = rev;
+  RFFT_BIT_REV[i] = rev;
 }
 
 const NUM_FFT_HALF_BINS = SENSEVOICE_FFT_SIZE / 2;
+const RFFT_COS = new Float64Array(RFFT_HALF);
+const RFFT_SIN = new Float64Array(RFFT_HALF);
+for (let k = 0; k < RFFT_HALF; k += 1) {
+  const angle = (-2 * Math.PI * k) / RFFT_HALF;
+  RFFT_COS[k] = Math.cos(angle);
+  RFFT_SIN[k] = Math.sin(angle);
+}
+
 const FFT_COS = new Float64Array(NUM_FFT_HALF_BINS);
 const FFT_SIN = new Float64Array(NUM_FFT_HALF_BINS);
 for (let k = 0; k < NUM_FFT_HALF_BINS; k += 1) {
@@ -316,6 +514,12 @@ for (let k = 0; k < NUM_FFT_HALF_BINS; k += 1) {
   FFT_COS[k] = Math.cos(angle);
   FFT_SIN[k] = Math.sin(angle);
 }
+
+// 模块级 Float64 复用工作区，消除每帧/每次提取的堆分配与 Float32 转换开销。
+const SCRATCH_REAL_256 = new Float64Array(RFFT_HALF);
+const SCRATCH_IMAG_256 = new Float64Array(RFFT_HALF);
+const SCRATCH_POWER_256 = new Float64Array(NUM_FFT_HALF_BINS);
+const SCRATCH_FRAME_512 = new Float64Array(SENSEVOICE_FFT_SIZE);
 
 interface SparseMelBin {
   readonly start: number;
@@ -352,35 +556,59 @@ const MEL_FILTERS: readonly SparseMelBin[] = (() => {
   return bins;
 })();
 
-function fft512InPlace(real: Float64Array, imag: Float64Array): void {
-  for (let i = 0; i < SENSEVOICE_FFT_SIZE; i += 1) {
-    const j = FFT_BIT_REV[i]!;
-    if (j <= i) continue;
-    const tmpRe = real[i]!;
-    const tmpIm = imag[i]!;
-    real[i] = real[j]!;
-    imag[i] = imag[j]!;
-    real[j] = tmpRe;
-    imag[j] = tmpIm;
+function rfft512PowerInPlace(frame512: Float64Array, powerOut: Float64Array): void {
+  const real = SCRATCH_REAL_256;
+  const imag = SCRATCH_IMAG_256;
+  const bitRev = RFFT_BIT_REV;
+  for (let i = 0; i < RFFT_HALF; i += 1) {
+    const src = bitRev[i]! << 1;
+    real[i] = frame512[src]!;
+    imag[i] = frame512[src + 1]!;
   }
-  for (let size = 2; size <= SENSEVOICE_FFT_SIZE; size <<= 1) {
+  const rfftCos = RFFT_COS;
+  const rfftSin = RFFT_SIN;
+  for (let size = 2; size <= RFFT_HALF; size <<= 1) {
     const half = size >> 1;
-    const step = SENSEVOICE_FFT_SIZE / size;
-    for (let start = 0; start < SENSEVOICE_FFT_SIZE; start += size) {
+    const step = RFFT_HALF / size;
+    for (let start = 0; start < RFFT_HALF; start += size) {
       for (let k = 0; k < half; k += 1) {
         const twIdx = k * step;
-        const wr = FFT_COS[twIdx]!;
-        const wi = FFT_SIN[twIdx]!;
+        const wr = rfftCos[twIdx]!;
+        const wi = rfftSin[twIdx]!;
         const evenIdx = start + k;
         const oddIdx = evenIdx + half;
-        const tr = wr * real[oddIdx]! - wi * imag[oddIdx]!;
-        const ti = wr * imag[oddIdx]! + wi * real[oddIdx]!;
-        real[oddIdx] = real[evenIdx]! - tr;
-        imag[oddIdx] = imag[evenIdx]! - ti;
-        real[evenIdx] = real[evenIdx]! + tr;
-        imag[evenIdx] = imag[evenIdx]! + ti;
+        const oRe = real[oddIdx]!;
+        const oIm = imag[oddIdx]!;
+        const tr = wr * oRe - wi * oIm;
+        const ti = wr * oIm + wi * oRe;
+        const eRe = real[evenIdx]!;
+        const eIm = imag[evenIdx]!;
+        real[oddIdx] = eRe - tr;
+        imag[oddIdx] = eIm - ti;
+        real[evenIdx] = eRe + tr;
+        imag[evenIdx] = eIm + ti;
       }
     }
+  }
+  const dcRe = real[0]! + imag[0]!;
+  powerOut[0] = dcRe * dcRe;
+  const fftCos = FFT_COS;
+  const fftSin = FFT_SIN;
+  for (let k = 1; k < NUM_FFT_HALF_BINS; k += 1) {
+    const mk = RFFT_HALF - k;
+    const rK = real[k]!;
+    const iK = imag[k]!;
+    const rM = real[mk]!;
+    const iM = imag[mk]!;
+    const eRe = 0.5 * (rK + rM);
+    const eIm = 0.5 * (iK - iM);
+    const oRe = 0.5 * (iK + iM);
+    const oIm = -0.5 * (rK - rM);
+    const wr = fftCos[k]!;
+    const wi = fftSin[k]!;
+    const xRe = eRe + wr * oRe - wi * oIm;
+    const xIm = eIm + wr * oIm + wi * oRe;
+    powerOut[k] = xRe * xRe + xIm * xIm;
   }
 }
 
@@ -395,9 +623,6 @@ export function extractSenseVoiceFeatures(pcm16k: Float32Array, metadata: SenseV
 
   const numFbankFrames = 1 + Math.floor((pcm16k.length - SENSEVOICE_FRAME_LENGTH_SAMPLES) / SENSEVOICE_FRAME_SHIFT_SAMPLES);
   const fbank = new Float32Array(numFbankFrames * SENSEVOICE_NUM_MEL_BINS);
-  const real = new Float64Array(SENSEVOICE_FFT_SIZE);
-  const imag = new Float64Array(SENSEVOICE_FFT_SIZE);
-  const power = new Float64Array(NUM_FFT_HALF_BINS);
 
   for (let t = 0; t < numFbankFrames; t += 1) {
     const offset = t * SENSEVOICE_FRAME_SHIFT_SAMPLES;
@@ -407,30 +632,24 @@ export function extractSenseVoiceFeatures(pcm16k: Float32Array, metadata: SenseV
     }
     const mean = sum / SENSEVOICE_FRAME_LENGTH_SAMPLES;
 
-    real.fill(0);
-    imag.fill(0);
+    SCRATCH_FRAME_512.fill(0, SENSEVOICE_FRAME_LENGTH_SAMPLES);
     const x0 = pcm16k[offset]! * PCM16_SCALE - mean;
-    real[0] = x0 * (1 - PRE_EMPHASIS_COEFF) * HAMMING_400[0]!;
+    SCRATCH_FRAME_512[0] = x0 * (1 - PRE_EMPHASIS_COEFF) * HAMMING_400[0]!;
     let xPrev = x0;
     for (let i = 1; i < SENSEVOICE_FRAME_LENGTH_SAMPLES; i += 1) {
       const xi = pcm16k[offset + i]! * PCM16_SCALE - mean;
-      real[i] = (xi - PRE_EMPHASIS_COEFF * xPrev) * HAMMING_400[i]!;
+      SCRATCH_FRAME_512[i] = (xi - PRE_EMPHASIS_COEFF * xPrev) * HAMMING_400[i]!;
       xPrev = xi;
     }
 
-    fft512InPlace(real, imag);
-    for (let k = 0; k < NUM_FFT_HALF_BINS; k += 1) {
-      const re = real[k]!;
-      const im = imag[k]!;
-      power[k] = re * re + im * im;
-    }
+    rfft512PowerInPlace(SCRATCH_FRAME_512, SCRATCH_POWER_256);
 
     const outOffset = t * SENSEVOICE_NUM_MEL_BINS;
     for (let b = 0; b < SENSEVOICE_NUM_MEL_BINS; b += 1) {
       const bin = MEL_FILTERS[b]!;
       let energy = 0;
       for (let j = 0; j < bin.weights.length; j += 1) {
-        energy += bin.weights[j]! * power[bin.start + j]!;
+        energy += bin.weights[j]! * SCRATCH_POWER_256[bin.start + j]!;
       }
       fbank[outOffset + b] = Math.log(Math.max(energy, LOG_MEL_FLOOR));
     }
@@ -473,44 +692,13 @@ function joinRawWords(words: readonly RawWordToken[]): string {
   return text;
 }
 
-/** 贪婪 CTC 去重、剥离控制标签并生成原生 60 ms 词级时间戳与分句片段。 */
-export function decodeSenseVoiceLogits(
-  logitsData: ArrayLike<number>,
-  numFrames: number,
-  vocabSize: number,
+function decodeSenseVoiceCollapsed(
+  collapsed: ReadonlyArray<{id: number; startFrame: number; endFrame: number}>,
   tokens: readonly string[],
   options: {lfrWindowShift?: number; audioDurationMs: number},
 ): SenseVoiceDecodeResult {
   const lfrWindowShift = options.lfrWindowShift ?? SENSEVOICE_DEFAULT_LFR_WINDOW_SHIFT;
   const maxMs = Number.isFinite(options.audioDurationMs) ? Math.max(0, Math.round(options.audioDurationMs)) : 0;
-  if (numFrames <= 0 || vocabSize <= 0) {
-    return {text: '', words: [], segments: []};
-  }
-
-  const collapsed: Array<{id: number; startFrame: number; endFrame: number}> = [];
-  let prevId = -1;
-  for (let t = 0; t < numFrames; t += 1) {
-    const rowOffset = t * vocabSize;
-    let bestId = 0;
-    let bestScore = logitsData[rowOffset]!;
-    for (let v = 1; v < vocabSize; v += 1) {
-      const score = logitsData[rowOffset + v]!;
-      if (score > bestScore) {
-        bestScore = score;
-        bestId = v;
-      }
-    }
-    if (bestId === prevId) {
-      if (bestId !== 0 && collapsed.length > 0) {
-        collapsed[collapsed.length - 1]!.endFrame = t + 1;
-      }
-      continue;
-    }
-    prevId = bestId;
-    if (bestId !== 0) {
-      collapsed.push({id: bestId, startFrame: t, endFrame: t + 1});
-    }
-  }
 
   let detectedLanguage: string | undefined;
   const rawWords: RawWordToken[] = [];
@@ -651,6 +839,72 @@ export function decodeSenseVoiceLogits(
   };
 }
 
+/** 贪婪 CTC 去重、剥离控制标签并生成原生 60 ms 词级时间戳与分句片段。 */
+export function decodeSenseVoiceLogits(
+  logitsData: ArrayLike<number>,
+  numFrames: number,
+  vocabSize: number,
+  tokens: readonly string[],
+  options: {lfrWindowShift?: number; audioDurationMs: number},
+): SenseVoiceDecodeResult {
+  if (numFrames <= 0 || vocabSize <= 0) {
+    return {text: '', words: [], segments: []};
+  }
+  const collapsed: Array<{id: number; startFrame: number; endFrame: number}> = [];
+  let prevId = -1;
+  for (let t = 0; t < numFrames; t += 1) {
+    const rowOffset = t * vocabSize;
+    let bestId = 0;
+    let bestScore = logitsData[rowOffset]!;
+    for (let v = 1; v < vocabSize; v += 1) {
+      const score = logitsData[rowOffset + v]!;
+      if (score > bestScore) {
+        bestScore = score;
+        bestId = v;
+      }
+    }
+    if (bestId === prevId) {
+      if (bestId !== 0 && collapsed.length > 0) {
+        collapsed[collapsed.length - 1]!.endFrame = t + 1;
+      }
+      continue;
+    }
+    prevId = bestId;
+    if (bestId !== 0) {
+      collapsed.push({id: bestId, startFrame: t, endFrame: t + 1});
+    }
+  }
+  return decodeSenseVoiceCollapsed(collapsed, tokens, options);
+}
+
+/** 直接对 ONNX 图内 ArgMax(axis=-1) 输出的 token IDs 执行 CTC 去重与词级时间戳解码。 */
+export function decodeSenseVoiceTokenIds(
+  tokenIds: ArrayLike<number | bigint>,
+  numFrames: number,
+  tokens: readonly string[],
+  options: {lfrWindowShift?: number; audioDurationMs: number},
+): SenseVoiceDecodeResult {
+  if (numFrames <= 0) {
+    return {text: '', words: [], segments: []};
+  }
+  const collapsed: Array<{id: number; startFrame: number; endFrame: number}> = [];
+  let prevId = -1;
+  for (let t = 0; t < numFrames; t += 1) {
+    const bestId = Number(tokenIds[t]!);
+    if (bestId === prevId) {
+      if (bestId !== 0 && collapsed.length > 0) {
+        collapsed[collapsed.length - 1]!.endFrame = t + 1;
+      }
+      continue;
+    }
+    prevId = bestId;
+    if (bestId !== 0) {
+      collapsed.push({id: bestId, startFrame: t, endFrame: t + 1});
+    }
+  }
+  return decodeSenseVoiceCollapsed(collapsed, tokens, options);
+}
+
 async function loadModelAssetsFromCache(cache?: SenseVoiceCachePort): Promise<{modelBytes: Uint8Array; tokensText: string}> {
   const activeCache = cache ?? (await createVideoAiModelCache()).cache;
   const [modelResp, tokensResp] = await Promise.all([
@@ -686,20 +940,31 @@ export async function createSenseVoiceSession(options: SenseVoiceSessionOptions 
   const numThreads = options.numThreads ?? localHighThroughputWasmThreads();
   const sessionOptions: Record<string, unknown> = {
     executionProviders: ['wasm'],
-    enableCpuMemArena: false,
+    enableCpuMemArena: true,
     enableMemPattern: true,
     executionMode: 'sequential',
   };
+  const optimized = appendSenseVoiceArgMaxNode(modelBytes);
+  const candidateBytes = optimized.bytes;
   let session: SenseVoiceInferenceSessionLike;
   if (options.createSession) {
-    session = await options.createSession(modelBytes, sessionOptions);
+    session = await options.createSession(candidateBytes, sessionOptions);
   } else {
     ort.env.wasm.numThreads = numThreads;
     const wasmPaths = options.resolveWasmPaths
       ? options.resolveWasmPaths()
       : resolveOnnxWasmAssetPaths(path => resolveExtensionAssetUrl(path), {leadingSlash: true});
     configureOnnxWasmBackend(ort.env.wasm, wasmPaths);
-    session = await ort.InferenceSession.create(modelBytes, sessionOptions);
+    if (optimized.appended) {
+      try {
+        session = await ort.InferenceSession.create(candidateBytes, sessionOptions);
+      } catch {
+        // 个别运行环境不支持图尾 ArgMax 时安全回退原模型 logits 路径。
+        session = await ort.InferenceSession.create(modelBytes, sessionOptions);
+      }
+    } else {
+      session = await ort.InferenceSession.create(modelBytes, sessionOptions);
+    }
   }
 
   let disposed = false;
@@ -730,6 +995,21 @@ export async function createSenseVoiceSession(options: SenseVoiceSessionOptions 
         language = new ort.Tensor('int32', Int32Array.from([langId]), [1]);
         textNorm = new ort.Tensor('int32', Int32Array.from([metadata.withItn]), [1]);
         outputs = await session.run({x, x_length: xLength, language, text_norm: textNorm});
+        const argmaxTensor = outputs[SENSEVOICE_ARGMAX_OUTPUT_NAME];
+        if (argmaxTensor) {
+          const aDims = argmaxTensor.dims;
+          const outFrames = aDims && aDims.length === 2 ? aDims[1]! : aDims && aDims.length === 1 ? aDims[0]! : argmaxTensor.data.length;
+          const decoded = decodeSenseVoiceTokenIds(argmaxTensor.data, outFrames, tokens, {
+            lfrWindowShift: metadata.lfrWindowShift,
+            audioDurationMs,
+          });
+          return {
+            ...decoded,
+            audioDurationMs,
+            inferenceMs: performance.now() - startedAt,
+            threads: numThreads,
+          };
+        }
         const logits = outputs.logits ?? Object.values(outputs)[0];
         if (!logits) {
           throw new Error('SenseVoice 推理未返回 logits 张量');
@@ -740,7 +1020,7 @@ export async function createSenseVoiceSession(options: SenseVoiceSessionOptions 
         }
         const outFrames = dims.length === 3 ? dims[1]! : dims[0]!;
         const vocabSize = dims.length === 3 ? dims[2]! : dims[1]!;
-        const decoded = decodeSenseVoiceLogits(logits.data, outFrames, vocabSize, tokens, {
+        const decoded = decodeSenseVoiceLogits(logits.data as ArrayLike<number>, outFrames, vocabSize, tokens, {
           lfrWindowShift: metadata.lfrWindowShift,
           audioDurationMs,
         });

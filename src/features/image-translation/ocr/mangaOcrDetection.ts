@@ -894,42 +894,113 @@ export async function runBubbleReOcrPass(
     signal: AbortSignal | undefined,
 ): Promise<NonNullable<MangaOcrPage['bubbles']>> {
     const bubbles: NonNullable<MangaOcrPage['bubbles']> = [];
-    let bubbleCanvas: OcrCanvas | undefined, bubbleCtx: OcrCanvas2dContext | null = null;
+    const pending: Array<{
+        bbox: {x0: number; y0: number; x1: number; y1: number};
+        width: number;
+        height: number;
+        scaledW: number;
+        scaledH: number;
+        results: MangaOcrItem[];
+        numericEvidence: MangaOcrItem[];
+    }> = [];
+    for (const bbox of boxes) {
+        assertMangaOcrActive(signal);
+        if (shouldSkipMangaBubbleReOcr(bbox, page.results, pixels, canvas.width, canvas.height)) {
+            if (insideMangaBubbleItems(bbox, page.results).length) bubbles.push({bbox, results: []});
+            continue;
+        }
+        const width = bbox.x1 - bbox.x0, height = bbox.y1 - bbox.y0;
+        const scale = Math.min(3, 1536 / Math.max(width, height));
+        pending.push({
+            bbox,
+            width,
+            height,
+            scaledW: Math.max(1, Math.round(width * scale)),
+            scaledH: Math.max(1, Math.round(height * scale)),
+            results: [],
+            numericEvidence: [],
+        });
+    }
+    if (!pending.length) return bubbles;
+
+    const ATLAS_MAX_SIDE = 2048;
+    const ATLAS_GAP = 8;
+    let atlasCanvas: OcrCanvas | undefined, atlasCtx: OcrCanvas2dContext | null = null;
     try {
-        for (const bbox of boxes) {
+        let index = 0;
+        while (index < pending.length) {
             assertMangaOcrActive(signal);
-            if (shouldSkipMangaBubbleReOcr(bbox, page.results, pixels, canvas.width, canvas.height)) {
-                if (insideMangaBubbleItems(bbox, page.results).length) bubbles.push({bbox, results: []});
-                continue;
+            const packed: Array<{entry: typeof pending[number]; x: number; y: number}> = [];
+            let curX = 0, curY = 0, rowH = 0, maxX = 0;
+            while (index < pending.length) {
+                const entry = pending[index]!;
+                const nextW = packed.length === 0 ? entry.scaledW : entry.scaledW;
+                if (packed.length > 0 && curX + nextW > ATLAS_MAX_SIDE) {
+                    curX = 0;
+                    curY += rowH + ATLAS_GAP;
+                    rowH = 0;
+                }
+                if (packed.length > 0 && curY + entry.scaledH > ATLAS_MAX_SIDE) break;
+                packed.push({entry, x: curX, y: curY});
+                curX += entry.scaledW + ATLAS_GAP;
+                if (curX - ATLAS_GAP > maxX) maxX = curX - ATLAS_GAP;
+                if (entry.scaledH > rowH) rowH = entry.scaledH;
+                index++;
             }
-            const width = bbox.x1 - bbox.x0, height = bbox.y1 - bbox.y0;
-            const scale = Math.min(3, 1536 / Math.max(width, height));
-            if (!bubbleCanvas) {
-                bubbleCanvas = createOcrCanvas();
-                bubbleCtx = getOcr2dContext(bubbleCanvas, {willReadFrequently: true});
-                if (!bubbleCtx) throw new Error('浏览器不支持图片处理');
+            const atlasW = Math.max(1, maxX);
+            const atlasH = Math.max(1, curY + rowH);
+            if (!atlasCanvas) {
+                atlasCanvas = createOcrCanvas();
+                atlasCtx = getOcr2dContext(atlasCanvas, {willReadFrequently: true});
+                if (!atlasCtx) throw new Error('浏览器不支持图片处理');
             }
-            bubbleCanvas.width = Math.round(width * scale);
-            bubbleCanvas.height = Math.round(height * scale);
-            bubbleCtx!.imageSmoothingEnabled = true;
-            bubbleCtx!.imageSmoothingQuality = 'high';
-            bubbleCtx!.drawImage(canvas, bbox.x0, bbox.y0, width, height, 0, 0, bubbleCanvas.width, bubbleCanvas.height);
-            const result = await recognizeManga(bubbleCanvas);
-            const sx = bubbleCanvas.width / width, sy = bubbleCanvas.height / height;
-            const restore = (item: MangaOcrItem) => ({
-                ...item,
-                box: {x: bbox.x0 + item.box.x / sx, y: bbox.y0 + item.box.y / sy, width: item.box.width / sx, height: item.box.height / sy},
-            });
-            bubbles.push({
-                bbox,
-                results: result.results.map(restore),
-                ...(result.numericEvidence?.length ? {numericEvidence: result.numericEvidence.map(restore)} : {}),
-            });
+            atlasCanvas.width = atlasW;
+            atlasCanvas.height = atlasH;
+            if (packed.length > 1) {
+                atlasCtx!.fillStyle = '#fff';
+                atlasCtx!.fillRect(0, 0, atlasW, atlasH);
+            }
+            atlasCtx!.imageSmoothingEnabled = true;
+            atlasCtx!.imageSmoothingQuality = 'high';
+            for (const slot of packed) {
+                atlasCtx!.drawImage(canvas, slot.entry.bbox.x0, slot.entry.bbox.y0, slot.entry.width, slot.entry.height, slot.x, slot.y, slot.entry.scaledW, slot.entry.scaledH);
+            }
+            const result = await recognizeManga(atlasCanvas);
+            const assign = (item: MangaOcrItem, target: 'results' | 'numericEvidence') => {
+                const cx = item.box.x + item.box.width / 2;
+                const cy = item.box.y + item.box.height / 2;
+                const slot = packed.find(s => cx >= s.x && cx < s.x + s.entry.scaledW && cy >= s.y && cy < s.y + s.entry.scaledH);
+                if (!slot) return;
+                const sx = slot.entry.scaledW / slot.entry.width;
+                const sy = slot.entry.scaledH / slot.entry.height;
+                const x0 = Math.max(slot.x, item.box.x);
+                const y0 = Math.max(slot.y, item.box.y);
+                const x1 = Math.min(slot.x + slot.entry.scaledW, item.box.x + item.box.width);
+                const y1 = Math.min(slot.y + slot.entry.scaledH, item.box.y + item.box.height);
+                slot.entry[target].push({
+                    ...item,
+                    box: {
+                        x: slot.entry.bbox.x0 + (x0 - slot.x) / sx,
+                        y: slot.entry.bbox.y0 + (y0 - slot.y) / sy,
+                        width: Math.max(0, (x1 - x0) / sx),
+                        height: Math.max(0, (y1 - y0) / sy),
+                    },
+                });
+            };
+            for (const item of result.results) assign(item, 'results');
+            for (const item of result.numericEvidence ?? []) assign(item, 'numericEvidence');
+            for (const slot of packed) {
+                bubbles.push({
+                    bbox: slot.entry.bbox,
+                    results: slot.entry.results,
+                    ...(slot.entry.numericEvidence.length ? {numericEvidence: slot.entry.numericEvidence} : {}),
+                });
+            }
         }
     } finally {
-        if (bubbleCanvas) {
-            bubbleCanvas.width = 0;
-            bubbleCanvas.height = 0;
+        if (atlasCanvas) {
+            atlasCanvas.width = 0;
+            atlasCanvas.height = 0;
         }
     }
     return bubbles;

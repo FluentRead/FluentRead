@@ -500,6 +500,7 @@ describe('Kokoro worker synthesize-stream zero-copy Transferable Float32Array', 
             {text: 'Bonjour', language: 'fr-FR', generation: 1, utteranceId: 'u'},
             () => undefined,
         )).rejects.toThrow('暂不支持');
+        ttsMod.disposeLocalTtsWorker();
         workerMocks.isCached.mockResolvedValueOnce(false);
         await expect(ttsMod.synthesizeLocalTtsStream(
             {text: 'Hi', language: 'en-US', generation: 1, utteranceId: 'u'},
@@ -516,7 +517,8 @@ describe('Kokoro worker synthesize-stream zero-copy Transferable Float32Array', 
         expect(minimalReceived[0]?.generation).toBe(1);
         expect(minimalReceived[0]?.utteranceId).toBe(String(minimalReceived[0]?.requestId));
 
-        // 缓存检查返回后中途取消（异步微任务后静默置位 aborted，覆盖 awaitCancellable 返回后的 line 437 守卫）。
+        // 缓存检查返回后中途取消（冷 Worker 下异步微任务后静默置位 aborted）。
+        ttsMod.disposeLocalTtsWorker();
         const silentLateSignal = {aborted: false, addEventListener: vi.fn(), removeEventListener: vi.fn()};
         workerMocks.isCached.mockImplementationOnce(async () => {
             await Promise.resolve();
@@ -529,7 +531,7 @@ describe('Kokoro worker synthesize-stream zero-copy Transferable Float32Array', 
             silentLateSignal as unknown as AbortSignal,
         )).rejects.toThrow('取消');
 
-        // 流式返回首片后静默置位 aborted（覆盖 onChunk 内 line 453 丢弃后续分片与 runSerial 后 line 460 抛中止错误）。
+        // 流式返回首片后静默置位 aborted（覆盖 onChunk 内丢弃后续分片与 runSerial 后抛中止错误）。
         const silentMidSignal = {aborted: false, addEventListener: vi.fn(), removeEventListener: vi.fn()};
         const silentMidChunks: LocalTtsStreamChunkPacket[] = [];
         await expect(ttsMod.synthesizeLocalTtsStream(
@@ -543,6 +545,7 @@ describe('Kokoro worker synthesize-stream zero-copy Transferable Float32Array', 
         expect(silentMidChunks).toHaveLength(1);
 
         // 缓存检查返回后中途 disposeLocalTtsWorker（覆盖 generation !== cancellationGeneration）。
+        ttsMod.disposeLocalTtsWorker();
         workerMocks.isCached.mockImplementationOnce(async () => {
             ttsMod.disposeLocalTtsWorker();
             return true;
@@ -583,6 +586,141 @@ describe('Kokoro worker synthesize-stream zero-copy Transferable Float32Array', 
         )).rejects.toThrow('正在清除');
         finishRemove();
         await removing;
+
+        // streamAudioCache 16 条上限淘汰、重复命中、超大块跳过缓存与租约 evict 回调。
+        const {sharedLocalModelResidency} = await import('@/src/shared/onnx/modelResidency');
+        ttsMod.acquireLocalTtsLease('test-lease-1', 60_000);
+        ttsMod.releaseLocalTtsLease('test-lease-1');
+        ttsMod.acquireLocalTtsLease('test-lease-2');
+        ttsMod.releaseLocalTtsLease('test-lease-2');
+        expect(sharedLocalModelResidency.evictIdle(0)).toBeGreaterThanOrEqual(0);
+        const replayChunks: LocalTtsStreamChunkPacket[] = [];
+        for (let i = 0; i < 18; i += 1) {
+            await ttsMod.synthesizeLocalTtsStream(
+                {text: `evict-${i}`, language: 'en-US', generation: 1, utteranceId: `ev-${i}`},
+                () => undefined,
+            );
+        }
+        const hitRes = await ttsMod.synthesizeLocalTtsStream(
+            {text: 'evict-17', language: 'en-US', generation: 2, utteranceId: 'ev-hit'},
+            (packet) => replayChunks.push(packet),
+        );
+        expect(hitRes.chunks).toBe(1);
+        expect(replayChunks).toHaveLength(1);
+        expect(replayChunks[0]?.generation).toBe(2);
+
+        // Oversize (>8 MiB) PCM chunk disables caching cleanly without failing playback.
+        const oversizeChunks: LocalTtsStreamChunkPacket[] = [];
+        const oversizeWorker = createdWorkers.at(-1)!;
+        const origPost = (oversizeWorker.postMessage as (message: Record<string, unknown>) => void).bind(oversizeWorker);
+        oversizeWorker.postMessage = vi.fn((message: Record<string, unknown>) => {
+            if (message.type === 'synthesize-stream' && message.text === 'oversize-stream') {
+                const requestId = message.requestId as number;
+                queueMicrotask(() => {
+                    oversizeWorker.onmessage?.({
+                        data: {
+                            requestId,
+                            success: true,
+                            kind: 'chunk',
+                            generation: message.generation,
+                            utteranceId: message.utteranceId,
+                            chunkIndex: 0,
+                            isFinalChunk: true,
+                            pcm: new Float32Array(2 * 1024 * 1024 + 16),
+                            samplingRate: 24_000,
+                            cue: {startChar: 0, endChar: 4, startTime: 0, endTime: 1},
+                            backend: 'wasm',
+                        },
+                    } as MessageEvent);
+                    oversizeWorker.onmessage?.({
+                        data: {requestId, success: true, kind: 'done', generation: message.generation, utteranceId: message.utteranceId, backend: 'wasm'},
+                    } as MessageEvent);
+                });
+                return;
+            }
+            origPost(message);
+        }) as typeof oversizeWorker.postMessage;
+        const overRes = await ttsMod.synthesizeLocalTtsStream(
+            {text: 'oversize-stream', language: 'en-US', generation: 1, utteranceId: 'ov-1'},
+            (packet) => oversizeChunks.push(packet),
+        );
+        expect(overRes.chunks).toBe(1);
+        expect(oversizeChunks).toHaveLength(1);
+
+        // Byte-budget eviction (two 5 MiB streams) + replay hit with phonemes & backend + whitespace-only text (cacheKey === null).
+        const origPost2 = (oversizeWorker.postMessage as (message: Record<string, unknown>) => void).bind(oversizeWorker);
+        oversizeWorker.postMessage = vi.fn((message: Record<string, unknown>) => {
+            if (message.type === 'synthesize-stream' && typeof message.text === 'string' && message.text.startsWith('big5-')) {
+                const requestId = message.requestId as number;
+                queueMicrotask(() => {
+                    oversizeWorker.onmessage?.({
+                        data: {
+                            requestId,
+                            success: true,
+                            kind: 'chunk',
+                            generation: message.generation,
+                            utteranceId: message.utteranceId,
+                            chunkIndex: 0,
+                            isFinalChunk: true,
+                            pcm: new Float32Array(1_250_000),
+                            samplingRate: 24_000,
+                            cue: {startChar: 0, endChar: 4, startTime: 0, endTime: 1},
+                            phonemes: 'ph-big',
+                            backend: 'wasm',
+                        },
+                    } as MessageEvent);
+                    oversizeWorker.onmessage?.({
+                        data: {requestId, success: true, kind: 'done', generation: message.generation, utteranceId: message.utteranceId, backend: 'wasm'},
+                    } as MessageEvent);
+                });
+                return;
+            }
+            origPost2(message);
+        }) as typeof oversizeWorker.postMessage;
+        await ttsMod.synthesizeLocalTtsStream({text: 'big5-a', language: 'en-US', generation: 1, utteranceId: 'b5a'}, () => undefined);
+        await ttsMod.synthesizeLocalTtsStream({text: 'big5-b', language: 'en-US', generation: 1, utteranceId: 'b5b'}, () => undefined);
+        const b5Replay: LocalTtsStreamChunkPacket[] = [];
+        await ttsMod.synthesizeLocalTtsStream({text: 'big5-b', language: 'en-US', generation: 3, utteranceId: 'b5b-hit'}, (p) => b5Replay.push(p));
+        expect(b5Replay[0]?.phonemes).toBe('ph-big');
+        expect(b5Replay[0]?.backend).toBe('wasm');
+
+        // Replay hit without phonemes or backend fields exercises false branches cleanly.
+        const origPost3 = (oversizeWorker.postMessage as (message: Record<string, unknown>) => void).bind(oversizeWorker);
+        oversizeWorker.postMessage = vi.fn((message: Record<string, unknown>) => {
+            if (message.type === 'synthesize-stream' && message.text === 'minimal-replay') {
+                const requestId = message.requestId as number;
+                queueMicrotask(() => {
+                    oversizeWorker.onmessage?.({
+                        data: {
+                            requestId,
+                            success: true,
+                            kind: 'chunk',
+                            generation: message.generation,
+                            utteranceId: message.utteranceId,
+                            chunkIndex: 0,
+                            isFinalChunk: true,
+                            pcm: new Float32Array([0.1, 0.2]),
+                            samplingRate: 24_000,
+                            cue: {startChar: 0, endChar: 4, startTime: 0, endTime: 0.1},
+                        },
+                    } as MessageEvent);
+                    oversizeWorker.onmessage?.({
+                        data: {requestId, success: true, kind: 'done', generation: message.generation, utteranceId: message.utteranceId},
+                    } as MessageEvent);
+                });
+                return;
+            }
+            origPost3(message);
+        }) as typeof oversizeWorker.postMessage;
+        await ttsMod.synthesizeLocalTtsStream({text: 'minimal-replay', language: 'en-US', generation: 1, utteranceId: 'mr1'}, () => undefined);
+        const mrReplay: LocalTtsStreamChunkPacket[] = [];
+        await ttsMod.synthesizeLocalTtsStream({text: 'minimal-replay', language: 'en-US', generation: 2, utteranceId: 'mr2'}, (p) => mrReplay.push(p));
+        expect(mrReplay[0]?.phonemes).toBeUndefined();
+        expect(mrReplay[0]?.backend).toBeUndefined();
+
+        // Whitespace-only text bypasses stream cache cleanly (cacheKey === null) and exercises immediateFirstChunk + non-finite speed fallback.
+        const blankRes = await ttsMod.synthesizeLocalTtsStream({text: '   ', language: 'en-US', speed: Number.NaN, generation: 1, utteranceId: 'blank', immediateFirstChunk: true}, () => undefined);
+        expect(blankRes.chunks).toBe(1);
 
         ttsMod.disposeLocalTtsWorker();
     });

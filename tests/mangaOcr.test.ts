@@ -111,10 +111,10 @@ describe('原识别完成后的弱连接检测框补救',()=>{
         expect(f.raw).toEqual([{text:'O HE C N T',confidence:.69,box:{x:0,y:4,width:200,height:192}}]);
         expect(f.run).toHaveBeenCalledOnce();expect(mocks.recognize).toHaveBeenCalledOnce();
         expect(mocks.retryRecognition.mock.calls.map(call=>[call[1],call[3],call[4]])).toEqual([
-            [[{x:0,y:0,width:104,height:20}],'per-box',{recBatchSize:1}],
-            [[{x:0,y:0,width:108,height:24}],'per-box',{recBatchSize:1}],
+            [[{x:0,y:0,width:104,height:20}],'per-box',undefined],
+            [[{x:0,y:0,width:108,height:24}],'per-box',undefined],
         ]);
-        expect(mocks.contexts.flatMap(ctx=>ctx.getImageData.mock.calls)).toEqual([[0,0,200,200]]);
+        expect(mocks.contexts[0].getImageData.mock.calls).toEqual([[0,0,200,200]]);
         expect(mocks.contexts[1].drawImage).toHaveBeenCalledWith(mocks.canvases[0],36,66,104,20,0,0,104,20);
         expect(mocks.contexts[2].drawImage).toHaveBeenCalledWith(mocks.canvases[0],34,64,108,24,0,0,108,24);
         expect(f.pixels).toEqual(pixels);expect(f.data).toEqual(probabilities);expect(f.service.detector.detectionCore.takeRefinements()).toEqual([]);
@@ -275,7 +275,6 @@ describe('原图长框中的旋转标签',()=>{
             if(mode==='context'&&mocks.canvases.length===2)vi.mocked(canvas.getContext).mockReturnValue(null);
             return canvas;
         });
-        let localBubbleCalls=0;
         mocks.recognize.mockImplementation(async function(this:any,canvas:HTMLCanvasElement){
             await this.detector.run(canvas);
             if(canvas.width===width){
@@ -283,7 +282,7 @@ describe('原图长框中的旋转标签',()=>{
                 if(mode==='local')return {results:[coarse,{text:'27',confidence:.993,box:{x:157,y:220,width:14,height:10}}]};
                 return {results:[coarse]};
             }
-            if(mode==='local'&&canvas.width!==360)return {results:[{text:++localBubbleCalls===1?'42':'SIDE',confidence:.994,box:{x:15,y:21,width:36,height:18}}]};
+            if(mode==='local'&&canvas.width!==360)return {results:[{text:'42',confidence:.994,box:{x:15,y:21,width:36,height:18}},{text:'SIDE',confidence:.994,box:{x:135+8+15,y:21,width:36,height:18}}]};
             if(mocks.contexts.at(-1).rotate.mock.calls[0][0]>0){
                 if(mode==='cancel')abort!.abort();
                 return {results:[{text:'9 L',confidence:.79,box:{x:161,y:46,width:68,height:20}}]};
@@ -299,7 +298,7 @@ describe('原图长框中的旋转标签',()=>{
             const page=await port.recognize('spine',options);
             expect(page.results).toEqual([{text:'PANEL 9',confidence:.995,quarterTurn:-1,box:{x:97,y:149,width:20,height:68}}]);
             expect(mocks.detectionRun).toHaveBeenCalledTimes(3);
-            expect(mocks.contexts.flatMap(context=>context.getImageData.mock.calls)).toEqual([[0,0,width,height]]);
+            expect(mocks.contexts[0].getImageData.mock.calls).toEqual([[0,0,width,height]]);
             expect(mocks.contexts[1].translate).toHaveBeenCalledWith(340,32);
             expect(mocks.contexts[1].rotate).toHaveBeenCalledWith(Math.PI/2);
             expect(mocks.contexts[2].translate).toHaveBeenCalledWith(20,82);
@@ -338,7 +337,7 @@ describe('原图长框中的旋转标签',()=>{
             expect(page.numericEvidence?.map(item=>item.text)).toEqual(['27']);
             expect(page.bubbles?.map(item=>item.results.map(line=>line.text))).toEqual([['42'],['SIDE']]);
             expect(page.bubbles?.[0].numericEvidence?.[0].text).toBe('42');
-            expect(mocks.recognize).toHaveBeenCalledTimes(5);
+            expect(mocks.recognize).toHaveBeenCalledTimes(4);
         }finally{await port.destroy();}
     });
 
@@ -1258,7 +1257,7 @@ describe('漫画本地神经 OCR 会话',()=>{
         mocks.recognize.mockResolvedValueOnce(page);
         mocks.retryRecognition.mockImplementationOnce(async(canvas,boxes,_dict,strategy,options)=>{
             expect(canvas).toBe(mocks.canvases[3]);expect(canvas).toMatchObject({width:150,height:20});
-            expect(boxes).toEqual([{x:0,y:0,width:150,height:20}]);expect(strategy).toBe('per-box');expect(options.recBatchSize).toBe(1);
+            expect(boxes).toEqual([{x:0,y:0,width:150,height:20}]);expect(strategy).toBe('per-box');expect(options.recBatchSize).toBeUndefined();
             return [{text:'actual improved model output',confidence:.995,box:boxes[0]}];
         });
         const port=await createBrowserMangaOcr(),result=await port.recognize('image',{flatten:true,noCache:true,strategy:'per-box'});
@@ -1369,7 +1368,7 @@ describe('漫画本地神经 OCR 会话',()=>{
             expect(canvas).toBe(mocks.canvases[0]);expect(canvas).toMatchObject({width:200,height:200});
             expect(boxes).toEqual([source[4].box,source[6].box,source[7].box,source[3].box]);
             expect(dict).toBe(dictionary);expect(strategy).toBe('per-box');
-            expect(options).toEqual({flatten:true,noCache:true,strategy:'per-box',recBatchSize:1});
+            expect(options).toEqual({flatten:true,noCache:true,strategy:'per-box'});
             return [...boxes.map((box:typeof source[0]['box'])=>({text:'improved '+box.x,confidence:.98,box:{...box}})),
                 {text:'new artwork false positive',confidence:1,box:{x:3,y:3,width:20,height:60}}];
         });
@@ -3213,5 +3212,103 @@ describe('438 类英文 INT8 懒加载二级会话与按页路由', () => {
         expect(mocks.cpuCreate).toHaveBeenCalledWith(expect.any(ArrayBuffer), expect.objectContaining({executionProviders: ['wasm'], graphOptimizationLevel: 'all'}));
         await port.destroy();
     });
+});
+
+it('runBubbleReOcrPass wraps rows and splits atlases exceeding 2048px', async () => {
+    const {runBubbleReOcrPass} = await import('@/src/features/image-translation/ocr/mangaOcrDetection');
+    const drawImage = vi.fn(), fillRect = vi.fn();
+    const mockCanvas = {width: 1000, height: 1000, getContext: () => ({drawImage, fillRect, fillStyle: '', imageSmoothingEnabled: false, imageSmoothingQuality: 'low'})} as unknown as OffscreenCanvas;
+    const pixels = new Uint8ClampedArray(1000 * 1000 * 4).fill(0);
+    for (let i = 3; i < pixels.length; i += 4) pixels[i] = 255;
+    const boxes = [{x0: 0, y0: 0, x1: 400, y1: 400}, {x0: 410, y0: 0, x1: 810, y1: 400}];
+    const recognize = vi.fn(async () => ({results: [
+        {text: 'B', confidence: 0.9, box: {x: 10, y: 10, width: 20, height: 20}},
+        {text: 'OUT', confidence: 0.9, box: {x: 1990, y: 1990, width: 10, height: 10}},
+    ]}));
+    const result = await runBubbleReOcrPass(mockCanvas, pixels, boxes, {results: []}, recognize, undefined);
+    expect(recognize).toHaveBeenCalledTimes(2);
+    expect(result).toHaveLength(2);
+    // Cover row wrap where second row is narrower than first row (curX - ATLAS_GAP <= maxX)
+    const wideThenNarrow = [{x0: 0, y0: 0, x1: 600, y1: 120}, {x0: 0, y0: 130, x1: 600, y1: 250}, {x0: 0, y0: 260, x1: 200, y1: 380}];
+    const wrapRes = await runBubbleReOcrPass(mockCanvas, pixels, wideThenNarrow, {results: []}, recognize, undefined);
+    expect(wrapRes).toHaveLength(3);
+    // Cover empty pending list (atlasCanvas never created)
+    const emptyRes = await runBubbleReOcrPass(mockCanvas, pixels, [], {results: []}, recognize, undefined);
+    expect(emptyRes).toEqual([]);
+    // Cover pre-aborted signal inside try before atlasCanvas creation (finally atlasCanvas falsy branch)
+    let abortReads = 0;
+    const lateAbort = {get aborted() { return ++abortReads > boxes.length; }} as AbortSignal;
+    await expect(runBubbleReOcrPass(mockCanvas, pixels, boxes, {results: []}, recognize, lateAbort)).rejects.toMatchObject({name: 'AbortError'});
+});
+
+it('directSource 走 compact CTC 三输出解码并触发空格歧义复核', async () => {
+    const {MANGA_REC_ARGMAX_OUTPUT, MANGA_REC_MAXPROB_OUTPUT, MANGA_REC_SPACEPROB_OUTPUT} = await import('@/src/features/image-translation/ocr/mangaRecognitionShapes');
+    const w = 160, h = 64;
+    const pixels = new Uint8ClampedArray(w * h * 4);
+    for (let i = 0; i < pixels.length; i += 4) pixels.set([245, 245, 245, 255], i);
+    for (let y = 16; y < 48; y++) for (let x = 20; x < 140; x++) if (x % 10 < 4) pixels.set([20, 20, 20, 255], (y * w + x) * 4);
+    const origCreate = vi.mocked(document.createElement).getMockImplementation()!;
+    vi.mocked(document.createElement).mockImplementation((() => {
+        const c = origCreate('canvas');
+        mocks.contexts.at(-1).getImageData.mockReturnValue({data: pixels});
+        return c;
+    }) as typeof document.createElement);
+    const seqLen = 6;
+    const dispose = vi.fn();
+    const recRun = vi.fn(async () => ({
+        [MANGA_REC_ARGMAX_OUTPUT]: {dims: [1, seqLen], data: BigInt64Array.from([1n, 0n, 2n, 0n, 0n, 1n]), dispose},
+        [MANGA_REC_MAXPROB_OUTPUT]: {dims: [1, seqLen], data: new Float32Array(seqLen).fill(0.95), dispose},
+        [MANGA_REC_SPACEPROB_OUTPUT]: {dims: [1, seqLen], data: Float32Array.from([0.01, 0.35, 0.01, 0.01, 0.01, 0.01]), dispose},
+    }));
+    const recSession = {
+        run: recRun,
+        release: vi.fn(),
+        inputNames: ['x'],
+        outputNames: [MANGA_REC_ARGMAX_OUTPUT, MANGA_REC_MAXPROB_OUTPUT, MANGA_REC_SPACEPROB_OUTPUT],
+        inputMetadata: [{shape: [-1, 3, 48, -1]}],
+    };
+    mocks.sessions = [{run: vi.fn(), release: vi.fn(), outputNames: ['probability']}, recSession];
+    const port = await createBrowserMangaOcr();
+    const recognitor = mocks.recognitors.at(-1);
+    const dict = ['', 'A', 'B', ' '];
+    recognitor.dictionary = dict;
+    recognitor.options.charactersDictionary = dict;
+    recognitor.session = recSession;
+    recognitor.runInference = vi.fn();
+    mocks.recognize.mockImplementationOnce(async (canvas: unknown) => ({
+        results: await recognitor.run(canvas, [{x: 16, y: 12, width: 128, height: 40}], dict, 'per-box', {spaceRecovery: true}),
+    }));
+    const page = await port.recognize('compact-ctc', {flatten: true, noCache: true, strategy: 'per-box', profile: 'image', sourceLanguage: 'en', decodedImage: {naturalWidth: w, naturalHeight: h} as HTMLImageElement});
+    expect(recRun).toHaveBeenCalledOnce();
+    expect(dispose).toHaveBeenCalledTimes(3);
+    expect(page.results.length).toBeGreaterThanOrEqual(1);
+    // Cover 1D argmax dims + ambiguity spaceRecovery refineDirectRow + outputNames missing
+    const recRun1d = vi.fn(async () => ({
+        [MANGA_REC_ARGMAX_OUTPUT]: {dims: [seqLen], data: BigInt64Array.from([1n, 0n, 2n, 0n, 0n, 1n]), dispose},
+        [MANGA_REC_MAXPROB_OUTPUT]: {dims: [seqLen], data: new Float32Array(seqLen).fill(0.95), dispose},
+        [MANGA_REC_SPACEPROB_OUTPUT]: {dims: [seqLen], data: Float32Array.from([0.0, 0.35, 0.0, 0.0, 0.0, 0.0]), dispose},
+    }));
+    const recSession1d = {
+        run: recRun1d,
+        release: vi.fn(),
+        inputNames: ['x'],
+        outputNames: [MANGA_REC_ARGMAX_OUTPUT, MANGA_REC_MAXPROB_OUTPUT, MANGA_REC_SPACEPROB_OUTPUT],
+        inputMetadata: [{shape: [1, 3, 48, -1]}],
+    };
+    recognitor.session = recSession1d;
+    mocks.recognize.mockImplementationOnce(async (canvas: unknown) => ({
+        results: await recognitor.run(canvas, [{x: 16, y: 12, width: 128, height: 40}], dict, 'per-box', {spaceRecovery: true}),
+    }));
+    await port.recognize('compact-ctc-1d', {flatten: true, noCache: true, strategy: 'per-box', profile: 'image', sourceLanguage: 'en', decodedImage: {naturalWidth: w, naturalHeight: h} as HTMLImageElement});
+    expect(recRun1d).toHaveBeenCalledOnce();
+    // Cover withDirectCropSource false branch (0x0 crop)
+    let svc: any;
+    mocks.recognize.mockImplementationOnce(function (this: any) { svc = this; return {results: []}; });
+    await port.recognize('capture-crop-svc', {flatten: true, noCache: true, strategy: 'per-box', profile: 'image', decodedImage: {naturalWidth: w, naturalHeight: h} as HTMLImageElement});
+    mocks.recognize.mockImplementationOnce(async () => ({results: []}));
+    await svc.recognizeCropManga({width: 0, height: 0, getContext: () => null}, {flatten: true, noCache: true, strategy: 'per-box'});
+    // Cover MangaDetection.run when pagePixelsForDetection is unset
+    await svc.detector.run({width: 0, height: 0});
+    await port.destroy();
 });
 

@@ -7,7 +7,8 @@
  * 旋转短标签：先在原图上尝试逐列恢复。实际写入成功才告知绘制方保留这个修补结果，避免后续均匀填色覆盖书脊底纹。
  * 模块边界：不读取网页 DOM、不上传图像、不翻译文字；均匀气泡无需加载模型，最后的译文排版由 mangaRendering 处理，模型生成内容始终局限于检测文字蒙版。
  */
-import {localInferenceLimits, localWasmThreads, paceLocalInference} from '@/src/shared/onnx/resources';
+import {localCooperativePacerOptions, localHighThroughputWasmThreads, localInferenceLimits, paceLocalInference} from '@/src/shared/onnx/resources';
+import {resolveWebGpuSessionOptions} from '../ocr/modelRouter';
 import {localModelIdleMs} from '@/src/shared/onnx/modelResidency';
 import {mangaInferenceClient, mangaExtensionUrl, type MangaPatch} from '../runtime/offscreen/mangaInferenceClient';
 import {probeWebGpu} from '@/src/shared/onnx/webgpu';
@@ -58,6 +59,8 @@ function uniformMaskAlpha(pixels: Uint8ClampedArray, width: number, height: numb
     return alpha;
 }
 
+const snapLamaBucket = (side: number): number => side <= 128 ? 128 : side <= 256 ? 256 : side <= 384 ? 384 : 512;
+
 /** 识别框已有字形留白，蒙版按原始行分别构造，避免把整个段落之间的画面也擦除。 */
 export function createMangaPatch(pixels: Uint8ClampedArray, width: number, height: number, region: MangaRegion, protection?:MangaAlphaProtection): PatchMapping {
     const box = region.bbox, padding = Math.max(24, Math.round(region.fontSize));
@@ -66,8 +69,8 @@ export function createMangaPatch(pixels: Uint8ClampedArray, width: number, heigh
     const sourceHeight = Math.min(height, Math.ceil(box.y1) + padding) - top;
     const scale = Math.min(1, 512 / Math.max(sourceWidth, sourceHeight));
     const contentWidth = Math.max(1, Math.round(sourceWidth * scale)), contentHeight = Math.max(1, Math.round(sourceHeight * scale));
-    const patchWidth = Math.ceil(contentWidth / 64) * 64;
-    const patchHeight = Math.ceil(contentHeight / 64) * 64;
+    const patchWidth = snapLamaBucket(contentWidth);
+    const patchHeight = snapLamaBucket(contentHeight);
     const count = patchWidth * patchHeight;
     const image = new Float32Array(count * 3), mask = new Float32Array(count);
     const inv255 = 1 / 255, count2 = count * 2;
@@ -554,6 +557,55 @@ function regionFootprint(region: MangaRegion, width: number, height: number) {
     return {x0, y0, x1, y1};
 }
 
+/** 将空间邻近且合并后仍落入 <=512×512 窗口的纹理区域合并为单次多掩码 LaMa 推理组。 */
+function coalescePendingMangaRegions(pending: MangaRegion[], width: number, height: number): MangaRegion[] {
+    if (pending.length <= 1) return pending;
+    const groups: Array<{regions: MangaRegion[]; union: OcrLine['bbox']; pad: number}> = [];
+    for (const region of pending) {
+        const pad = Math.max(24, Math.round(region.fontSize));
+        const fp = regionFootprint(region, width, height);
+        const match = groups.find(group => {
+            const ux0 = Math.min(group.union.x0, fp.x0);
+            const uy0 = Math.min(group.union.y0, fp.y0);
+            const ux1 = Math.max(group.union.x1, fp.x1);
+            const uy1 = Math.max(group.union.y1, fp.y1);
+            return ux1 - ux0 <= 512 && uy1 - uy0 <= 512;
+        });
+        if (match) {
+            match.regions.push(region);
+            match.union = {
+                x0: Math.min(match.union.x0, fp.x0),
+                y0: Math.min(match.union.y0, fp.y0),
+                x1: Math.max(match.union.x1, fp.x1),
+                y1: Math.max(match.union.y1, fp.y1),
+            };
+            match.pad = Math.max(match.pad, pad);
+        } else {
+            groups.push({regions: [region], union: fp, pad});
+        }
+    }
+    return groups.map(group => {
+        if (group.regions.length === 1) return group.regions[0]!;
+        let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+        let maxFontSize = 0;
+        const sourceBoxes: OcrLine['bbox'][] = [];
+        for (const r of group.regions) {
+            x0 = Math.min(x0, r.bbox.x0);
+            y0 = Math.min(y0, r.bbox.y0);
+            x1 = Math.max(x1, r.bbox.x1);
+            y1 = Math.max(y1, r.bbox.y1);
+            if (r.fontSize > maxFontSize) maxFontSize = r.fontSize;
+            sourceBoxes.push(...(r.sourceBoxes ?? [r.bbox]));
+        }
+        return {
+            text: group.regions.map(r => r.text).join(' '),
+            bbox: {x0, y0, x1, y1},
+            fontSize: maxFontSize,
+            sourceBoxes,
+        };
+    });
+}
+
 function canReuseComplexPixels(
     regions: MangaRegion[],
     pending: MangaRegion[],
@@ -685,25 +737,26 @@ export function createMangaInpaintingRuntime(
                             && canReuseComplexPixels(regions, pending, simpleRepairs, width, height);
                         const result = reuseComplex ? pixels : new Uint8ClampedArray(pixels);
                         for (const repair of queuedSimple) repair(result);
+                        const coalescedPending = coalescePendingMangaRegions(pending, width, height);
                         let completed = 0;
                         let nextMapping: PatchMapping | undefined;
-                        for (let index = 0; index < pending.length; index++) {
+                        for (let index = 0; index < coalescedPending.length; index++) {
                             assertMangaOcrActive(signal);
-                            const region = pending[index];
+                            const region = coalescedPending[index];
                             const mapping = nextMapping ?? createMangaPatch(pixels, width, height, region, options?.protection);
                             nextMapping = undefined;
-                            onRepair?.(completed, pending.length);
+                            onRepair?.(completed, coalescedPending.length);
                             const running = service!.run(mapping.patch, signal, onPreparing,
                                 () => createMangaPatch(pixels, width, height, region, options?.protection).patch);
-                            if (index + 1 < pending.length && !signal?.aborted) {
+                            if (index + 1 < coalescedPending.length && !signal?.aborted) {
                                 // 在当前补丁由 Worker 推理的同时预构建下一区域的输入张量（最多提前 1 块）。
-                                nextMapping = createMangaPatch(pixels, width, height, pending[index + 1], options?.protection);
+                                nextMapping = createMangaPatch(pixels, width, height, coalescedPending[index + 1], options?.protection);
                             }
                             const output = await running;
                             assertMangaOcrActive(signal);
                             applyMangaPatch(result, width, region, mapping, output);
                             completed++;
-                            onRepair?.(completed, pending.length);
+                            onRepair?.(completed, coalescedPending.length);
                         }
                         return result;
                     })().catch(async error => {
@@ -753,21 +806,23 @@ export async function createBrowserMangaInpainter(signal?:AbortSignal,progress?:
         const percent=Math.min(99,Math.floor(bytes*100/MANGA_INPAINT_ASSET.bytes));
         if(percent!==lastPercent){lastPercent=percent;progress?.(percent);}
     });assertMangaOcrActive(signal);progress?.(undefined,true);
-    const ort=await import('onnxruntime-web/webgpu');ort.env.wasm.numThreads=localWasmThreads();
+    const ort=await import('onnxruntime-web/webgpu');ort.env.wasm.numThreads=localHighThroughputWasmThreads();
     configureOnnxWasmBackend(ort.env.wasm,resolveOnnxWasmAssetPaths(mangaExtensionUrl,{leadingSlash:true}));
     const gpu=await probeWebGpu();
     let activeSignal=signal;
     let usingGpu=gpu.available;
-    const session=await ort.InferenceSession.create(model,{executionProviders:usingGpu?['webgpu','wasm']:['wasm'],graphOptimizationLevel:'all'}).catch(error=>{
+    const gpuSessionOptions=resolveWebGpuSessionOptions({adapterSupportsF16:Boolean((gpu as {f16?:boolean}).f16),webGpuAvailable:gpu.available});
+    const cpuSessionOptions=resolveWebGpuSessionOptions({adapterSupportsF16:false,webGpuAvailable:false});
+    const session=await ort.InferenceSession.create(model,usingGpu?gpuSessionOptions:cpuSessionOptions).catch(error=>{
         assertMangaOcrActive(signal);
         if(!usingGpu)throw error;
         usingGpu=false;
-        return ort.InferenceSession.create(model,{executionProviders:['wasm'],graphOptimizationLevel:'all'});
+        return ort.InferenceSession.create(model,cpuSessionOptions);
     });
     if(usingGpu)protectMangaSession(session,async()=>{
         assertMangaOcrActive(activeSignal);
         const bytes=await loadMangaInpaintAsset(activeSignal);assertMangaOcrActive(activeSignal);
-        const cpu=await ort.InferenceSession.create(bytes,{executionProviders:['wasm'],graphOptimizationLevel:'all'});
+        const cpu=await ort.InferenceSession.create(bytes,cpuSessionOptions);
         try {assertMangaOcrActive(activeSignal);}catch(error){await Promise.resolve().then(()=>cpu.release()).catch(()=>undefined);throw error;}
         usingGpu=false;
         return cpu;
@@ -778,7 +833,7 @@ export async function createBrowserMangaInpainter(signal?:AbortSignal,progress?:
         const image=new ort.Tensor('float32',patch.image,[1,3,patch.height,patch.width]);
         const mask=new ort.Tensor('float32',patch.mask,[1,1,patch.height,patch.width]);
         let output:Awaited<ReturnType<typeof session.run>>|undefined;
-        try {output=await paceLocalInference(()=>{assertMangaOcrActive(runSignal);return session.run({image,mask});},usingGpu?{skipRest:true}:undefined);return new Float32Array(output.inpainted.data as Float32Array);}
+        try {output=await paceLocalInference(()=>{assertMangaOcrActive(runSignal);return session.run({image,mask});},localCooperativePacerOptions(usingGpu));return new Float32Array(output.inpainted.data as Float32Array);}
         finally {image.dispose();mask.dispose();Object.values(output||{}).forEach(tensor=>tensor.dispose());}
     },release:()=>session.release()};
 }

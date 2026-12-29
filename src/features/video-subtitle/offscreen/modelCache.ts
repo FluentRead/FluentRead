@@ -256,94 +256,132 @@ export async function cacheVideoAiModelFiles(
     controller.abort();
   };
   options.signal?.addEventListener('abort', onExternalAbort, {once: true});
-  const totalTimeout = setTimeout(() => controller.abort(), 600_000);
+  let totalTimedOut = false;
+  const totalTimeout = setTimeout(() => { totalTimedOut = true; controller.abort(); }, 600_000);
+  const MODEL_DOWNLOAD_CONCURRENCY = 3;
   let checkedStorageBudget = false;
+  let storageBudgetPromise: Promise<void> | undefined;
   let verifiedSharedWritable = false;
+  let ensureSharedWritablePromise: Promise<void> | undefined;
   let sharedDirectoryError: Error | undefined;
-  try {
-    for (const file of files) {
-      if (externallyAborted || options.signal?.aborted) throw new DOMException('模型下载已取消', 'AbortError');
-      const url = getVideoAiModelFileUrl(model, file);
-      const progress = tracker.file();
-      if (resolved.sharedCache) {
-        const shared = await resolved.sharedCache.match(url);
-        if (shared) {
-          try {
-            await verifySharedModelResponse(shared);
-            progress.cached(Number(shared.headers.get('Content-Length')));
-            continue;
-          } catch {
-            // 损坏文件的校验记录已失效；优先用本机副本修复，否则重新下载。
-          }
-        }
-        if (!verifiedSharedWritable) {
-          await resolved.sharedCache.ensureWritable?.();
-          verifiedSharedWritable = true;
-        }
-        const local = await resolved.localCache.match(url);
-        if (local) {
-          await resolved.sharedCache.putWithProgress(url, local, progress.advance);
-          progress.complete();
-          continue;
-        }
-      } else {
-        const cached = await withTimeout(
-          () => cache.match(url),
-          LOCAL_CACHE_STATE_TIMEOUT_MS,
-          '检查本地模型缓存超时',
-        ).catch(() => undefined);
-        if (cached) {
-          const cachedBytes = Number(cached.headers.get('Content-Length'));
-          void cached.body?.cancel?.().catch(() => undefined);
-          progress.cached(cachedBytes);
-          continue;
-        }
-      }
+  let hasError = false;
+  let nextIndex = 0;
 
-      if (!resolved.sharedCache && !checkedStorageBudget) {
-        checkedStorageBudget = true;
-        const estimate = typeof navigator !== 'undefined' && typeof navigator.storage?.estimate === 'function'
-          ? await withTimeout(
-            () => navigator.storage.estimate(),
-            STORAGE_ESTIMATE_TIMEOUT_MS,
-            '检查浏览器存储配额超时',
-          ).catch(() => undefined)
-          : undefined;
-        if (!hasSufficientStorage(estimate, getVideoLocalTranscriptionDownloadBytes(normalizedModel))) {
-          throw new DOMException('模型存储空间不足', 'QuotaExceededError');
-        }
+  const ensureStorageBudget = async (): Promise<void> => {
+    if (resolved.sharedCache || checkedStorageBudget) return;
+    storageBudgetPromise ??= (async () => {
+      checkedStorageBudget = true;
+      const estimate = typeof navigator !== 'undefined' && typeof navigator.storage?.estimate === 'function'
+        ? await withTimeout(
+          () => navigator.storage.estimate(),
+          STORAGE_ESTIMATE_TIMEOUT_MS,
+          '检查浏览器存储配额超时',
+        ).catch(() => undefined)
+        : undefined;
+      if (!hasSufficientStorage(estimate, getVideoLocalTranscriptionDownloadBytes(normalizedModel))) {
+        throw new DOMException('模型存储空间不足', 'QuotaExceededError');
       }
+    })();
+    await storageBudgetPromise;
+  };
 
-      await withModelDownload(url, async response => {
-        if (!resolved.sharedCache) return cache.put(url, response);
+  const ensureWritableOnce = async (): Promise<void> => {
+    if (!resolved.sharedCache || verifiedSharedWritable) return;
+    ensureSharedWritablePromise ??= (async () => {
+      await resolved.sharedCache!.ensureWritable?.();
+      verifiedSharedWritable = true;
+    })();
+    await ensureSharedWritablePromise;
+  };
+
+  const downloadOneFile = async (file: string): Promise<void> => {
+    if (externallyAborted || options.signal?.aborted) throw new DOMException('模型下载已取消', 'AbortError');
+    const url = getVideoAiModelFileUrl(model, file);
+    const progress = tracker.file();
+    if (resolved.sharedCache) {
+      const shared = await resolved.sharedCache.match(url);
+      if (shared) {
         try {
-          await resolved.sharedCache.putWithProgress(url, response, progress.advance);
+          await verifySharedModelResponse(shared);
+          progress.cached(Number(shared.headers.get('Content-Length')));
+          return;
+        } catch {
+          // 损坏文件的校验记录已失效；优先用本机副本修复，否则重新下载。
+        }
+      }
+      await ensureWritableOnce();
+      const local = await resolved.localCache.match(url);
+      if (local) {
+        await resolved.sharedCache.putWithProgress(url, local, progress.advance);
+        progress.complete();
+        return;
+      }
+    } else {
+      const cached = await withTimeout(
+        () => cache.match(url),
+        LOCAL_CACHE_STATE_TIMEOUT_MS,
+        '检查本地模型缓存超时',
+      ).catch(() => undefined);
+      if (cached) {
+        const cachedBytes = Number(cached.headers.get('Content-Length'));
+        void cached.body?.cancel?.().catch(() => undefined);
+        progress.cached(cachedBytes);
+        return;
+      }
+    }
+
+    await ensureStorageBudget();
+
+    await withModelDownload(url, async response => {
+      if (!resolved.sharedCache) return cache.put(url, response);
+      try {
+        await resolved.sharedCache.putWithProgress(url, response, progress.advance);
+      } catch (error) {
+        if (isSharedVideoAiDirectoryPermissionError(error)) {
+          sharedDirectoryError = error;
+          // 共享目录无写权限或句柄已失效时立即终止多镜像回退，避免后续镜像超时覆盖真实错误。
+          controller.abort();
+        }
+        throw error;
+      }
+    }, {
+      timeoutMs: normalizedModel === 'small' || isSenseVoice ? 300_000 : MODEL_FILE_DOWNLOAD_TIMEOUT_MS,
+      maxBytes: (isSenseVoice || (normalizedModel === 'small' && file === 'onnx/encoder_model.onnx') ? 384 : 256) * 1024 * 1024,
+      signal: controller.signal,
+      onProgress: progress.advance,
+      onSourceStatus: tracker.transfer,
+      preference: options.preference,
+      customMirrorUrl: options.customMirrorUrl,
+      sessionMemory,
+    });
+    progress.complete();
+  };
+
+  try {
+    // 浏览器内 CacheStorage 使用有界并发 3 加速多文件下载；共享目录保留串行写入以便句柄失效/配额耗尽时首文件立即失败。
+    const workerCount = resolved.sharedCache ? 1 : Math.min(MODEL_DOWNLOAD_CONCURRENCY, files.length);
+    const workers = Array.from({length: workerCount}, async () => {
+      while (!hasError) {
+        const idx = nextIndex++;
+        if (idx >= files.length) break;
+        try {
+          await downloadOneFile(files[idx]!);
         } catch (error) {
-          if (isSharedVideoAiDirectoryPermissionError(error)) {
-            sharedDirectoryError = error;
-            // 共享目录无写权限或句柄已失效时立即终止多镜像回退，避免后续镜像超时覆盖真实错误。
+          if (!hasError) {
+            hasError = true;
             controller.abort();
           }
           throw error;
         }
-      }, {
-        timeoutMs: normalizedModel === 'small' || isSenseVoice ? 300_000 : MODEL_FILE_DOWNLOAD_TIMEOUT_MS,
-        maxBytes: (isSenseVoice || (normalizedModel === 'small' && file === 'onnx/encoder_model.onnx') ? 384 : 256) * 1024 * 1024,
-        signal: controller.signal,
-        onProgress: progress.advance,
-        onSourceStatus: tracker.transfer,
-        preference: options.preference,
-        customMirrorUrl: options.customMirrorUrl,
-        sessionMemory,
-      });
-      progress.complete();
-    }
+      }
+    });
+    await Promise.all(workers);
   } catch (error) {
     if (externallyAborted || options.signal?.aborted) throw new DOMException('模型下载已取消', 'AbortError');
     if (sharedDirectoryError) throw sharedDirectoryError;
-    if (controller.signal.aborted) throw new Error('模型下载超过总等待时限', {cause: error});
     if (error instanceof Error && error.name === 'QuotaExceededError') throw error;
     if (isSharedVideoAiDirectoryPermissionError(error)) throw error;
+    if (totalTimedOut) throw new Error('模型下载超过总等待时限', {cause: error});
     throw new Error('模型下载失败，请检查网络后重试', {cause: error});
   } finally {
     clearTimeout(totalTimeout);
@@ -367,6 +405,7 @@ export async function moveVideoAiModelToSharedDirectory(
   if (!files) throw new Error('浏览器缓存中的模型文件不完整，请先重新下载');
   await sharedCache.ensureWritable?.();
   const tracker = createDownloadProgressTracker(files.length, getVideoLocalTranscriptionDownloadBytes(normalizedModel), progress => onProgress?.(progress));
+  const newlyWritten = new Set<VideoAiModelFile>();
   for (const file of files) {
     const url = getVideoAiModelFileUrl(normalizedModel, file);
     const progress = tracker.file();
@@ -383,6 +422,7 @@ export async function moveVideoAiModelToSharedDirectory(
     const cached = await localCache.match(url);
     if (!cached) throw new Error('浏览器缓存中的模型文件不完整，请先重新下载');
     await sharedCache.putWithProgress(url, cached, progress.advance);
+    newlyWritten.add(file);
     progress.complete();
   }
   const sharedModels = await readSharedVideoAiModels(sharedCache);
@@ -390,6 +430,11 @@ export async function moveVideoAiModelToSharedDirectory(
   for (const file of files) {
     const response = await sharedCache.match(sharedModelFileUrl(normalizedModel, file));
     if (!response) throw new Error('共享模型文件校验失败，请重试迁移');
+    if (newlyWritten.has(file)) {
+      // 刚写入的文件在 putWithProgress 中已流式完成 SHA-256 校验；仅确认元数据仍存在，取消响应体跳过重复整文件回读哈希。
+      await response.body?.cancel?.().catch(() => undefined);
+      continue;
+    }
     await verifySharedModelResponse(response);
   }
   // 应用层传入既有 Worker 生命周期删除入口；活跃识别或下载会拒绝清理并保留本机副本。

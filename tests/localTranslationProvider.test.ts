@@ -22,7 +22,8 @@ import localTranslation, {
   translateLocalTextBatch,
   translateLocalTranslationBatch,
 } from '@/src/providers/translation/local-translation';
-import {chromeOffscreenClient, type OffscreenClient} from '@/src/platform/offscreen/client';
+import {OFFSCREEN_CANCEL_LOCAL_TRANSLATION_MESSAGE_TYPE, type OffscreenClient} from '@/src/platform/offscreen/client';
+import {extensionDomClient} from '@/src/platform/offscreen/extensionClient';
 import {LOCAL_TRANSLATION_MODEL_IDS} from '@/src/core/config/localTranslation';
 
 const asOffscreenClient = (send: unknown): Pick<OffscreenClient, 'send'> => ({send} as Pick<OffscreenClient, 'send'>);
@@ -238,9 +239,47 @@ describe('local translation provider', () => {
       {offscreenClient: asOffscreenClient(vi.fn(async (msg: any) => ({success: true, requestId: msg.requestId, results: [{success: false, error: 'LOCAL_TRANSLATION_TIMEOUT'}]}))), createRequestId},
     )).rejects.toMatchObject({localTranslationErrorKey: 'settings.localTranslation.error.timeout'});
 
-    // Default client / requestId path coverage.
+    // Deterministic local errors are marked retryable: false; unsupported browser error too.
+    translate.mockRejectedValueOnce(new Error('LOCAL_TRANSLATION_NOT_DOWNLOADED'));
+    await expect(localTranslation(withProviderSnapshot({origin: 'Hello', sourceLanguage: 'en', targetLanguage: 'zh-Hans'} as any, {
+      from: 'auto', to: 'zh-Hans', model: {localTranslation: 'Xenova/m2m100_418M'}, customModel: {},
+    }))).rejects.toMatchObject({localTranslationErrorKey: 'settings.localTranslation.error.notDownloaded', retryable: false});
+    translate.mockRejectedValueOnce('LOCAL_TRANSLATION_INVALID_MODEL');
+    await expect(localTranslation(withProviderSnapshot({origin: 'Hello', sourceLanguage: 'en', targetLanguage: 'zh-Hans'} as any, {
+      from: 'auto', to: 'zh-Hans', model: {localTranslation: 'Xenova/m2m100_418M'}, customModel: {},
+    }))).rejects.toMatchObject({retryable: false});
+    translate.mockRejectedValueOnce(null);
+    await expect(localTranslation(withProviderSnapshot({origin: 'Hello', sourceLanguage: 'en', targetLanguage: 'zh-Hans'} as any, {
+      from: 'auto', to: 'zh-Hans', model: {localTranslation: 'Xenova/m2m100_418M'}, customModel: {},
+    }))).rejects.not.toHaveProperty('retryable');
+    capabilities.extensionDom = false;
+    await expect(localTranslation(withProviderSnapshot({origin: 'Hello', sourceLanguage: 'en', targetLanguage: 'zh-Hans'} as any, {
+      from: 'auto', to: 'zh-Hans', model: {localTranslation: 'Xenova/m2m100_418M'}, customModel: {},
+    }))).rejects.toMatchObject({retryable: false});
+    capabilities.extensionDom = true;
+
+    // Per-item abort forwards item-level cancel IPC via sendIfPresent and cleans up listeners (swallowing reject).
+    const itemAbort = new AbortController();
+    const sendIfPresent = vi.fn(async () => { throw new Error('gone'); });
+    const cancelClient = {
+      send: vi.fn(async (msg: any) => {
+        itemAbort.abort();
+        return {success: true, requestId: msg.requestId, results: msg.items.map(() => ({success: true, result: 'ok'}))};
+      }) as any,
+      sendIfPresent,
+    };
+    await translateLocalTranslationBatch([makeMsg('c1', {abortSignal: itemAbort.signal}), makeMsg('c2')], {
+      offscreenClient: cancelClient,
+      createRequestId,
+    });
+    expect(sendIfPresent).toHaveBeenCalledWith({
+      type: OFFSCREEN_CANCEL_LOCAL_TRANSLATION_MESSAGE_TYPE,
+      requestId: expect.any(String),
+    });
+
+    // Default client / requestId path coverage (uses extensionDomClient for Firefox/Safari MV2 compatibility).
     vi.stubGlobal('crypto', {randomUUID: vi.fn(() => 'uuid-default')});
-    const spySend = vi.spyOn(chromeOffscreenClient, 'send').mockResolvedValueOnce({
+    const spySend = vi.spyOn(extensionDomClient, 'send').mockResolvedValueOnce({
       success: true, requestId: 'uuid-default', results: [{success: true, result: 'ok-default'}],
     });
     try {

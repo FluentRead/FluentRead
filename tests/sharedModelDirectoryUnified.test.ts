@@ -17,6 +17,7 @@ import {
     inspectSharedModelDirectory,
     isValidSharedModelPathSegment,
     openSharedModelNamespaceCache,
+    resetSharedModelDirectoryCache,
     supportsSharedModelDirectory,
     type SharedModelEntryIdentity,
     type SharedModelNamespace,
@@ -272,6 +273,7 @@ function makeArtifact(bytes: Uint8Array, path = 'onnx/model.onnx'): TranslationA
 }
 
 afterEach(() => {
+    resetSharedModelDirectoryCache();
     vi.unstubAllGlobals();
     resetTranslationDownloadOriginMemory();
 });
@@ -287,6 +289,7 @@ describe('unified multi-namespace shared model directory', () => {
         const fixture = createUnifiedDirectoryFixture();
         expect(supportsSharedModelDirectory()).toBe(true);
         await expect(getStoredSharedModelDirectoryHandle()).resolves.toBeUndefined();
+        await expect(openSharedModelNamespaceCache({resolveIdentity: () => undefined})).resolves.toBeUndefined();
         await expect(chooseSharedModelDirectory()).resolves.toEqual({
             supported: true,
             configured: true,
@@ -397,6 +400,7 @@ describe('unified multi-namespace shared model directory', () => {
 
         // 无读权限返回空统计
         unconfigured.setStored(unconfigured.root);
+        resetSharedModelDirectoryCache();
         unconfigured.setPermissions('denied', 'denied');
         await expect(inspectSharedModelDirectory()).resolves.toMatchObject({totalFiles: 0, totalBytes: 0});
 
@@ -455,6 +459,7 @@ describe('unified multi-namespace shared model directory', () => {
         await expect(clearSharedModelNamespace('tts')).resolves.toBe(false);
 
         fixture.setStored(fixture.root);
+        resetSharedModelDirectoryCache();
         fixture.setPermissions('granted', 'denied');
         await expect(clearSharedModelNamespace('tts')).rejects.toThrow('需要重新授权');
 
@@ -521,6 +526,7 @@ describe('local-translation artifactStore shared model directory integration', (
         await downloadTranslationArtifact(artifact, new AbortController().signal, () => undefined);
         browser.entries.clear();
         fixture.files.set('FluentRead/translation/Xenova__opus-mt-zh-en/rev-1/tokenizer.json', new Uint8Array([9, 9, 9, 9]));
+        resetSharedModelDirectoryCache();
 
         fetcher.mockClear();
         await downloadTranslationArtifact(artifact, new AbortController().signal, () => undefined);
@@ -529,6 +535,7 @@ describe('local-translation artifactStore shared model directory integration', (
 
         // 共享水合过程中收到 AbortSignal 必须抛出 AbortError 而不继续回退网络
         browser.entries.clear();
+        resetSharedModelDirectoryCache();
         const abortController = new AbortController();
         const pending = fixture.enablePendingRead();
         const hydrating = downloadTranslationArtifact(artifact, abortController.signal, () => undefined);
@@ -642,5 +649,92 @@ describe('local-translation artifactStore shared model directory integration', (
         })), lastModified: oldMtime});
         storedFiles.set(modelKey, {bytes: new TextEncoder().encode('TAMPERED-shared-bytes'), lastModified: 0});
         await expect((await cache.match('https://example.test/model.onnx'))!.text()).rejects.toThrow('校验失败');
+    });
+
+    it('memoizes IDB handle with in-flight deduplication and skips re-hash via freshly-written receipts (<1s)', async () => {
+        const fixture = createUnifiedDirectoryFixture();
+        fixture.setStored(fixture.root);
+        const openSpy = indexedDB.open as ReturnType<typeof vi.fn>;
+        openSpy.mockClear();
+
+        // Concurrent reads share one IDB open; subsequent reads hit in-memory cache
+        const [h1, h2] = await Promise.all([
+            getStoredSharedModelDirectoryHandle(),
+            getStoredSharedModelDirectoryHandle(),
+        ]);
+        const h3 = await getStoredSharedModelDirectoryHandle();
+        expect(h1).toBe(fixture.root);
+        expect(h2).toBe(fixture.root);
+        expect(h3).toBe(fixture.root);
+        expect(openSpy).toHaveBeenCalledTimes(1);
+
+        // Write error invalidates cache so next call retries IDB
+        resetSharedModelDirectoryCache();
+        fixture.setIdbOpenError(new Error('idb fault'));
+        await expect(getStoredSharedModelDirectoryHandle()).rejects.toThrow('idb fault');
+        fixture.setIdbOpenError(undefined);
+        await expect(getStoredSharedModelDirectoryHandle()).resolves.toBe(fixture.root);
+
+        // Freshly written receipt skips re-hash for <1s reads when mtime matches, and caps at 512 entries
+        const fixedMtime = Date.now();
+        const stored = new Map<string, {bytes: Uint8Array; lastModified: number}>();
+        const makeDir = (prefix = ''): FileSystemDirectoryHandle => ({
+            kind: 'directory',
+            name: prefix || 'root',
+            queryPermission: async () => 'granted',
+            getDirectoryHandle: async (name: string) => makeDir(`${prefix}${name}/`),
+            getFileHandle: async (name: string, options?: {create?: boolean}) => {
+                const key = `${prefix}${name}`;
+                if (!stored.has(key) && !options?.create) throw new DOMException('missing', 'NotFoundError');
+                return {
+                    kind: 'file',
+                    name,
+                    getFile: async () => {
+                        const item = stored.get(key) ?? {bytes: new Uint8Array(), lastModified: fixedMtime};
+                        return new File([new Uint8Array(item.bytes)], name, {lastModified: item.lastModified});
+                    },
+                    createWritable: async () => {
+                        const chunks: Uint8Array[] = [];
+                        return {
+                            write: async (val: string | Uint8Array) => { chunks.push(typeof val === 'string' ? new TextEncoder().encode(val) : val.slice()); },
+                            close: async () => {
+                                const out = new Uint8Array(chunks.reduce((n, c) => n + c.length, 0));
+                                let at = 0;
+                                for (const c of chunks) { out.set(c, at); at += c.length; }
+                                stored.set(key, {bytes: out, lastModified: fixedMtime});
+                            },
+                            abort: async () => undefined,
+                        };
+                    },
+                } as unknown as FileSystemFileHandle;
+            },
+            removeEntry: async (name: string) => { stored.delete(`${prefix}${name}`); },
+        } as unknown as FileSystemDirectoryHandle);
+
+        const root = makeDir();
+        let activeFile = 'fresh.onnx';
+        const cache = createSharedModelNamespaceCache(root, {
+            resolveIdentity: () => ({namespace: 'ocr', modelId: 'm', revision: 'r', file: activeFile, folder: 'm'}),
+        });
+        await cache.put('https://example.test/fresh.onnx', new Response('ABCD', {headers: {'Content-Length': '4'}}));
+        // Overwrite with same size and exact same mtime -> fresh receipt skips re-hash
+        stored.set('FluentRead/ocr/m/r/fresh.onnx', {bytes: new TextEncoder().encode('WXYZ'), lastModified: fixedMtime});
+        expect(await (await cache.match('https://example.test/fresh.onnx'))!.text()).toBe('WXYZ');
+        // Clear namespace invalidates fresh receipts for that namespace while leaving other namespaces intact
+        activeFile = 'keep.onnx';
+        const ttsCache = createSharedModelNamespaceCache(root, {
+            resolveIdentity: () => ({namespace: 'tts', modelId: 't', revision: 'r', file: 'keep.onnx', folder: 't'}),
+        });
+        await ttsCache.put('https://example.test/keep.onnx', new Response('TTS!', {headers: {'Content-Length': '4'}}));
+        await clearSharedModelNamespace('ocr', root);
+        // Re-put >512 entries exercises FIFO eviction cap cleanly
+        for (let i = 0; i <= 512; i++) {
+            activeFile = `f${i}.bin`;
+            await cache.put(`https://example.test/${activeFile}`, new Response('1', {headers: {'Content-Length': '1'}}));
+        }
+        // Replacing first evicted entry triggers re-hash again
+        activeFile = 'f0.bin';
+        stored.set('FluentRead/ocr/m/r/f0.bin', {bytes: new TextEncoder().encode('9'), lastModified: fixedMtime});
+        await expect((await cache.match('https://example.test/f0.bin'))!.text()).rejects.toThrow('校验失败');
     });
 });

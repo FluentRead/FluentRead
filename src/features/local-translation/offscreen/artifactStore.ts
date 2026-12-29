@@ -203,8 +203,31 @@ async function readArtifactChunks(cache: Cache, file: TranslationArtifact): Prom
     return blob;
 }
 
+/** 优先读取已校验的跨浏览器共享目录文件句柄（避免 322 分块拷贝），未命中时回退专属 Cache Storage。 */
+async function matchSharedArtifactDirect(file: TranslationArtifact): Promise<Response | undefined> {
+    const sharedCache = await openSharedTranslationCache(file);
+    if (!sharedCache) return undefined;
+    try {
+        const response = await sharedCache.match(artifactUrl(file));
+        if (!response) return undefined;
+        const length = Number(response.headers.get('Content-Length'));
+        if (Number.isSafeInteger(length) && length !== file.size) {
+            cancelUnreadResponseBody(response);
+            return undefined;
+        }
+        return response;
+    } catch {
+        return undefined;
+    }
+}
+
 /** Reconstruct a file from disk-backed blobs, avoiding a model-sized JS buffer. */
 export async function translationArtifactBlob(file: TranslationArtifact): Promise<Blob> {
+    const shared = await matchSharedArtifactDirect(file);
+    if (shared) {
+        const sharedBlob = await shared.blob();
+        if (sharedBlob.size === file.size) return sharedBlob;
+    }
     const cache = await openLocalModelCache();
     const receipt = await cache.match(receiptKey(file));
     if (!receipt) throw new Error('LOCAL_TRANSLATION_NOT_DOWNLOADED');
@@ -217,6 +240,8 @@ export async function matchTranslationArtifact(request: string | Request): Promi
     const key = typeof request === 'string' ? request : request.url;
     const artifact = artifactsByUrl.get(key);
     if (!artifact) return undefined;
+    const shared = await matchSharedArtifactDirect(artifact);
+    if (shared) return shared;
     const cache = await openLocalModelCache();
     const receipt = await cache.match(receiptKey(artifact));
     if (!receipt) return undefined;
@@ -275,6 +300,8 @@ async function verifyStreamingArtifact(
     await writeVerifiedReceipt(cache, file, signal);
 }
 
+const CHUNK_WRITE_PIPELINE_DEPTH = 2;
+
 async function writeArtifactFromStream(
     cache: Cache,
     file: TranslationArtifact,
@@ -289,32 +316,60 @@ async function writeArtifactFromStream(
     let buffer = new Uint8Array(Math.min(MODEL_CHUNK_SIZE, file.size - offset));
     let filled = 0;
     let index = offset / MODEL_CHUNK_SIZE;
-    while (true) {
+    const inFlightPuts = new Set<Promise<void>>();
+    let hasPutError = false;
+    let putError: unknown;
+    const enqueuePut = async (chunkIndex: number, data: Uint8Array<ArrayBuffer>, length: number) => {
         abortIfNeeded(signal);
-        onReadTick?.('before');
-        const {done, value} = await reader.read();
-        onReadTick?.('after');
-        if (done) break;
-        if (offset + filled + value.byteLength > file.size) throw new Error('LOCAL_TRANSLATION_INTEGRITY');
-        streamingDigest?.update(value);
-        let cursor = 0;
-        while (cursor < value.byteLength) {
-            const count = Math.min(buffer.byteLength - filled, value.byteLength - cursor);
-            buffer.set(value.subarray(cursor, cursor + count), filled);
-            cursor += count;
-            filled += count;
-            if (filled === buffer.byteLength) {
-                abortIfNeeded(signal);
-                await cache.put(chunkKey(file, index++), new Response(buffer, {
-                    headers: {'Content-Length': String(filled)},
-                }));
-                offset += filled;
-                filled = 0;
-                buffer = new Uint8Array(Math.min(MODEL_CHUNK_SIZE, file.size - offset));
-            }
+        while (inFlightPuts.size >= CHUNK_WRITE_PIPELINE_DEPTH) {
+            await inFlightPuts.values().next().value;
+            if (hasPutError) throw putError;
         }
-        progress(offset + filled, false);
+        abortIfNeeded(signal);
+        const task = cache.put(chunkKey(file, chunkIndex), new Response(data, {
+            headers: {'Content-Length': String(length)},
+        })).catch((error) => {
+            if (!hasPutError) {
+                hasPutError = true;
+                putError = error;
+            }
+        }).finally(() => {
+            inFlightPuts.delete(task);
+        });
+        inFlightPuts.add(task);
+    };
+    try {
+        while (true) {
+            abortIfNeeded(signal);
+            if (hasPutError) throw putError;
+            onReadTick?.('before');
+            const {done, value} = await reader.read();
+            onReadTick?.('after');
+            if (done) break;
+            if (offset + filled + value.byteLength > file.size) throw new Error('LOCAL_TRANSLATION_INTEGRITY');
+            streamingDigest?.update(value);
+            let cursor = 0;
+            while (cursor < value.byteLength) {
+                const count = Math.min(buffer.byteLength - filled, value.byteLength - cursor);
+                buffer.set(value.subarray(cursor, cursor + count), filled);
+                cursor += count;
+                filled += count;
+                if (filled === buffer.byteLength) {
+                    const chunkData = buffer;
+                    const chunkLength = filled;
+                    offset += chunkLength;
+                    filled = 0;
+                    buffer = new Uint8Array(Math.min(MODEL_CHUNK_SIZE, file.size - offset));
+                    await enqueuePut(index++, chunkData, chunkLength);
+                }
+            }
+            progress(offset + filled, false);
+        }
+    } finally {
+        if (inFlightPuts.size > 0) await Promise.all(inFlightPuts);
     }
+    if (hasPutError) throw putError;
+    abortIfNeeded(signal);
     if (offset !== file.size) throw new Error('LOCAL_TRANSLATION_NETWORK');
     progress(offset, true);
     if (streamingDigest) await verifyStreamingArtifact(cache, file, streamingDigest, signal);

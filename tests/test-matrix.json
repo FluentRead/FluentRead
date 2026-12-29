@@ -813,7 +813,8 @@
       "tests/mangaSettingsVisionSwitcher.test.ts",
       "tests/videoSubtitlePlaybackSettings.test.ts",
       "tests/sameOriginIframeTranslation.test.ts",
-      "tests/selectionChinesePinyin.test.ts"
+      "tests/selectionChinesePinyin.test.ts",
+      "tests/localModelBrokerPerf.test.ts"
     ],
     "functional": [
       "tests/affectedTests.test.ts",

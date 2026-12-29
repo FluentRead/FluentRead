@@ -8,7 +8,7 @@
 import {hasDistinctTranslation} from '@/src/core/translation/result';
 import {selectChangedTranslations, type OcrLine} from '@/src/features/image-translation/core';
 import type {ImageViewport} from '@/src/shared/image/types';
-import {assembleAreaOcrLines, type AreaTranslationSelection, type AreaRecognitionResult} from '../../core/areaContract';
+import {areaRectToImageCrop, assembleAreaOcrLines, type AreaTranslationSelection, type AreaRecognitionResult} from '../../core/areaContract';
 import type {
     HighlightEraseSpan,
     ImageBox,
@@ -411,6 +411,7 @@ function tryConsumeSpeculativeRepair(
     highlightEraseSpans: HighlightEraseSpan[];
     texturedBoxes: ImageBox[];
     classifications: RegionBackgroundClassification[];
+    deferredOriginals: Set<ImageTextRegion>;
 } | undefined {
     const modifiedBoxes: ImageBox[] = [];
     const vectorEraseRects: VectorEraseRect[] = [];
@@ -418,11 +419,15 @@ function tryConsumeSpeculativeRepair(
     const texturedBoxes: ImageBox[] = [];
     const classifications: RegionBackgroundClassification[] = [];
     const entriesToApply: SpeculativeRegionEntry[] = [];
+    const deferredOriginals = new Set<ImageTextRegion>();
     for (const candidate of selected) {
         const entry = speculativePlan.entries.get(candidate.original)!;
-        if (hasNeuralLama && entry.texturedBoxes.length > 0) return undefined;
-        for (const box of entry.modifiedBoxes) {
-            if (modifiedBoxes.some(existing => boxesIntersect(existing, box))) return undefined;
+        if (hasNeuralLama && entry.texturedBoxes.length > 0) {
+            deferredOriginals.add(candidate.original);
+            continue;
+        }
+        if (entry.modifiedBoxes.some(box => modifiedBoxes.some(existing => boxesIntersect(existing, box)))) {
+            return undefined;
         }
         modifiedBoxes.push(...entry.modifiedBoxes);
         vectorEraseRects.push(...entry.vectorEraseRects);
@@ -431,6 +436,7 @@ function tryConsumeSpeculativeRepair(
         classifications.push(...entry.classifications);
         entriesToApply.push(entry);
     }
+    if (entriesToApply.length === 0) return undefined;
     for (const entry of entriesToApply) {
         for (const box of entry.modifiedBoxes) {
             const byteLen = (box.x1 - box.x0) * 4;
@@ -441,7 +447,7 @@ function tryConsumeSpeculativeRepair(
             }
         }
     }
-    return {modifiedBoxes, vectorEraseRects, highlightEraseSpans, texturedBoxes, classifications};
+    return {modifiedBoxes, vectorEraseRects, highlightEraseSpans, texturedBoxes, classifications, deferredOriginals};
 }
 
 function buildSafeRepairClassification(
@@ -1129,7 +1135,7 @@ async function finalizeNormalWebRender(input: FinalizeWebRenderInput): Promise<O
     const neuralInpaint = !canSpecCoverAll || hasTexturedSpec
         ? await resolveOptionalNeuralLamaPort(repairRegions, protection, signal)
         : undefined;
-    const repaired = (canSpecCoverAll
+    const specConsumed = canSpecCoverAll
         ? tryConsumeSpeculativeRepair(
             speculativePlan!,
             selectedForSpec!,
@@ -1137,8 +1143,47 @@ async function finalizeNormalWebRender(input: FinalizeWebRenderInput): Promise<O
             sourcePixels,
             width,
         )
-        : undefined)
-        ?? await runUnifiedBackgroundRepair(
+        : undefined;
+    let repaired: {
+        modifiedBoxes: readonly ImageBox[];
+        vectorEraseRects: readonly VectorEraseRect[];
+        highlightEraseSpans: readonly HighlightEraseSpan[];
+        texturedBoxes: readonly ImageBox[];
+        classifications: readonly RegionBackgroundClassification[];
+    };
+    if (specConsumed && specConsumed.deferredOriginals.size === 0) {
+        repaired = specConsumed;
+    } else if (specConsumed && specConsumed.deferredOriginals.size > 0) {
+        const deferredBoxes: ImageBox[] = [];
+        for (const orig of specConsumed.deferredOriginals) {
+            deferredBoxes.push(...speculativePlan!.entries.get(orig)!.texturedBoxes);
+        }
+        const deferredRepairRegions = repairRegions.filter(region =>
+            deferredBoxes.some(box => boxesIntersect(region.bbox, box)),
+        );
+        const tailRepaired = await runUnifiedBackgroundRepair(
+            sourcePixels.data,
+            width,
+            height,
+            deferredRepairRegions,
+            {
+                inPlace: true,
+                isOpaquePage,
+                protection,
+                skipPixelMutationForVectorBoxes: skipVectorMutation,
+                neuralInpaint,
+                signal,
+            },
+        );
+        repaired = {
+            modifiedBoxes: [...specConsumed.modifiedBoxes, ...tailRepaired.modifiedBoxes],
+            vectorEraseRects: [...specConsumed.vectorEraseRects, ...tailRepaired.vectorEraseRects],
+            highlightEraseSpans: [...specConsumed.highlightEraseSpans, ...tailRepaired.highlightEraseSpans],
+            texturedBoxes: [...specConsumed.texturedBoxes, ...tailRepaired.texturedBoxes],
+            classifications: [...specConsumed.classifications, ...tailRepaired.classifications],
+        };
+    } else {
+        repaired = await runUnifiedBackgroundRepair(
             sourcePixels.data,
             width,
             height,
@@ -1148,10 +1193,11 @@ async function finalizeNormalWebRender(input: FinalizeWebRenderInput): Promise<O
                 isOpaquePage,
                 protection,
                 skipPixelMutationForVectorBoxes: skipVectorMutation,
-                ...(neuralInpaint ? {neuralInpaint} : {}),
+                neuralInpaint,
                 signal,
             },
         );
+    }
     await checkImageCancellation(signal);
     const safeRepair = buildSafeRepairClassification(repaired, protection, activeParagraphs);
     if (!(skipVectorMutation && safeRepair.texturedBoxes.length === 0)) {
@@ -2162,6 +2208,51 @@ export async function translateAreaInOffscreen(
     inferenceBackend?: 'auto' | 'cpu',
 ): Promise<AreaRecognitionResult> {
     if (inferenceBackend !== undefined) mangaInferenceClient.setBackend(inferenceBackend);
+    // 优先在内存中直接裁剪画布并异步并行 PNG 编码，避免 OCR 先等待整图 PNG 编码再二次解码。
+    if (typeof document !== 'undefined' && typeof HTMLImageElement !== 'undefined') {
+        const source = await loadImage(image, signal);
+        let canvas: HTMLCanvasElement | undefined;
+        try {
+            throwIfImageOperationAborted(signal);
+            const imageWidth = source.naturalWidth || source.width;
+            const imageHeight = source.naturalHeight || source.height;
+            const crop = areaRectToImageCrop(selection, imageWidth, imageHeight);
+            canvas = document.createElement('canvas');
+            canvas.width = crop.width;
+            canvas.height = crop.height;
+            const context = canvas.getContext('2d');
+            if (!context) throw new Error('浏览器不支持区域截图处理');
+            context.drawImage(source, crop.left, crop.top, crop.width, crop.height, 0, 0, crop.width, crop.height);
+            throwIfImageOperationAborted(signal);
+            source.src = '';
+            const encodedPromise = encodeImageCanvas(canvas, signal);
+            const recognitionSource = typeof createImageBitmap === 'function'
+                ? await createImageBitmap(canvas)
+                : canvas;
+            try {
+                const [recognized, encodedImage] = await Promise.all([
+                    recognizeImage('', sourceLanguage, signal, {
+                        profile: 'area',
+                        useCache: false,
+                        decodedImage: recognitionSource as unknown as HTMLImageElement,
+                        dimensions: {width: crop.width, height: crop.height},
+                    }),
+                    encodedPromise,
+                ]);
+                throwIfImageOperationAborted(signal);
+                const lines = assembleAreaOcrLines(recognized, sourceLanguage, {groupParagraphs: groupImageParagraphs});
+                if (lines.length === 0) throw new Error('没有识别到圈选区域文字');
+                return {image: encodedImage, lines};
+            } finally {
+                if (typeof ImageBitmap !== 'undefined' && recognitionSource instanceof ImageBitmap) {
+                    recognitionSource.close();
+                }
+            }
+        } finally {
+            if (canvas) { canvas.width = 0; canvas.height = 0; }
+            source.src = '';
+        }
+    }
     const cropped = await cropImageWithDimensions(image, selection, signal);
     throwIfImageOperationAborted(signal);
     const recognized = await recognizeImage(cropped.image, sourceLanguage, signal, {

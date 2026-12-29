@@ -69,8 +69,10 @@ import {
   SENSEVOICE_MODEL_ID,
   SENSEVOICE_MODEL_URL,
   SENSEVOICE_TOKENS_URL,
+  appendSenseVoiceArgMaxNode,
   createSenseVoiceSession,
   decodeSenseVoiceLogits,
+  decodeSenseVoiceTokenIds,
   extractSenseVoiceFeatures,
   parseSenseVoiceOnnxMetadata,
   parseSenseVoiceTokens,
@@ -578,7 +580,7 @@ describe('createSenseVoiceSession lifecycle & tensor disposal', () => {
     await createSenseVoiceSession({modelBytes, tokensText, createSession: customCreate});
     expect(customCreate).toHaveBeenCalledWith(modelBytes, {
       executionProviders: ['wasm'],
-      enableCpuMemArena: false,
+      enableCpuMemArena: true,
       enableMemPattern: true,
       executionMode: 'sequential',
     });
@@ -676,7 +678,7 @@ describe('SenseVoice core contracts, cache routing, karaoke & cueTimeline', () =
     vi.stubGlobal('fetch', fetcher);
     await cacheVideoAiModelFiles('sensevoice-small', 'fp16', undefined, {preference: 'official'});
     expect(fetcher).toHaveBeenCalledTimes(2);
-    expect(fetcher.mock.calls.map(([url]) => url)).toEqual([SENSEVOICE_MODEL_URL, SENSEVOICE_TOKENS_URL]);
+    expect(new Set(fetcher.mock.calls.map(([url]) => url))).toEqual(new Set([SENSEVOICE_MODEL_URL, SENSEVOICE_TOKENS_URL]));
     await expect(readCachedVideoAiModelState(['sensevoice-small'])).resolves.toMatchObject({
       localModels: ['sensevoice-small'],
     });
@@ -776,5 +778,127 @@ describe('SenseVoice core contracts, cache routing, karaoke & cueTimeline', () =
       {startMs: 200, durationMs: 900, text: 'hello world ok'} as any,
     ]) as Array<{words?: Array<{text: string}>}>;
     expect(prevOnly[0]!.words?.map(w => w.text)).toEqual(['hello']);
+  });
+
+  it('appends ArgMax(axis=-1) protobuf node safely and decodes compact token IDs', async () => {
+    const vi32 = (value: number): Uint8Array => {
+      const bytes: number[] = [];
+      let v = value;
+      do { const b = v % 128; v = Math.floor(v / 128); bytes.push(b + (v > 0 ? 128 : 0)); } while (v > 0);
+      return Uint8Array.from(bytes);
+    };
+    const join = (...parts: Uint8Array[]): Uint8Array => {
+      const out = new Uint8Array(parts.reduce((s, p) => s + p.byteLength, 0));
+      let off = 0; for (const p of parts) { out.set(p, off); off += p.byteLength; }
+      return out;
+    };
+    const pbB = (n: number, b: Uint8Array) => join(vi32((n << 3) | 2), vi32(b.byteLength), b);
+    const pbI = (n: number, v: number) => join(vi32((n << 3) | 0), vi32(v));
+    const pbS = (n: number, s: string) => pbB(n, new TextEncoder().encode(s));
+    const mk = (opts: {opset?: number; domain?: string; outputs?: string[]; includeGraph?: boolean; includeMeta?: boolean; extra?: Uint8Array[]} = {}) => {
+      const oi = pbB(8, join(...(opts.domain ? [pbS(1, opts.domain)] : []), pbI(2, opts.opset ?? 13)));
+      const gm = [
+        pbB(1, join(pbS(1, 'x'), pbS(2, 'logits'), pbS(3, 'id0'), pbS(4, 'Identity'))),
+        ...(opts.outputs ?? ['logits']).map(name => pbB(12, join(pbS(1, name), pbB(2, pbB(1, pbI(1, 1)))))),
+      ];
+      const meta = opts.includeMeta
+        ? [pbB(14, join(pbS(1, 'neg_mean'), pbS(2, Array(560).fill('0').join(',')))), pbB(14, join(pbS(1, 'inv_stddev'), pbS(2, Array(560).fill('1').join(','))))]
+        : [];
+      return join(pbI(1, 6), oi, ...(opts.includeGraph === false ? [] : [pbB(7, join(...gm))]), ...meta, ...(opts.extra ?? []));
+    };
+    const valid = mk();
+    const out = appendSenseVoiceArgMaxNode(valid);
+    expect(out.appended).toBe(true);
+    expect(new TextDecoder('latin1').decode(out.bytes)).toContain('__fr_sv_argmax');
+    expect(appendSenseVoiceArgMaxNode(mk({opset: 10})).appended).toBe(false);
+    expect(appendSenseVoiceArgMaxNode(mk({domain: 'com.custom'})).appended).toBe(false);
+    expect(appendSenseVoiceArgMaxNode(mk({outputs: []})).appended).toBe(false);
+    expect(appendSenseVoiceArgMaxNode(mk({outputs: ['a', 'b']})).appended).toBe(false);
+    expect(appendSenseVoiceArgMaxNode(mk({outputs: ['other']})).appended).toBe(false);
+    expect(appendSenseVoiceArgMaxNode(mk({includeGraph: false})).appended).toBe(false);
+    expect(appendSenseVoiceArgMaxNode(mk({extra: [new Uint8Array([(15 << 3) | 1, 0, 0, 0, 0, 0, 0, 0, 0]), new Uint8Array([(13 << 3) | 5, 0, 0, 0, 0])]})).appended).toBe(true);
+    expect(appendSenseVoiceArgMaxNode(new Uint8Array([0x00, 0x01])).appended).toBe(false);
+    expect(appendSenseVoiceArgMaxNode(new Uint8Array([(20 << 3) | 3, 0])).appended).toBe(false);
+    expect(appendSenseVoiceArgMaxNode(new Uint8Array([0x08, 0x80, 0x80, 0x80])).appended).toBe(false);
+
+    const tokens = ['<blk>', '<|en|>', '\u2581Hello', '\u2581world', '!'];
+    const ids = [1, 0, 2, 2, 0, 3, 4, 0];
+    const logits = new Float32Array(ids.length * tokens.length).fill(-10);
+    ids.forEach((id, t) => { logits[t * tokens.length + id] = 5; });
+    expect(decodeSenseVoiceTokenIds(BigInt64Array.from(ids, BigInt), ids.length, tokens, {audioDurationMs: 600}))
+      .toEqual(decodeSenseVoiceLogits(logits, ids.length, tokens.length, tokens, {audioDurationMs: 600}));
+    expect(decodeSenseVoiceTokenIds([], 0, tokens, {audioDurationMs: 0})).toEqual({text: '', words: [], segments: []});
+
+    let calls = 0;
+    const ort = {
+      env: {wasm: {numThreads: 1}},
+      Tensor: class { constructor(public type: string, public data: any, public dims: readonly number[]) {} dispose = vi.fn(); },
+      InferenceSession: {create: vi.fn(async () => {
+        calls += 1;
+        if (calls === 1) throw new Error('ArgMax unsupported');
+        return {run: async () => ({__fr_sv_argmax: {data: BigInt64Array.from([1n, 2n]), dims: [1, 2], dispose: vi.fn()}}), release: vi.fn(async () => undefined)};
+      })},
+    };
+    const sess = await createSenseVoiceSession({
+      modelBytes: mk({includeMeta: true}),
+      tokensText: '<blk> 0\n<|en|> 1\n\u2581Hi 2\n',
+      ort: ort as any,
+      resolveWasmPaths: () => ({mjs: '/ort.mjs', wasm: '/ort.wasm'}),
+    });
+    expect(ort.InferenceSession.create).toHaveBeenCalledTimes(2);
+    expect((await sess.transcribe(new Float32Array(1600).fill(0.1), 'en')).text).toBe('Hi');
+    await sess.dispose();
+
+    // Cover protobuf edge cases for appendSenseVoiceArgMaxNode and 1D/fallback argmax output dims
+    const svBytes = (arr: number[]) => new Uint8Array(arr);
+    const enc = new TextEncoder();
+    const pbStr = (num: number, s: string) => { const b = enc.encode(s); return [(num << 3) | 2, b.length, ...b]; };
+    const pbVar = (num: number, v: number) => [(num << 3) | 0, v];
+    const pbMsg = (num: number, body: number[]) => [(num << 3) | 2, body.length, ...body];
+    for (const raw of [
+      svBytes([0x08, 0x80, 0x80]), // truncated varint
+      svBytes([0x01]), // field number === 0
+      svBytes([0x0a, 0x05, 0x01]), // length overflow
+      svBytes([0x0b]), // unknown wire type 3
+      svBytes([0x09, 0x01]), // fixed64 overflow
+      svBytes([...pbMsg(8, [0x0b])]), // bad opset submessage
+      svBytes([...pbMsg(8, pbStr(1, 'ai.onnx'))]), // missing opset version
+      svBytes([...pbMsg(8, [...pbStr(1, 'ai.onnx'), 0x10, 0x80, 0x80])]), // bad opset varint
+      svBytes([...pbMsg(8, [...pbStr(1, 'ai.onnx'), 0x10, 0x80, 0x80, 0x80, 0x80, 0x80, 0x01])]), // opset varint >35 bits
+      svBytes([...pbMsg(8, [...pbStr(1, 'com.other'), ...pbVar(2, 1)])]), // non-default domain -> no opset
+      svBytes([...pbMsg(8, pbVar(2, 13)), ...pbMsg(7, [0x0b])]), // bad graph submessage
+      svBytes([...pbMsg(8, pbVar(2, 13)), ...pbMsg(7, pbMsg(12, [0x0b]))]), // bad valueInfo submessage
+      svBytes([...pbMsg(8, pbVar(2, 13)), ...pbMsg(7, pbMsg(12, pbMsg(2, [])))]), // missing output name
+    ]) {
+      expect(appendSenseVoiceArgMaxNode(raw).appended).toBe(false);
+    }
+    const validWithFixed = svBytes([
+      0x09, 0, 0, 0, 0, 0, 0, 0, 0, // wire 1
+      0x0d, 0, 0, 0, 0, // wire 5
+      ...pbMsg(8, [...pbStr(1, 'com.other'), ...pbVar(2, 1)]),
+      ...pbMsg(8, [...pbStr(1, 'ai.onnx'), ...pbVar(2, 13)]),
+      ...pbMsg(7, pbMsg(12, pbStr(1, 'logits'))),
+    ]);
+    expect(appendSenseVoiceArgMaxNode(validWithFixed).appended).toBe(true);
+
+    // 1D argmax dims & missing dims fallback
+    const argmaxShapes: Array<readonly number[] | undefined> = [[5], undefined];
+    const shapeOrt = {
+      env: {wasm: {numThreads: 1}},
+      Tensor: class { constructor(public type: string, public data: any, public dims: readonly number[]) {} dispose = vi.fn(); },
+      InferenceSession: {create: vi.fn(async () => ({
+        run: async () => ({__fr_sv_argmax: {data: BigInt64Array.from([0n, 0n, 1n, 1n, 2n]), dims: argmaxShapes.shift(), dispose: vi.fn()}}),
+        release: vi.fn(async () => undefined),
+      }))},
+    };
+    const shapeSess = await createSenseVoiceSession({
+      modelBytes: mk({includeMeta: true}),
+      tokensText: '<blk> 0\n<|en|> 1\n\u2581Hi 2\n',
+      ort: shapeOrt as any,
+      resolveWasmPaths: () => ({mjs: '/ort.mjs', wasm: '/ort.wasm'}),
+    });
+    expect((await shapeSess.transcribe(new Float32Array(1600).fill(0.1), 'en')).text).toBe('Hi');
+    expect((await shapeSess.transcribe(new Float32Array(1600).fill(0.1), 'en')).text).toBe('Hi');
+    await shapeSess.dispose();
   });
 });

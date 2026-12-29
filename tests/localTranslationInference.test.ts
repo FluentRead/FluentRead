@@ -19,9 +19,15 @@ describe('local model language routes and bounded generation', () => {
     expect(result.code).toContain("new URL('fluent-read-ai/wllama.worker.js', self.location.href)");
     expect(result.code).not.toContain('var Module=typeof Module');
     expect(code.length - result.code.length).toBeGreaterThan(140_000);
+    expect(result.source).toContain("if (self.name && self.name.startsWith('em-pthread'))");
     expect(result.source).toContain("self.addEventListener('message', function bootstrap");
     expect(result.source).toContain('function wModuleInit()');
+    expect(result.source).toContain('var argMainScriptBlob = self.location.href;');
+    expect(result.source).not.toContain('RUN_OPTIONS.nbThread > 1');
+    expect(result.source).toContain('if (RUN_OPTIONS.compat)');
+    expect(result.source).not.toContain('blob:');
     expect(() => prepareWllamaExtensionModule('const incompatible = true;')).toThrow('Unsupported wllama build');
+    expect(() => prepareWllamaExtensionModule(code.replace('var argMainScriptBlob = _argMainScriptBlob;', 'var argMainScriptBlob = void 0;'))).toThrow('Unsupported wllama build');
     for (const catalog of Object.values(messages)) {
       expect(Object.keys(catalog).sort()).toEqual(Object.keys(messages.localTranslationEnglishMessages).sort());
       expect(Object.values(catalog).every((value) => value.trim().length > 0)).toBe(true);
@@ -164,7 +170,7 @@ describe('local model language routes and bounded generation', () => {
     expect(hunyuanTranslationPrompt('材料 <x>', 'zh', 'en')).toContain('材料 <x>');
     expect(hunyuanTranslationPrompt('测试', 'zh', 'en')).toContain('翻译为英语');
     expect(hunyuanTranslationPrompt('Division', 'auto', 'zh')).toMatch(/^将以下文本翻译为简体中文/u);
-    expect(hunyuanTranslationPrompt('OpenAI and ASRock', 'en', 'zh-Hant')).toContain('ASRock 翻译成 ASRock\n将以下文本翻译为繁体中文');
+    expect(hunyuanTranslationPrompt('OpenAI and ASRock', 'en', 'zh-Hant')).toMatch(/^将以下文本翻译为繁体中文，注意只需要输出翻译后的结果，不要额外解释：\n\n参考下面的翻译：\nOpenAI 翻译成 OpenAI\nASRock 翻译成 ASRock\n\nOpenAI and ASRock$/u);
     expect(hunyuanTranslationPrompt('the §0§ operator', 'en', 'zh')).toContain('分隔符');
     expect(hunyuanTranslationPrompt('测试', 'zh', 'ja')).toContain('into Japanese');
     expect(hunyuanTranslationPrompt('print', 'en', 'ja')).toContain('Japanese');
@@ -177,6 +183,13 @@ describe('local model language routes and bounded generation', () => {
     const prose = 'The §0§ method of §1§ proof is described below.';
     expect(hunyuanTranslationPrompt(prose, 'en', 'zh')).toContain(prose);
     expect(decodeHunyuanPhrase('§0§ Methode', ['The', 'method'], 'de')).toBeUndefined();
+    expect(decodeHunyuanPhrase('该§0§方法', ['The', 'method'], 'zh')).toEqual(['该', '方法']);
+    expect(decodeHunyuanPhrase('§0§方法', ['The', 'method'], 'zh-Hans')).toEqual(['该', '方法']);
+    expect(decodeHunyuanPhrase('§0§a§1§b', ['x', 'y'], 'zh')).toBeUndefined();
+    expect(decodeHunyuanPhrase('§0§a§0§b', ['x', 'y', 'z'], 'zh')).toBeUndefined();
+    expect(decodeHunyuanPhrase('a§1§b§0§c', ['x', 'y', 'z'], 'zh')).toBeUndefined();
+    expect(decodeHunyuanPhrase(null, ['x'], 'zh')).toBeUndefined();
+    expect(decodeHunyuanPhrase('§0§', ['x', 'y'], 'zh')).toBeUndefined();
   });
 
   it('rejects the repeated output reported by the user while allowing source-owned repetitions', () => {

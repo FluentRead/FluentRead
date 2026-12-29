@@ -9,7 +9,7 @@ import * as ort from 'onnxruntime-web/webgpu';
 import {demoteMirrorOrigin, rememberPreferredMirrorOrigin} from '@/src/core/assets/mirrors';
 import {recordMirrorProbeResults} from '@/src/core/edge-ai/mirrorPolicy';
 import {setSharedModelMirrorPreferences} from '@/src/platform/http/modelDownloads';
-import {forceSingleThreadInference, localCooperativePacerOptions, localWasmThreads, paceLocalInference, paceLocalInitialization} from '@/src/shared/onnx/resources';
+import {forceSingleThreadInference, localCooperativePacerOptions, localHighThroughputWasmThreads, paceLocalInference, paceLocalInitialization} from '@/src/shared/onnx/resources';
 import {assertOnnxWasmRuntimeSupported, configureOnnxWasmBackend, resolveOnnxWasmAssetPaths} from '@/src/shared/onnx/wasmBinary';
 import {resolveExtensionAssetUrl} from '@/src/shared/onnx/workerHelpers';
 import {createBrowserMangaOcr} from '../../ocr/mangaOcr';
@@ -80,7 +80,7 @@ export function startMangaInferenceWorker(): void {
         try{bytes=await loadMangaTextSegmentationAsset();}
         catch(error){throw new SegmentationProtocolError(error instanceof Error?error.message:String(error),{cause:error});}
         if(!bytes)return false;
-        progress('initializing');ort.env.wasm.numThreads=localWasmThreads();
+        progress('initializing');ort.env.wasm.numThreads=localHighThroughputWasmThreads();
         const url=(path:string)=>resolveExtensionAssetUrl(path,()=>self.location.href);
         configureOnnxWasmBackend(ort.env.wasm,resolveOnnxWasmAssetPaths(url,{leadingSlash:true}));
         const usesGpu=!cpu&&Boolean((navigator as Navigator&{gpu?:unknown}).gpu);
@@ -98,10 +98,11 @@ export function startMangaInferenceWorker(): void {
         const input=new ort.Tensor('float32',tensor,[1,3,1024,1024]);
         let outputs:ort.InferenceSession.ReturnType|undefined,owned:Uint8Array|undefined,failure:unknown,failed=false;
         try{
-            outputs=await paceLocalInference(()=>{if(signal.aborted)throw abortError();return segmenter!.run({images:input});},localCooperativePacerOptions(segmenterUsesGpu));
+            outputs=await paceLocalInference(()=>{if(signal.aborted)throw abortError();return segmenter!.run({images:input},['seg']);},localCooperativePacerOptions(segmenterUsesGpu));
             if(signal.aborted)throw abortError();
-            if(Object.keys(outputs).length!==3||!SEG_OUTPUTS.every(([name,shape])=>{const value=outputs![name];return value?.type==='float32'&&shapeIs(value.dims,shape)&&value.data instanceof Float32Array&&value.data.length===shape.reduce<number>((product,dimension)=>product*dimension,1);}))throw new SegmentationProtocolError('图片分割输出无效');
-            const data=outputs.seg.data as Float32Array;
+            const segTensor=outputs?.seg;
+            if(!segTensor||segTensor.type!=='float32'||!shapeIs(segTensor.dims,[1,1,1024,1024])||!(segTensor.data instanceof Float32Array)||segTensor.data.length!==SEG_SIZE)throw new SegmentationProtocolError('图片分割输出无效');
+            const data=segTensor.data;
             owned=new Uint8Array(SEG_SIZE);
             for(let index=0;index<SEG_SIZE;index++){
                 const value=data[index];

@@ -218,8 +218,49 @@ function applyRender(word: Word): void {
   }
 }
 
-function candidate(input: string, tree: TreeNode, learned: boolean): string {
-  const word = parse(input);
+function cloneParsedWord(source: Word): Word {
+  const units: Unit[] = new Array(source.units.length);
+  let currentRun: Run | undefined;
+  let sourceRun: Run | undefined;
+  for (let i = 0; i < source.units.length; i += 1) {
+    const unit = source.units[i]!;
+    let nextRun: Run | undefined;
+    if (unit.run) {
+      if (unit.run !== sourceRun) {
+        sourceRun = unit.run;
+        currentRun = {units: [], deletedAt: -1};
+      }
+      nextRun = currentRun;
+    } else {
+      sourceRun = undefined;
+      currentRun = undefined;
+    }
+    const copy: Unit = {
+      text: unit.text,
+      runes: unit.runes,
+      start: unit.start,
+      kind: unit.kind,
+      roman: unit.roman,
+      matra: unit.matra,
+      afterHalant: unit.afterHalant,
+      schwa: unit.schwa,
+      ...(nextRun ? {run: nextRun} : {}),
+      runIndex: unit.runIndex,
+    };
+    if (nextRun) nextRun.units.push(copy);
+    units[i] = copy;
+  }
+  return {
+    original: source.original,
+    runes: source.runes,
+    units,
+    firstConsonant: source.firstConsonant,
+    lastConsonant: source.lastConsonant,
+    lastVowelUnit: source.lastVowelUnit,
+  };
+}
+
+function candidate(word: Word, tree: TreeNode, learned: boolean): string {
   applySchwa(word, tree, learned); applySounds(word); applyRender(word);
   let out = '';
   const {units} = word;
@@ -234,8 +275,10 @@ function candidate(input: string, tree: TreeNode, learned: boolean): string {
   return out;
 }
 
-function readTsv(source: string): Map<string, string> {
-  const output = new Map<string, string>();
+const LOG_PENALTIES = [Math.log(1), Math.log(0.4), Math.log(0.4 * 0.4), Math.log(0.4 * 0.4 * 0.4)] as const;
+const LOG_UNFOUND_PENALTY = Math.log(0.4 * 0.4 * 0.4 * 0.4);
+
+function forEachTsvRow(source: string, visit: (key: string, value: string) => void): void {
   let start = 0;
   const len = source.length;
   while (start <= len) {
@@ -244,9 +287,14 @@ function readTsv(source: string): Map<string, string> {
     let lineEnd = end;
     while (lineEnd > start && source.charCodeAt(lineEnd - 1) === 0x0d) lineEnd -= 1;
     const tab = source.indexOf('\t', start);
-    if (tab > start && tab < lineEnd - 1) output.set(source.slice(start, tab), source.slice(tab + 1, lineEnd));
+    if (tab > start && tab < lineEnd - 1) visit(source.slice(start, tab), source.slice(tab + 1, lineEnd));
     start = end + 1;
   }
+}
+
+function readTsv(source: string): Map<string, string> {
+  const output = new Map<string, string>();
+  forEachTsvRow(source, (key, value) => output.set(key, value));
   return output;
 }
 
@@ -266,27 +314,37 @@ function toUtf8ByteString(text: string): string {
 
 /** 将已通过 SHA-256 验证的纯数据解析为同步转换器；候选排序严格遵守原 Go 的 UTF-8 字节语义及平分保持首项。 */
 export function createHindiEngine(data: HindiEngineData): (text: string) => string {
-  const lexicon = readTsv(data.lexiconTsv), counts = new Map<string, number>(), tree = parseTree(data.schwaTreeJson);
+  const lexicon = readTsv(data.lexiconTsv), logCounts = new Map<string, number>(), tree = parseTree(data.schwaTreeJson);
   let total = 0;
-  for (const [gram, count] of readTsv(data.romanNgramsTsv)) if (DIGITS_RE.test(count) && Number(count) > 0) {
-    const numericCount = Number(count);
-    counts.set(gram, numericCount);
-    if (gram.length === 1 && gram.charCodeAt(0) < 0x80) total += numericCount;
-  }
-  if (!lexicon.size || !counts.size || !total) throw new Error('Hindi lexicon data is invalid');
+  // 单遍解析 n-gram TSV 并预计算对数频次，避免初始化阶段分配临时 Map<string,string> 与运行时重复 Math.log。
+  forEachTsvRow(data.romanNgramsTsv, (gram, count) => {
+    if (DIGITS_RE.test(count)) {
+      const numericCount = Number(count);
+      if (numericCount > 0) {
+        logCounts.set(gram, Math.log(numericCount));
+        if (gram.length === 1 && gram.charCodeAt(0) < 0x80) total += numericCount;
+      }
+    }
+  });
+  if (!lexicon.size || !logCounts.size || !total) throw new Error('Hindi lexicon data is invalid');
+  const logTotal = Math.log(total);
+  const logTotalPlus1 = Math.log(total + 1);
   const score = (text: string) => {
     const bytes = toUtf8ByteString(text);
     let sum = 0;
     for (let i = 1; i < bytes.length; i++) {
-      let penalty = 1, found = false;
+      let found = false;
       for (let order = 4; order >= 1; order--) {
         const start = i - order + 1; if (start < 0) continue;
-        const denominator = order === 1 ? total : counts.get(bytes.slice(start, i)) || 0;
-        const numerator = counts.get(bytes.slice(start, i + 1)) || 0;
-        if (denominator > 0 && numerator > 0) {sum += Math.log(penalty * numerator / denominator); found = true; break;}
-        penalty *= 0.4;
+        const logDen = order === 1 ? logTotal : logCounts.get(bytes.slice(start, i));
+        const logNum = logCounts.get(bytes.slice(start, i + 1));
+        if (logDen !== undefined && logNum !== undefined) {
+          sum += LOG_PENALTIES[4 - order]! + logNum - logDen;
+          found = true;
+          break;
+        }
       }
-      if (!found) sum += Math.log(penalty / (total + 1));
+      if (!found) sum += LOG_UNFOUND_PENALTY - logTotalPlus1;
     }
     return sum / (bytes.length - 1);
   };
@@ -294,7 +352,9 @@ export function createHindiEngine(data: HindiEngineData): (text: string) => stri
   const romanizeWord = (word: string) => {
     const known = lexicon.get(word); if (known !== undefined) return known;
     const cached = wordCache.get(word); if (cached !== undefined) return cached;
-    const first = candidate(word, tree, false), second = candidate(word, tree, true);
+    const parsed = parse(word);
+    const first = candidate(cloneParsedWord(parsed), tree, false);
+    const second = candidate(parsed, tree, true);
     const chosen = second !== first && score(second) > score(first) ? second : first;
     if (wordCache.size >= WORD_CACHE_LIMIT) wordCache.delete(wordCache.keys().next().value!);
     wordCache.set(word, chosen);

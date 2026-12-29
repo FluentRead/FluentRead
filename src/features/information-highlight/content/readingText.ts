@@ -6,7 +6,7 @@
  */
 import type {InformationHighlightSpan} from '../protocol';
 import {informationSliceEnd} from '../domain/textBoundaries';
-export interface InformationTextRun {node: Text; parent: Node; data: string; start: number; end: number; offset: number}
+export interface InformationTextRun {node: Text; parent: Node; data: string; start: number; end: number; offset: number; anchor?: Element | null}
 export interface InformationParagraph {text: string; runs: InformationTextRun[]; root: Document | ShadowRoot; distance: number; continuation?: boolean}
 export interface InformationReadingScan {roots: Array<Document | ShadowRoot>}
 export const INFORMATION_PARAGRAPH_CHARACTERS = 2400;
@@ -14,11 +14,12 @@ const nonReadingSubtrees = 'textarea,input,select,button,form,pre,code,kbd,samp,
 const EXCLUDED_TAGS = new Set(['SCRIPT', 'STYLE', 'NOSCRIPT', 'TEMPLATE', 'TEXTAREA', 'INPUT', 'SELECT', 'BUTTON', 'FORM', 'PRE', 'CODE', 'KBD', 'SAMP', 'NAV', 'HEADER', 'FOOTER', 'SVG', 'MATH', 'MJX-CONTAINER']);
 const EXCLUDED_ROLES = new Set(['button', 'textbox', 'menu', 'navigation']);
 const BLOCK_TAGS = new Set(['ADDRESS', 'ARTICLE', 'ASIDE', 'BLOCKQUOTE', 'BODY', 'DD', 'DETAILS', 'DIV', 'DL', 'DT', 'FIGCAPTION', 'FIGURE', 'H1', 'H2', 'H3', 'H4', 'H5', 'H6', 'HR', 'LI', 'MAIN', 'OL', 'P', 'SECTION', 'TABLE', 'TD', 'TH', 'TR', 'UL']);
+const FAST_INLINE_TAGS = new Set(['SPAN', 'EM', 'STRONG', 'B', 'I', 'U', 'S', 'SMALL', 'MARK', 'SUB', 'SUP', 'ABBR', 'CITE', 'Q', 'TIME', 'DATA', 'DFN', 'VAR', 'BDI', 'BDO', 'A']);
 const INLINE_DISPLAYS = new Set(['inline', 'contents', 'inline-block', 'inline-flex', 'inline-grid']);
 /** PDF.js 的原文定位层与阅读器按行排好的译文：每行一个元素，同属一个段落。 */
 const pdfLines = '[data-fluentread-pdf-text],[data-fluentread-pdf-lines]';
 const unspaced = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}，。、；：！？（）《》“”‘’]/u;
-interface Frame {next: Node | null; endGroup: boolean; assigned?: Node[]; index: number; translation: boolean; shortTranslation: boolean; tall: boolean; inPdfLines: boolean}
+interface Frame {next: Node | null; endGroup: boolean; assigned?: Node[]; index: number; translation: boolean; shortTranslation: boolean; tall: boolean; inPdfLines: boolean; root: Document | ShadowRoot; anchor: Element | null}
 
 function isExcludedElement(element: HTMLElement): boolean {
     if (EXCLUDED_TAGS.has(element.tagName.toUpperCase())) return true;
@@ -46,7 +47,8 @@ export function* collectInformationParagraphs(document: Document, readTranslatio
     const pending: InformationParagraph[] = [], roots: Array<Document | ShadowRoot> = [document];
     const view = document.defaultView!;
     let current: InformationParagraph | undefined, distance = 0;
-    const stack: Frame[] = scope ? [{next: scope, endGroup: false, index: 0, translation: false, shortTranslation: false, tall: false, inPdfLines: Boolean(scope.closest?.(pdfLines))}] : [];
+    const initialRoot = scope ? (scope.getRootNode() as Document | ShadowRoot) : document;
+    const stack: Frame[] = scope ? [{next: scope, endGroup: false, index: 0, translation: false, shortTranslation: false, tall: false, inPdfLines: Boolean(scope.closest?.(pdfLines)), root: initialRoot, anchor: scope.closest?.('a') ?? null}] : [];
     const height = view.innerHeight, away = (top: number, bottom: number) => top > height ? top - height : bottom < 0 ? -bottom : 0;
     // 至少 16 个字符才算正文。短于 40 个字符的片段里，带数字且不足四个词的是日期、计数这类元信息，
     // 只有一个词的是单个标签或用户名（中日韩文字不靠空格分词，不按词数判断），都不上色。
@@ -59,22 +61,23 @@ export function* collectInformationParagraphs(document: Document, readTranslatio
     // 几乎全由三个以上链接组成的一段是标签、导航或相关链接列表，不是要读的句子；单个链接的标题仍然保留。
     const linkList = (paragraph: InformationParagraph) => {
         const links = new Set<Element>(); let linked = 0;
-        for (const run of paragraph.runs) {const link = run.node.parentElement?.closest('a'); if (link) {links.add(link); linked += run.end - run.start;}}
+        for (const run of paragraph.runs) {const link = run.anchor; if (link) {links.add(link); linked += run.end - run.start;}}
         return links.size >= 3 && linked >= paragraph.text.trim().length * 0.8;
     };
     const end = () => {if (current && current.text.trim() && (current.continuation || (readable(current.text.trim()) && !linkList(current)))) pending.push(current); current = undefined;};
+    let steps = 0;
     while (stack.length) {
         while (pending.length) yield pending.shift()!;
-        yield undefined;
+        if ((++steps & 31) === 0) yield undefined;
         const frame = stack[stack.length - 1], node = frame.next;
         if (!node) {stack.pop(); if (frame.endGroup) end(); continue;}
         frame.next = frame.assigned ? frame.assigned[++frame.index] ?? null : stack.length === 1 ? null : node.nextSibling;
         if (node.nodeType === 3) {
             const text = node as Text, data = text.data;
-            const root = node.getRootNode() as Document | ShadowRoot;
+            const root = frame.root;
             let offset = 0;
             while (offset < data.length) {
-                yield undefined;
+                if ((++steps & 31) === 0) yield undefined;
                 if (!current || current.root !== root || current.text.length >= INFORMATION_PARAGRAPH_CHARACTERS || current.runs.length >= 96) {
                     end(); while (pending.length) yield pending.shift()!;
                     current = {text: '', runs: [], root, distance, continuation: offset > 0 || frame.shortTranslation};
@@ -96,7 +99,7 @@ export function* collectInformationParagraphs(document: Document, readTranslatio
                 }
                 const start = current.text.length;
                 current.text += data.slice(offset, offset + length);
-                current.runs.push({node: text, parent: text.parentNode!, data, start, end: current.text.length, offset});
+                current.runs.push({node: text, parent: text.parentNode!, data, start, end: current.text.length, offset, anchor: frame.anchor});
                 offset += length;
             }
             continue;
@@ -119,18 +122,22 @@ export function* collectInformationParagraphs(document: Document, readTranslatio
             }
             tall = rect.bottom - rect.top > height * 3;
         }
-        const style = view.getComputedStyle(element);
-        if (style.display === 'none' || style.visibility === 'hidden' || style.visibility === 'collapse') {end(); continue;}
-        const block = blockTag || translated || element.tagName === 'BR' || (!inPdfLines && Boolean(style.display) && !INLINE_DISPLAYS.has(style.display));
+        // 纯内联语义标签且无自定义 style/class 时跳过 getComputedStyle，减少大规模文档的样式查询。
+        const fastInline = FAST_INLINE_TAGS.has(element.tagName) && !element.hasAttribute('style') && element.classList.length === 0;
+        const style = fastInline ? undefined : view.getComputedStyle(element);
+        if (style && (style.display === 'none' || style.visibility === 'hidden' || style.visibility === 'collapse')) {end(); continue;}
+        const block = blockTag || translated || element.tagName === 'BR' || (!inPdfLines && Boolean(style?.display) && !INLINE_DISPLAYS.has(style!.display));
         if (block) end();
         const shadow = translationRoot ?? element.shadowRoot;
         let next: Node | null = element.firstChild, assigned: Node[] | undefined;
-        if (shadow) {end(); if (!roots.includes(shadow)) roots.push(shadow); next = shadow.firstChild;}
+        let nextRoot = frame.root;
+        let nextAnchor = element.tagName === 'A' ? element : frame.anchor;
+        if (shadow) {end(); if (!roots.includes(shadow)) roots.push(shadow); next = shadow.firstChild; nextRoot = shadow; nextAnchor = null;}
         else if (element.tagName === 'SLOT' && (element as HTMLSlotElement).assignedNodes) {
             const projected = (element as HTMLSlotElement).assignedNodes({flatten: true});
             if (projected.length) {assigned = projected; next = assigned[0];}
         }
-        stack.push({next, assigned, index: 0, tall, inPdfLines, endGroup: block || Boolean(shadow), translation: frame.translation || translated || Boolean(translationRoot), shortTranslation: frame.shortTranslation || Boolean(translationRoot)});
+        stack.push({next, assigned, index: 0, tall, inPdfLines, endGroup: block || Boolean(shadow), translation: frame.translation || translated || Boolean(translationRoot), shortTranslation: frame.shortTranslation || Boolean(translationRoot), root: nextRoot, anchor: nextAnchor});
     }
     end(); while (pending.length) yield pending.shift()!;
     return {roots};
@@ -146,9 +153,11 @@ export function informationRangeFragments<Span extends InformationHighlightSpan>
 ): Array<{span: Span; range: Range}> {
     if (!isInformationParagraphCurrent(paragraph)) return [];
     const ranges: Array<{span: Span; range: Range}> = [];
+    let runIndex = 0;
     for (const span of spans) {
-        for (const run of paragraph.runs) {
-            if (run.end <= span.start) continue;
+        while (runIndex < paragraph.runs.length && paragraph.runs[runIndex].end <= span.start) runIndex++;
+        for (let i = runIndex; i < paragraph.runs.length; i++) {
+            const run = paragraph.runs[i];
             if (run.start >= span.end) break;
             const range = document.createRange();
             range.setStart(run.node, run.offset + Math.max(0, span.start - run.start));

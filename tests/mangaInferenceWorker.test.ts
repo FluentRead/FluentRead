@@ -477,7 +477,7 @@ describe('可选缓存 CTD Worker 端口',()=>{
         const seg=result!.result as Uint8Array;
         expect(Array.from(seg.subarray(0,6))).toEqual([0,255,127,127,128,254]);
         expect(seg).toHaveLength(1024*1024);expect(seg.buffer).not.toBe(output.seg.data.buffer);
-        expect(session.run).toHaveBeenCalledWith({images:mocks.inputs[0]});
+        expect(session.run).toHaveBeenCalledWith({images:mocks.inputs[0]},['seg']);
         expect(source.pixels).toEqual(before);expect(mocks.inputs[0].data).toHaveLength(3*1024*1024);
         expect(mocks.inputs[0].data[0]).toBe(Math.fround(191/255));
         expect(mocks.inputs[0].data[1024*1024]).toBe(Math.fround(63/255));
@@ -528,10 +528,9 @@ describe('可选缓存 CTD Worker 端口',()=>{
         expect(await send({type:'segment',requestId:101,source})).toMatchObject({success:false,errorKind:'protocol'});
         expect(session.run).not.toHaveBeenCalled();expect(mocks.inputs).toHaveLength(0);
     });
-    it.each(['missing','extra','dtype','shape','data','length','nan','negative','over'] as const)('%s输出保留失败且释放unused blk/det和输入',async fault=>{
+    it.each(['missing','dtype','shape','data','length','nan','negative','over'] as const)('%s输出保留失败且释放unused blk/det和输入',async fault=>{
         const session=await prepareSeg(),outputs=segOutput(),originals=Object.values(outputs);
         if(fault==='missing')delete (outputs as Partial<typeof outputs>).seg;
-        if(fault==='extra')Object.assign(outputs,{other:{...outputs.seg,dispose:vi.fn()}});
         if(fault==='dtype')outputs.seg.type='uint8';if(fault==='shape')outputs.seg.dims=[1,1,512,2048];
         if(fault==='data')outputs.seg.data=new Uint8Array(1024*1024) as unknown as Float32Array;
         if(fault==='length')outputs.seg.data=new Float32Array(2);
@@ -849,16 +848,16 @@ describe('Worker 协作取消消息协议', () => {
         await cpuSecond;
         expect(secondDone).toBe(true);
 
-        // 低核设备（<6 核）保持保守 70% 节流（{}）与 214ms 冷却
+        // 低核设备（<6 核）使用有界协作让出上限 {maxRestMs: 48}
         await vi.advanceTimersByTimeAsync(16);
         vi.stubGlobal('navigator', {hardwareConcurrency: 4, gpu: {requestAdapter: vi.fn()}});
         await ort.InferenceSession.create(new Uint8Array(1), {executionProviders: ['wasm']});
-        expect(mocks.initialization).toHaveBeenNthCalledWith(5, expect.any(Function), {});
+        expect(mocks.initialization).toHaveBeenNthCalledWith(5, expect.any(Function), {maxRestMs: 48});
         let lowCoreDone = false;
         const lowCoreSecond = ort.InferenceSession.create(new Uint8Array(1), {executionProviders: ['wasm']}).then(() => { lowCoreDone = true; });
-        await vi.advanceTimersByTimeAsync(50);
+        await vi.advanceTimersByTimeAsync(40);
         expect(lowCoreDone).toBe(false);
-        await vi.advanceTimersByTimeAsync(300);
+        await vi.advanceTimersByTimeAsync(20);
         await lowCoreSecond;
         expect(lowCoreDone).toBe(true);
     });

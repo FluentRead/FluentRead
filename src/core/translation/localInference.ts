@@ -59,10 +59,10 @@ export function hunyuanTranslationPrompt(text: string, source: string, target: s
                 .replace(/(§\d+§ [a-z]+) (?=§\d+§)/giu, '$1');
             return `请将以下文本准确翻译为${name}。\n你必须在译文中保留等量的分隔符，绝对不可遗漏、转义或翻译该符号，并注意分隔符的位置。\n\n${sentence}`;
         }
-        // 混元的术语模板比泛泛要求“保留专名”更可靠。仅提示原文中大小写混写的标识，如 ASRock。
+        // 混元的术语模板比泛泛要求“保留专名”更可靠。将固定中文指令置于最前、动态术语置于文本前，以保持 Wllama cache_prompt KV 前缀命中。
         const terms = [...new Set(text.match(/\b[A-Za-z]*[a-z][A-Z][A-Za-z]*\b|\b[A-Z]{2,}[a-z]+[A-Za-z]*\b/gu))].slice(0, 4);
-        const reference = terms.length ? `参考下面的翻译：\n${terms.map(term => `${term} 翻译成 ${term}`).join('\n')}\n` : '';
-        return `${reference}将以下文本翻译为${name}，注意只需要输出翻译后的结果，不要额外解释：\n\n${text}`;
+        const reference = terms.length ? `参考下面的翻译：\n${terms.map(term => `${term} 翻译成 ${term}`).join('\n')}\n\n` : '';
+        return `将以下文本翻译为${name}，注意只需要输出翻译后的结果，不要额外解释：\n\n${reference}${text}`;
     }
     if (source.startsWith('zh') && target === 'en') {
         return `将以下文本翻译为英语，注意只需要输出翻译后的结果，不要额外解释：\n\n${text}`;

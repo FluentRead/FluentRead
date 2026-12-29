@@ -260,4 +260,47 @@ describe('vadPackedStreaming', () => {
             {startMs: 0, endMs: 1_000, text: 'full fallback'},
         ]);
     });
+
+    it('uses shared Silero VAD session lifecycle when createSession is omitted (abort, error dispose, normal dispose)', async () => {
+        const sileroMod = await import('@/src/features/video-subtitle/offscreen/sileroVad');
+        const sharedSession = makeFakeSession({
+            processChunk: vi.fn(async () => [{startMs: 0, endMs: 1_000, probability: 0.9}]),
+        });
+        const acquireSpy = vi.spyOn(sileroMod, 'acquireSharedSileroVadSession');
+        const releaseSpy = vi.spyOn(sileroMod, 'releaseSharedSileroVadSession').mockImplementation(() => undefined);
+        const disposeSpy = vi.spyOn(sileroMod, 'disposeSharedSileroVadSession').mockResolvedValue(undefined);
+
+        try {
+            // 1. Normal acquire + dispose releases shared session
+            acquireSpy.mockResolvedValueOnce(sharedSession);
+            const t1 = createVadWindowTransform({packOptions: {padMs: 0}});
+            await t1.transform({startMs: 0, endMs: 1_000, pcm: makePcm(1_000, 0.2), sequence: 0});
+            await t1.dispose();
+            expect(releaseSpy).toHaveBeenCalledTimes(1);
+
+            // 2. Abort during create releases shared session
+            const ac = new AbortController();
+            acquireSpy.mockImplementationOnce(async () => {
+                ac.abort();
+                return sharedSession;
+            });
+            const t2 = createVadWindowTransform();
+            await expect(t2.transform({startMs: 0, endMs: 1_000, pcm: makePcm(1_000, 0.2), sequence: 0}, {signal: ac.signal})).rejects.toMatchObject({name: 'AbortError'});
+            expect(releaseSpy).toHaveBeenCalledTimes(2);
+
+            // 3. Non-abort inference error disposes shared session
+            const failing = makeFakeSession({processChunk: vi.fn(async () => { throw new Error('vad boom'); })});
+            acquireSpy.mockResolvedValueOnce(failing);
+            const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+            const t3 = createVadWindowTransform();
+            const fallbackRes = await t3.transform({startMs: 0, endMs: 1_000, pcm: makePcm(1_000, 0.2), sequence: 0});
+            expect(fallbackRes.items).toHaveLength(1);
+            expect(disposeSpy).toHaveBeenCalledTimes(1);
+            warnSpy.mockRestore();
+        } finally {
+            acquireSpy.mockRestore();
+            releaseSpy.mockRestore();
+            disposeSpy.mockRestore();
+        }
+    });
 });

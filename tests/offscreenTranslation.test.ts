@@ -974,6 +974,7 @@ describe('Offscreen Chrome 翻译域', () => {
     });
 
     it('取消正在执行的推理立即返回，但其原生操作收尾前不会启动下一个任务', async () => {
+        vi.stubGlobal('navigator', {hardwareConcurrency: 2});
         const nativeResult = deferred<unknown>();
         const translate = vi.fn((text: string) => text === 'active' ? nativeResult.promise : Promise.resolve(text));
         const destroy = vi.fn();
@@ -996,6 +997,7 @@ describe('Offscreen Chrome 翻译域', () => {
     });
 
     it.each(['promise', 'stream'] as const)('取消 %s 永不收尾时有界释放实例与等待队列', async mode => {
+        vi.stubGlobal('navigator', {hardwareConcurrency: 2});
         vi.useFakeTimers();
         const nativeResult = new Promise<never>(() => {});
         const destroy = vi.fn();
@@ -1046,32 +1048,43 @@ describe('Offscreen Chrome 翻译域', () => {
         disposeChromeTranslationModels(environment);
     });
 
-    it('两语言对忙碌时第三对等待容量，可取消并在释放后创建', async () => {
+    it('四语言对忙碌时第五对等待容量，可取消并在释放后创建', async () => {
         const activeJa = deferred<unknown>();
         const activeFr = deferred<unknown>();
+        const activeEs = deferred<unknown>();
+        const activePt = deferred<unknown>();
         const resources = new Map<string, {destroy: ReturnType<typeof vi.fn>}>();
         const create = vi.fn(async (options: {targetLanguage: string}) => {
-            const resource = {destroy: vi.fn(), translate: vi.fn(() => options.targetLanguage === 'ja'
-                ? activeJa.promise : options.targetLanguage === 'fr' ? activeFr.promise : Promise.resolve('de'))};
+            const pending = options.targetLanguage === 'ja' ? activeJa.promise
+                : options.targetLanguage === 'fr' ? activeFr.promise
+                    : options.targetLanguage === 'es' ? activeEs.promise
+                        : options.targetLanguage === 'pt' ? activePt.promise
+                            : Promise.resolve('de');
+            const resource = {destroy: vi.fn(), translate: vi.fn(() => pending)};
             resources.set(options.targetLanguage, resource);
             return resource;
         });
         const environment = {Translator: {create}};
         const ja = performChromeTranslation('ja', 'en', 'ja', environment);
         const fr = performChromeTranslation('fr', 'en', 'fr', environment);
-        await vi.waitFor(() => expect(create).toHaveBeenCalledTimes(2));
+        const es = performChromeTranslation('es', 'en', 'es', environment);
+        const pt = performChromeTranslation('pt', 'en', 'pt', environment);
+        await vi.waitFor(() => expect(create).toHaveBeenCalledTimes(4));
         const controller = new AbortController();
         const cancelled = performChromeTranslation('cancelled', 'en', 'de', environment, controller.signal);
         const survivor = performChromeTranslation('de', 'en', 'de', environment);
         controller.abort();
         await expect(cancelled).rejects.toMatchObject({name: 'AbortError'});
-        expect(create).toHaveBeenCalledTimes(2);
+        expect(create).toHaveBeenCalledTimes(4);
         activeJa.resolve('ja');
         await expect(ja).resolves.toBe('ja');
         await expect(survivor).resolves.toBe('de');
         expect(resources.get('ja')?.destroy).toHaveBeenCalledOnce();
         expect(resources.get('fr')?.destroy).not.toHaveBeenCalled();
-        activeFr.resolve('fr'); await expect(fr).resolves.toBe('fr');
+        activeFr.resolve('fr'); activeEs.resolve('es'); activePt.resolve('pt');
+        await expect(fr).resolves.toBe('fr');
+        await expect(es).resolves.toBe('es');
+        await expect(pt).resolves.toBe('pt');
         disposeChromeTranslationModels(environment);
     });
 
@@ -1090,8 +1103,12 @@ describe('Offscreen Chrome 翻译域', () => {
         await vi.advanceTimersByTimeAsync(1);
         await performChromeTranslation('second', 'en', 'fr', environment);
         await vi.advanceTimersByTimeAsync(1);
+        await performChromeTranslation('third-pair', 'en', 'es', environment);
+        await vi.advanceTimersByTimeAsync(1);
+        await performChromeTranslation('fourth-pair', 'en', 'pt', environment);
+        await vi.advanceTimersByTimeAsync(1);
         await performChromeTranslation('reuse', 'en', 'ja', environment);
-        await performChromeTranslation('third', 'en', 'de', environment);
+        await performChromeTranslation('fifth', 'en', 'de', environment);
         expect(resources.get('fr')?.destroy).toHaveBeenCalledOnce();
         expect(resources.get('ja')?.destroy).not.toHaveBeenCalled();
         const active = performChromeTranslation('active', 'en', 'ja', environment);
@@ -1110,21 +1127,25 @@ describe('Offscreen Chrome 翻译域', () => {
         const environment = modernTranslator({translate, destroy});
         const first = performChromeTranslation('first', 'en', 'ja', environment);
         const secondPair = performChromeTranslation('second pair', 'en', 'fr', environment);
-        await vi.waitFor(() => expect(translate).toHaveBeenCalledTimes(2));
+        const thirdPair = performChromeTranslation('third pair', 'en', 'es', environment);
+        const fourthPair = performChromeTranslation('fourth pair', 'en', 'pt', environment);
+        await vi.waitFor(() => expect(translate).toHaveBeenCalledTimes(4));
         const queued = performChromeTranslation('queued', 'en', 'ja', environment);
         const capacity = performChromeTranslation('capacity', 'en', 'de', environment);
+        await Promise.resolve();
         disposeChromeTranslationModels(environment);
-        for (const promise of [first, secondPair, queued, capacity]) {
+        for (const promise of [first, secondPair, thirdPair, fourthPair, queued, capacity]) {
             await expect(promise).rejects.toMatchObject({name: 'AbortError'});
         }
-        expect(destroy).toHaveBeenCalledTimes(2);
+        expect(destroy).toHaveBeenCalledTimes(4);
         nativeResult.resolve('late');
         await Promise.resolve();
         disposeChromeTranslationModels(environment);
-        expect(destroy).toHaveBeenCalledTimes(2);
+        expect(destroy).toHaveBeenCalledTimes(4);
     });
 
     it('原生失败让已排队请求拒绝失效实例，后续重建且单次配额错误保持复用', async () => {
+        vi.stubGlobal('navigator', {hardwareConcurrency: 2});
         let rejectFirst!: (reason: Error) => void;
         const firstResult = new Promise<string>((_resolve, reject) => { rejectFirst = reject; });
         const destroy = vi.fn();
@@ -1795,5 +1816,114 @@ describe('Chrome 批量翻译与有界并发', () => {
         lBatch2.abort();
         lGate2.resolve();
         await expect(lAbortAfterThrow).rejects.toMatchObject({name: 'AbortError'});
+
+        // Pipelined detection + translation: shared sourceLanguageDetectionText detects once,
+        // aborting one waiter does not cancel sibling, and failed detection clears memo entry.
+        const sharedDetect = vi.fn(async (text: string) => {
+            if (text.includes('fail-detect')) throw new Error('detect boom');
+            return [{detectedLanguage: 'en', confidence: 0.99}];
+        });
+        const pipeEnv: ChromeTranslationEnvironment = {
+            ...modernTranslator({translate: vi.fn(async (t: string) => `ja:${t}`)}),
+            LanguageDetector: {create: vi.fn(async () => ({detect: sharedDetect}))},
+        };
+        const longShared = 'S'.repeat(2_100);
+        const sharedRes = await translateBatchWithChromeApi([
+            {id: 'd1', data: {text: 'One', from: 'auto', to: 'ja', sourceLanguageDetectionText: longShared}},
+            {id: 'd2', data: {text: 'Two', from: 'auto', to: 'ja', sourceLanguageDetectionText: longShared}},
+            {id: 'df', data: {text: 'Fail', from: 'auto', to: 'ja', sourceLanguageDetectionText: 'fail-detect'}},
+        ], pipeEnv);
+        expect(sharedDetect).toHaveBeenCalledTimes(2);
+        expect(sharedRes[0]).toEqual({index: 0, id: 'd1', success: true, result: 'ja:One'});
+        expect(sharedRes[1]).toEqual({index: 1, id: 'd2', success: true, result: 'ja:Two'});
+        expect(sharedRes[2]).toMatchObject({index: 2, id: 'df', success: false});
+        disposeChromeTranslationModels(pipeEnv);
+
+        // Slow detection does not block an already-known language item (no Phase-1 detect-all barrier).
+        const slowDetect = deferred<unknown>();
+        const events: string[] = [];
+        const noBarrierEnv: ChromeTranslationEnvironment = {
+            ...modernTranslator({translate: vi.fn(async (t: string) => { events.push(`tr:${t}`); return `ja:${t}`; })}),
+            LanguageDetector: {create: vi.fn(async () => ({detect: vi.fn(async () => { events.push('detect:start'); return slowDetect.promise; })}))},
+        };
+        const noBarrierPromise = translateBatchWithChromeApi([
+            {id: 'slow', data: {text: 'NeedDetect', from: 'auto', to: 'ja'}},
+            {id: 'fast', data: {text: 'KnownLang', from: 'en', to: 'ja'}},
+        ], noBarrierEnv, undefined, {maxConcurrency: 2});
+        await vi.waitFor(() => expect(events).toContain('tr:KnownLang'));
+        expect(events).toContain('detect:start');
+        slowDetect.resolve([{detectedLanguage: 'en', confidence: 0.99}]);
+        expect(await noBarrierPromise).toMatchObject([
+            {index: 0, id: 'slow', success: true, result: 'ja:NeedDetect'},
+            {index: 1, id: 'fast', success: true, result: 'ja:KnownLang'},
+        ]);
+        disposeChromeTranslationModels(noBarrierEnv);
+
+        // Retired entry with active lease causes new request for same pair to wait for capacity release.
+        vi.stubGlobal('navigator', {hardwareConcurrency: 4});
+        const gateRetire = deferred<void>();
+        const gateCreate = deferred<void>();
+        let callNum = 0;
+        const retireEnv: ChromeTranslationEnvironment = {
+            Translator: {
+                create: vi.fn(async () => ({
+                    translate: vi.fn(async (text: string) => {
+                        const n = ++callNum;
+                        if (n === 1) throw Object.assign(new Error('fail'), {name: 'OperationError'});
+                        if (n === 2) { await gateRetire.promise; return `slow:${text}`; }
+                        return `rebuilt:${text}`;
+                    }),
+                    destroy: vi.fn(),
+                })),
+            },
+        };
+        const r1 = performChromeTranslation('r1', 'en', 'ja', retireEnv);
+        const r2 = performChromeTranslation('r2', 'en', 'ja', retireEnv);
+        await expect(r1).rejects.toMatchObject({name: 'OperationError'});
+        const r3 = performChromeTranslation('r3', 'en', 'ja', retireEnv);
+        await Promise.resolve();
+        gateRetire.resolve();
+        gateCreate.resolve();
+        expect(await r2).toBe('slow:r2');
+        expect(await r3).toBe('rebuilt:r3');
+        disposeChromeTranslationModels(retireEnv);
+
+        // Waiter aborted while waiting for a translator slot + item abort while awaiting shared detection.
+        vi.stubGlobal('navigator', {hardwareConcurrency: 2});
+        const slotGate = deferred<void>();
+        const slotEnv: ChromeTranslationEnvironment = {
+            ...modernTranslator({translate: vi.fn(async (t: string) => { await slotGate.promise; return t; }), destroy: vi.fn()}),
+        };
+        const slotOwner = performChromeTranslation('owner', 'en', 'ja', slotEnv);
+        const slotCancel = new AbortController();
+        const slotWaiter = performChromeTranslation('waiter', 'en', 'ja', slotEnv, slotCancel.signal);
+        await vi.waitFor(() => expect(slotEnv.Translator!.create).toHaveBeenCalledOnce());
+        await Promise.resolve();
+        slotCancel.abort();
+        await expect(slotWaiter).rejects.toMatchObject({name: 'AbortError'});
+        slotGate.resolve();
+        await expect(slotOwner).resolves.toBe('owner');
+        disposeChromeTranslationModels(slotEnv);
+
+        const sharedDetectAbort = deferred<unknown>();
+        const detectCancelItem = new AbortController();
+        const preAbortDuringGetter = new AbortController();
+        const sharedAbortEnv: ChromeTranslationEnvironment = {
+            ...modernTranslator({translate: vi.fn(async (t: string) => `ja:${t}`)}),
+            LanguageDetector: {create: vi.fn(async () => ({detect: vi.fn(() => sharedDetectAbort.promise)}))},
+        };
+        const sharedAbortPromise = translateBatchWithChromeApi([
+            {id: 'sa1', data: {text: 'One', from: 'auto', to: 'ja', sourceLanguageDetectionText: 'shared-long'}},
+            {id: 'sa2', data: {text: 'Two', from: 'auto', to: 'ja', sourceLanguageDetectionText: 'shared-long'}, signal: detectCancelItem.signal},
+            {id: 'sa3', data: {text: 'Three', from: 'auto', to: 'ja', get sourceLanguageDetectionText() { preAbortDuringGetter.abort(); return 'shared-long'; }}, signal: preAbortDuringGetter.signal},
+        ], sharedAbortEnv, undefined, {maxConcurrency: 3});
+        await Promise.resolve();
+        detectCancelItem.abort();
+        sharedDetectAbort.resolve([{detectedLanguage: 'en', confidence: 0.99}]);
+        const sharedAbortRes = await sharedAbortPromise;
+        expect(sharedAbortRes[0]).toEqual({index: 0, id: 'sa1', success: true, result: 'ja:One'});
+        expect(sharedAbortRes[1]).toMatchObject({index: 1, id: 'sa2', success: false, cancelled: true});
+        expect(sharedAbortRes[2]).toMatchObject({index: 2, id: 'sa3', success: false, cancelled: true});
+        disposeChromeTranslationModels(sharedAbortEnv);
     });
 });

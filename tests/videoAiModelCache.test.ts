@@ -140,7 +140,7 @@ describe('video AI model cache', () => {
         const completed: DownloadProgress[] = [];
         await cacheVideoAiQ4ModelFiles('small', item => completed.push(item));
         expect(fetcher).toHaveBeenCalledOnce();
-        expect([...entries.keys()]).toEqual(VIDEO_AI_SMALL_MODEL_FILES.map(file => getVideoAiModelFileUrl('small', file)));
+        expect(new Set(entries.keys())).toEqual(new Set(VIDEO_AI_SMALL_MODEL_FILES.map(file => getVideoAiModelFileUrl('small', file))));
         expect(VIDEO_AI_SMALL_MODEL_FILES).toContain('onnx/encoder_model.onnx');
         expect(VIDEO_AI_SMALL_MODEL_FILES).not.toContain('onnx/encoder_model_q4.onnx');
         expect(completed.at(-1)).toMatchObject({loaded: 28, total: 28, transfer: {state: 'receiving'}});
@@ -153,7 +153,7 @@ describe('video AI model cache', () => {
         vi.stubGlobal('caches', {open: async () => q8Cache});
         fetcher.mockClear().mockImplementation(async () => new Response(new Uint8Array(4), {headers: {'Content-Length': '4'}}));
         await cacheVideoAiQ8ModelFiles('small');
-        expect([...q8Entries]).toEqual(VIDEO_AI_Q8_MODEL_FILES.map(file => getVideoAiModelFileUrl('small', file)));
+        expect(q8Entries).toEqual(new Set(VIDEO_AI_Q8_MODEL_FILES.map(file => getVideoAiModelFileUrl('small', file))));
         // Small WebGPU 统一使用 fp32+q4（VIDEO_AI_SMALL_MODEL_FILES），Tiny/Base fp16 使用 fp32+fp16。
         await cacheVideoAiFp16ModelFiles('small');
         for (const file of VIDEO_AI_SMALL_MODEL_FILES) {
@@ -218,31 +218,38 @@ describe('video AI model cache', () => {
         const pending = cacheVideoAiQ4ModelFiles('small');
         const checked = expect(pending).rejects.toThrow('总等待时限');
         await vi.advanceTimersByTimeAsync(600_001);await checked;
-        expect(fetcher).toHaveBeenCalledTimes(2);
+        expect(fetcher).toHaveBeenCalledTimes(6);
         expect(vi.getTimerCount()).toBe(0);
         vi.useRealTimers();
     });
-    it.each(['tiny', 'base'])('gives %s slow continuous files one shared ten-minute budget without marking a partial sixth file cached', async model => {
+    it.each(['tiny', 'base'])('downloads %s slow continuous files with bounded concurrency 3 inside the shared ten-minute budget', async model => {
         vi.useFakeTimers();
         const entries = new Map<string, Response>();
         const cache = {match: async (url: string) => entries.get(url), put: async (url: string, response: Response) => {
             const text = await response.text(); entries.set(url, new Response(text));
         }};
         vi.stubGlobal('caches', {open: async () => cache});
+        let active = 0;
+        let maxActive = 0;
         const fetched = vi.fn(async () => {
+            active += 1;
+            if (active > maxActive) maxActive = active;
             let interval: ReturnType<typeof setInterval>, finish: ReturnType<typeof setTimeout>;
-            const clean = () => {clearInterval(interval); clearTimeout(finish);};
+            const clean = () => {clearInterval(interval); clearTimeout(finish); active = Math.max(0, active - 1);};
             return new Response(new ReadableStream<Uint8Array>({start(stream) {
                 interval = setInterval(() => stream.enqueue(new Uint8Array([1])), 10_000);
-                finish = setTimeout(() => {clearInterval(interval); stream.close();}, 110_000);
+                finish = setTimeout(() => {clean(); stream.close();}, 110_000);
             }, cancel: clean}));
         });
         vi.stubGlobal('fetch', fetched);
-        const pending = cacheVideoAiQ4ModelFiles(model), checked = expect(pending).rejects.toThrow('模型下载超过总等待时限');
-        await vi.advanceTimersByTimeAsync(599_999);
-        expect(entries.size).toBe(5); expect(fetched).toHaveBeenCalledTimes(6);
-        await vi.advanceTimersByTimeAsync(1); await checked;
-        expect([...entries.keys()]).toEqual(VIDEO_AI_Q4_MODEL_FILES.slice(0, 5).map(file => getVideoAiModelFileUrl(model, file)));
+        const pending = cacheVideoAiQ4ModelFiles(model);
+        await vi.advanceTimersByTimeAsync(110_000);
+        expect(maxActive).toBe(3);
+        expect(entries.size).toBe(3);
+        await vi.advanceTimersByTimeAsync(230_000);
+        await pending;
+        expect(entries.size).toBe(VIDEO_AI_Q4_MODEL_FILES.length);
+        expect(fetched).toHaveBeenCalledTimes(VIDEO_AI_Q4_MODEL_FILES.length);
         expect(vi.getTimerCount()).toBe(0);
     });
     it('builds normalized model URLs and exposes both dtype manifests', () => {

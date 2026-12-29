@@ -15,6 +15,7 @@ export interface OffscreenMessage {
 }
 
 export const OFFSCREEN_READY_MESSAGE_TYPE = 'FLUENT_READ_OFFSCREEN_READY' as const;
+export const OFFSCREEN_BOOTSTRAPPED_MESSAGE_TYPE = 'OFFSCREEN_BOOTSTRAPPED' as const;
 export const OFFSCREEN_CANCEL_CHROME_TRANSLATION_MESSAGE_TYPE = 'CANCEL_CHROME_TRANSLATE_OFFSCREEN' as const;
 export const OFFSCREEN_CANCEL_LOCAL_TRANSLATION_MESSAGE_TYPE = 'CANCEL_LOCAL_TRANSLATION_OFFSCREEN' as const;
 export const OFFSCREEN_CANCEL_LOCAL_TTS_MESSAGE_TYPE = 'CANCEL_LOCAL_TTS_OFFSCREEN' as const;
@@ -23,6 +24,10 @@ export const OFFSCREEN_CANCEL_IMAGE_OPERATION_MESSAGE_TYPE = 'CANCEL_IMAGE_OPERA
 export interface OffscreenRuntimeApi {
     readonly lastError?: {readonly message?: string};
     getContexts?(filter: {contextTypes: ['OFFSCREEN_DOCUMENT']}): Promise<unknown[]>;
+    readonly onMessage?: {
+        addListener(listener: (message: unknown) => void): void;
+        removeListener(listener: (message: unknown) => void): void;
+    };
     sendMessage(
         message: unknown,
         callback: (response: unknown) => void,
@@ -272,7 +277,37 @@ export function createOffscreenClient(dependencies: OffscreenClientDependencies)
         );
     };
 
-    const waitForReceiver = async (signal: AbortSignal, deadlineAt: number): Promise<void> => {
+    const createBootstrapWaiter = (): {
+        readonly promise: Promise<void>;
+        readonly isResolved: () => boolean;
+        readonly cleanup: () => void;
+    } | undefined => {
+        const onMessage = dependencies.getRuntime().onMessage;
+        if (typeof onMessage?.addListener !== 'function' || typeof onMessage?.removeListener !== 'function') {
+            return undefined;
+        }
+        let resolved = false;
+        let resolvePromise!: () => void;
+        const promise = new Promise<void>((resolve) => { resolvePromise = resolve; });
+        const listener = (message: unknown) => {
+            if (message && typeof message === 'object'
+                && (message as {type?: unknown}).type === OFFSCREEN_BOOTSTRAPPED_MESSAGE_TYPE) {
+                resolved = true;
+                cleanup();
+                resolvePromise();
+            }
+        };
+        let cleaned = false;
+        const cleanup = () => {
+            if (cleaned) return;
+            cleaned = true;
+            try { onMessage.removeListener(listener); } catch { /* 清理失败不影响主流程。 */ }
+        };
+        onMessage.addListener(listener);
+        return {promise, isResolved: () => resolved, cleanup};
+    };
+
+    const waitForReceiverPolling = async (signal: AbortSignal, deadlineAt: number, isBootstrapped: () => boolean): Promise<void> => {
         let lastError: unknown = new Error('Offscreen 文档尚未就绪');
         for (let attempt = 0; attempt < readyRetryAttempts; attempt += 1) {
             const epoch = documentEpoch;
@@ -287,6 +322,7 @@ export function createOffscreenClient(dependencies: OffscreenClientDependencies)
                 }
                 lastError = new Error('Offscreen 文档未确认接收端就绪');
             } catch (error) {
+                if (isBootstrapped()) return;
                 if (!isMissingReceiverError(error)) throw error;
                 lastError = error;
             }
@@ -299,6 +335,35 @@ export function createOffscreenClient(dependencies: OffscreenClientDependencies)
             }
         }
         throw lastError;
+    };
+
+    const waitForReceiver = async (
+        signal: AbortSignal,
+        deadlineAt: number,
+        bootstrapWaiter?: ReturnType<typeof createBootstrapWaiter>,
+    ): Promise<void> => {
+        if (!bootstrapWaiter) {
+            await waitForReceiverPolling(signal, deadlineAt, () => false);
+            return;
+        }
+        const epoch = documentEpoch;
+        const pollController = new AbortController();
+        const forwardAbort = () => pollController.abort();
+        signal.addEventListener('abort', forwardAbort, {once: true});
+        const onBootstrapped = bootstrapWaiter.promise.then(() => {
+            if (documentEpoch === epoch) documentReady = true;
+            pollController.abort();
+        });
+        const polling = waitForReceiverPolling(pollController.signal, deadlineAt, bootstrapWaiter.isResolved);
+        // 吞掉另一路被主动取消时产生的拒绝，防止 unhandled rejection。
+        void polling.catch(() => undefined);
+        try {
+            await Promise.race([onBootstrapped, polling]);
+        } finally {
+            signal.removeEventListener('abort', forwardAbort);
+            pollController.abort();
+            bootstrapWaiter.cleanup();
+        }
     };
 
     const mutateDocument = (operation: () => Promise<void>): Promise<void> => {
@@ -341,16 +406,22 @@ export function createOffscreenClient(dependencies: OffscreenClientDependencies)
             throwIfAborted(signal);
         }
         const createdDocument = forceRecreate || contexts.length === 0;
-        if (createdDocument) {
-            await mutateDocument(() => offscreen.createDocument({
-                url: dependencies.documentUrl || 'offscreen.html',
-                reasons: ['DOM_SCRAPING', 'AUDIO_PLAYBACK', 'WORKERS'],
-                justification: 'FluentRead needs an extension-owned DOM for Translation API, OCR, local video transcription workers, and CSP-independent TTS playback',
-            }));
-            throwIfAborted(signal);
+        let bootstrapWaiter: ReturnType<typeof createBootstrapWaiter>;
+        try {
+            if (createdDocument) {
+                bootstrapWaiter = createBootstrapWaiter();
+                await mutateDocument(() => offscreen.createDocument({
+                    url: dependencies.documentUrl || 'offscreen.html',
+                    reasons: ['DOM_SCRAPING', 'AUDIO_PLAYBACK', 'WORKERS'],
+                    justification: 'FluentRead needs an extension-owned DOM for Translation API, OCR, local video transcription workers, and CSP-independent TTS playback',
+                }));
+                throwIfAborted(signal);
+            }
+            if (!createdDocument) state.checkingExistingReceiver = true;
+            await waitForReceiver(signal, deadlineAt, bootstrapWaiter);
+        } finally {
+            bootstrapWaiter?.cleanup();
         }
-        if (!createdDocument) state.checkingExistingReceiver = true;
-        await waitForReceiver(signal, deadlineAt);
         state.checkingExistingReceiver = false;
         return {createdDocument};
     };

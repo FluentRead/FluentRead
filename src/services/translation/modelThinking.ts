@@ -49,9 +49,55 @@ export interface ApplyModelThinkingInput {
     service: string;
     model: string;
     preference?: ModelThinkingPreference;
+    localEndpoint?: boolean;
 }
 
 type CustomConnection = Pick<TranslationProviderConfigSnapshot, 'proxy' | 'customOpenAIProviders' | 'custom' | 'customBody'>;
+
+function isLoopbackOrLanIpv4(hostname: string): boolean {
+    const match = hostname.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/u);
+    if (!match) return false;
+    const a = Number(match[1]);
+    const b = Number(match[2]);
+    return a === 127 || a === 10 || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168);
+}
+
+/** 识别本机 loopback 或 RFC1918 局域网 HTTP(S) 推理端点，排除形如 localhost.example.org 的远端域名。 */
+export function isLoopbackOrLanEndpoint(endpoint: string | undefined): boolean {
+    const trimmed = endpoint?.trim();
+    if (!trimmed) return false;
+    let url: URL;
+    try {
+        url = new URL(trimmed);
+    } catch {
+        return false;
+    }
+    if (url.protocol !== 'http:' && url.protocol !== 'https:') return false;
+    const hostname = url.hostname.toLowerCase();
+    return hostname === 'localhost' || hostname === '[::1]' || hostname === '::1' || isLoopbackOrLanIpv4(hostname);
+}
+
+/** 识别支持思考开关的常见本地混合/推理模型家族。 */
+export function isLocalHybridReasoningModel(model: string): boolean {
+    const normalized = model.trim().toLowerCase();
+    if (!normalized) return false;
+    const bareName = normalized.slice(normalized.lastIndexOf('/') + 1);
+    return /^(?:qwen[34](?!\d)|deepseek-r1|qwq|gpt-oss|glm-4\.5)(?:[-._:/]|$)/u.test(bareName)
+        || /(?:thinking|reasoner)/u.test(bareName);
+}
+
+/** 判断服务是否为本地推理服务（Ollama、RapidMLX，或指向 loopback/RFC1918 的自定义 OpenAI 端点）。 */
+export function isLocalOpenAIService(
+    config: Pick<TranslationProviderConfigSnapshot, 'proxy' | 'customOpenAIProviders' | 'custom'>,
+    service: string,
+): boolean {
+    if (service === services.ollama || service === services.rapidmlx) return true;
+    if (!isCustomOpenAIProviderId(service)) return false;
+    const endpoint = config.proxy[service]?.trim()
+        || getCustomOpenAIProvider(config.customOpenAIProviders, service)?.endpoint
+        || (service === services.custom ? config.custom : '');
+    return isLoopbackOrLanEndpoint(endpoint);
+}
 
 /** 只对实测支持 reasoning_effort=none 的本机模型采用直译默认值；远端网关和高级请求体由用户决定。 */
 export function isLocalQwenTranslation(config: CustomConnection, service: string, model: string): boolean {
@@ -846,6 +892,7 @@ function applyOpenAICompatibleThinking(
     service: string,
     model: string,
     preference: ModelThinkingPreference,
+    localEndpoint = false,
 ): ModelThinkingApplication {
     const rule = resolveOpenAICompatibleRule(service, model);
     if (!rule) return {effect: 'unsupported', payload};
@@ -857,6 +904,20 @@ function applyOpenAICompatibleThinking(
     }
 
     if (rule.capability.kind === 'generic') {
+        const isLocalOff = (preference === false || preference === 'off') && isLocalHybridReasoningModel(model);
+        if (isLocalOff && service === services.ollama) {
+            return {effect: 'toggle', payload: {...payload, think: false}};
+        }
+        if (isLocalOff && (service === services.rapidmlx || (localEndpoint && isCustomOpenAIProviderId(service)))) {
+            return {
+                effect: 'toggle',
+                payload: {
+                    ...payload,
+                    reasoning_effort: 'none',
+                    chat_template_kwargs: {enable_thinking: false},
+                },
+            };
+        }
         // 未知通用兼容服务在历史布尔值或未指定具体档位时不猜字段，避免破坏不支持 reasoning_effort 的网关。
         if (typeof preference === 'boolean' || preference === 'on') {
             return {effect: 'unsupported', payload};
@@ -922,7 +983,7 @@ export function applyModelThinkingPreference(
     if (input.protocol === 'claude-messages') {
         return applyClaudeThinking(payload, input.model, preference);
     }
-    return applyOpenAICompatibleThinking(payload, input.service, input.model, preference);
+    return applyOpenAICompatibleThinking(payload, input.service, input.model, preference, input.localEndpoint);
 }
 
 export {describeModelThinkingCapability as getModelThinkingCapability};

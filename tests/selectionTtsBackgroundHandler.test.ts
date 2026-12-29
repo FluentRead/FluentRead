@@ -843,7 +843,7 @@ describe('selection TTS metadata and progress routing', () => {
         expect(local).toHaveBeenCalledWith('hello', 'en-US', 'zf_001', expect.any(AbortSignal));
         expect(online).not.toHaveBeenCalled();
         expect(dependencies.playWithOffscreen).toHaveBeenCalledWith({
-            audioBase64: 'AQID', text: 'hello', contentType: 'audio/wav', ...originalRoute,
+            audioBase64: 'AQID', text: 'hello', contentType: 'audio/wav' as const, ...originalRoute,
             ...(cues === undefined ? {} : {timings: [...cues]}),
         }, expect.any(AbortSignal));
         if (cues === undefined) expect(vi.mocked(dependencies.playWithOffscreen).mock.calls[0][0]).not.toHaveProperty('timings');
@@ -961,10 +961,10 @@ describe('selection TTS metadata and progress routing', () => {
     });
 
     it('passes zero-Base64 offscreenAudioId to Offscreen playback and falls back via handle read or releases on cancel', async () => {
-        const makeHandleAudio = (id: string, readBase64 = vi.fn(async () => ({audioBase64: 'UklGRg==', contentType: 'audio/wav'})), release = vi.fn(async () => undefined)) => {
+        const makeHandleAudio = (id: string, readBase64 = vi.fn(async () => ({audioBase64: 'UklGRg==', contentType: 'audio/wav' as const})), release = vi.fn(async () => undefined)) => {
             const buf = new ArrayBuffer(0);
             bindOffscreenLocalTtsHandle(buf, {offscreenAudioId: id, readBase64, release});
-            return {audio: buf, contentType: 'audio/wav', voice: 'zf_001', source: 'local' as const, readBase64, release};
+            return {audio: buf, contentType: 'audio/wav' as const, voice: 'zf_001', source: 'local' as const, readBase64, release};
         };
 
         const okHandle = {...makeHandleAudio('offscreen-h-1'), timings: [{startChar: 0, endChar: 2, startTime: 0, endTime: 0.2}]};
@@ -974,7 +974,7 @@ describe('selection TTS metadata and progress routing', () => {
         const okRes = await router.dispatch({type: SELECTION_TTS_MESSAGE_TYPE, text: '你好', language: 'zh-CN', clientRequestId: 'h-play-1'}, {sender: {tab: {id: 1}}});
         expect(okRes).toMatchObject({handled: true, response: {success: true, transport: 'offscreen', voice: 'zf_001'}});
         expect(dependencies.playWithOffscreen).toHaveBeenCalledWith(
-            expect.objectContaining({offscreenAudioId: 'offscreen-h-1', contentType: 'audio/wav', timings: okHandle.timings}),
+            expect.objectContaining({offscreenAudioId: 'offscreen-h-1', contentType: 'audio/wav' as const, timings: okHandle.timings}),
             expect.any(AbortSignal),
         );
         expect((dependencies.playWithOffscreen as ReturnType<typeof vi.fn>).mock.calls[0][0]).not.toHaveProperty('audioBase64');
@@ -986,7 +986,7 @@ describe('selection TTS metadata and progress routing', () => {
             playWithOffscreen: vi.fn(async () => { throw new Error('autoplay blocked'); }),
         });
         const fbRes = await fb.router.dispatch({type: SELECTION_TTS_MESSAGE_TYPE, text: '你好', language: 'zh-CN', clientRequestId: 'h-play-2'}, {sender: {tab: {id: 1}}});
-        expect(fbRes).toMatchObject({handled: true, response: {success: true, transport: 'page', audioBase64: 'UklGRg==', contentType: 'audio/wav'}});
+        expect(fbRes).toMatchObject({handled: true, response: {success: true, transport: 'page', audioBase64: 'UklGRg==', contentType: 'audio/wav' as const}});
         expect(fallbackHandle.readBase64).toHaveBeenCalledOnce();
         expect(fallbackHandle.release).toHaveBeenCalledOnce();
 
@@ -1028,7 +1028,7 @@ describe('selection TTS metadata and progress routing', () => {
             {type: SELECTION_TTS_MESSAGE_TYPE, text: '你好', language: 'zh-CN', clientRequestId: 'h-play-5'},
             {sender: {url: 'chrome-extension://controlled-extension/options.html'}},
         );
-        expect(pageRes).toMatchObject({handled: true, response: {success: true, transport: 'page', audioBase64: 'UklGRg==', contentType: 'audio/wav'}});
+        expect(pageRes).toMatchObject({handled: true, response: {success: true, transport: 'page', audioBase64: 'UklGRg==', contentType: 'audio/wav' as const}});
         expect(pageHandle.readBase64).toHaveBeenCalledOnce();
         expect(pageHandle.release).toHaveBeenCalledOnce();
     });
@@ -1075,5 +1075,130 @@ describe('selection TTS metadata and progress routing', () => {
             expect(vi.mocked(dependencies.synthesize).mock.calls[0]).toHaveLength(4);
             expect(vi.mocked(dependencies.synthesize).mock.calls[0]?.slice(0, 3)).toEqual(['test', 'en-US', ['voice-a']]);
         }
+    });
+
+    it('asynchronously hydrates zero-byte offscreen handles into TtsAudioCache L1/L2 without blocking TTFA', async () => {
+        const {createSelectionTtsSynthesizer} = await import('@/src/features/selection-translation/background/selectionTtsSynthesis');
+        const {TtsAudioCache} = await import('@/src/core/tts/audioCache');
+        const {bindOffscreenLocalTtsHandle} = await import('@/src/features/local-tts/protocol');
+
+        const persisted: Array<{key: string; bytes: number}> = [];
+        const cache = new TtsAudioCache({
+            persistentStore: {
+                get: vi.fn(async () => undefined),
+                set: vi.fn(async (key: string, payload: {audio: ArrayBuffer}) => { persisted.push({key, bytes: payload.audio.byteLength}); }),
+                delete: vi.fn(async () => undefined),
+                clear: vi.fn(async () => undefined),
+            },
+        });
+
+        let resolveRead!: (v: {audioBase64: string; contentType: string}) => void;
+        const synth = createSelectionTtsSynthesizer({
+            getMode: () => 'local-only',
+            getLocalVoice: () => 'zf_001',
+            getOnlineVoices: () => ['auto'],
+            cache,
+            synthesizeLocal: vi.fn(async () => {
+                const sentinel = new ArrayBuffer(0);
+                bindOffscreenLocalTtsHandle(sentinel, {
+                    offscreenAudioId: 'hydrate-1',
+                    readBase64: () => new Promise(r => { resolveRead = r; }),
+                    release: vi.fn(async () => undefined),
+                });
+                return {audio: sentinel, contentType: 'audio/wav' as const, voice: 'zf_001'};
+            }),
+        });
+
+        // Returns 0-byte sentinel immediately for zero-latency playback.
+        const first = await synth('你好世界', 'zh-CN', 'zf_001');
+        expect(first.audio.byteLength).toBe(0);
+        expect(persisted).toHaveLength(0);
+
+        resolveRead({audioBase64: 'UklGRg==', contentType: 'audio/wav' as const});
+        await vi.waitFor(() => expect(persisted).toHaveLength(1));
+        expect(persisted[0]!.bytes).toBe(4);
+
+        // Repeat hits hydrated L1 cache directly.
+        const second = await synth('你好世界', 'zh-CN', 'zf_001');
+        expect(second.cached).toBe(true);
+        expect(second.audio.byteLength).toBe(4);
+
+        // Legacy symbol handle hydration + empty/error guards swallowed silently.
+        const symSentinel = new ArrayBuffer(0);
+        Object.defineProperty(symSentinel, Symbol.for('fluentread.offscreenTtsAudioHandle'), {
+            value: {handle: 'fr-offscreen-tts-handle:1', readBase64: vi.fn(async () => 'UklGRg==')},
+        });
+        const synthSym = createSelectionTtsSynthesizer({
+            getMode: () => 'local-only',
+            getLocalVoice: () => 'zf_001',
+            getOnlineVoices: () => ['auto'],
+            cache,
+            synthesizeLocal: vi.fn(async () => ({audio: symSentinel, contentType: 'audio/wav' as const, voice: 'zf_001'})),
+        });
+        await synthSym('符号句柄', 'zh-CN', 'zf_001');
+        await vi.waitFor(() => expect(persisted).toHaveLength(2));
+
+        const emptySentinel = new ArrayBuffer(0);
+        bindOffscreenLocalTtsHandle(emptySentinel, {
+            offscreenAudioId: 'hydrate-empty',
+            readBase64: vi.fn(async () => ({audioBase64: '', contentType: ''})),
+            release: vi.fn(async () => undefined),
+        });
+        const synthEmpty = createSelectionTtsSynthesizer({
+            getMode: () => 'local-only',
+            getLocalVoice: () => 'zf_001',
+            getOnlineVoices: () => ['auto'],
+            cache,
+            synthesizeLocal: vi.fn(async () => ({audio: emptySentinel, contentType: 'audio/wav' as const, voice: 'zf_001'})),
+        });
+        await synthEmpty('空句柄', 'zh-CN', 'zf_001');
+        await Promise.resolve();
+        expect(persisted).toHaveLength(2);
+
+        const rejectingSentinel = new ArrayBuffer(0);
+        bindOffscreenLocalTtsHandle(rejectingSentinel, {
+            offscreenAudioId: 'hydrate-reject',
+            readBase64: vi.fn(async () => { throw new Error('handle lost'); }),
+            release: vi.fn(async () => undefined),
+        });
+        const synthReject = createSelectionTtsSynthesizer({
+            getMode: () => 'local-only',
+            getLocalVoice: () => 'zf_001',
+            getOnlineVoices: () => ['auto'],
+            cache,
+            synthesizeLocal: vi.fn(async () => ({audio: rejectingSentinel, contentType: 'audio/wav' as const, voice: 'zf_001'})),
+        });
+        await synthReject('失败句柄', 'zh-CN', 'zf_001');
+        await Promise.resolve();
+        expect(persisted).toHaveLength(2);
+
+        // Fallback contentType when handle returns empty contentType, and plain 0-byte buffer without any handle binding.
+        const fallbackCtSentinel = new ArrayBuffer(0);
+        bindOffscreenLocalTtsHandle(fallbackCtSentinel, {
+            offscreenAudioId: 'hydrate-ct-fallback',
+            readBase64: vi.fn(async () => ({audioBase64: 'UklGRg==', contentType: ''})),
+            release: vi.fn(async () => undefined),
+        });
+        const synthCt = createSelectionTtsSynthesizer({
+            getMode: () => 'local-only',
+            getLocalVoice: () => 'zf_001',
+            getOnlineVoices: () => ['auto'],
+            cache,
+            synthesizeLocal: vi.fn(async () => ({audio: fallbackCtSentinel, contentType: 'audio/wav' as const, voice: 'zf_001'})),
+        });
+        await synthCt('空类型', 'zh-CN', 'zf_001');
+        await vi.waitFor(() => expect(persisted).toHaveLength(3));
+
+        const bareSentinel = new ArrayBuffer(0);
+        const synthBare = createSelectionTtsSynthesizer({
+            getMode: () => 'local-only',
+            getLocalVoice: () => 'zf_001',
+            getOnlineVoices: () => ['auto'],
+            cache,
+            synthesizeLocal: vi.fn(async () => ({audio: bareSentinel, contentType: 'audio/wav' as const, voice: 'zf_001'})),
+        });
+        await synthBare('裸哨兵', 'zh-CN', 'zf_001');
+        await Promise.resolve();
+        expect(persisted).toHaveLength(3);
     });
 });

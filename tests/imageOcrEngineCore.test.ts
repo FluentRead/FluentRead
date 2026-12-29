@@ -45,6 +45,7 @@ import {
 } from '../src/features/image-translation/ocr/wideLineSplit';
 import {
     alignCtcDictionary,
+    decodeCompactCtcRow,
     decodeFusedCtcRow,
     FUSED_CTC_DEFAULT_SPACE_THRESHOLD,
 } from '../src/features/image-translation/ocr/fusedCtcDecoder';
@@ -541,5 +542,50 @@ describe('ocr/fusedCtcDecoder', () => {
         const symDecoded = decodeFusedCtcRow(symLogits, 0, 10, 438, en);
         expect(symDecoded.text).toBe('.AB .');
         expect(symDecoded.hasSpaceAmbiguity).toBe(true);
+    });
+
+    it('decodeCompactCtcRow matches decodeFusedCtcRow including space recovery, fullwidth, empty, and non-finite guards', () => {
+        const dict = ['', 'A', 'B', 'C', '！', ' '];
+        const C = dict.length;
+        const T = 10;
+        const logits = new Float32Array(T * C);
+        const argmax = new BigInt64Array(T);
+        const maxProb = new Float32Array(T);
+        const spaceProb = new Float32Array(T);
+        const pattern: Array<[number, number, number]> = [
+            [1, 0.9, 0.01], [0, 0.8, 0.2], [2, 0.95, 0.01], [2, 0.92, 0.01],
+            [0, 0.9, 0.0], [0, 0.9, 0.0], [0, 0.9, 0.0], [3, 0.93, 0.01],
+            [5, 0.88, 0.88], [4, 0.91, 0.01],
+        ];
+        pattern.forEach(([idx, prob, sp], t) => {
+            logits[t * C + idx] = prob;
+            logits[t * C + (C - 1)] = sp;
+            argmax[t] = BigInt(idx);
+            maxProb[t] = prob;
+            spaceProb[t] = sp;
+        });
+        expect(decodeCompactCtcRow(argmax, maxProb, spaceProb, 0, T, C, dict, {spaceRecovery: true}))
+            .toEqual(decodeFusedCtcRow(logits, 0, T, C, dict, {spaceRecovery: true}));
+        expect(decodeCompactCtcRow([], new Float32Array(0), new Float32Array(0), 0, 0, C, dict).text).toBe('');
+        expect(decodeCompactCtcRow([1], new Float32Array([Number.NaN]), new Float32Array([0]), 0, 1, C, dict).trace.validSteps).toBe(0);
+
+        // Cover gap injection, duplicate-space collapse, space-range ambiguity, <unk>, and out-of-bounds class
+        const gapDict = ['', 'A', 'B', '.', ' '];
+        const gC = gapDict.length;
+        const gT = 16;
+        const gArgmax = [1, 0, 2, 0, 0, 0, 0, 0, 0, 1, 4, 0, 4, 3, 1, 0];
+        const gMax = new Float32Array(gT).fill(0.9);
+        const gSp = new Float32Array(gT);
+        gSp[1] = 0.25; // ambiguity between A and B
+        const gOut = decodeCompactCtcRow(gArgmax, gMax, gSp, 0, gT, gC, gapDict, {spaceRecovery: true});
+        expect(gOut.text).toBe('AB A .A');
+        expect(gOut.hasSpaceAmbiguity).toBe(true);
+        expect(gOut.gapPositions.some(g => g.injectedGap)).toBe(true);
+        expect(gOut.gapPositions.some(g => !g.injectedGap)).toBe(true);
+        expect(decodeCompactCtcRow([99], new Float32Array([0.9]), new Float32Array([0]), 0, 1, gC, ['', 'A']).text).toBe('');
+        expect(decodeCompactCtcRow([1, 2, 1, 0, 0, 0, 0, 0, 0, 3], new Float32Array(10).fill(0.9), new Float32Array(10), 0, 10, gC, gapDict, {spaceRecovery: true}).text).toBe('ABA .');
+        expect(decodeCompactCtcRow([1, 2, 1], new Float32Array([0.9, 0.9, 0.9]), new Float32Array(3), 0, 3, 3, ['', 'A', '<unk>']).text).toBe('AA');
+        // CJK text skips fullwidth ASCII folding
+        expect(decodeCompactCtcRow([1, 2], new Float32Array([0.9, 0.9]), new Float32Array(2), 0, 2, 4, ['', '漢', '！', ' ']).text).toBe('漢！');
     });
 });

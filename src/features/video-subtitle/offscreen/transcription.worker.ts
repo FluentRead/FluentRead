@@ -27,7 +27,7 @@ import {VIDEO_AI_MODEL_REVISION} from '@/src/features/video-subtitle/modelFiles'
 import {parseWhisperChunkTimestamps} from './timestampParser';
 import {buildWhisperTranscriptionGenerationOptions, chooseWhisperSourceLanguage, normalizeWhisperSourceLanguage, type WhisperDetectedLanguage} from './transcriptionOptions';
 import {assertOnnxWasmRuntimeSupported, configureOnnxWasmBackend, isOnnxJspiUnsupportedError, resolveOnnxWasmAssetPaths, withCompressedWasmBinary} from '@/src/shared/onnx/wasmBinary';
-import {probeWebGpuAdapter} from '@/src/shared/onnx/webgpu';
+import {getCachedWebGpuAdapterProbe} from '@/src/shared/onnx/webgpu';
 import {prepareWhisperEncoderReuse, prepareWhisperProcessorReuse, withWhisperStoppingCriteria, type WhisperAudioProcessor, type WhisperEncoderReuse, type WhisperEncoderReuseModel, type WhisperProcessorReuse} from './whisperEncoderReuse';
 import {computeWhisperInputFeaturesTensor} from './whisperMelSpectrogram';
 import {createLiveRepetitionStoppingCriteria, installFastWhisperLogitsProcessors} from './whisperFastLogits';
@@ -148,7 +148,7 @@ function configureWasmThreads(
 
 async function canUseWebGpu(): Promise<boolean> {
   if (webGpuDisabled) return false;
-  const result = await (webGpuProbePromise ||= probeWebGpuAdapter());
+  const result = await (webGpuProbePromise ||= getCachedWebGpuAdapterProbe());
   webGpuProbeInfo = result.info;
   webGpuF16Supported = result.f16;
   return result.available && !webGpuDisabled;
@@ -208,10 +208,24 @@ async function createLocalTranscriber(
     let gpuTranscriber: LocalTranscriber | null = null;
     try {
       const useFp16 = webGpuF16Supported;
-      // Apple M4 Metal WebGPU 下 encoder_model_fp16.onnx 会产生严重乱码；Small 统一用 fp32+q4，Tiny/Base 有 f16 用 fp32+fp16，无 f16 用 q4。
+      // Apple M4 Metal WebGPU 下 encoder_model_fp16.onnx 会产生严重乱码；仅 Apple/Metal GPU 回退 fp32 编码器，
+      // 其余已验证支持 shader-f16 的 NVIDIA/AMD/Intel GPU 直接启用 fp16 编码器。
+      const isAppleGpu = /apple/i.test(webGpuProbeInfo);
       const useSmallGpu = model === 'small';
+      const canUseFp16Encoder = useFp16 && !isAppleGpu;
       const gpuDtype: 'fp16' | 'q4' = useSmallGpu || !useFp16 ? 'q4' : 'fp16';
-      const encoderDtype: VideoAiModelDtype = useSmallGpu || useFp16 ? 'fp32' : 'q4';
+      const encoderDtype: VideoAiModelDtype = canUseFp16Encoder
+        ? 'fp16'
+        : useSmallGpu || useFp16
+          ? 'fp32'
+          : 'q4';
+      const dtypeConfig = canUseFp16Encoder
+        ? {encoder_model: 'fp16' as const, decoder_model_merged: useSmallGpu ? 'q4' as const : 'fp16' as const}
+        : useSmallGpu
+          ? {encoder_model: 'fp32' as const, decoder_model_merged: 'q4' as const}
+          : useFp16
+            ? {encoder_model: 'fp32' as const, decoder_model_merged: 'fp16' as const}
+            : 'q4' as const;
       const createPipeline = () => pipeline('automatic-speech-recognition', modelId, {
         session_options: {
           enableCpuMemArena: false,
@@ -219,11 +233,7 @@ async function createLocalTranscriber(
           executionMode: 'sequential',
         },
         device: 'webgpu',
-        dtype: useSmallGpu
-          ? {encoder_model: 'fp32', decoder_model_merged: 'q4'}
-          : useFp16
-            ? {encoder_model: 'fp32', decoder_model_merged: 'fp16'}
-            : 'q4',
+        dtype: dtypeConfig,
         revision: VIDEO_AI_MODEL_REVISION,
       }) as unknown as Promise<LocalTranscriber>;
       gpuTranscriber = await initializeOnnxPipeline(createPipeline, true);

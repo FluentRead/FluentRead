@@ -24,6 +24,7 @@ export const EDGE_MIRROR_ORIGINS: Readonly<Record<Exclude<EdgeMirrorId, 'custom'
 });
 
 export const EDGE_MIRROR_PROBE_TTL_MS = 10 * 60_000;
+export const EDGE_MIRROR_PROBE_SESSION_KEY = 'fluentread:edge-mirror-probes:v1';
 
 export interface RankModelDownloadOriginsOptions {
     readonly preference?: EdgeMirrorSourcePreference;
@@ -33,6 +34,29 @@ export interface RankModelDownloadOriginsOptions {
     readonly now?: number;
     readonly probeTtlMs?: number;
     readonly respectSessionDemotions?: boolean;
+}
+
+interface SessionStorageArea {
+    get?(key: string): Promise<Record<string, unknown>>;
+    set?(items: Record<string, unknown>): Promise<void>;
+    remove?(key: string): Promise<void>;
+}
+
+function getSessionStorage(): SessionStorageArea | undefined {
+    const scope = globalThis as {
+        browser?: {storage?: {session?: SessionStorageArea}};
+        chrome?: {storage?: {session?: SessionStorageArea}};
+    };
+    return scope.browser?.storage?.session ?? scope.chrome?.storage?.session;
+}
+
+function isValidMirrorProbeEntry(item: unknown): item is EdgeMirrorProbeResult {
+    if (!item || typeof item !== 'object') return false;
+    const record = item as Partial<EdgeMirrorProbeResult>;
+    return typeof record.origin === 'string'
+        && typeof record.reachable === 'boolean'
+        && typeof record.probedAt === 'number'
+        && Number.isFinite(record.probedAt);
 }
 
 let cachedProbeResults: EdgeMirrorProbeResult[] = [];
@@ -160,6 +184,10 @@ export function classifyMirrorOrigin(origin: string): EdgeMirrorId {
 
 export function recordMirrorProbeResults(results: readonly EdgeMirrorProbeResult[]): void {
     cachedProbeResults = results.map(item => ({...item}));
+    const session = getSessionStorage();
+    if (typeof session?.set === 'function') {
+        void Promise.resolve(session.set({[EDGE_MIRROR_PROBE_SESSION_KEY]: cachedProbeResults})).catch(() => undefined);
+    }
 }
 
 export function getCachedMirrorProbeResults(
@@ -172,8 +200,33 @@ export function getCachedMirrorProbeResults(
         .map(item => ({...item}));
 }
 
+/** 尽力从 MV3 chrome/browser.storage.session 恢复镜像测速缓存，防止 Service Worker 休眠唤醒后丢失测速结果。 */
+export async function hydrateMirrorProbeResultsFromSession(
+    now = Date.now(),
+    ttlMs = EDGE_MIRROR_PROBE_TTL_MS,
+): Promise<readonly EdgeMirrorProbeResult[]> {
+    const session = getSessionStorage();
+    if (typeof session?.get !== 'function') return getCachedMirrorProbeResults(now, ttlMs);
+    try {
+        const stored = await session.get(EDGE_MIRROR_PROBE_SESSION_KEY);
+        const raw = stored?.[EDGE_MIRROR_PROBE_SESSION_KEY];
+        if (!Array.isArray(raw)) return getCachedMirrorProbeResults(now, ttlMs);
+        const valid = raw.filter(isValidMirrorProbeEntry).filter(item => now - item.probedAt <= ttlMs);
+        if (valid.length > 0 && cachedProbeResults.length === 0) {
+            cachedProbeResults = valid.map(item => ({...item}));
+        }
+    } catch {
+        // session storage 不可用时仅依赖内存缓存。
+    }
+    return getCachedMirrorProbeResults(now, ttlMs);
+}
+
 export function resetMirrorProbeResults(): void {
     cachedProbeResults = [];
+    const session = getSessionStorage();
+    if (typeof session?.remove === 'function') {
+        void Promise.resolve(session.remove(EDGE_MIRROR_PROBE_SESSION_KEY)).catch(() => undefined);
+    }
 }
 
 function canonicalOriginKey(value: string): string | undefined {

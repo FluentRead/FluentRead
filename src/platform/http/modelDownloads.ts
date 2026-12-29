@@ -271,8 +271,22 @@ export async function withModelDownload<T>(
         const controller = new AbortController();
         const abort = () => controller.abort();
         options.signal?.addEventListener('abort', abort, {once: true});
-        let idle: ReturnType<typeof setTimeout> | undefined;
-        const arm = () => {clearTimeout(idle); idle = setTimeout(abort, options.idleTimeoutMs ?? 20_000);};
+        const idleTimeoutMs = options.idleTimeoutMs ?? 20_000;
+        const watchdogIntervalMs = Math.min(1_000, Math.max(1, idleTimeoutMs));
+        let lastActivityAt = Date.now();
+        let watchdog: ReturnType<typeof setInterval> | undefined;
+        const startWatchdog = () => {
+            lastActivityAt = Date.now();
+            watchdog = setInterval(() => {
+                if (Date.now() - lastActivityAt >= idleTimeoutMs) abort();
+            }, watchdogIntervalMs);
+        };
+        const stopWatchdog = () => {
+            if (watchdog !== undefined) {
+                clearInterval(watchdog);
+                watchdog = undefined;
+            }
+        };
         const total = setTimeout(abort, options.timeoutMs ?? 300_000);
         const connecting = setTimeout(abort, options.connectTimeoutMs ?? 10_000);
         let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
@@ -361,8 +375,18 @@ export async function withModelDownload<T>(
             reader = response.body.getReader();
             let received = 0;
             let receiving = false;
-            const progress = () => {
+            let lastProgressAt = -Infinity;
+            let lastProgressLoaded = -1;
+            const PROGRESS_THROTTLE_MS = 80;
+            const emitProgress = (force: boolean) => {
                 const loaded = effectiveOffset + received;
+                const nowMs = Date.now();
+                if (loaded === lastProgressLoaded) return;
+                if (!force && nowMs - lastProgressAt < PROGRESS_THROTTLE_MS) {
+                    return;
+                }
+                lastProgressAt = nowMs;
+                lastProgressLoaded = loaded;
                 try {options.onProgress?.(loaded, reportedTotal);} catch { /* 进度展示不能中断下载。 */ }
                 try {
                     options.onDetailedProgress?.({
@@ -377,38 +401,29 @@ export async function withModelDownload<T>(
                     });
                 } catch { /* 详细进度展示不能中断下载。 */ }
             };
-            progress();
-            arm();
+            emitProgress(true);
+            startWatchdog();
             const stream = new ReadableStream<Uint8Array>({
                 start(controller) {target = controller;},
                 async pull(output) {
                     try {
-                        arm();
-                        let onAbort!: () => void;
-                        const readInterrupted = new Promise<never>((_resolve, reject) => {
-                            onAbort = () => reject(new DOMException('模型下载超时或已取消', 'TimeoutError'));
-                            controller.signal.addEventListener('abort', onAbort, {once: true});
-                        });
-                        // 不复用整次下载的未决 Promise：每次 race 都会在它上面保留 reaction，
-                        // 模型流的分块越多，下载完成前保留的回调就越多。
-                        let chunk: ReadableStreamReadResult<Uint8Array>;
-                        try {
-                            const pending = new Promise<ReadableStreamReadResult<Uint8Array>>(resolve => resolve(reader!.read()));
-                            chunk = await Promise.race([pending, readInterrupted]);
-                        } finally {
-                            controller.signal.removeEventListener('abort', onAbort);
-                        }
+                        lastActivityAt = Date.now();
+                        const chunk = await reader!.read();
                         if (controller.signal.aborted) throw new DOMException('模型下载超时', 'TimeoutError');
                         if (chunk.done) {
                             if (expectedStreamBytes !== undefined && received !== expectedStreamBytes) throw new Error('模型文件响应长度不完整');
-                            clearTimeout(idle); output.close();
+                            stopWatchdog();
+                            emitProgress(true);
+                            output.close();
                         } else {
-                            arm(); received += chunk.value.byteLength;
+                            lastActivityAt = Date.now();
+                            received += chunk.value.byteLength;
                             const loaded = effectiveOffset + received;
                             if (options.maxBytes !== undefined && loaded > options.maxBytes) throw new Error('模型文件超过大小上限');
                             if (expectedStreamBytes !== undefined && received > expectedStreamBytes) throw new Error('模型文件响应长度超出预期');
                             if (!receiving && received > 0) {receiving = true; status('receiving');}
-                            progress(); output.enqueue(chunk.value);
+                            emitProgress(expectedStreamBytes !== undefined && received === expectedStreamBytes);
+                            output.enqueue(chunk.value);
                         }
                     } catch (error) {output.error(error);}
                 },
@@ -455,7 +470,7 @@ export async function withModelDownload<T>(
             }
             failure = controller.signal.aborted ? new Error('模型文件下载超过等待时限', {cause: error}) : error;
         } finally {
-            clearTimeout(idle); clearTimeout(total); clearTimeout(connecting); controller.abort();
+            stopWatchdog(); clearTimeout(total); clearTimeout(connecting); controller.abort();
             options.signal?.removeEventListener('abort', abort);
             if (reader) {
                 try {void reader.cancel().catch(() => undefined);} catch { /* 清理失败不拦截回退。 */ }

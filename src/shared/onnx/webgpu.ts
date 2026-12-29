@@ -92,6 +92,57 @@ export async function probeWebGpuAdapter(
     return result;
 }
 
+const GLOBAL_WEBGPU_FAILURE_KEY = '*';
+let cachedAdapterProbe: Promise<WebGpuDetailedProbeResult> | undefined;
+const failedWebGpuBackends = new Map<string, string>();
+
+function normalizeAdapterFailureKey(adapterInfo?: string): string {
+    const trimmed = adapterInfo?.trim().toLowerCase();
+    return trimmed ? trimmed : GLOBAL_WEBGPU_FAILURE_KEY;
+}
+
+/** 记录跨引擎共享的 WebGPU 驱动/后端故障，避免多个 Worker 对同一损坏驱动重复挂起重试。 */
+export function markWebGpuBackendFailed(reason: string, adapterInfo?: string): void {
+    failedWebGpuBackends.set(normalizeAdapterFailureKey(adapterInfo), reason || 'unknown');
+}
+
+/** 检查指定适配器（或全局默认 WebGPU 后端）是否已记录过故障。 */
+export function isWebGpuBackendFailed(adapterInfo?: string): boolean {
+    if (failedWebGpuBackends.has(GLOBAL_WEBGPU_FAILURE_KEY)) return true;
+    const key = adapterInfo?.trim().toLowerCase();
+    return key ? failedWebGpuBackends.has(key) : false;
+}
+
+/** 重置进程内 WebGPU 探测缓存与故障账本（供测试与环境切换使用）。 */
+export function resetWebGpuProbeCache(): void {
+    cachedAdapterProbe = undefined;
+    failedWebGpuBackends.clear();
+}
+
+/**
+ * 进程级缓存的硬件 WebGPU 探测：传入 navigatorOverride 时直接探测而不污染缓存；
+ * 若故障账本已命中则立即返回不可用，避免跨引擎重复触发 15-60s 驱动挂起。
+ */
+export function getCachedWebGpuAdapterProbe(
+    navigatorOverride?: WebGpuProbeNavigator,
+    timeoutMs = DEFAULT_WEBGPU_PROBE_TIMEOUT_MS,
+): Promise<WebGpuDetailedProbeResult> {
+    if (navigatorOverride !== undefined) {
+        return probeWebGpuAdapter(navigatorOverride, timeoutMs);
+    }
+    if (isWebGpuBackendFailed()) {
+        return Promise.resolve({available: false, f16: false, info: ''});
+    }
+    if (!cachedAdapterProbe) {
+        cachedAdapterProbe = probeWebGpuAdapter(undefined, timeoutMs);
+    }
+    return cachedAdapterProbe.then((result) => (
+        result.available && isWebGpuBackendFailed(result.info)
+            ? {available: false, f16: false, info: ''}
+            : result
+    ));
+}
+
 /** 探测不分配显存；驱动无响应超过两秒或硬件上限不足时，本次处理直接使用 CPU。 */
 export async function probeWebGpu(): Promise<WebGpuProbeResult> {
     const {available, info} = await probeWebGpuAdapter();

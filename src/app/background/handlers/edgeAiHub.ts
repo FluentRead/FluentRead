@@ -71,6 +71,8 @@ export interface EdgeAiHubOffscreenAdapterPorts {
     readonly probeMirrors?: (options?: {customMirrorUrl?: string}) => Promise<readonly EdgeMirrorProbeResult[]>;
     readonly readVideoCacheState?: typeof readCachedVideoAiModelState;
     readonly now?: () => number;
+    /** 引擎模型清单短时缓存 TTL（毫秒），默认 15s；变更操作自动失效对应条目。 */
+    readonly inventoryCacheTtlMs?: number;
 }
 
 function assertTrusted<TContext extends EdgeAiHubMessageContext>(
@@ -256,6 +258,8 @@ function mapLocalOcrItems(payload: OffscreenMangaStatusPayload): EdgeModelInvent
     return items;
 }
 
+const DEFAULT_INVENTORY_CACHE_TTL_MS = 15_000;
+
 /** 构造面向 Offscreen 离屏文档和本地存储的四大端侧引擎适配器集合。 */
 export function createEdgeAiHubOffscreenAdapters(
     ports: EdgeAiHubOffscreenAdapterPorts,
@@ -264,8 +268,25 @@ export function createEdgeAiHubOffscreenAdapters(
     const readVideoCache = ports.readVideoCacheState ?? readCachedVideoAiModelState;
     const runProbeMirrors = ports.probeMirrors ?? probeEdgeMirrors;
     const mutateVideoReceipts = createVideoModelReceiptMutator(ports.storage);
+    const inventoryCacheTtlMs = Math.max(0, ports.inventoryCacheTtlMs ?? DEFAULT_INVENTORY_CACHE_TTL_MS);
     let ttsPreparing = false;
     const asrPreparing = new Set<string>();
+    const inventoryCache = new Map<EdgeEngineId, {cachedAt: number; items: EdgeModelInventoryItem[]}>();
+
+    const getCachedInventory = (engine: EdgeEngineId): EdgeModelInventoryItem[] | undefined => {
+        if (inventoryCacheTtlMs <= 0) return undefined;
+        const entry = inventoryCache.get(engine);
+        if (!entry || now() - entry.cachedAt >= inventoryCacheTtlMs) return undefined;
+        return entry.items;
+    };
+    const setCachedInventory = (engine: EdgeEngineId, items: EdgeModelInventoryItem[]): EdgeModelInventoryItem[] => {
+        if (inventoryCacheTtlMs > 0) inventoryCache.set(engine, {cachedAt: now(), items});
+        return items;
+    };
+    const invalidateInventory = (engine?: EdgeEngineId): void => {
+        if (engine) inventoryCache.delete(engine);
+        else inventoryCache.clear();
+    };
 
     async function readDownloadProgress(downloadId: string) {
         const key = downloadProgressKey(downloadId);
@@ -313,6 +334,7 @@ export function createEdgeAiHubOffscreenAdapters(
             return response?.success ? (response.estimate ?? null) : null;
         },
         async collectSnapshotOverview({forceHardwareRefresh, preferenceState, mirrors}) {
+            if (forceHardwareRefresh) invalidateInventory();
             const response = await ports.offscreen.send<{
                 success?: boolean;
                 overview?: {
@@ -333,12 +355,20 @@ export function createEdgeAiHubOffscreenAdapters(
             }, {timeoutMs: 25_000});
             if (!response?.success || !response.overview) return null;
             const {overview} = response;
-            const localTts = overview.localTts ? await mapLocalTtsItems(overview.localTts) : [];
+            const localTranslation = overview.localTranslation
+                ? setCachedInventory('local-translation', mapLocalTranslationItems(overview.localTranslation))
+                : [];
+            const localOcr = overview.localOcr
+                ? setCachedInventory('local-ocr', mapLocalOcrItems(overview.localOcr))
+                : [];
+            const localTts = overview.localTts
+                ? setCachedInventory('local-tts', await mapLocalTtsItems(overview.localTts))
+                : [];
             return {
                 hardware: overview.hardware ?? fallbackHardware(now),
                 estimate: overview.estimate ?? null,
-                localTranslation: overview.localTranslation ? mapLocalTranslationItems(overview.localTranslation) : [],
-                localOcr: overview.localOcr ? mapLocalOcrItems(overview.localOcr) : [],
+                localTranslation,
+                localOcr,
                 localTts,
             };
         },
@@ -361,14 +391,17 @@ export function createEdgeAiHubOffscreenAdapters(
         engines: {
             localTranslation: {
                 async list() {
+                    const cached = getCachedInventory('local-translation');
+                    if (cached) return cached;
                     const response = await ports.offscreen.send<{success?: boolean} & OffscreenLocalTranslationStatusPayload>(
                         {type: 'LOCAL_TRANSLATION_STATUS'},
                         {timeoutMs: 20_000},
                     );
                     if (!response?.success) return [];
-                    return mapLocalTranslationItems(response);
+                    return setCachedInventory('local-translation', mapLocalTranslationItems(response));
                 },
                 async prepare(modelId, options) {
+                    invalidateInventory('local-translation');
                     const response = await ports.offscreen.send<{success?: boolean; error?: string}>({
                         type: 'LOCAL_TRANSLATION_PREPARE',
                         model: modelId as LocalTranslationModelId,
@@ -379,6 +412,7 @@ export function createEdgeAiHubOffscreenAdapters(
                     assertOffscreenSuccess(response, '本地翻译模型下载失败');
                 },
                 async pause(modelId) {
+                    invalidateInventory('local-translation');
                     const response = await ports.offscreen.send<{success?: boolean; error?: string}>({
                         type: 'LOCAL_TRANSLATION_PAUSE',
                         model: modelId as LocalTranslationModelId,
@@ -386,6 +420,7 @@ export function createEdgeAiHubOffscreenAdapters(
                     assertOffscreenSuccess(response, '本地翻译模型暂停失败');
                 },
                 async remove(modelId) {
+                    invalidateInventory('local-translation');
                     const response = await ports.offscreen.send<{success?: boolean; error?: string}>({
                         type: 'LOCAL_TRANSLATION_REMOVE_MODEL',
                         model: modelId as LocalTranslationModelId,
@@ -395,14 +430,17 @@ export function createEdgeAiHubOffscreenAdapters(
             },
             localOcr: {
                 async list() {
+                    const cached = getCachedInventory('local-ocr');
+                    if (cached) return cached;
                     const response = await ports.offscreen.send<{success?: boolean} & OffscreenMangaStatusPayload>(
                         {type: 'FLUENT_READ_MANGA_MODEL_STATUS_OFFSCREEN'},
                         {timeoutMs: 20_000},
                     );
                     if (!response?.success) return [];
-                    return mapLocalOcrItems(response);
+                    return setCachedInventory('local-ocr', mapLocalOcrItems(response));
                 },
                 async remove(modelId) {
+                    invalidateInventory('local-ocr');
                     const response = await ports.offscreen.send<{success?: boolean; error?: string}>({
                         type: 'MANGA_REMOVE_MODEL_ASSET',
                         kind: modelId,
@@ -412,15 +450,18 @@ export function createEdgeAiHubOffscreenAdapters(
             },
             localTts: {
                 async list() {
+                    const cached = getCachedInventory('local-tts');
+                    if (cached) return cached;
                     const response = await ports.offscreen.send<{success?: boolean} & OffscreenLocalTtsStatusPayload>(
                         {type: 'LOCAL_TTS_STATUS'},
                         {timeoutMs: 20_000},
                     );
                     if (!response?.success) return [];
-                    return mapLocalTtsItems(response);
+                    return setCachedInventory('local-tts', await mapLocalTtsItems(response));
                 },
                 async prepare(_modelId, options) {
                     ttsPreparing = true;
+                    invalidateInventory('local-tts');
                     try {
                         const response = await ports.offscreen.send<{success?: boolean; error?: string}>({
                             type: 'LOCAL_TTS_PREPARE',
@@ -431,12 +472,15 @@ export function createEdgeAiHubOffscreenAdapters(
                         assertOffscreenSuccess(response, '本地 TTS 模型下载失败');
                     } finally {
                         ttsPreparing = false;
+                        invalidateInventory('local-tts');
                     }
                 },
                 async cancel() {
+                    invalidateInventory('local-tts');
                     await ports.offscreen.send<{success?: boolean}>({type: 'LOCAL_TTS_CANCEL_PREPARE'}, {timeoutMs: 10_000});
                 },
                 async remove() {
+                    invalidateInventory('local-tts');
                     const response = await ports.offscreen.send<{success?: boolean; error?: string}>({
                         type: 'LOCAL_TTS_REMOVE_MODEL',
                     }, {timeoutMs: 30_000});
@@ -445,11 +489,13 @@ export function createEdgeAiHubOffscreenAdapters(
             },
             localAsr: {
                 async list() {
+                    const cached = getCachedInventory('local-asr');
+                    if (cached) return cached;
                     const progressKeys = VIDEO_LOCAL_TRANSCRIPTION_MODELS.map(model => downloadProgressKey(videoModelDownloadId(model.value)));
                     const stored = await ports.storage.get([VIDEO_LOCAL_TRANSCRIPTION_STATE_KEY, ...progressKeys]);
-                    const cached = await readVideoCache(stored[VIDEO_LOCAL_TRANSCRIPTION_STATE_KEY]);
-                    const readySet = new Set(cached.models);
-                    return VIDEO_LOCAL_TRANSCRIPTION_MODELS.map((model, index): EdgeModelInventoryItem => {
+                    const cachedState = await readVideoCache(stored[VIDEO_LOCAL_TRANSCRIPTION_STATE_KEY]);
+                    const readySet = new Set(cachedState.models);
+                    const items = VIDEO_LOCAL_TRANSCRIPTION_MODELS.map((model, index): EdgeModelInventoryItem => {
                         const downloaded = readySet.has(model.value);
                         const defaultTotalBytes = getVideoLocalTranscriptionDownloadBytes(model.value);
                         const progress = !downloaded ? normalizeDownloadProgress(stored[progressKeys[index]!]) : undefined;
@@ -470,9 +516,11 @@ export function createEdgeAiHubOffscreenAdapters(
                             sharedCache: true,
                         };
                     });
+                    return setCachedInventory('local-asr', items);
                 },
                 async prepare(modelId, options) {
                     asrPreparing.add(modelId);
+                    invalidateInventory('local-asr');
                     try {
                         const response = await ports.offscreen.send<{success?: boolean; error?: string}>({
                             type: 'VIDEO_AI_PREPARE',
@@ -486,15 +534,18 @@ export function createEdgeAiHubOffscreenAdapters(
                         await mutateVideoReceipts(current => normalizeVideoLocalTranscriptionModels([...current, normalized]));
                     } finally {
                         asrPreparing.delete(modelId);
+                        invalidateInventory('local-asr');
                     }
                 },
                 async cancel(modelId) {
+                    invalidateInventory('local-asr');
                     await ports.offscreen.send<{success?: boolean}>({
                         type: 'VIDEO_AI_CANCEL_PREPARE',
                         model: modelId,
                     }, {timeoutMs: 10_000});
                 },
                 async remove(modelId) {
+                    invalidateInventory('local-asr');
                     const response = await ports.offscreen.send<{success?: boolean; error?: string}>({
                         type: 'VIDEO_AI_REMOVE_MODEL',
                         model: modelId,

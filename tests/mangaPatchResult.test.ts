@@ -60,11 +60,22 @@ describe('漫画局部结果与有界轻量缓存',()=>{
         expect(sourceBoxes).toHaveLength(150_000); expect(sourceBoxes[0]).toEqual({x0: 20, y0: 30, x1: 24, y1: 36});
         expect(pageRegion.bbox).toEqual({x0: 10, y0: 10, x1: 180, y1: 100});
     });
-    it('接受空白页和有效结果，base64 立即转成紧凑二进制',()=>{
+    it('接受空白页和有效结果，base64 立即转成紧凑二进制（含原生 Uint8Array.fromBase64 快路径）',()=>{
         expect(parseMangaPatchPacket({width:1,height:1,patches:[]})).toEqual({width:1,height:1,patches:[]});
         const p=parseMangaPatchPacket(packet());const page=compressMangaPage(p,lines);
         expect(page.patches[0].bytes).toEqual(new Uint8Array([1,2,3]));expect(page.patches[0]).not.toHaveProperty('image');expect(page.lines).toBe(lines);
         for(const data of ['AQ==','AQI=']) expect(parseMangaPatchPacket({...p,patches:[{...p.patches[0],image:'data:image/png;base64,'+data}]})).toBeTruthy();
+        const proto=Uint8Array as unknown as {fromBase64?:(input:string)=>Uint8Array};
+        const orig=proto.fromBase64;
+        const spy=vi.fn(()=>new Uint8Array([9,8,7]));
+        proto.fromBase64=spy;
+        try {
+            const fast=compressMangaPage(p,lines);
+            expect(spy).toHaveBeenCalledWith('AQID');
+            expect(fast.patches[0].bytes).toEqual(new Uint8Array([9,8,7]));
+        } finally {
+            if(orig===undefined) delete proto.fromBase64; else proto.fromBase64=orig;
+        }
     });
     it.each([null,{}, {width:0,height:1,patches:[]},{width:1.1,height:1,patches:[]},{width:8193,height:1,patches:[]},
         {width:8192,height:8192,patches:[]},{width:1,height:1,patches:null},{width:100,height:100,patches:Array(257).fill(null)}])('拒绝无效页面尺寸和数量 %j',value=>expect(()=>parseMangaPatchPacket(value)).toThrow('无效'));

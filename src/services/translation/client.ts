@@ -919,6 +919,8 @@ async function prepareVideoTranslationRequest(
   const service = config.videoService || config.service;
   assertTranslationServiceEnabled(service);
   const timeout = servicesType.isAI(service)
+    || service === services.localTranslation
+    || service === services.chromeTranslator
     ? getTranslationTimeout(service, undefined, batch)
     : 20_000;
   const enableNativeBatch = isNativeTranslationBatchEnabled(service, config.nativeBatchTranslationEnabled);

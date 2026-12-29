@@ -305,7 +305,7 @@ describe('local TTS Worker response metadata boundary', () => {
         try {
             await vi.advanceTimersByTimeAsync(0);
             expect(inferenceBudget.run).toHaveBeenCalledTimes(2);
-            expect(inferenceBudget.run).toHaveBeenLastCalledWith(expect.any(Function), expect.any(AbortSignal));
+            expect(inferenceBudget.run).toHaveBeenLastCalledWith(expect.any(Function), expect.any(AbortSignal), 'interactive');
             expect(inferenceBudget.run.mock.calls.at(-1)?.[1].aborted).toBe(false);
             expect(workers[0].postMessage).toHaveBeenCalledOnce();
             expect(vi.getTimerCount()).toBe(0);

@@ -17,7 +17,12 @@ import {
     getTranslationImageInput,
 } from '../requestSnapshot';
 import {COMPACT_BATCH_RESPONSE_INVALID} from '../compactBatch';
-import {supportsNativeTranslationBatch, supportsTranslationBatch} from '../capabilities';
+import {
+    supportsNativeTranslationBatch,
+    supportsOnDeviceTranslationBatch,
+    supportsTranslationBatch,
+} from '../capabilities';
+import {TranslationProviderDeadlineError} from '../requestDeadline';
 import {isGlossaryOnlyResult, shouldKeepCommonWebTermLabel} from '../glossaryProtection';
 import type {createTranslationIdentityPolicy} from '../requestIdentity';
 import {parseTranslationSlots, serializeTranslationSlots} from '@/src/core/translation/slotProtocol';
@@ -51,6 +56,20 @@ import {
 const COMPACT_BATCH_FALLBACK_MS = 5 * 60_000;
 const COMPACT_BATCH_FALLBACK_LIMIT = 64;
 const MAX_RECOVERY_CONCURRENCY = 8;
+
+function isFatalOnDeviceBatchError(error: unknown): boolean {
+    if (error instanceof TranslationProviderDeadlineError) return true;
+    if (!error || typeof error !== 'object') return false;
+    const candidate = error as {name?: unknown; code?: unknown; localTranslationErrorKey?: unknown};
+    if (candidate.name === 'AbortError') return true;
+    const code = typeof candidate.code === 'string' ? candidate.code : '';
+    const key = typeof candidate.localTranslationErrorKey === 'string' ? candidate.localTranslationErrorKey : '';
+    return code === 'browser-translation-preparation-required'
+        || code === 'browser-translation-unavailable'
+        || key === 'settings.localTranslation.error.notDownloaded'
+        || key === 'settings.localTranslation.error.browser'
+        || key === 'settings.localTranslation.error.removed';
+}
 
 async function mapWithBoundedConcurrency<T, R>(
     items: readonly T[],
@@ -546,8 +565,7 @@ export function createBrokerRecoveryPipeline(options: BrokerRecoveryPipelineOpti
             results = nativeBatch ? validateNativeBatchResults(nativeOrigins, result)
                 : requireBatchResult(result, message.origin.length);
         } catch (error) {
-            // 网络、鉴权与限流沿现有失败链路返回；只有响应结构损坏才允许拆批，按既有契约（translationBroker.test.ts:5922/5945）逐段恢复避免首槽超时或取消时放大上游请求。
-            if (!nativeBatch || !isNativeBatchResponseError(error)) throw error;
+            const onDeviceBatch = supportsOnDeviceTranslationBatch(execution.service) && message.origin.length > 1;
             const recoverOrigin = (origin: string) => {
                 // 恢复必须是真正的单项请求，不能被 Google 的 scalar 收集窗重新合成坏批次。
                 const single = {...message, origin, enableNativeBatch: false};
@@ -555,6 +573,37 @@ export function createBrokerRecoveryPipeline(options: BrokerRecoveryPipelineOpti
                     ? callSingleProviderWithoutPageContext(execution, single, requestDeadline, pageContext)
                     : callSingleProviderWithContextRecovery(execution, single, context, pageContext, requestDeadline);
             };
+            if (onDeviceBatch && !isFatalOnDeviceBatchError(error) && !execution.abortSignal?.aborted) {
+                // 端侧批次中单条异常（如重复/长度/语言失败）不应丢弃其余 31 条有效译文。
+                const recovered = new Array<string>(nativeOrigins.length);
+                let succeededCount = 0;
+                let firstItemError: unknown;
+                let hasItemError = false;
+                for (let index = 0; index < nativeOrigins.length; index += 1) {
+                    const origin = nativeOrigins[index]!;
+                    try {
+                        recovered[index] = await recoverOrigin(origin);
+                        succeededCount += 1;
+                    } catch (itemError) {
+                        if (isFatalOnDeviceBatchError(itemError) || execution.abortSignal?.aborted) {
+                            throw itemError;
+                        }
+                        if (!hasItemError) {
+                            hasItemError = true;
+                            firstItemError = itemError;
+                        }
+                        recovered[index] = origin;
+                        failedSlotObserver?.({
+                            index,
+                            error: itemError instanceof Error ? itemError.message : String(itemError),
+                        });
+                    }
+                }
+                if (succeededCount === 0 && hasItemError) throw firstItemError;
+                return recovered;
+            }
+            // 网络、鉴权与限流沿现有失败链路返回；只有响应结构损坏才允许拆批，按既有契约（translationBroker.test.ts:5922/5945）逐段恢复避免首槽超时或取消时放大上游请求。
+            if (!nativeBatch || !isNativeBatchResponseError(error)) throw error;
             if (message.documentBatch === true) {
                 return mapWithBoundedConcurrency(
                     nativeOrigins,

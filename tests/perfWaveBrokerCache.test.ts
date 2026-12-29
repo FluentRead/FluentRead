@@ -1307,6 +1307,9 @@ describe('Wave 0/1 Broker, Cache, Config & Batch Performance', () => {
         const longP4 = 'Paragraph four long enough to stay completely standalone in cache.';
         const longP5 = 'Paragraph five long enough to stay completely standalone in cache.';
         const pageCtx = 'Tech summary about systems. '.repeat(20);
+        // Warm page summary once so subsequent multi-segment calls share the summarized cache identity.
+        await nwBroker.translateWithCache({origin: ['Warm up summary.'], pageContext: pageCtx, aiMultiSegment: true});
+        await Promise.resolve();
         // Prime cache for P0..P4
         await nwBroker.translateWithCache({origin: [longP0, longP1, longP2, longP3, longP4], pageContext: pageCtx, aiMultiSegment: true});
         // Poison P4's cached value with a definite webpage_context leak
@@ -1783,7 +1786,8 @@ describe('Wave 0/1 Broker, Cache, Config & Batch Performance', () => {
                 pageContext: longPageContext,
                 documentBatch: true,
             })).toEqual([null]);
-            await rt.translateWithCache({
+            // Non-blocking cold summary starts batch 1 with raw context while populating summary in background.
+            const warmCall = {
                 origin: [aiOrigins[0]!, aiOrigins[3]!],
                 serviceOverride: 'openai',
                 sourceLanguage: 'en',
@@ -1793,7 +1797,13 @@ describe('Wave 0/1 Broker, Cache, Config & Batch Performance', () => {
                 glossaryContext: 'document',
                 aiMultiSegment: true,
                 documentBatch: true,
-            } as never);
+            } as never;
+            await rt.translateWithCache(warmCall);
+            await vi.waitFor(() => {
+                expect([...store.values()].some(value => value.startsWith('Page summary (AI-generated reference):'))).toBe(true);
+            });
+            await Promise.resolve();
+            await rt.translateWithCache(warmCall);
             const summaryHits = await rt.bulkLookupTranslationCache({
                 origins: [aiOrigins[0]!, aiOrigins[3]!],
                 serviceOverride: 'openai',

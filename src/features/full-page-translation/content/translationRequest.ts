@@ -12,7 +12,7 @@ import {shouldSkipChineseTargetParagraph, shouldSkipTranslationForTarget} from '
 import {identifyTextLanguage} from '@/src/core/language/identify';
 import {getSupplementalLanguageCandidate} from '@/src/core/language/supplement';
 import {shouldSkipTranslationWithEvidence} from '@/src/services/translation/languagePreflight';
-import {supportsNativeTranslationBatch} from '@/src/services/translation/capabilities';
+import {supportsNativeTranslationBatch, supportsOnDeviceTranslationBatch} from '@/src/services/translation/capabilities';
 import {
     createTranslationQueueSession,
     type TranslationQueueSession,
@@ -154,15 +154,17 @@ async function translateTextSlotsInternal(
         : translatedIndexes.map((index) => origins[index] ?? '');
     const isAICrossCandidateRequest = snapshot.enableAIMultiSegment
         && !supportsNativeTranslationBatch(snapshot.service)
+        && !supportsOnDeviceTranslationBatch(snapshot.service)
         && servicesType.isUseAIContext(snapshot.service, snapshot.model)
         && fullPageSession?.active && fullPageSession.allowAIMultiSegment !== false;
     const execute = (
         executionSignal: AbortSignal | undefined,
         executionQueueSession: TranslationQueueSession | undefined,
     ) => {
-        const canCombineNativeParagraphs = supportsNativeTranslationBatch(snapshot.service)
-            && snapshot.enableNativeBatch !== false
-            && fullPageSession?.active && fullPageSession.allowNativeBatch !== false;
+        const canCombineNativeParagraphs = (
+            (supportsNativeTranslationBatch(snapshot.service) && snapshot.enableNativeBatch !== false)
+            || supportsOnDeviceTranslationBatch(snapshot.service)
+        ) && fullPageSession?.active && fullPageSession.allowNativeBatch !== false;
         const canCombineAIParagraphs = isAICrossCandidateRequest;
         const request = (canCombineNativeParagraphs || canCombineAIParagraphs)
             ? enqueueTranslationBatchTask(
@@ -183,6 +185,7 @@ async function translateTextSlotsInternal(
                 undefined,
                 requestContext,
                 discourseContext,
+                true,
             );
         return translatedIndexes.length === origins.length
             ? request

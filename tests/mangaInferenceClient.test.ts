@@ -1350,7 +1350,7 @@ describe('漫画推理协作取消与端口清理', () => {
         await flush();
         expect(gpuWorkers[0].postMessage).toHaveBeenLastCalledWith(
             expect.objectContaining({type: 'inpaint', cpu: false}),
-            [imageBuf.buffer],
+            [imageBuf.buffer, maskBuf.buffer],
         );
         gpuWorkers[0].emit({success: true, result: new Float32Array(12)});
         await paint;
@@ -1473,7 +1473,7 @@ describe('漫画推理协作取消与端口清理', () => {
         await flush();
         expect(h.workers[0].postMessage).toHaveBeenLastCalledWith(
             expect.objectContaining({type: 'inpaint', cpu: false}),
-            [patchOwned.image.buffer],
+            [patchOwned.image.buffer, patchOwned.mask.buffer],
         );
         expect('transferInputs' in h.workers[0].latest).toBe(false);
         h.workers[0].emit({success: true, result: new Float32Array(12)});
@@ -1668,5 +1668,32 @@ describe('漫画推理协作取消与端口清理', () => {
         client.dispose();
         expect(workers[0].terminate).toHaveBeenCalledOnce();
         await expect(req).resolves.toMatchObject({status: 'rejected', reason: {name: 'AbortError'}});
+    });
+
+    it('inpaint subarray patch 不转移共享缓冲，且 GPU 失败后若 mask 已分离则停止 CPU 重试', async () => {
+        const {client, workers} = harness();
+        const backing = new Float32Array(12);
+        const subImage = backing.subarray(0, 4);
+        const subMask = backing.subarray(4, 8);
+        const subReq = client.request({
+            type: 'inpaint',
+            transferInputs: true,
+            patch: {image: subImage, mask: subMask, width: 2, height: 2},
+        });
+        await flush();
+        expect(workers[0].postMessage.mock.calls[0][1]).toBeUndefined();
+        workers[0].emit();
+        await subReq;
+
+        // GPU retry abort when patch.mask is detached (byteLength === 0)
+        const detachedMask = new Float32Array(0);
+        const fullImage = new Float32Array(4);
+        const failReq = observe(client.request({
+            type: 'inpaint',
+            patch: {image: fullImage, mask: detachedMask, width: 2, height: 2},
+        }));
+        await flush();
+        workers[0].emit({success: false, error: 'gpu fail'});
+        await expect(failReq).resolves.toMatchObject({status: 'rejected', reason: {message: 'gpu fail'}});
     });
 });

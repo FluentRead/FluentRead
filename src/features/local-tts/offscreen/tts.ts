@@ -74,6 +74,22 @@ const WARM_GPU_INFERENCE_TIMEOUT_MS = 20_000;
 const CANCEL_DRAIN_GRACE_MS = 1_500;
 const LOCAL_TTS_CACHE_MAX_ENTRIES = 24;
 const LOCAL_TTS_CACHE_MAX_BYTES = 16 * 1024 * 1024;
+const LOCAL_TTS_STREAM_CACHE_MAX_ENTRIES = 16;
+const LOCAL_TTS_STREAM_CACHE_MAX_BYTES = 8 * 1024 * 1024;
+
+interface CachedStreamChunk {
+    readonly pcm: Float32Array;
+    readonly samplingRate: number;
+    readonly cue: import('@/src/core/tts/speechProgress').SpeechCue;
+    readonly phonemes?: string;
+}
+
+interface CachedStreamAudio {
+    readonly voice: string;
+    readonly backend?: LocalTtsWorkerBackend;
+    readonly chunks: readonly CachedStreamChunk[];
+    readonly bytes: number;
+}
 
 let worker: Worker | null = null;
 let workerModelWarm = false;
@@ -94,6 +110,8 @@ let removingModel = false;
 let sessionGpuUnavailable = false;
 const audioCache = new Map<string, LocalTtsAudio>();
 let audioCacheBytes = 0;
+const streamAudioCache = new Map<string, CachedStreamAudio>();
+let streamAudioCacheBytes = 0;
 const inFlightAudio = new Map<string, InFlightAudioSynthesis>();
 
 function normalizeLocalTtsSpeed(speed: number): number {
@@ -128,9 +146,30 @@ function storeCachedAudio(key: string, audio: LocalTtsAudio): void {
     audioCacheBytes += bytes;
 }
 
+function getCachedStreamAudio(key: string): CachedStreamAudio | undefined {
+    const cached = streamAudioCache.get(key);
+    if (!cached) return undefined;
+    streamAudioCache.delete(key);
+    streamAudioCache.set(key, cached);
+    return cached;
+}
+
+function storeCachedStreamAudio(key: string, entry: CachedStreamAudio): void {
+    while (streamAudioCache.size > 0 && (streamAudioCache.size >= LOCAL_TTS_STREAM_CACHE_MAX_ENTRIES || streamAudioCacheBytes + entry.bytes > LOCAL_TTS_STREAM_CACHE_MAX_BYTES)) {
+        const oldestKey = streamAudioCache.keys().next().value!;
+        const oldest = streamAudioCache.get(oldestKey)!;
+        streamAudioCacheBytes -= oldest.bytes;
+        streamAudioCache.delete(oldestKey);
+    }
+    streamAudioCache.set(key, entry);
+    streamAudioCacheBytes += entry.bytes;
+}
+
 function clearAudioCache(): void {
     audioCache.clear();
     audioCacheBytes = 0;
+    streamAudioCache.clear();
+    streamAudioCacheBytes = 0;
     for (const entry of inFlightAudio.values()) entry.controller.abort();
     inFlightAudio.clear();
 }
@@ -299,7 +338,7 @@ function requestWorker(
             await awaitCancellable(drainingCancel.promise, signal, synthesisLifetime.signal);
         }
         return requestWorkerNow(message, timeoutMs, signal, onChunk, onWavChunk);
-    }, signal);
+    }, signal, 'interactive');
 }
 
 function requestWorkerNow(
@@ -519,7 +558,7 @@ async function executeSynthesis(
     clearIdleDispose();
     activeSyntheses += 1;
     try {
-        if (!(await awaitCancellable(isLocalTtsModelCached(), signal, lifetime))) throw new LocalTtsModelNotDownloadedError();
+        if (!workerModelWarm && !(await awaitCancellable(isLocalTtsModelCached(), signal, lifetime))) throw new LocalTtsModelNotDownloadedError();
         if (signal?.aborted || generation !== cancellationGeneration) throw createAbortError();
 
         const response = await runSerial(linkedSignal => {
@@ -685,7 +724,7 @@ export async function synthesizeLocalTtsWavStream(
     clearIdleDispose();
     activeSyntheses += 1;
     try {
-        if (!(await awaitCancellable(isLocalTtsModelCached(), signal, lifetime))) throw new LocalTtsModelNotDownloadedError();
+        if (!workerModelWarm && !(await awaitCancellable(isLocalTtsModelCached(), signal, lifetime))) throw new LocalTtsModelNotDownloadedError();
         if (signal?.aborted || generation !== cancellationGeneration) throw createAbortError();
 
         const collectedWavs: ArrayBuffer[] = [];
@@ -768,6 +807,17 @@ export interface LocalTtsStreamRequest {
  * 复用 Offscreen 单例 Kokoro Worker 执行分句零拷贝流式合成：
  * 每个分片通过 Transferable Float32Array 直接回传至当前线程，不编码 WAV/Base64，也不额外加载模型副本。
  */
+export function acquireLocalTtsLease(leaseId: string, timeoutMs?: number): void {
+    sharedLocalModelResidency.acquireLease('local-tts', leaseId, {
+        evict: () => terminateWorker(),
+        ...(timeoutMs !== undefined ? {timeoutMs} : {}),
+    });
+}
+
+export function releaseLocalTtsLease(leaseId: string): void {
+    sharedLocalModelResidency.releaseLease('local-tts', leaseId);
+}
+
 export async function synthesizeLocalTtsStream(
     request: LocalTtsStreamRequest,
     onChunk: (packet: LocalTtsStreamChunkPacket) => void,
@@ -776,16 +826,44 @@ export async function synthesizeLocalTtsStream(
     if (signal?.aborted) throw createAbortError();
     if (removingModel) throw new Error('正在清除本地 TTS 模型，请稍后重试');
     if (!supportsLocalTtsLanguage(request.language)) throw new LocalTtsLanguageUnsupportedError(request.language);
+    const voice = localTtsVoiceForLanguage(request.language, request.preferredVoice);
+    const normalizedSpeed = normalizeLocalTtsSpeed(request.speed ?? 1);
+    const cacheKey = buildAudioCacheKey(voice, normalizedSpeed, request.text);
+    if (cacheKey !== null) {
+        const cached = getCachedStreamAudio(cacheKey);
+        if (cached) {
+            const total = cached.chunks.length;
+            for (let index = 0; index < total; index += 1) {
+                const chunk = cached.chunks[index]!;
+                onChunk({
+                    requestId: 0,
+                    generation: request.generation,
+                    utteranceId: request.utteranceId,
+                    chunkIndex: index,
+                    isFinalChunk: index === total - 1,
+                    pcm: chunk.pcm.slice(),
+                    samplingRate: chunk.samplingRate,
+                    cue: chunk.cue,
+                    ...(chunk.phonemes ? {phonemes: chunk.phonemes} : {}),
+                    ...(cached.backend ? {backend: cached.backend} : {}),
+                });
+            }
+            return {voice: cached.voice, backend: cached.backend, chunks: total};
+        }
+    }
     clearIdleDispose();
     const generation = cancellationGeneration;
     const lifetime = synthesisLifetime.signal;
+    const leaseId = `read-along:${request.generation}`;
+    acquireLocalTtsLease(leaseId);
     activeSyntheses += 1;
     let receivedChunks = 0;
+    const collectedChunks: CachedStreamChunk[] = [];
+    let collectedBytes = 0;
+    let cacheable = cacheKey !== null;
     try {
-        if (!(await awaitCancellable(isLocalTtsModelCached(), signal, lifetime))) throw new LocalTtsModelNotDownloadedError();
+        if (!workerModelWarm && !(await awaitCancellable(isLocalTtsModelCached(), signal, lifetime))) throw new LocalTtsModelNotDownloadedError();
         if (signal?.aborted || generation !== cancellationGeneration) throw createAbortError();
-        const voice = localTtsVoiceForLanguage(request.language, request.preferredVoice);
-        const normalizedSpeed = normalizeLocalTtsSpeed(request.speed ?? 1);
         const response = await runSerial(linkedSignal => {
             return requestWorkerWithCpuFallback(
                 {
@@ -801,6 +879,20 @@ export async function synthesizeLocalTtsStream(
                 linkedSignal,
                 (packet) => {
                     if (signal?.aborted || generation !== cancellationGeneration) return;
+                    if (cacheable) {
+                        collectedBytes += packet.pcm.byteLength;
+                        if (collectedBytes > LOCAL_TTS_STREAM_CACHE_MAX_BYTES) {
+                            cacheable = false;
+                            collectedChunks.length = 0;
+                        } else {
+                            collectedChunks.push({
+                                pcm: packet.pcm.slice(),
+                                samplingRate: packet.samplingRate,
+                                cue: packet.cue,
+                                ...(packet.phonemes ? {phonemes: packet.phonemes} : {}),
+                            });
+                        }
+                    }
                     receivedChunks += 1;
                     onChunk(packet);
                 },
@@ -809,6 +901,14 @@ export async function synthesizeLocalTtsStream(
         }, signal, lifetime);
         if (signal?.aborted || generation !== cancellationGeneration) throw createAbortError();
         if (receivedChunks === 0) throw new Error('本地 TTS 未返回音频');
+        if (cacheable && cacheKey !== null && collectedChunks.length > 0 && collectedBytes > 0) {
+            storeCachedStreamAudio(cacheKey, {
+                voice,
+                backend: response.backend,
+                chunks: collectedChunks,
+                bytes: collectedBytes,
+            });
+        }
         return {voice, backend: response.backend, chunks: receivedChunks};
     } finally {
         activeSyntheses -= 1;

@@ -12,12 +12,13 @@ import {base64ToBytes} from '@/src/shared/function/base64';
 import {sharedLocalModelResidency, type LocalModelResidencySnapshot} from '@/src/shared/onnx/modelResidency';
 import {browserCapabilities} from '@/src/platform/browser/capabilities';
 import {setSharedModelMirrorPreferences} from '@/src/platform/http/modelDownloads';
+import {OFFSCREEN_BOOTSTRAPPED_MESSAGE_TYPE} from '@/src/platform/offscreen/client';
 import {createExtensionPageRuntime, installExtensionPageMessageListener, type ExtensionPageMessageTarget} from '@/src/platform/offscreen/extensionPageMessaging';
 import {createOffscreenMessageListener} from './messageRouter';
 import {parseSelectionTtsRoute} from '@/src/features/selection-translation/protocol';
 import {createCoalescedDownloadNotifier, createDownloadProgressPublisher, DOWNLOAD_PROGRESS_MESSAGE, LOCAL_TTS_DOWNLOAD_ID, ocrLanguageDownloadId, videoModelDownloadId} from '@/src/core/download/progress';
 import {LOCAL_MEDIA_BINARY_CHANNEL_NAME, normalizeVideoLocalTranscriptionModel, type LocalMediaBinaryChannelMessage} from '@/src/features/video-subtitle/transcription';
-import {createReadAlongStreamPlayer, createSelectionTtsPlayer, type ReadAlongAudioContextPort} from './ttsPlayback';
+import {createReadAlongStreamPlayer, createSelectionTtsPlayer, ProgressiveLocalTtsPlayer, type ReadAlongAudioContextPort} from './ttsPlayback';
 import type {ReadAlongPortEvent} from '@/src/core/messaging/offscreen';
 import type {ChromeTranslationEnvironment} from './translation';
 
@@ -191,36 +192,57 @@ export function startOffscreenApp(): void {
     const downloads = createDownloadProgressPublisher((message) => {
         runtime.sendMessage(message, () => void runtime.lastError);
     }, {heartbeatIntervalMs: 15_000});
-    const IMAGE_OP_KEEP_ALIVE_INTERVAL_MS = 15_000;
+    const OFFSCREEN_KEEP_ALIVE_INTERVAL_MS = 15_000;
     let activeImageOps = 0;
-    let imageKeepAliveTimer: ReturnType<typeof setInterval> | undefined;
+    let activeVideoOps = 0;
+    let sharedKeepAliveTimer: ReturnType<typeof setInterval> | undefined;
     let runtimeDisposed = false;
-    const stopImageKeepAlive = () => {
-        if (imageKeepAliveTimer !== undefined) {
-            clearInterval(imageKeepAliveTimer);
-            imageKeepAliveTimer = undefined;
+    const stopSharedKeepAlive = () => {
+        if (sharedKeepAliveTimer !== undefined) {
+            clearInterval(sharedKeepAliveTimer);
+            sharedKeepAliveTimer = undefined;
         }
     };
-    const emitImageKeepAlive = () => {
+    const emitSharedKeepAlive = () => {
         try {
-            runtime.sendMessage({type: 'fluentReadOffscreenKeepAlive'}, () => void runtime.lastError);
+            if (activeVideoOps > 0) {
+                runtime.sendMessage({type: DOWNLOAD_PROGRESS_MESSAGE, id: VIDEO_AI_KEEP_ALIVE_ID}, () => void runtime.lastError);
+            } else if (activeImageOps > 0) {
+                runtime.sendMessage({type: 'fluentReadOffscreenKeepAlive'}, () => void runtime.lastError);
+            }
         } catch { /* 已失效的 runtime 忽略心跳。 */ }
+    };
+    const startSharedKeepAlive = () => {
+        if (!runtimeDisposed && sharedKeepAliveTimer === undefined) {
+            sharedKeepAliveTimer = setInterval(emitSharedKeepAlive, OFFSCREEN_KEEP_ALIVE_INTERVAL_MS);
+        }
     };
     const withImageKeepAlive = async <T>(operation: () => Promise<T>): Promise<T> => {
         activeImageOps++;
-        if (!runtimeDisposed && imageKeepAliveTimer === undefined) {
-            imageKeepAliveTimer = setInterval(emitImageKeepAlive, IMAGE_OP_KEEP_ALIVE_INTERVAL_MS);
-        }
+        startSharedKeepAlive();
         try {
             return await operation();
         } finally {
             activeImageOps = Math.max(0, activeImageOps - 1);
-            if (activeImageOps === 0) stopImageKeepAlive();
+            if (activeImageOps === 0 && activeVideoOps === 0) stopSharedKeepAlive();
         }
     };
-    const videoAiKeepAlive = createVideoAiKeepAlive(() => {
-        runtime.sendMessage({type: DOWNLOAD_PROGRESS_MESSAGE, id: VIDEO_AI_KEEP_ALIVE_ID}, () => void runtime.lastError);
-    });
+    const videoAiKeepAlive = {
+        async track<T>(run: () => Promise<T>): Promise<T> {
+            activeVideoOps++;
+            startSharedKeepAlive();
+            try {
+                return await run();
+            } finally {
+                activeVideoOps = Math.max(0, activeVideoOps - 1);
+                if (activeImageOps === 0 && activeVideoOps === 0) stopSharedKeepAlive();
+            }
+        },
+        dispose() {
+            activeVideoOps = 0;
+            if (activeImageOps === 0) stopSharedKeepAlive();
+        },
+    };
 
     const imageTranslation = createLazyLoader<ImageTranslationModule>(
         async () => {
@@ -294,9 +316,7 @@ export function startOffscreenApp(): void {
     }
     let closeDirectMediaBootstrap: (() => void) | undefined;
     const pendingDirectMediaPongs = new Set<string>();
-    const createDirectMediaTranscribeWindow = (
-        encodePcm16: (samples: Float32Array) => Int16Array,
-    ) => async (
+    const createDirectMediaTranscribeWindow = () => async (
         window: {readonly pcm: Float32Array},
         request: {readonly streamId: string; readonly model?: string; readonly sourceLanguage?: string},
         signal: AbortSignal,
@@ -315,7 +335,7 @@ export function startOffscreenApp(): void {
                 streamId,
                 model: request.model,
                 sourceLanguage: request.sourceLanguage,
-                audioPcm16: encodePcm16(window.pcm),
+                audioFloat32: window.pcm,
             }));
         } finally {
             signal.removeEventListener('abort', onAbort);
@@ -323,12 +343,9 @@ export function startOffscreenApp(): void {
     };
     const directMediaSource = createLazyLoader<DirectMediaSourceModule>(
         async () => {
-            const [mod, orchestratorMod] = await Promise.all([
-                import('@/src/features/video-subtitle/offscreen/directMediaSource'),
-                import('@/src/features/video-subtitle/offscreen/streamingAsrOrchestrator'),
-            ]);
+            const mod = await import('@/src/features/video-subtitle/offscreen/directMediaSource');
             mod.installDirectMediaStreamChannel(undefined, {
-                transcribeWindow: createDirectMediaTranscribeWindow(orchestratorMod.encodeFloat32ToPcm16),
+                transcribeWindow: createDirectMediaTranscribeWindow(),
             });
             closeDirectMediaBootstrap?.();
             return mod;
@@ -417,10 +434,17 @@ export function startOffscreenApp(): void {
         synthesizeStream: async (request, onChunk, signal) => (await localTts.load()).synthesizeLocalTtsStream(request, onChunk, signal),
         emitEvent: emitReadAlongEvent,
     });
+    const progressiveTtsPlayer = new ProgressiveLocalTtsPlayer({
+        createAudioContext: () => new AudioContext() as unknown as ReadAlongAudioContextPort,
+        onState: (state) => {
+            void runtime.sendMessage({type: 'selectionTtsPlaybackState', state}, () => { void runtime.lastError; });
+        },
+    });
     const listener = createOffscreenMessageListener({
         runtimeId: chrome.runtime.id,
         readingAnnotation: {
             annotate: async (input, signal) => (await readingAnnotation.load()).annotate(input, signal),
+            annotateBatch: async (items, signal) => (await readingAnnotation.load()).annotateBatch(items, signal),
         },
         translate: async (data, signal) =>
             (chromeTranslation.getLoaded() ?? await chromeTranslation.load()).translateWithChromeApi(data, self as ChromeTranslationEnvironment, signal),
@@ -428,6 +452,7 @@ export function startOffscreenApp(): void {
             (chromeTranslation.getLoaded() ?? await chromeTranslation.load()).translateBatchWithChromeApi(items, self as ChromeTranslationEnvironment, signal, options),
         ttsPlayer,
         readAlongPlayer,
+        progressiveTtsPlayer,
         translateImage: (image, sourceLanguage, title, signal, requestId, manga, ocrEngine, mangaViewport, inferenceBackend, preferRenderPlan) =>
             withImageKeepAlive(async () => (await imageTranslation.load()).translateImageInOffscreen(
                 image, sourceLanguage, title, signal, requestId, manga, ocrEngine, mangaViewport, inferenceBackend,
@@ -489,7 +514,7 @@ export function startOffscreenApp(): void {
                     ...(request.sourceLanguage !== undefined ? {sourceLanguage: request.sourceLanguage} : {}),
                     ...(request.enableVad !== undefined ? {enableVad: request.enableVad} : {}),
                     signal,
-                    transcribeWindow: createDirectMediaTranscribeWindow(orchestratorMod.encodeFloat32ToPcm16),
+                    transcribeWindow: createDirectMediaTranscribeWindow(),
                     onCueDelta: (delta) => {
                         try {
                             runtime.sendMessage({
@@ -556,6 +581,11 @@ export function startOffscreenApp(): void {
                 request.voice,
                 signal,
                 request.speed,
+            ),
+            synthesizeStream: async (request, onChunk, signal) => (await localTts.load()).synthesizeLocalTtsStream(
+                request,
+                onChunk,
+                signal,
             ),
             synthesizeWavStream: async (request, onChunk, signal) => (await localTts.load()).synthesizeLocalTtsWavStream(
                 request.text,
@@ -714,10 +744,16 @@ export function startOffscreenApp(): void {
     const removePageListener = browserCapabilities.browser === 'safari' || browserCapabilities.browser === 'firefox'
         ? installExtensionPageMessageListener(window as unknown as ExtensionPageMessageTarget, listener)
         : undefined;
+    try {
+        runtime.sendMessage({type: OFFSCREEN_BOOTSTRAPPED_MESSAGE_TYPE}, () => {
+            try { void runtime.lastError; } catch { /* 后台尚未挂载握手监听时忽略。 */ }
+        });
+    } catch { /* 忽略启动就绪通知异常。 */ }
     window.addEventListener('pagehide', () => {
         runtimeDisposed = true;
         activeImageOps = 0;
-        stopImageKeepAlive();
+        activeVideoOps = 0;
+        stopSharedKeepAlive();
         chrome.runtime.onMessage.removeListener?.(listener);
         removePageListener?.();
         listener.dispose();
@@ -727,6 +763,7 @@ export function startOffscreenApp(): void {
         readingAnnotation.dispose();
         ttsPlayer.dispose();
         readAlongPlayer.dispose();
+        progressiveTtsPlayer.dispose();
         chromeTranslation.dispose();
         hardwareProbe.dispose();
         imageTranslation.dispose();

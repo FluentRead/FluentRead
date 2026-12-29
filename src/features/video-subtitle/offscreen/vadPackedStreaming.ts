@@ -5,7 +5,9 @@
  * 模块边界：仅限 Offscreen 层调用（禁止被 content-scripts 导入）；支持完整依赖注入以便脱离真实 ONNX/WASM 进行四维 100% 单元测试。
  */
 import {
-    createSileroVadSession,
+    acquireSharedSileroVadSession,
+    disposeSharedSileroVadSession,
+    releaseSharedSileroVadSession,
     segmentProbabilitiesToSpeechRanges,
     type SileroVadFrameProbability,
     type SileroVadHysteresisOptions,
@@ -87,10 +89,11 @@ function throwIfSignalAborted(signal?: AbortSignal): void {
 
 /**
  * 创建面向流式音频窗口的 Silero VAD 预处理与静音裁剪转换器。
- * 单条流仅懒创建并复用一个 SileroVadSession；每窗 reset 后独立推理以匹配滑窗时间戳语义。
+ * 默认复用跨 seek/重启常驻的 SileroVadSession（空闲超时自动回收）；每窗 reset 后独立推理以匹配滑窗时间戳语义。
  */
 export function createVadWindowTransform(options: VadWindowTransformOptions = {}): VadWindowTransform {
-    const createSession = options.createSession ?? ((signal?: AbortSignal) => createSileroVadSession({signal}));
+    const usesSharedSession = !options.createSession;
+    const createSession = options.createSession ?? ((signal?: AbortSignal) => acquireSharedSileroVadSession({signal}));
     const detectRanges = options.detectRanges ?? segmentProbabilitiesToSpeechRanges;
     const packWindows = options.packWindows ?? packSpeechAudioWindows;
 
@@ -108,7 +111,8 @@ export function createVadWindowTransform(options: VadWindowTransformOptions = {}
         if (session) return session;
         const created = await createSession(signal);
         if (disposed || signal?.aborted) {
-            await created.dispose();
+            if (usesSharedSession) releaseSharedSileroVadSession();
+            else await created.dispose();
             throwIfSignalAborted(signal);
             throw new DOMException('Silero VAD transform disposed', 'AbortError');
         }
@@ -171,7 +175,8 @@ export function createVadWindowTransform(options: VadWindowTransformOptions = {}
                 if (signal?.aborted || isAbortLikeError(error)) throw error;
                 const stale = session;
                 session = undefined;
-                await stale?.dispose();
+                if (usesSharedSession && stale) await disposeSharedSileroVadSession();
+                else await stale?.dispose();
                 activateFallback(error);
                 outputWindows += 1;
                 return {items: [window], strippedMs: 0};
@@ -193,7 +198,8 @@ export function createVadWindowTransform(options: VadWindowTransformOptions = {}
             disposed = true;
             const activeSession = session;
             session = undefined;
-            await activeSession?.dispose();
+            if (usesSharedSession && activeSession) releaseSharedSileroVadSession();
+            else await activeSession?.dispose();
         },
     };
 }

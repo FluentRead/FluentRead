@@ -1569,4 +1569,247 @@ describe('local translation Offscreen message route', () => {
       vi.unstubAllGlobals();
     }
   });
+
+  it('keeps worker warm across OPUS-to-OPUS switches, packs items with cooperative signals, preempts for interactive, and uses fast isModelReady', async () => {
+    vi.resetModules();
+    const opusZh = LOCAL_TRANSLATION_MODEL_IDS.opusZhEn;
+    const opusJa = LOCAL_TRANSLATION_MODEL_IDS.opusJaEn;
+    const PREFIX = '__FR_LOCAL_BATCH_V1__:';
+    let hooks!: {beforeRemove: (model: string) => void};
+    const isModelReady = vi.fn(async (model: string) => ({ready: model !== LOCAL_TRANSLATION_MODEL_IDS.hunyuan, updatedAt: 55}));
+    const status = vi.fn(async () => ({version: 2 as const, tasks: []}));
+    vi.doMock('@/src/features/local-translation/offscreen/downloads', () => ({
+      createLocalTranslationDownloadManager: (opts: typeof hooks) => {
+        hooks = opts;
+        return {
+          status,
+          isModelReady,
+          start: vi.fn(),
+          pause: vi.fn(),
+          remove: vi.fn(async (model: string) => { hooks.beforeRemove(model); }),
+          reconcileUnavailable: vi.fn(async () => undefined),
+        };
+      },
+    }));
+    const workers: Array<{onmessage?: (e: any) => void; terminate: ReturnType<typeof vi.fn>; messages: any[]}> = [];
+    const order: string[] = [];
+    let releasePacked: (() => void) | undefined;
+    class CoopWorker {
+      onmessage?: (event: any) => void;
+      terminate = vi.fn();
+      messages: any[] = [];
+      constructor() { workers.push(this); }
+      postMessage(message: any) {
+        this.messages.push(message);
+        if (message.type === 'cancel') return;
+        order.push(`${message.priority ?? 'none'}:${message.text.startsWith(PREFIX) ? 'packed' : message.text}`);
+        if (message.text.startsWith(PREFIX)) {
+          const items = JSON.parse(message.text.slice(PREFIX.length)) as string[];
+          if (items[0] === 'hold-all') {
+            releasePacked = () => this.onmessage?.({data: {requestId: message.requestId, success: true, result: `${PREFIX}${JSON.stringify(items.map(t => `p:${t}`))}`}});
+            return;
+          }
+          if (items[0] === 'hold-partial') {
+            releasePacked = () => this.onmessage?.({data: {requestId: message.requestId, success: true, result: `${PREFIX}${JSON.stringify(items.map(t => `p:${t}`))}`}});
+            return;
+          }
+          queueMicrotask(() => this.onmessage?.({data: {requestId: message.requestId, success: true, result: `${PREFIX}${JSON.stringify(items.map(t => `p:${t}`))}`}}));
+          return;
+        }
+        queueMicrotask(() => this.onmessage?.({data: {requestId: message.requestId, success: true, result: `s:${message.text}`}}));
+      }
+    }
+    vi.stubGlobal('Worker', CoopWorker);
+    vi.stubGlobal('window', {setTimeout, clearTimeout, location: {href: 'https://extension.test/offscreen.html'}});
+    const owner = await import('@/src/features/local-translation/offscreen/translation');
+    try {
+      // Fast isModelReady avoids full downloads.status() scan.
+      await expect(owner.translateLocalText({model: opusZh, text: 'Hi', sourceLanguage: 'en', targetLanguage: 'zh'})).resolves.toBe('s:Hi');
+      expect(isModelReady).toHaveBeenCalledWith(opusZh);
+      expect(status).not.toHaveBeenCalled();
+
+      // OPUS-to-OPUS switch keeps worker warm without terminate().
+      await expect(owner.translateLocalText({model: opusJa, text: 'こんにちは', sourceLanguage: 'ja', targetLanguage: 'en'})).resolves.toBe('s:こんにちは');
+      expect(workers).toHaveLength(1);
+      expect(workers[0]!.terminate).not.toHaveBeenCalled();
+
+      // Not-ready via fast path fails cleanly without calling worker.
+      await expect(owner.translateLocalText({model: LOCAL_TRANSLATION_MODEL_IDS.hunyuan, text: 'Hi', sourceLanguage: 'en', targetLanguage: 'zh'}))
+        .rejects.toThrow('LOCAL_TRANSLATION_NOT_DOWNLOADED');
+
+      // Packing with independent item signals: aborting ONE item does NOT abort packed call; result filters aborted item.
+      const s1 = new AbortController();
+      const s2 = new AbortController();
+      const partialPack = owner.translateLocalBatch([
+        {id: 'k1', model: opusZh, text: 'hold-partial', sourceLanguage: 'en', targetLanguage: 'zh', signal: s1.signal},
+        {id: 'k2', model: opusZh, text: 'keep-me', sourceLanguage: 'en', targetLanguage: 'zh', signal: s2.signal},
+      ]);
+      await vi.waitFor(() => expect(releasePacked).toBeDefined());
+      s1.abort();
+      expect(workers[0]!.messages.some(m => m.type === 'cancel')).toBe(false);
+      releasePacked!();
+      releasePacked = undefined;
+      expect(await partialPack).toEqual([
+        {index: 0, id: 'k1', success: false, cancelled: true, error: '本地翻译请求已取消'},
+        {index: 1, id: 'k2', success: true, result: 'p:keep-me'},
+      ]);
+
+      // Aborting ALL items in a packed run aborts the packed call and marks all cancelled.
+      const a1 = new AbortController();
+      const a2 = new AbortController();
+      const allAbortPack = owner.translateLocalBatch([
+        {id: 'a1', model: opusZh, text: 'hold-all', sourceLanguage: 'en', targetLanguage: 'zh', signal: a1.signal},
+        {id: 'a2', model: opusZh, text: 'second', sourceLanguage: 'en', targetLanguage: 'zh', signal: a2.signal},
+      ]);
+      await vi.waitFor(() => expect(releasePacked).toBeDefined());
+      a1.abort();
+      a2.abort();
+      expect(await allAbortPack).toEqual([
+        {index: 0, id: 'a1', success: false, cancelled: true, error: '本地翻译请求已取消'},
+        {index: 1, id: 'a2', success: false, cancelled: true, error: '本地翻译请求已取消'},
+      ]);
+      releasePacked = undefined;
+
+      // Removing a previously loaded OPUS model (even when not the latest) terminates the worker.
+      await owner.removeLocalTranslationModel(opusZh);
+      expect(workers[0]!.terminate).toHaveBeenCalledOnce();
+
+      // Inter-sub-run preemption: interactive request runs between two packed sub-runs of a batch.
+      order.length = 0;
+      const batchWithSubRuns = owner.translateLocalBatch([
+        ...Array.from({length: 12}, (_, i) => ({model: opusZh, text: i === 0 ? 'hold-all' : `b1-${i}`, sourceLanguage: 'en', targetLanguage: 'zh', priority: 'batch' as const})),
+        {model: opusZh, text: 'b2-0', sourceLanguage: 'en', targetLanguage: 'zh', priority: 'batch' as const},
+        {model: opusZh, text: 'b2-1', sourceLanguage: 'en', targetLanguage: 'zh', priority: 'batch' as const},
+      ], {priority: 'batch'});
+      await vi.waitFor(() => expect(releasePacked).toBeDefined());
+      const interactive = owner.translateLocalText({model: opusZh, text: 'urgent-hover', sourceLanguage: 'en', targetLanguage: 'zh', priority: 'interactive'});
+      releasePacked!();
+      releasePacked = undefined;
+      await expect(interactive).resolves.toBe('s:urgent-hover');
+      await batchWithSubRuns;
+      expect(order.indexOf('interactive:urgent-hover')).toBeLessThan(order.lastIndexOf('batch:packed'));
+
+      // Fallback loop skips already-aborted item inside a failed packed run.
+      const f1 = new AbortController();
+      const f2 = new AbortController();
+      const origPost = CoopWorker.prototype.postMessage;
+      CoopWorker.prototype.postMessage = function (message: any) {
+        if (message.type === 'translate' && message.text.startsWith(PREFIX)) {
+          this.messages.push(message);
+          f1.abort();
+          queueMicrotask(() => this.onmessage?.({data: {requestId: message.requestId, success: true, result: 'unpacked'}}));
+          return;
+        }
+        origPost.call(this, message);
+      };
+      try {
+        const fbRes = await owner.translateLocalBatch([
+          {id: 'f1', model: opusZh, text: 'one', sourceLanguage: 'en', targetLanguage: 'zh', signal: f1.signal},
+          {id: 'f2', model: opusZh, text: 'two', sourceLanguage: 'en', targetLanguage: 'zh', signal: f2.signal},
+        ]);
+        expect(fbRes).toEqual([
+          {index: 0, id: 'f1', success: false, cancelled: true, error: '本地翻译请求已取消'},
+          {index: 1, id: 'f2', success: true, result: 's:two'},
+        ]);
+      } finally {
+        CoopWorker.prototype.postMessage = origPost;
+      }
+
+      // Aborted next item stops packing before it; isModelReady without updatedAt and dispose during fast check.
+      const preNextAbort = new AbortController();
+      preNextAbort.abort();
+      const splitOnAbort = await owner.translateLocalBatch([
+        {model: opusZh, text: 'before', sourceLanguage: 'en', targetLanguage: 'zh'},
+        {model: opusZh, text: 'skip-me', sourceLanguage: 'en', targetLanguage: 'zh', signal: preNextAbort.signal},
+      ]);
+      expect(splitOnAbort[0]).toEqual({index: 0, success: true, result: 's:before'});
+      expect(splitOnAbort[1]).toMatchObject({index: 1, success: false, cancelled: true});
+
+      owner.disposeLocalTranslationWorker();
+      isModelReady.mockResolvedValueOnce({ready: true} as any);
+      await expect(owner.translateLocalText({model: opusZh, text: 'no-ts', sourceLanguage: 'en', targetLanguage: 'zh'})).resolves.toBe('s:no-ts');
+
+      owner.disposeLocalTranslationWorker();
+      let resolveFast!: (v: {ready: boolean; updatedAt: number}) => void;
+      isModelReady.mockImplementationOnce(() => new Promise((resolve) => { resolveFast = resolve; }));
+      const racingFast = owner.translateLocalText({model: opusZh, text: 'race', sourceLanguage: 'en', targetLanguage: 'zh'});
+      await vi.waitFor(() => expect(resolveFast).toBeDefined());
+      resolveFast!({ready: true, updatedAt: 99});
+      owner.disposeLocalTranslationWorker();
+      await expect(racingFast).rejects.toMatchObject({name: 'AbortError'});
+
+      // Mixed defined/undefined signals in a packed run + batch abort on all-defined packed run.
+      const mixedSig = new AbortController().signal;
+      const mixedRes = await owner.translateLocalBatch([
+        {model: opusZh, text: 'm1', sourceLanguage: 'en', targetLanguage: 'zh', signal: mixedSig},
+        {model: opusZh, text: 'm2', sourceLanguage: 'en', targetLanguage: 'zh'},
+      ]);
+      expect(mixedRes.every(r => r.success)).toBe(true);
+      const packBatchAbort = new AbortController();
+      const packItemSig = new AbortController().signal;
+      releasePacked = undefined;
+      const abortPackedBatch = owner.translateLocalBatch([
+        {model: opusZh, text: 'hold-all', sourceLanguage: 'en', targetLanguage: 'zh', signal: packItemSig},
+        {model: opusZh, text: 'b2', sourceLanguage: 'en', targetLanguage: 'zh', signal: packItemSig},
+      ], {signal: packBatchAbort.signal});
+      await vi.waitFor(() => expect(releasePacked).toBeDefined());
+      packBatchAbort.abort();
+      await expect(abortPackedBatch).rejects.toMatchObject({name: 'AbortError'});
+      releasePacked = undefined;
+
+      // Fast isModelReady pre-abort and rejection paths.
+      const preFast = new AbortController();
+      const preFastPromise = owner.translateLocalText({model: opusZh, text: 'pf', sourceLanguage: 'en', targetLanguage: 'zh'}, preFast.signal);
+      owner.disposeLocalTranslationWorker();
+      preFast.abort();
+      await expect(preFastPromise).rejects.toMatchObject({name: 'AbortError'});
+      isModelReady.mockRejectedValueOnce(new Error('fast-check-failed'));
+      await expect(owner.translateLocalText({model: opusZh, text: 'err', sourceLanguage: 'en', targetLanguage: 'zh'})).rejects.toThrow('fast-check-failed');
+
+      // Disposing between packed sub-runs trips generation check inside runInTranslationQueue.
+      releasePacked = undefined;
+      isModelReady.mockResolvedValue({ready: true, updatedAt: 100});
+      const twoRunDispose = owner.translateLocalBatch([
+        ...Array.from({length: 12}, (_, i) => ({model: opusZh, text: i === 0 ? 'hold-all' : `x${i}`, sourceLanguage: 'en', targetLanguage: 'zh'})),
+        {model: opusZh, text: 'y1', sourceLanguage: 'en', targetLanguage: 'zh'},
+        {model: opusZh, text: 'y2', sourceLanguage: 'en', targetLanguage: 'zh'},
+      ]);
+      await vi.waitFor(() => expect(releasePacked).toBeDefined());
+      const oldRelease = releasePacked!;
+      owner.disposeLocalTranslationWorker();
+      oldRelease();
+      await expect(twoRunDispose).rejects.toMatchObject({name: 'AbortError'});
+
+      // Disposing while a packed batch waits behind an interactive request triggers the post-queue generation check.
+      releasePacked = undefined;
+      isModelReady.mockResolvedValue({ready: true, updatedAt: 101});
+      const blockerCtrl = new AbortController();
+      const blocker = owner.translateLocalText({model: opusZh, text: 'block', sourceLanguage: 'en', targetLanguage: 'zh', priority: 'interactive'}, blockerCtrl.signal);
+      const queuedPack = owner.translateLocalBatch([
+        {model: opusZh, text: 'q1', sourceLanguage: 'en', targetLanguage: 'zh', priority: 'batch'},
+        {model: opusZh, text: 'q2', sourceLanguage: 'en', targetLanguage: 'zh', priority: 'batch'},
+      ], {priority: 'batch'});
+      owner.disposeLocalTranslationWorker();
+      await expect(blocker).rejects.toMatchObject({name: 'AbortError'});
+      await expect(queuedPack).rejects.toMatchObject({name: 'AbortError'});
+
+      // Batch abort while waiting to enter the second packed sub-run.
+      const bAbort = new AbortController();
+      releasePacked = undefined;
+      isModelReady.mockResolvedValue({ready: true, updatedAt: 100});
+      const twoRunBatch = owner.translateLocalBatch([
+        ...Array.from({length: 12}, (_, i) => ({model: opusZh, text: i === 0 ? 'hold-all' : `x${i}`, sourceLanguage: 'en', targetLanguage: 'zh'})),
+        {model: opusZh, text: 'y1', sourceLanguage: 'en', targetLanguage: 'zh'},
+        {model: opusZh, text: 'y2', sourceLanguage: 'en', targetLanguage: 'zh'},
+      ], {signal: bAbort.signal});
+      await vi.waitFor(() => expect(releasePacked).toBeDefined());
+      bAbort.abort();
+      releasePacked!();
+      await expect(twoRunBatch).rejects.toMatchObject({name: 'AbortError'});
+    } finally {
+      owner.disposeLocalTranslationWorker();
+      vi.doUnmock('@/src/features/local-translation/offscreen/downloads');
+      vi.unstubAllGlobals();
+    }
+  });
 });

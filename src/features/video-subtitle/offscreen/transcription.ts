@@ -23,7 +23,7 @@ import {
   type LocalMediaBinaryChannelMessage,
   type VideoLocalTranscriptionModel,
 } from '@/src/features/video-subtitle/transcription';
-import {probeWebGpuAdapter} from '@/src/shared/onnx/webgpu';
+import {getCachedWebGpuAdapterProbe} from '@/src/shared/onnx/webgpu';
 import { cacheVideoAiModelFiles, readCachedVideoAiModelState, removeVideoAiModelFiles } from './modelCache';
 import type {DownloadProgress} from '@/src/core/download/progress';
 import type {ModelSourcePreference} from '@/src/platform/http/modelDownloads';
@@ -40,11 +40,12 @@ export interface LocalVideoTranscriptionResult extends VideoTranscriptionResult 
 export type LocalVideoTranscriptionPreparation = VideoPreparationResult;
 export type LocalVideoTranscriptionCancelReason = VideoTranscriptionCancelReason;
 
-interface LocalVideoTranscriptionRequest {
+export interface LocalVideoTranscriptionRequest {
   streamId?: string;
   audioBase64?: string;
   audioPcm16Base64?: string;
   audioPcm16?: Int16Array;
+  audioFloat32?: Float32Array;
   model?: unknown;
   sourceLanguage?: string;
 }
@@ -295,6 +296,11 @@ async function requestWorkerWithCpuFallback(
 
 function decodeBase64(value: string): ArrayBuffer {
   const encoded = value.startsWith('data:') ? value.slice(value.indexOf(',') + 1) : value;
+  const nativeFromBase64 = (Uint8Array as unknown as {fromBase64?: (input: string) => Uint8Array}).fromBase64;
+  if (typeof nativeFromBase64 === 'function') {
+    const decoded = nativeFromBase64.call(Uint8Array, encoded);
+    return decoded.buffer.slice(decoded.byteOffset, decoded.byteOffset + decoded.byteLength) as ArrayBuffer;
+  }
   const binary = atob(encoded);
   const bytes = new Uint8Array(binary.length);
   for (let index = 0; index < binary.length; index += 1) bytes[index] = binary.charCodeAt(index);
@@ -492,15 +498,17 @@ async function assertWhisperSmallReadyForSenseVoiceFallback(sourceLanguage?: str
 }
 
 async function transcribeLocalVideoAudioNow(request: LocalVideoTranscriptionRequest): Promise<LocalVideoTranscriptionResult> {
-  if (!request.audioPcm16 && !request.audioPcm16Base64 && !request.audioBase64) throw new Error('没有捕获到视频音频');
+  if (!request.audioFloat32 && !request.audioPcm16 && !request.audioPcm16Base64 && !request.audioBase64) throw new Error('没有捕获到视频音频');
   const startedAt = performance.now();
   const cancellationVersion = transcriptionCancellationVersion;
-  // 同源扩展页优先走 BroadcastChannel Int16Array 二进制直传（零 Base64/零 SW 转发）；其次走 PCM16 Base64；旧 audioBase64 作为兼容后备。
-  const audio = request.audioPcm16
-    ? convertPcm16ToWhisperFloat32(request.audioPcm16)
-    : request.audioPcm16Base64
-      ? decodePcm16Base64(request.audioPcm16Base64)
-      : await decodeAudioToWhisperAudio(decodeBase64(request.audioBase64!), cancellationVersion, request.streamId);
+  // 同源 Offscreen 直连流优先直传 Float32Array（零 Int16 往返/零拷贝）；其次 BroadcastChannel Int16Array；其次 PCM16 Base64；旧 audioBase64 作为兼容后备。
+  const audio = request.audioFloat32
+    ? request.audioFloat32
+    : request.audioPcm16
+      ? convertPcm16ToWhisperFloat32(request.audioPcm16)
+      : request.audioPcm16Base64
+        ? decodePcm16Base64(request.audioPcm16Base64)
+        : await decodeAudioToWhisperAudio(decodeBase64(request.audioBase64!), cancellationVersion, request.streamId);
   // 关闭 AudioContext 不保证未决解码不会迟到；同一 streamId 重启也不能
   // 重新取得旧任务的归属，必须在空音频返回或启动 Worker 前检查取消版本。
   if (cancellationVersion !== transcriptionCancellationVersion || request.streamId !== activeStreamId) {
@@ -520,11 +528,12 @@ async function transcribeLocalVideoAudioNow(request: LocalVideoTranscriptionRequ
 
   const maxSamples = MAX_WHISPER_AUDIO_SECONDS * 16_000;
   const boundedAudio = audio.length > maxSamples ? audio.subarray(0, maxSamples) : audio;
-  // subarray 可能仍然引用整个解码 buffer；slice 后再 transfer，避免把无关
-  // 的长 buffer 一起移动到 Worker，随后由主线程可回收。
-  const workerAudio = boundedAudio.byteOffset === 0 && boundedAudio.byteLength === boundedAudio.buffer.byteLength
-    ? boundedAudio
-    : boundedAudio.slice();
+  // audioFloat32 可能被调用方复用或持有更大底层 buffer；先 slice 保证不转移调用方所有权且仅传有界 30s 窗口。
+  const workerAudio = request.audioFloat32
+    ? boundedAudio.slice()
+    : boundedAudio.byteOffset === 0 && boundedAudio.byteLength === boundedAudio.buffer.byteLength
+      ? boundedAudio
+      : boundedAudio.slice();
   const requestedModel = normalizeVideoLocalTranscriptionModel(request.model);
   let normalizedModel = requestedModel;
   if (requestedModel === 'sensevoice-small' && !isSenseVoiceSupportedLanguage(request.sourceLanguage)) {
@@ -534,15 +543,17 @@ async function transcribeLocalVideoAudioNow(request: LocalVideoTranscriptionRequ
     }
     normalizedModel = 'small';
   }
-  const canRecreateRetryFromSource = Boolean(request.audioPcm16 || request.audioPcm16Base64);
+  const canRecreateRetryFromSource = Boolean(request.audioFloat32 || request.audioPcm16 || request.audioPcm16Base64);
   const eagerRetryAudio = preferredDevice === 'wasm' || canRecreateRetryFromSource ? undefined : boundedAudio.slice();
   const buildRetryPayload = preferredDevice === 'wasm'
     ? undefined
     : canRecreateRetryFromSource
       ? () => {
-        const ownedRetry = request.audioPcm16
-          ? convertPcm16ToWhisperFloat32(request.audioPcm16)
-          : decodePcm16Base64(request.audioPcm16Base64!);
+        const ownedRetry = request.audioFloat32
+          ? boundedAudio.slice()
+          : request.audioPcm16
+            ? convertPcm16ToWhisperFloat32(request.audioPcm16)
+            : decodePcm16Base64(request.audioPcm16Base64!);
         return {
           message: {
             type: 'transcribe' as const,
@@ -593,7 +604,7 @@ async function transcribeLocalVideoAudioNow(request: LocalVideoTranscriptionRequ
 /** 预下载的权重必须与 worker 运行期请求一致：Small+WebGPU → q4（fp32+q4）；Tiny/Base WebGPU+f16 → fp16（fp32+fp16）；无 f16 → q4；其余 → q8（WASM）。 */
 async function resolvePreferredDownloadDtype(model: ReturnType<typeof normalizeVideoLocalTranscriptionModel>): Promise<'fp16' | 'q4' | 'q8'> {
   if (preferredDevice !== 'wasm') {
-    const gpu = await probeWebGpuAdapter();
+    const gpu = await getCachedWebGpuAdapterProbe();
     if (gpu.available) {
       if (model === 'small') return 'q4';
       return gpu.f16 ? 'fp16' : 'q4';

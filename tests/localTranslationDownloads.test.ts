@@ -663,6 +663,39 @@ describe('page-independent local model jobs', () => {
     fake.gates.get(ids.hunyuan3)!();
     await vi.waitFor(async () => expect(await phase(manager, ids.hunyuan3)).toBe('ready'));
   });
+
+  it('checks only the requested model via isModelReady on cold start and reuses memory after initialization', async () => {
+    fake.complete.add(ids.opusZhEn);
+    const manager = createLocalTranslationDownloadManager();
+    fake.check.mockClear();
+    const readyFast = await manager.isModelReady(ids.opusZhEn);
+    expect(readyFast.ready).toBe(true);
+    expect(fake.check).toHaveBeenCalledTimes(1);
+
+    expect((await manager.isModelReady(ids.opusJaEn)).ready).toBe(false);
+    fake.legacyCached = true;
+    expect((await manager.isModelReady(ids.m2m100)).ready).toBe(true);
+
+    // Persisted reverify intent prevents fast ready.
+    entries.set('https://fluentread.invalid/local-translation-downloads-v2', new Response(JSON.stringify({
+      version: 2,
+      tasks: [{model: ids.opusZhEn, phase: 'paused', needsReverification: true, updatedAt: 10}],
+    })));
+    expect((await manager.isModelReady(ids.opusZhEn)).ready).toBe(false);
+
+    // Corrupt persisted snapshot falls back safely in isModelReady.
+    entries.set('https://fluentread.invalid/local-translation-downloads-v2', new Response('{corrupt'));
+    expect((await manager.isModelReady(ids.opusZhEn)).ready).toBe(true);
+
+    // After full initialization, isModelReady reads from memory with zero artifact checks.
+    entries.clear();
+    fake.check.mockClear();
+    await manager.status();
+    fake.check.mockClear();
+    expect((await manager.isModelReady(ids.opusZhEn)).ready).toBe(true);
+    expect((await manager.isModelReady(ids.opusJaEn)).ready).toBe(false);
+    expect(fake.check).not.toHaveBeenCalled();
+  });
 });
 
 function dispatchOffscreenStatus(addListener: ReturnType<typeof vi.fn>): Promise<unknown> {
@@ -699,7 +732,14 @@ it('后台存储回执挂起时可完成模型下载，迟到回执后只发送�
   const addListener = vi.fn();
   vi.stubGlobal('window', page); vi.stubGlobal('self', page);
   vi.stubGlobal('chrome', {runtime: {id: 'fixture', onMessage: {addListener},
-    sendMessage: (message: unknown, callback: () => void) => {sent.push(message); callbacks.push(callback);}, lastError: undefined}});
+    sendMessage: (message: unknown, callback: () => void) => {
+      if ((message as {type?: string})?.type === 'fluentReadLocalTranslationDownloadProgress') {
+        sent.push(message);
+        callbacks.push(callback);
+      } else {
+        callback();
+      }
+    }, lastError: undefined}});
   try {
     const {startOffscreenApp} = await import('@/src/app/offscreen/runtime');
     const {prepareLocalTranslationModel} = await import('@/src/features/local-translation/offscreen/translation');
@@ -719,12 +759,13 @@ it('后台存储回执挂起时可完成模型下载，迟到回执后只发送�
       if (stored?.tasks.find((task: any) => task.model === ids.opusZhEn)?.phase === 'ready') break;
     }
     expect(stored?.tasks.find((task: any) => task.model === ids.opusZhEn)?.phase).toBe('ready');
-    expect(sent).toHaveLength(1);
+    const progressSent = () => sent.filter((msg) => msg?.type === 'fluentReadLocalTranslationDownloadProgress');
+    expect(progressSent()).toHaveLength(1);
     callbacks.shift()!();
-    for (let i = 0; i < 30 && sent.length < 2; i++) await Promise.resolve();
-    expect(sent).toHaveLength(2);
-    expect(sent[1].snapshot.tasks.find((task: any) => task.model === ids.opusZhEn)?.phase).toBe('ready');
-    callbacks.shift()!();
+    for (let i = 0; i < 30 && progressSent().length < 2; i++) await Promise.resolve();
+    expect(progressSent()).toHaveLength(2);
+    expect(progressSent()[1].snapshot.tasks.find((task: any) => task.model === ids.opusZhEn)?.phase).toBe('ready');
+    callbacks.splice(0).forEach(callback => callback());
   } finally {callbacks.splice(0).forEach(callback => callback()); page.dispatchEvent(new Event('pagehide')); vi.useRealTimers(); vi.resetModules();}
 });
 
@@ -759,11 +800,12 @@ it('真实离屏模型到真实后台状态处理：迟到存储回执不会覆�
       const value: any = await entries.get('https://fluentread.invalid/local-translation-downloads-v2')?.clone().json();
       if (value?.tasks.find((task: any) => task.model === ids.opusZhEn)?.phase === 'ready') break;
     }
+    const progressSends = () => sends.filter((msg) => msg?.type === 'fluentReadLocalTranslationDownloadProgress');
     expect((await getLocalTranslationModelStatus()).tasks.find(task => task.model === ids.opusZhEn)?.phase).toBe('ready');
-    expect(sends).toHaveLength(1);
+    expect(progressSends()).toHaveLength(1);
     release();
     for (let i = 0; i < 100 && storage.set.mock.calls.length < 2; i++) await Promise.resolve();
-    expect(sends).toHaveLength(2); expect(storage.set).toHaveBeenCalledTimes(2);
+    expect(progressSends()).toHaveLength(2); expect(storage.set).toHaveBeenCalledTimes(2);
     const mirrored = stored.get(LOCAL_TRANSLATION_DOWNLOAD_STATE_KEY) as {tasks: Array<{model: string; phase: string}>};
     expect(mirrored.tasks.find(task => task.model === ids.opusZhEn)?.phase).toBe('ready');
   } finally {release(); page.dispatchEvent(new Event('pagehide')); vi.useRealTimers(); vi.resetModules();}

@@ -57,22 +57,25 @@ describe('model download source and stream boundaries', () => {
     });
     it('does not commit a chunk when cancellation arrives as its read settles', async () => {
         const caller = new AbortController(), progress: number[] = [];
-        vi.stubGlobal('fetch', vi.fn(async () => new Response(new Uint8Array([7]))));
-        const nativeRace = Promise.race.bind(Promise);
-        let calls = 0;
-        const race = vi.spyOn(Promise, 'race').mockImplementation(values => {
-            const result = nativeRace(values);
-            if (++calls === 3) return result.then(value => {caller.abort(); return value;});
-            return result;
-        });
-        try {
-            await expect(withModelDownload('https://example.com/model', item => item.arrayBuffer(), {
-                signal: caller.signal, onProgress: loaded => progress.push(loaded),
-            })).rejects.toMatchObject({name: 'AbortError'});
-            expect(progress).toEqual([0]);
-        } finally {
-            race.mockRestore();
-        }
+        const reader = {
+            read: vi.fn(async () => {
+                caller.abort();
+                return {done: false, value: new Uint8Array([7])};
+            }),
+            cancel: vi.fn(async () => undefined),
+            releaseLock: vi.fn(),
+        };
+        vi.stubGlobal('fetch', vi.fn(async () => ({
+            ok: true,
+            status: 200,
+            statusText: 'OK',
+            headers: new Headers(),
+            body: {getReader: () => reader},
+        })));
+        await expect(withModelDownload('https://example.com/model', item => item.arrayBuffer(), {
+            signal: caller.signal, onProgress: loaded => progress.push(loaded),
+        })).rejects.toMatchObject({name: 'AbortError'});
+        expect(progress).toEqual([0]);
     });
     it('retains exact historical cached provenance while never downloading from its retired origin', () => {
         const pinned = `${url}?download=true`, legacy = pinned.replace('huggingface.co', 'hf-mirror.net');
@@ -260,7 +263,7 @@ describe('model download source and stream boundaries', () => {
             await withModelDownload('https://example.com/model', item => item.arrayBuffer(), {onProgress: (loaded, total) => calls.push([loaded, total])});
             return calls;
         };
-        expect(await run(new Response(chunks([[1, 2], [3, 4, 5]]), {headers: {'Content-Length': '5'}}))).toEqual([[0, 5], [2, 5], [5, 5]]);
+        expect(await run(new Response(chunks([[1, 2], [3, 4, 5]]), {headers: {'Content-Length': '5'}}))).toEqual([[0, 5], [5, 5]]);
         expect(await run(new Response(chunks([[1, 2, 3]])))).toEqual([[0, undefined], [3, undefined]]);
         // 压缩传输的 Content-Length 是编码后的大小；非法或为零的长度同样不能当作总量。
         expect(await run(new Response(chunks([[1]]), {headers: {'Content-Length': '1', 'Content-Encoding': 'gzip'}}))).toEqual([[0, undefined], [1, undefined]]);
@@ -274,7 +277,7 @@ describe('model download source and stream boundaries', () => {
         const broken = new ReadableStream<Uint8Array>({pull(stream) {if (pulls++ === 0) stream.enqueue(new Uint8Array([9])); else stream.error(new Error('cut'));}});
         vi.stubGlobal('fetch', vi.fn().mockResolvedValueOnce(new Response(broken)).mockResolvedValueOnce(new Response(chunks([[1, 2]]))));
         expect(await withModelDownload(url, response => response.text(), {onProgress: (loaded) => { restarted.push(loaded); throw new Error('ui failed'); }})).toBe('\u0001\u0002');
-        expect(restarted).toEqual([0, 1, 0, 2]);
+        expect(restarted).toEqual([0, 0, 2]);
     });
     it('falls back for HTTP, HTML challenge pages, missing bodies and validation failures', async () => {
         vi.stubGlobal('navigator', {language: 'en-US'});
@@ -596,5 +599,48 @@ describe('model download source and stream boundaries', () => {
         });
         expect(probed).toBe(url.replace('https://huggingface.co', 'https://hf-mirror.com'));
         expect(probeAndDownload.mock.calls.some(([, init]) => init?.method === 'HEAD')).toBe(true);
+    });
+
+    it('throttles rapid progress updates to ~80ms while always emitting initial and final 100%', async () => {
+        vi.useFakeTimers();
+        const stream = new ReadableStream<Uint8Array>({
+            async start(controller) {
+                for (let i = 0; i < 10; i++) {
+                    controller.enqueue(new Uint8Array([i]));
+                }
+                await new Promise(resolve => setTimeout(resolve, 100));
+                controller.enqueue(new Uint8Array([99]));
+                controller.close();
+            },
+        });
+        vi.stubGlobal('fetch', vi.fn(async () => new Response(stream, {headers: {'Content-Length': '11'}})));
+        const updates: number[] = [];
+        const pending = withModelDownload('https://example.com/rapid.bin', r => r.arrayBuffer(), {
+            onProgress: (loaded) => updates.push(loaded),
+        });
+        await vi.advanceTimersByTimeAsync(110);
+        expect((await pending).byteLength).toBe(11);
+        expect(updates[0]).toBe(0);
+        expect(updates.at(-1)).toBe(11);
+        expect(updates.length).toBeLessThanOrEqual(4);
+    });
+
+    it('clears preferredOrigin in sessionMemory when that origin later fails and promotes fallback', async () => {
+        const memory = createModelDownloadSessionMemory();
+        memory.preferredOrigin = 'https://mirror-a.example.com';
+        const fetcher = vi.fn()
+            .mockRejectedValueOnce(new Error('mirror-a down'))
+            .mockResolvedValueOnce(new Response('ok-b'));
+        vi.stubGlobal('fetch', fetcher);
+        await expect(withModelDownload(url, r => r.text(), {
+            candidateUrls: ['https://mirror-b.example.com/w.onnx', 'https://mirror-a.example.com/w.onnx'],
+            sessionMemory: memory,
+        })).resolves.toBe('ok-b');
+        expect(fetcher.mock.calls.map(([target]) => target)).toEqual([
+            'https://mirror-a.example.com/w.onnx',
+            'https://mirror-b.example.com/w.onnx',
+        ]);
+        expect(memory.preferredOrigin).toBe('https://mirror-b.example.com');
+        expect(memory.demotedOrigins.has('https://mirror-a.example.com')).toBe(true);
     });
 });

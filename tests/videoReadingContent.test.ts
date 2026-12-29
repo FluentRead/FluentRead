@@ -427,4 +427,47 @@ describe('读音Worker入口', () => {
     send({id: 2, text: 'こんにちは', language: 'ja'}); await flush(); expect(scope.postMessage).toHaveBeenLastCalledWith({id: 2, ok: true, result: null});
     send({id: 3, text: 'こんにちは', language: 'ja'}); await flush(); expect(scope.postMessage).toHaveBeenLastCalledWith({id: 3, ok: true, result: reading});
   });
+
+  it('caches up to 512 non-null results with LRU eviction and supports mid-batch cancel', async () => {
+    const {scope, send} = setup();
+    mocks.annotate.mockImplementation(async (text: string) => ({...reading, text: `r:${text}`}));
+    send({id: 10, text: 'w0', language: 'ja'}); await flush();
+    send({id: 11, text: 'w0', language: 'ja'}); await flush();
+    expect(mocks.annotate).toHaveBeenCalledTimes(1);
+    expect(scope.postMessage).toHaveBeenLastCalledWith({id: 11, ok: true, result: {...reading, text: 'r:w0'}});
+    for (let i = 1; i <= 512; i += 1) {
+      send({id: 100 + i, text: `w${i}`, language: 'ja'});
+    }
+    await flush();
+    mocks.annotate.mockClear();
+    send({id: 900, text: 'w0', language: 'ja'}); await flush();
+    expect(mocks.annotate).toHaveBeenCalledTimes(1);
+
+    // Mid-batch cooperative cancel skips remaining items and suppresses final reply.
+    let releaseFirst!: () => void;
+    mocks.annotate.mockImplementationOnce(() => new Promise(resolve => { releaseFirst = () => resolve(reading); }));
+    const beforeCalls = scope.postMessage.mock.calls.length;
+    send({id: 950, items: [{text: 'cancel-a', language: 'ja'}, {text: 'cancel-b', language: 'ja'}]});
+    send({type: 'cancel', id: 950});
+    releaseFirst();
+    await flush();
+    expect(scope.postMessage).toHaveBeenCalledTimes(beforeCalls);
+
+    // Pre-cancelled batch exits immediately before running any item.
+    mocks.annotate.mockClear();
+    send({type: 'cancel', id: 951});
+    send({id: 951, items: [{text: 'skip-a', language: 'ja'}]});
+    await flush();
+    expect(mocks.annotate).not.toHaveBeenCalled();
+
+    // 1-item batch cancelled while awaiting the sole item suppresses the post-loop response.
+    let releaseSole!: () => void;
+    mocks.annotate.mockImplementationOnce(() => new Promise(resolve => { releaseSole = () => resolve(reading); }));
+    const beforeSole = scope.postMessage.mock.calls.length;
+    send({id: 952, items: [{text: 'sole-cancel', language: 'ja'}]});
+    send({type: 'cancel', id: 952});
+    releaseSole();
+    await flush();
+    expect(scope.postMessage).toHaveBeenCalledTimes(beforeSole);
+  });
 });

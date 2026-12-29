@@ -34,6 +34,10 @@ const DEFAULT_SPEECH_THRESHOLD = 0.5;
 const DEFAULT_NEG_THRESHOLD = 0.35;
 const DEFAULT_MIN_SPEECH_MS = 250;
 const DEFAULT_MIN_SILENCE_MS = 500;
+const DIGITAL_SILENCE_PEAK_THRESHOLD = 1e-4;
+const DIGITAL_SILENCE_RMS_SQ_THRESHOLD = 1e-8;
+const DIGITAL_SILENCE_SKIP_STREAK = 3;
+const SHARED_VAD_IDLE_DISPOSE_MS = 60_000;
 
 export interface SileroVadCachePort {
   match(request: string): Promise<Response | undefined>;
@@ -263,9 +267,23 @@ export async function createSileroVadSession(options: SileroVadSessionOptions = 
   let stateTensor: SileroVadTensorLike | undefined;
   const context = new Float32Array(SILERO_VAD_CONTEXT_SAMPLES);
   const pending = new Float32Array(SILERO_VAD_WINDOW_SAMPLES);
+  const inputData = new Float32Array(SILERO_VAD_INPUT_SAMPLES);
   let pendingLength = 0;
   let processedSamples = 0;
+  let silentStreak = 0;
   let disposed = false;
+
+  const isDigitalSilenceFrame = (frame: Float32Array, validSamples: number): boolean => {
+    let peak = 0;
+    let sumSq = 0;
+    for (let i = 0; i < validSamples; i += 1) {
+      const s = frame[i]!;
+      const abs = s < 0 ? -s : s;
+      if (abs > peak) peak = abs;
+      sumSq += s * s;
+    }
+    return peak < DIGITAL_SILENCE_PEAK_THRESHOLD && (sumSq / Math.max(1, validSamples)) < DIGITAL_SILENCE_RMS_SQ_THRESHOLD;
+  };
 
   const assertActive = (): void => {
     if (disposed) throw new Error('Silero VAD session is disposed');
@@ -286,7 +304,19 @@ export async function createSileroVadSession(options: SileroVadSessionOptions = 
     frame: Float32Array,
     validSamples: number,
   ): Promise<SileroVadFrameProbability> => {
-    const inputData = new Float32Array(SILERO_VAD_INPUT_SAMPLES);
+    if (isDigitalSilenceFrame(frame, validSamples)) {
+      silentStreak += 1;
+      if (silentStreak >= DIGITAL_SILENCE_SKIP_STREAK) {
+        context.set(frame.subarray(SILERO_VAD_WINDOW_SAMPLES - SILERO_VAD_CONTEXT_SAMPLES));
+        const startMs = (processedSamples / sampleRate) * 1000;
+        processedSamples += validSamples;
+        const endMs = (processedSamples / sampleRate) * 1000;
+        return { startMs, endMs, probability: 0 };
+      }
+    } else {
+      silentStreak = 0;
+    }
+
     inputData.set(context, 0);
     inputData.set(frame, SILERO_VAD_CONTEXT_SAMPLES);
 
@@ -376,6 +406,7 @@ export async function createSileroVadSession(options: SileroVadSessionOptions = 
       pending.fill(0);
       pendingLength = 0;
       processedSamples = 0;
+      silentStreak = 0;
     },
 
     async dispose(): Promise<void> {
@@ -452,6 +483,52 @@ export function segmentProbabilitiesToSpeechRanges(
   return segments;
 }
 
+let sharedVadSession: SileroVadSession | undefined;
+let sharedVadUsers = 0;
+let sharedVadIdleTimer: ReturnType<typeof setTimeout> | undefined;
+
+function clearSharedVadIdleTimer(): void {
+  if (sharedVadIdleTimer === undefined) return;
+  clearTimeout(sharedVadIdleTimer);
+  sharedVadIdleTimer = undefined;
+}
+
+/** 获取跨 seek/重启复用的常驻 Silero VAD 会话；仅在无自定义依赖注入时启用。 */
+export async function acquireSharedSileroVadSession(options: SileroVadSessionOptions = {}): Promise<SileroVadSession> {
+  clearSharedVadIdleTimer();
+  if (!sharedVadSession) {
+    sharedVadSession = await createSileroVadSession(options);
+  }
+  sharedVadUsers += 1;
+  return sharedVadSession;
+}
+
+/** 归还常驻 Silero VAD 会话，并在空闲超时后自动释放 WASM 内存。 */
+export function releaseSharedSileroVadSession(idleMs = SHARED_VAD_IDLE_DISPOSE_MS): void {
+  if (sharedVadUsers > 0) sharedVadUsers -= 1;
+  if (sharedVadUsers > 0 || !sharedVadSession) return;
+  clearSharedVadIdleTimer();
+  sharedVadIdleTimer = setTimeout(() => {
+    sharedVadIdleTimer = undefined;
+    const stale = sharedVadSession!;
+    sharedVadSession = undefined;
+    void stale.dispose();
+  }, idleMs);
+}
+
+/** 立即销毁常驻 Silero VAD 会话（用于页面卸载或测试重置）。 */
+export async function disposeSharedSileroVadSession(): Promise<void> {
+  clearSharedVadIdleTimer();
+  sharedVadUsers = 0;
+  const stale = sharedVadSession;
+  sharedVadSession = undefined;
+  await stale?.dispose();
+}
+
+function canUseSharedSession(options: SileroVadSessionOptions): boolean {
+  return !options.ort && !options.createSession && !options.modelBytes && !options.fetch && !options.cache && !options.resolveWasmPaths;
+}
+
 /** 端到端执行 Silero VAD 检测；模型加载或推理失败（非取消）时安全回退为整段透传区间。 */
 export async function detectSpeechSegments(
   pcm16k: Float32Array,
@@ -464,9 +541,11 @@ export async function detectSpeechSegments(
     return { segments: [], frames: [], fallback: false };
   }
 
+  const useShared = canUseSharedSession(options);
   let session: SileroVadSession | undefined;
   try {
-    session = await createSileroVadSession(options);
+    session = useShared ? await acquireSharedSileroVadSession(options) : await createSileroVadSession(options);
+    session.reset();
     throwIfAborted(options.signal);
     const headFrames = await session.processChunk(pcm16k);
     throwIfAborted(options.signal);
@@ -479,6 +558,10 @@ export async function detectSpeechSegments(
     };
   } catch (error) {
     if (options.signal?.aborted || isAbortError(error)) throw error;
+    if (useShared && session) {
+      await disposeSharedSileroVadSession();
+      session = undefined;
+    }
     return {
       segments: [{ startMs: 0, endMs: durationMs }],
       frames: [],
@@ -486,6 +569,10 @@ export async function detectSpeechSegments(
       reason: error instanceof Error ? error.message : String(error),
     };
   } finally {
-    await session?.dispose();
+    if (useShared) {
+      if (session) releaseSharedSileroVadSession();
+    } else {
+      await session?.dispose();
+    }
   }
 }

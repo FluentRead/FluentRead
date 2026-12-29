@@ -37,6 +37,7 @@ export async function translateSlotsIndividually(
     queueSession?: TranslationQueueSession,
     context = getPageSourceTitle(),
     discourseContext?: string,
+    skipLanguageDetection = false,
 ): Promise<string[]> {
     throwIfAborted(signal);
     const translations = new Array<string>(origins.length);
@@ -78,6 +79,7 @@ export async function translateSlotsIndividually(
                 translations[index] = await translateText(slotOrigin, context,
                     createSnapshotTranslateOptions(snapshot, {
                         discourseContext,
+                        ...(skipLanguageDetection ? {skipLanguageDetection: true} : {}),
                         signal: siblingController.signal,
                         queueSession,
                         ...(sourceLanguageDetectionText !== undefined
@@ -146,6 +148,7 @@ export async function translateTextSlotsDirectly(
     onSlotProtocolInvalid?: () => void,
     context = getPageSourceTitle(),
     discourseContext?: string,
+    skipLanguageDetection = false,
 ): Promise<string[]> {
     throwIfAborted(signal);
     // 代码、链接之间的半句需要同一句中的上下文。只有实测的 Hy-MT3 短英文段落使用分隔符；
@@ -153,11 +156,10 @@ export async function translateTextSlotsDirectly(
     const local = snapshot.service === services.localTranslation;
     const sample = local ? localPhraseSample(snapshot, origins) : undefined;
     if (local && !sample) {
-        return translateSlotsIndividually(origins, snapshot, signal, queueSession, context, discourseContext);
+        return translateSlotsIndividually(origins, snapshot, signal, queueSession, context, discourseContext, skipLanguageDetection);
     }
-    // 设备端引擎在网页内联槽执行中保留独立语种检测样本（Chrome）与短语槽协议（Hy-MT3），不走数组直发。
     const isOnDeviceSlotService = local || snapshot.service === services.chromeTranslator;
-    const batchFriendly = !isOnDeviceSlotService && (
+    const batchFriendly = !isOnDeviceSlotService && !sample && (
         isCompositeTranslationProviderId(snapshot.service)
         || supportsNativeTranslationBatch(snapshot.service)
         || snapshot.service === services.freeTranslation
@@ -165,8 +167,13 @@ export async function translateTextSlotsDirectly(
         || (servicesType.isMachine(snapshot.service) && supportsTranslationBatch(snapshot.service))
     );
     if (batchFriendly) {
+        const batchOptions: SnapshotTranslateExecutionOptions = {
+            signal,
+            queueSession,
+            ...(skipLanguageDetection ? {skipLanguageDetection: true} : {}),
+        };
         if (!fullPageSession?.active || fullPageSession.retainSettledResults === false) {
-            return translateArrayWithValidation(origins, snapshot, {signal, queueSession}, context, discourseContext);
+            return translateArrayWithValidation(origins, snapshot, batchOptions, context, discourseContext);
         }
 
         const resultPromises = new Array<Promise<string | undefined>>(origins.length);
@@ -191,7 +198,7 @@ export async function translateTextSlotsDirectly(
             const providerRequest = translateArrayWithValidation(
                 entries.map(({origin}) => origin),
                 snapshot,
-                {signal, queueSession},
+                batchOptions,
                 context,
                 discourseContext,
             ).then((translations) =>
@@ -218,13 +225,18 @@ export async function translateTextSlotsDirectly(
     }
     if (origins.length === 1) {
         return [await translateText(origins[0] ?? '', context,
-            createSnapshotTranslateOptions(snapshot, {discourseContext, signal, queueSession}))];
+            createSnapshotTranslateOptions(snapshot, {
+                discourseContext,
+                ...(skipLanguageDetection ? {skipLanguageDetection: true} : {}),
+                signal,
+                queueSession,
+            }))];
     }
 
     // 只有支持通用提示词的模型使用内部槽协议；单串机器接口不得承担标记分界。
     if (!sample && (servicesType.isMachine(snapshot.service)
         || (servicesType.isAI(snapshot.service) && !servicesType.isUseAIContext(snapshot.service, snapshot.model)))) {
-        return translateSlotsIndividually(origins, snapshot, signal, queueSession, context, discourseContext);
+        return translateSlotsIndividually(origins, snapshot, signal, queueSession, context, discourseContext, skipLanguageDetection);
     }
     const packet = serializeTranslationSlots(origins);
     const combined = await translateText(packet.payload, context, createSnapshotTranslateOptions(snapshot, {
@@ -239,5 +251,5 @@ export async function translateTextSlotsDirectly(
     const parsed = parseTranslationSlots(packet, combined);
     if (parsed?.length === origins.length) return parsed;
     onSlotProtocolInvalid?.();
-    return translateSlotsIndividually(origins, snapshot, signal, queueSession, context, discourseContext);
+    return translateSlotsIndividually(origins, snapshot, signal, queueSession, context, discourseContext, skipLanguageDetection);
 }

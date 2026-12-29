@@ -65,7 +65,7 @@ export const CHROME_TRANSLATE_BATCH_SIZE = 32;
 
 export interface ChromeTranslatorDependencies {
     readonly capabilities: Pick<BrowserCapabilities, 'browserTranslation'>;
-    readonly offscreenClient: Pick<OffscreenClient, 'send'>;
+    readonly offscreenClient: Pick<OffscreenClient, 'send'> & Partial<Pick<OffscreenClient, 'sendIfPresent'>>;
     readonly createRequestId: () => string;
     readonly preparationStore?: Pick<typeof chromeTranslationPreparationStore, 'set'>;
 }
@@ -140,6 +140,30 @@ function deriveChunkSignal(
         cleanup: () => {
             for (const item of definedSignals) item.removeEventListener('abort', checkAllAborted);
         },
+    };
+}
+
+function attachChromeItemCancelListeners(
+    client: Pick<OffscreenClient, 'send'> & Partial<Pick<OffscreenClient, 'sendIfPresent'>>,
+    items: ReadonlyArray<{readonly id: string; readonly signal?: AbortSignal}>,
+): () => void {
+    if (typeof client.sendIfPresent !== 'function') return () => undefined;
+    const sendIfPresent = client.sendIfPresent;
+    const cleanups: Array<() => void> = [];
+    for (const item of items) {
+        const signal = item.signal;
+        if (!signal) continue;
+        const onAbort = () => {
+            void sendIfPresent({
+                type: OFFSCREEN_CANCEL_CHROME_TRANSLATION_MESSAGE_TYPE,
+                requestId: item.id,
+            }).catch(() => undefined);
+        };
+        signal.addEventListener('abort', onAbort, {once: true});
+        cleanups.push(() => signal.removeEventListener('abort', onAbort));
+    }
+    return () => {
+        for (const cleanup of cleanups) cleanup();
     };
 }
 
@@ -246,6 +270,10 @@ export function createChromeBatchTranslator(dependencies: ChromeTranslatorDepend
             const chunk = valid.slice(offset, offset + chunkSize);
             const batchRequestId = dependencies.createRequestId();
             const chunkSignal = deriveChunkSignal(chunk.map((item) => item.message.abortSignal));
+            const cleanupItemCancels = attachChromeItemCancelListeners(
+                dependencies.offscreenClient,
+                chunk.map((item) => ({id: item.id, signal: item.message.abortSignal})),
+            );
             try {
                 const response = await dependencies.offscreenClient.send<ChromeBatchTranslationOffscreenResponse | undefined>({
                     type: CHROME_TRANSLATE_BATCH_MESSAGE_TYPE,
@@ -323,6 +351,7 @@ export function createChromeBatchTranslator(dependencies: ChromeTranslatorDepend
                     };
                 }
             } finally {
+                cleanupItemCancels();
                 chunkSignal.cleanup();
             }
         }
@@ -363,7 +392,11 @@ export async function translateChromeTextBatch(
         message.abortSignal,
         '浏览器内置翻译批量返回格式异常，已切换为逐段翻译',
         true,
-        {maxItems: Math.min(CHROME_TRANSLATE_BATCH_SIZE, Math.max(1, Math.floor(options.maxItems ?? CHROME_TRANSLATE_BATCH_SIZE))), maxConcurrency: 1},
+        {
+            maxItems: Math.min(CHROME_TRANSLATE_BATCH_SIZE, Math.max(1, Math.floor(options.maxItems ?? CHROME_TRANSLATE_BATCH_SIZE))),
+            maxCharacters: Number.POSITIVE_INFINITY,
+            maxConcurrency: 1,
+        },
     ) as string[];
 }
 

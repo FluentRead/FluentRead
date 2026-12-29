@@ -1,4 +1,5 @@
 import {afterEach, describe, expect, it, vi} from 'vitest';
+import {resetWebGpuProbeCache} from '@/src/shared/onnx/webgpu';
 
 const {cacheVideoAiModelFiles, cacheVideoAiQ4ModelFiles} = vi.hoisted(() => ({
   cacheVideoAiModelFiles: vi.fn<
@@ -284,6 +285,34 @@ describe('video transcription offscreen transport branches', () => {
     const recoveredWorker = CoverageWorker.instances.at(-1)!;
     recoveredWorker.reply({requestId: recoveredWorker.lastMessage!.requestId, success: true, text: 'recovered', segments: []});
     await expect(recovered).resolves.toMatchObject({text: 'recovered'});
+
+    // Cover Uint8Array.fromBase64 branch in decodeBase64 + audioFloat32 direct input & GPU->WASM retry slice
+    await cancelLocalVideoTranscription('recovered-stream');
+    const fromBase64 = vi.fn((_input: string) => new Uint8Array([1, 2, 3, 4]));
+    Object.defineProperty(Uint8Array, 'fromBase64', {configurable: true, value: fromBase64});
+    try {
+      CoverageAudioContext.nextDecodeResult = Promise.resolve({sampleRate: 16_000, length: 1600, duration: 0.1, numberOfChannels: 1, getChannelData: () => new Float32Array(1600).fill(0.1)} as unknown as AudioBuffer);
+      const b64Call = transcribeLocalVideoAudio({streamId: 'native-b64', audioBase64: 'AQIDBA=='});
+      await tick();
+      const b64Worker = CoverageWorker.instances.at(-1)!;
+      b64Worker.reply({requestId: b64Worker.lastMessage!.requestId, success: true, text: 'b64', segments: []});
+      await expect(b64Call).resolves.toMatchObject({text: 'b64'});
+      expect(fromBase64).toHaveBeenCalledWith('AQIDBA==');
+    } finally {
+      delete (Uint8Array as {fromBase64?: unknown}).fromBase64;
+    }
+
+    disposeLocalVideoTranscriber();
+    const pcmF32 = new Float32Array(1600).fill(0.1);
+    const f32Call = transcribeLocalVideoAudio({streamId: 'f32-stream', audioFloat32: pcmF32});
+    await tick();
+    const f32Worker1 = CoverageWorker.instances.at(-1)!;
+    f32Worker1.reply({requestId: f32Worker1.lastMessage!.requestId, success: false, error: 'gpu lost', retryWithCpu: true});
+    await tick();
+    const f32Worker2 = CoverageWorker.instances.at(-1)!;
+    f32Worker2.reply({requestId: f32Worker2.lastMessage!.requestId, success: true, text: 'f32-retried', segments: []});
+    await expect(f32Call).resolves.toMatchObject({text: 'f32-retried'});
+    expect(pcmF32.byteLength).toBe(1600 * 4);
   });
 
   it('caches cold models, rejects stream conflicts, and cancels queued prepare jobs', async () => {
@@ -293,15 +322,18 @@ describe('video transcription offscreen transport branches', () => {
     // WebGPU 可用时 Small 统一预下载 q4（fp32 encoder + q4 decoder），Tiny/Base+f16 预下载 fp16（fp32 encoder + fp16 decoder）。
     const gpuAdapter = vi.fn(async () => ({info: {vendor: 'apple'}, features: {has: (f: string) => f === 'shader-f16'}}));
     vi.stubGlobal('navigator', {gpu: {requestAdapter: gpuAdapter}});
+    resetWebGpuProbeCache();
     await expect(prepareLocalVideoTranscriptionModel('small')).resolves.toMatchObject({model: 'small', dtype: 'q4'});
     expect(cacheVideoAiModelFiles).toHaveBeenLastCalledWith('small', 'q4', expect.any(Function), {preference: 'auto', signal: expect.any(AbortSignal)});
     await expect(prepareLocalVideoTranscriptionModel('base')).resolves.toMatchObject({model: 'base', dtype: 'fp16'});
     expect(cacheVideoAiModelFiles).toHaveBeenLastCalledWith('base', 'fp16', expect.any(Function), {preference: 'auto', signal: expect.any(AbortSignal)});
     // WebGPU 可用但无 shader-f16 时，worker 请求 q4（small 为 fp32 encoder + q4 decoder），预下载必须同为 q4。
     vi.stubGlobal('navigator', {gpu: {requestAdapter: vi.fn(async () => ({info: {vendor: 'apple'}, features: {has: () => false}}))}});
+    resetWebGpuProbeCache();
     await expect(prepareLocalVideoTranscriptionModel('base')).resolves.toMatchObject({model: 'base', dtype: 'q4'});
     expect(cacheVideoAiModelFiles).toHaveBeenLastCalledWith('base', 'q4', expect.any(Function), {preference: 'auto', signal: expect.any(AbortSignal)});
     vi.stubGlobal('navigator', {gpu: {requestAdapter: gpuAdapter}});
+    resetWebGpuProbeCache();
     // 当会话已确认粘滞到单线程 WASM 时，预下载跳过 WebGPU 探测并直接下载 q8。
     const lockWarm = prepareLocalVideoTranscriptionModel('tiny', {keepWarm: true, streamId: 'warm-stream'});
     await tick();

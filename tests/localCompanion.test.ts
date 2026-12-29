@@ -37,13 +37,19 @@ import {
     type LocalCompanionPreferencesStore,
     type LocalCompanionStatusSnapshot,
 } from '@/src/services/local-companion/router';
-import {createLocalCompanionHandler} from '@/src/app/background/localCompanionRuntime';
+import {
+    createLocalCompanionHandler,
+    getBackgroundLocalCompanionRouter,
+    isCompanionEnabledFast,
+    resetBackgroundLocalCompanionRuntime,
+} from '@/src/app/background/localCompanionRuntime';
 import LocalCompanionSettings from '@/src/features/settings/ui/LocalCompanionSettings.vue';
 import {localCompanionChineseMessages, localCompanionMessages} from '@/src/core/i18n/messages/localCompanion';
 import {localFirstFeaturesChineseMessages, localFirstFeaturesMessages} from '@/src/core/i18n/messages/localFirstFeatures';
 
 const storageMap = vi.hoisted(() => new Map<string, unknown>());
 const sendMessageMock = vi.hoisted(() => vi.fn());
+const storageChangedListeners = vi.hoisted(() => new Set<(changes: Record<string, {newValue?: unknown}>, area: string) => void>());
 
 vi.mock('webextension-polyfill', () => ({
     default: {
@@ -53,6 +59,11 @@ vi.mock('webextension-polyfill', () => ({
             sendMessage: sendMessageMock,
         },
         storage: {
+            onChanged: {
+                addListener: (fn: (changes: Record<string, {newValue?: unknown}>, area: string) => void) => {
+                    storageChangedListeners.add(fn);
+                },
+            },
             local: {
                 get: async (key: string) => ({[key]: storageMap.get(key)}),
                 set: async (entries: Record<string, unknown>) => {
@@ -126,6 +137,8 @@ let cleanupApp: (() => void) | undefined;
 afterEach(() => {
     cleanupApp?.();
     cleanupApp = undefined;
+    resetBackgroundLocalCompanionRuntime();
+    storageChangedListeners.clear();
     storageMap.clear();
     sendMessageMock.mockReset();
     vi.useRealTimers();
@@ -936,5 +949,152 @@ describe('LocalCompanionSettings Vue behavior and token discipline', () => {
         );
         const styleBlock = source.match(/<style\b[^>]*>([\s\S]*?)<\/style>/u)?.[1] ?? '';
         expect(styleBlock).not.toMatch(/#[0-9a-fA-F]{3,8}\b/u);
+    });
+
+    it('supports token caching, invokeCapabilityBinary, in-flight manifest dedup, exponential cooldown, and runtime fast helpers', async () => {
+        const readToken = vi.fn(async () => VALID_TOKEN);
+        const tokenStore: LocalCompanionTokenStore = {
+            read: readToken,
+            write: vi.fn(async () => undefined),
+            clear: vi.fn(async () => undefined),
+        };
+        const fetchMock = vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
+            const url = String(input);
+            if (url.endsWith('/.well-known/fluentread-capabilities.json')) return jsonResponse(SAMPLE_MANIFEST);
+            if (url.endsWith('/v1/fluentread/ocr')) {
+                const headers = init?.headers as Record<string, string>;
+                if (init?.body instanceof Uint8Array) {
+                    expect(headers['Content-Type']).toBe('application/octet-stream');
+                    return new Response(new Uint8Array([1, 2, 3]).buffer, {status: 200});
+                }
+                expect(headers['Content-Type']).toBe('application/json');
+                return new Response(new Uint8Array([4, 5]).buffer, {status: 200});
+            }
+            return jsonResponse({ok: true});
+        });
+
+        const client = createLocalCompanionClient({
+            tokenStore,
+            fetchImpl: fetchMock as unknown as typeof fetch,
+        });
+        // Token read is cached in memory until invalidated
+        await client.getPairingStatus();
+        await client.getPairingStatus();
+        expect(readToken).toHaveBeenCalledTimes(1);
+        client.invalidateTokenCache?.();
+        await client.getPairingStatus();
+        expect(readToken).toHaveBeenCalledTimes(2);
+
+        // invokeCapabilityBinary supports raw Uint8Array and JSON payloads
+        const binRes = await client.invokeCapabilityBinary!(
+            DEFAULT_LOCAL_COMPANION_BASE_URL,
+            '/v1/fluentread/ocr',
+            new Uint8Array([9, 8]),
+        );
+        expect(new Uint8Array(binRes)).toEqual(new Uint8Array([1, 2, 3]));
+        const jsonBinRes = await client.invokeCapabilityBinary!(
+            DEFAULT_LOCAL_COMPANION_BASE_URL,
+            '/v1/fluentread/ocr',
+            {img: 'b64'},
+        );
+        expect(new Uint8Array(jsonBinRes)).toEqual(new Uint8Array([4, 5]));
+
+        // Router deduplicates concurrent loadManifest calls & uses exponential cooldown (10s -> 30s -> 120s)
+        let clock = 100_000;
+        let discoverCalls = 0;
+        let shouldFail = false;
+        const parsedManifest = parseCompanionCapabilities(SAMPLE_MANIFEST)!;
+        let resolveDiscover!: (m: typeof parsedManifest) => void;
+        let resolveForced!: (m: typeof parsedManifest) => void;
+        const router = createLocalCompanionRouter({
+            now: () => clock,
+            prefsStore: makeMemoryPrefsStore({...DEFAULT_LOCAL_COMPANION_PREFERENCES, enabled: true}),
+            client: {
+                ...client,
+                discoverCapabilities: () => {
+                    discoverCalls += 1;
+                    if (shouldFail) return Promise.reject(new LocalCompanionError('unreachable', 'down'));
+                    return new Promise((resolve) => {
+                        if (discoverCalls === 1) resolveDiscover = resolve;
+                        else resolveForced = resolve;
+                    });
+                },
+            },
+        });
+        const r1 = router.routeCompute({capability: 'ocr', invokeCompanion: async () => 'a', runBrowserFallback: async () => 'fb'});
+        const r2 = router.routeCompute({capability: 'ocr', invokeCompanion: async () => 'b', runBrowserFallback: async () => 'fb'});
+        await vi.waitFor(() => expect(discoverCalls).toBe(1));
+        resolveDiscover(parsedManifest);
+        expect(await Promise.all([r1, r2])).toEqual([
+            {route: 'companion', result: 'a'},
+            {route: 'companion', result: 'b'},
+        ]);
+        // Force probe replaces in-flight manifest without older promise clobbering newer slot
+        discoverCalls = 0;
+        router.invalidateCache?.();
+        const oldInFlight = router.routeCompute({capability: 'ocr', invokeCompanion: async () => 'old', runBrowserFallback: async () => 'fb'});
+        await vi.waitFor(() => expect(discoverCalls).toBe(1));
+        const forcedProbe = router.testConnection();
+        await vi.waitFor(() => expect(discoverCalls).toBe(2));
+        resolveDiscover(parsedManifest);
+        resolveForced(parsedManifest);
+        await Promise.all([oldInFlight, forcedProbe]);
+
+        // Exponential cooldown progression: 1st fail = 10s, 2nd fail = 30s, 3rd fail = 120s
+        shouldFail = true;
+        await router.testConnection(); // fail #1 -> cooldownUntil = 110_000
+        clock += 5_000;
+        expect((await router.routeCompute({capability: 'ocr', invokeCompanion: async () => 'x', runBrowserFallback: async () => 'fb'})).fallbackReason).toBe('cooldown');
+        clock += 6_000; // 111_000 past 10s
+        await router.routeCompute({capability: 'ocr', invokeCompanion: async () => 'x', runBrowserFallback: async () => 'fb'}); // fail #2 -> +30s = 141_000
+        clock += 20_000; // 131_000 still in 30s cooldown
+        expect((await router.routeCompute({capability: 'ocr', invokeCompanion: async () => 'x', runBrowserFallback: async () => 'fb'})).fallbackReason).toBe('cooldown');
+        clock += 11_000; // 142_000 past 30s
+        await router.routeCompute({capability: 'ocr', invokeCompanion: async () => 'x', runBrowserFallback: async () => 'fb'}); // fail #3 -> +120s = 262_000
+        clock += 100_000; // 242_000 still in 120s cooldown
+        expect((await router.routeCompute({capability: 'ocr', invokeCompanion: async () => 'x', runBrowserFallback: async () => 'fb'})).fallbackReason).toBe('cooldown');
+
+        // Runtime fast helpers & storage.onChanged invalidation
+        expect(isCompanionEnabledFast()).toBe(false);
+        const bgRouter = getBackgroundLocalCompanionRouter();
+        await bgRouter.updatePreferences({enabled: true});
+        expect(isCompanionEnabledFast()).toBe(true);
+        for (const listener of storageChangedListeners) {
+            listener({[LOCAL_COMPANION_PREFS_STORAGE_KEY]: {newValue: {enabled: false}}}, 'sync'); // ignored non-local
+            listener({[LOCAL_COMPANION_PREFS_STORAGE_KEY]: {newValue: {enabled: false}}}, 'local');
+            listener({[LOCAL_COMPANION_PAIRING_STORAGE_KEY]: {newValue: undefined}}, 'local');
+        }
+        expect(isCompanionEnabledFast()).toBe(false);
+        for (const listener of storageChangedListeners) {
+            listener({[LOCAL_COMPANION_PREFS_STORAGE_KEY]: {newValue: undefined}}, 'local');
+        }
+        expect(isCompanionEnabledFast()).toBe(false);
+
+        // Pre-populated storage covers truthy prefs & invalid/oversized token branches in default stores
+        resetBackgroundLocalCompanionRuntime();
+        storageMap.set(LOCAL_COMPANION_PREFS_STORAGE_KEY, {enabled: true, baseUrl: DEFAULT_LOCAL_COMPANION_BASE_URL});
+        storageMap.set(LOCAL_COMPANION_PAIRING_STORAGE_KEY, 'x'.repeat(300));
+        const preloadedRouter = getBackgroundLocalCompanionRouter();
+        expect(await preloadedRouter.getStatusSnapshot()).toMatchObject({
+            paired: false,
+            preferences: {enabled: true},
+        });
+        expect(isCompanionEnabledFast()).toBe(true);
+
+        // Calling getBackgroundLocalCompanionRouter again skips re-registering listener (storageListenerInstalled=true)
+        expect(getBackgroundLocalCompanionRouter()).toBe(preloadedRouter);
+
+        // Missing storage.onChanged degrades gracefully without throwing
+        const browserMod = (await import('webextension-polyfill')).default as {storage: {onChanged?: unknown}};
+        const savedOnChanged = browserMod.storage.onChanged;
+        try {
+            browserMod.storage.onChanged = undefined;
+            resetBackgroundLocalCompanionRuntime();
+            storageMap.set(LOCAL_COMPANION_PAIRING_STORAGE_KEY, VALID_TOKEN);
+            const noListenerRouter = getBackgroundLocalCompanionRouter();
+            expect(await noListenerRouter.getStatusSnapshot()).toMatchObject({paired: true});
+        } finally {
+            browserMod.storage.onChanged = savedOnChanged;
+        }
     });
 });

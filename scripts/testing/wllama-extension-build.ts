@@ -126,14 +126,25 @@ export function prepareWllamaExtensionModule(code: string, options: PrepareWllam
     if (!activeGlueText.startsWith('var Module=')) {
         throw new Error('Unsupported wllama build: review static worker packaging before upgrading.');
     }
+    const patchedWorker = worker.text.replace(
+        'var argMainScriptBlob = _argMainScriptBlob;',
+        'var argMainScriptBlob = self.location.href;',
+    );
+    if (patchedWorker === worker.text) {
+        throw new Error('Unsupported wllama build: review static worker packaging before upgrading.');
+    }
     const source = `// Generated from @wllama/wllama 3.6.1 (MIT). See third-party notices.
-self.addEventListener('message', function bootstrap(event) {
-    const RUN_OPTIONS = event.data;
-    if (RUN_OPTIONS.nbThread > 1 || RUN_OPTIONS.compat) throw new Error('Unsupported extension worker mode');
-    if (RUN_OPTIONS.noWebGPU) Object.defineProperty(WorkerNavigator.prototype, 'gpu', {get: () => ({requestAdapter: async () => null})});
-    function wModuleInit() { ${stub.text + activeGlueText.replace('var Module', 'var ___Module')}; return Module; }
-    ${worker.text}
-}, {once: true});
+if (self.name && self.name.startsWith('em-pthread')) {
+    ${stub.text + activeGlueText}
+} else {
+    self.addEventListener('message', function bootstrap(event) {
+        const RUN_OPTIONS = event.data;
+        if (RUN_OPTIONS.compat) throw new Error('Unsupported extension worker mode');
+        if (RUN_OPTIONS.noWebGPU) Object.defineProperty(WorkerNavigator.prototype, 'gpu', {get: () => ({requestAdapter: async () => null})});
+        function wModuleInit() { ${stub.text + activeGlueText.replace('var Module', 'var ___Module')}; return Module; }
+        ${patchedWorker}
+    }, {once: true});
+}
 `;
     const replacement = `(() => {
         const worker = new Worker(new URL('fluent-read-ai/wllama.worker.js', self.location.href), {type: 'module'});

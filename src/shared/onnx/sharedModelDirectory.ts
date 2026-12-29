@@ -131,26 +131,95 @@ function openDirectoryDatabase(timeoutMs = IDB_OPERATION_TIMEOUT_MS): Promise<ID
   });
 }
 
-async function readStoredDirectory(): Promise<FileSystemDirectoryHandle | undefined> {
-  const database = await openDirectoryDatabase();
-  try {
-    let transaction: IDBTransaction;
-    try {
-      transaction = database.transaction(HANDLE_STORE, 'readonly');
-    } catch (error) {
-      if (error instanceof DOMException && error.name === 'NotFoundError') return undefined;
-      throw error;
-    }
-    const value = await requestResult(transaction.objectStore(HANDLE_STORE).get(HANDLE_KEY));
-    return value && typeof value === 'object' && (value as FileSystemDirectoryHandle).kind === 'directory'
-      ? value as FileSystemDirectoryHandle
-      : undefined;
-  } finally {
-    database.close();
+interface FreshWrittenReceipt {
+  readonly size: number;
+  readonly mtimeMs: number;
+  readonly sha256: string;
+}
+
+const MAX_FRESH_WRITTEN_RECEIPTS = 512;
+let cachedDirectoryHandle: FileSystemDirectoryHandle | undefined;
+let cachedDirectoryLoaded = false;
+let cachedDirectoryIndexedDb: IDBFactory | undefined;
+let inFlightDirectoryRead: Promise<FileSystemDirectoryHandle | undefined> | undefined;
+const freshWrittenReceipts = new Map<string, FreshWrittenReceipt>();
+
+function receiptKeyForIdentity(identity: SharedModelEntryIdentity): string {
+  return `${identity.namespace}/${identity.folder}/${identity.revision}/${identity.file}`;
+}
+
+function recordFreshWrittenReceipt(identity: SharedModelEntryIdentity, receipt: FreshWrittenReceipt): void {
+  const key = receiptKeyForIdentity(identity);
+  freshWrittenReceipts.delete(key);
+  if (freshWrittenReceipts.size >= MAX_FRESH_WRITTEN_RECEIPTS) {
+    const oldest = freshWrittenReceipts.keys().next().value;
+    freshWrittenReceipts.delete(oldest!);
   }
+  freshWrittenReceipts.set(key, receipt);
+}
+
+function invalidateDirectoryCache(): void {
+  cachedDirectoryHandle = undefined;
+  cachedDirectoryLoaded = false;
+  cachedDirectoryIndexedDb = undefined;
+  inFlightDirectoryRead = undefined;
+}
+
+/** 清空内存缓存的共享目录句柄与刚写入校验收据（用于测试或存储环境切换）。 */
+export function resetSharedModelDirectoryCache(): void {
+  invalidateDirectoryCache();
+  freshWrittenReceipts.clear();
+}
+
+async function readStoredDirectory(): Promise<FileSystemDirectoryHandle | undefined> {
+  const currentIdb = indexedDB;
+  if (cachedDirectoryLoaded && cachedDirectoryIndexedDb === currentIdb) {
+    return cachedDirectoryHandle;
+  }
+  if (cachedDirectoryIndexedDb !== currentIdb) {
+    invalidateDirectoryCache();
+  }
+  if (inFlightDirectoryRead) return inFlightDirectoryRead;
+  cachedDirectoryIndexedDb = currentIdb;
+  const pending = (async () => {
+    const database = await openDirectoryDatabase();
+    try {
+      let transaction: IDBTransaction;
+      try {
+        transaction = database.transaction(HANDLE_STORE, 'readonly');
+      } catch (error) {
+        if (error instanceof DOMException && error.name === 'NotFoundError') return undefined;
+        throw error;
+      }
+      const value = await requestResult(transaction.objectStore(HANDLE_STORE).get(HANDLE_KEY));
+      return value && typeof value === 'object' && (value as FileSystemDirectoryHandle).kind === 'directory'
+        ? value as FileSystemDirectoryHandle
+        : undefined;
+    } finally {
+      database.close();
+    }
+  })().then((handle) => {
+    if (handle) {
+      cachedDirectoryHandle = handle;
+      cachedDirectoryLoaded = true;
+      cachedDirectoryIndexedDb = currentIdb;
+    } else {
+      invalidateDirectoryCache();
+    }
+    return handle;
+  }, (error) => {
+    invalidateDirectoryCache();
+    throw error;
+  }).finally(() => {
+    if (inFlightDirectoryRead === pending) inFlightDirectoryRead = undefined;
+  });
+  inFlightDirectoryRead = pending;
+  return pending;
 }
 
 async function writeStoredDirectory(handle: FileSystemDirectoryHandle | undefined): Promise<void> {
+  const currentIdb = typeof indexedDB === 'undefined' ? undefined : indexedDB;
+  invalidateDirectoryCache();
   const database = await openDirectoryDatabase();
   try {
     const transaction = database.transaction(HANDLE_STORE, 'readwrite');
@@ -163,6 +232,12 @@ async function writeStoredDirectory(handle: FileSystemDirectoryHandle | undefine
       ? transaction.objectStore(HANDLE_STORE).put(handle, HANDLE_KEY)
       : transaction.objectStore(HANDLE_STORE).delete(HANDLE_KEY)) as IDBRequest<unknown>;
     await Promise.all([requestResult(request), completed]);
+    cachedDirectoryHandle = handle;
+    cachedDirectoryLoaded = true;
+    cachedDirectoryIndexedDb = currentIdb;
+  } catch (error) {
+    invalidateDirectoryCache();
+    throw error;
   } finally {
     database.close();
   }
@@ -292,8 +367,22 @@ async function readMetadata(
 
 const RECEIPT_MTIME_GRANULARITY_MS = 1_000;
 
-function canTrustWarmReceipt(file: File, metadata: SharedModelEntryMetadata, options?: SharedModelMatchOptions): boolean {
+function canTrustWarmReceipt(
+  file: File,
+  metadata: SharedModelEntryMetadata,
+  identity: SharedModelEntryIdentity,
+  options?: SharedModelMatchOptions,
+): boolean {
   if (options?.verifyIntegrity) return false;
+  const freshReceipt = freshWrittenReceipts.get(receiptKeyForIdentity(identity));
+  if (freshReceipt
+    && freshReceipt.size === metadata.bytes
+    && freshReceipt.size === file.size
+    && freshReceipt.sha256 === metadata.sha256
+    && freshReceipt.mtimeMs > 0
+    && file.lastModified === freshReceipt.mtimeMs) {
+    return true;
+  }
   if (metadata.lastModified === undefined || metadata.lastModified <= 0) return false;
   if (file.lastModified !== metadata.lastModified) return false;
   // 仿照 git racily-clean 规则：写入后 1s 内仍重做完整哈希，避免粗粒度 mtime 漏检同秒篡改。
@@ -372,12 +461,13 @@ export function createSharedModelNamespaceCache(
       const fileHandle = await directory.getFileHandle(name);
       const file = await fileHandle.getFile();
       if (!file.size || file.size !== metadata.bytes) return undefined;
-      if (canTrustWarmReceipt(file, metadata, matchOptions)) {
+      if (canTrustWarmReceipt(file, metadata, identity, matchOptions)) {
         return new Response(file.stream(), {
           headers: {'Content-Type': 'application/octet-stream', 'Content-Length': String(file.size)},
         });
       }
       return verifiedResponse(file, metadata, async () => {
+        freshWrittenReceipts.delete(receiptKeyForIdentity(identity));
         if (await canWrite() !== 'granted') return;
         await directory.removeEntry(`${name}${METADATA_SUFFIX}`).catch(() => undefined);
       });
@@ -444,6 +534,11 @@ export function createSharedModelNamespaceCache(
     };
     const metadataHandle = await directory.getFileHandle(`${name}${METADATA_SUFFIX}`, {create: true});
     await writeText(metadataHandle, JSON.stringify(metadata));
+    recordFreshWrittenReceipt(identity, {
+      size: loaded,
+      mtimeMs: lastModified ?? -1,
+      sha256: metadata.sha256,
+    });
   };
 
   return {
@@ -567,6 +662,10 @@ export async function clearSharedModelNamespace(
   }
   try {
     await rootDirectory.removeEntry(namespace, {recursive: true});
+    const prefix = `${namespace}/`;
+    for (const key of freshWrittenReceipts.keys()) {
+      if (key.startsWith(prefix)) freshWrittenReceipts.delete(key);
+    }
     return true;
   } catch (error) {
     if (isMissingFile(error)) return false;

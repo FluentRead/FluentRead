@@ -7,7 +7,9 @@
 import {afterEach, describe, expect, it, vi} from 'vitest';
 import {
     createLocalModelResidencyCoordinator,
+    estimateLocalModelEngineBytes,
     localModelIdleMs,
+    localModelMemoryBudgetBytes,
     localModelResidencyLimit,
     sharedLocalModelResidency,
 } from '@/src/shared/onnx/modelResidency';
@@ -66,6 +68,75 @@ describe('localModelIdleMs and localModelResidencyLimit tiers', () => {
         vi.stubGlobal('navigator', {deviceMemory: 16});
         expect(localModelResidencyLimit()).toBe(3);
         expect(localModelIdleMs()).toBe(180_000);
+
+        // hardwareConcurrency tiering solves Chromium's 8GB deviceMemory privacy cap
+        expect(localModelResidencyLimit(8, 4)).toBe(2);
+        expect(localModelResidencyLimit(8, 8)).toBe(3);
+        expect(localModelResidencyLimit(8, 12)).toBe(4);
+        expect(localModelResidencyLimit(4, 16)).toBe(1);
+
+        expect(localModelMemoryBudgetBytes(null, 8)).toBe(512 * 1024 * 1024);
+        expect(localModelMemoryBudgetBytes(4, 16)).toBe(384 * 1024 * 1024);
+        expect(localModelMemoryBudgetBytes(8, 4)).toBe(512 * 1024 * 1024);
+        expect(localModelMemoryBudgetBytes(8, 8)).toBe(768 * 1024 * 1024);
+        expect(localModelMemoryBudgetBytes(8, 12)).toBe(1024 * 1024 * 1024);
+        expect(localModelMemoryBudgetBytes(16, 4)).toBe(1024 * 1024 * 1024);
+
+        vi.stubGlobal('navigator', {deviceMemory: 8, hardwareConcurrency: 12});
+        expect(localModelMemoryBudgetBytes()).toBe(1024 * 1024 * 1024);
+
+        expect(estimateLocalModelEngineBytes('manga-ocr')).toBe(31 * 1024 * 1024);
+        expect(estimateLocalModelEngineBytes('whisper-tiny')).toBe(40 * 1024 * 1024);
+        expect(estimateLocalModelEngineBytes('local-tts')).toBe(160 * 1024 * 1024);
+        expect(estimateLocalModelEngineBytes('local-translation')).toBe(240 * 1024 * 1024);
+        expect(estimateLocalModelEngineBytes('qwen-llm')).toBe(512 * 1024 * 1024);
+        expect(estimateLocalModelEngineBytes('custom-engine')).toBe(128 * 1024 * 1024);
+    });
+
+    it('enforces byte-weighted memory budgets and prefers evicting cooled idle engines over recently used ones', () => {
+        let clock = 10_000;
+        const evicted: string[] = [];
+        const coordinator = createLocalModelResidencyCoordinator({
+            memoryBudgetBytes: 300 * 1024 * 1024,
+            evictionCooldownMs: 2_000,
+            now: () => clock,
+        });
+
+        vi.stubGlobal('navigator', {deviceMemory: 8, hardwareConcurrency: 12});
+        // 3 lightweight engines (31MB + 40MB + 160MB = 231MB <= 300MB) stay resident concurrently
+        coordinator.markResident('manga-ocr', () => { evicted.push('manga-ocr'); });
+        clock += 500;
+        coordinator.markResident('whisper-tiny', () => { evicted.push('whisper-tiny'); });
+        clock += 500;
+        coordinator.markResident('local-tts', () => { evicted.push('local-tts'); });
+        expect(evicted).toEqual([]);
+        expect(coordinator.getSnapshot()).toMatchObject({
+            capacity: 4,
+            residentCount: 3,
+            estimatedBytes: (31 + 40 + 160) * 1024 * 1024,
+            memoryBudgetBytes: 300 * 1024 * 1024,
+        });
+
+        // Adding a 240MB translation engine exceeds 300MB budget -> evicts oldest cooled engines until <= 300MB
+        clock += 3_000;
+        coordinator.markResident('local-translation', () => { evicted.push('local-translation'); });
+        expect(evicted).toEqual(['manga-ocr', 'whisper-tiny', 'local-tts']);
+
+        // Register with explicit estimatedBytes & lease with estimatedBytes
+        coordinator.register({id: 'custom-big', evict: () => { evicted.push('custom-big'); }, estimatedBytes: 120 * 1024 * 1024});
+        coordinator.acquireLease('custom-big', 'lease-1', {estimatedBytes: 100 * 1024 * 1024, timeoutMs: 0});
+        expect(coordinator.getSnapshot().entries.find(e => e.id === 'custom-big')?.estimatedBytes).toBe(100 * 1024 * 1024);
+        coordinator.releaseLease('custom-big', 'lease-1');
+
+        // Dynamic invalid memoryBudgetBytes falls back to Infinity (unbounded)
+        const dynamicBudget = createLocalModelResidencyCoordinator({
+            memoryBudgetBytes: () => Number.NaN,
+            evictionCooldownMs: 0,
+            now: () => clock,
+        });
+        dynamicBudget.markResident('a');
+        expect(dynamicBudget.getSnapshot().memoryBudgetBytes).toBe(Number.POSITIVE_INFINITY);
+        expect(dynamicBudget.evictIdle(10, -5)).toBe(1);
     });
 });
 
@@ -169,7 +240,7 @@ describe('createLocalModelResidencyCoordinator', () => {
         coordinator.markResident('reused');
         staleRelease();
         expect(coordinator.getSnapshot().entries).toEqual([
-            {id: 'reused', resident: true, activeCount: 0, lastUsedAt: 5000},
+            {id: 'reused', resident: true, activeCount: 0, lastUsedAt: 5000, estimatedBytes: 128 * 1024 * 1024},
         ]);
     });
 
@@ -292,6 +363,8 @@ describe('Offscreen cross-engine residency integration', () => {
         // timeoutMs: 0 不创建定时器；unregister / reset / markDisposed 均清理已登记租约与定时器。
         coordinator.acquireLease('asr', 'no-timer', {timeoutMs: 0});
         expect(vi.getTimerCount()).toBe(0);
+        coordinator.markDisposed('asr');
+        coordinator.acquireLease('asr', 'no-timer', {timeoutMs: 0});
         coordinator.releaseLease('asr', 'no-timer');
         expect(vi.getTimerCount()).toBe(0);
 

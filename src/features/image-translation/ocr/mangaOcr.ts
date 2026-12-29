@@ -24,14 +24,14 @@ import {collectMangaOcrTileNumericEvidence, mergeMangaOcrTiles, planMangaOcrTile
 import {withMangaOcrColorRead} from './mangaOcrColor';
 import {buildDirectDetectionTensor, buildDirectRecognitionBatches, createMangaRecognitionInput, expandWideRecognitionBoxes, extractResizedDirectCropRgba} from './mangaRecognitionInput';
 import {createMangaRecognitionWhitespace} from './mangaRecognitionWhitespace';
-import {assertMangaRecognitionInput} from './mangaRecognitionShapes';
+import {assertMangaRecognitionInput, MANGA_REC_ARGMAX_OUTPUT, MANGA_REC_MAXPROB_OUTPUT, MANGA_REC_SPACEPROB_OUTPUT} from './mangaRecognitionShapes';
 import {bindImageParagraphGapEvidence, produceImageParagraphGapProofs} from '../layout/imageParagraphGapEvidence';
 import {bindMangaBubblePlacements} from './mangaBubblePlacement';
 import {createMangaDetectionCore} from './mangaDetectionCore';
 import {isMangaRotatedLabelParent} from './mangaRotatedLabel';
 import type {HorizontalSplitPixels} from './mangaDetectionHorizontalSplit';
 import {computeSafeRecBatchSize, estimateRecognitionTimesteps, isOrtFlatBufferModel, resolveWebGpuSessionOptions, selectRecognitionModel, V6_ONNX_REC_ASSET} from './modelRouter';
-import {alignCtcDictionary, decodeFusedCtcRow} from './fusedCtcDecoder';
+import {alignCtcDictionary, decodeCompactCtcRow, decodeFusedCtcRow} from './fusedCtcDecoder';
 import {pruneEnhancedSpuriousSpaces, stitchSplitLineTexts} from './wideLineSplit';
 import {
     compositeOcrAlphaBackground,
@@ -275,10 +275,52 @@ export async function createBrowserMangaOcr(signal?: AbortSignal, progress?: Pro
                         boxOffsetX: directSource.offsetX, boxOffsetY: directSource.offsetY,
                     });
                     const decoded: Array<{text: string; confidence: number}> = new Array(expandedBoxes.length);
+                    const outputNames = this.session.outputNames ?? [];
+                    const hasCompactOutputs = outputNames.includes(MANGA_REC_ARGMAX_OUTPUT)
+                        && outputNames.includes(MANGA_REC_MAXPROB_OUTPUT)
+                        && outputNames.includes(MANGA_REC_SPACEPROB_OUTPUT);
+                    const inputName = this.session.inputNames?.[0] ?? 'x';
                     const runInference = (this as unknown as {runInference: (tensor: unknown) => Promise<{dims: readonly number[]; data: Float32Array}>}).runInference.bind(this);
                     for (const batch of batches) {
                         const tensor = new this.nativeTensor('float32', batch.data, [...batch.dims]);
                         try {
+                            if (hasCompactOutputs) {
+                                const compactOut = await this.session.run({[inputName]: tensor});
+                                try {
+                                    const argmax = compactOut[MANGA_REC_ARGMAX_OUTPUT];
+                                    const maxprob = compactOut[MANGA_REC_MAXPROB_OUTPUT];
+                                    const spaceprob = compactOut[MANGA_REC_SPACEPROB_OUTPUT];
+                                    const seqLen = argmax.dims.length === 2 ? argmax.dims[1] : argmax.dims[0];
+                                    const alignedDict = alignCtcDictionary(dictionary, vocabSize);
+                                    for (let row = 0; row < batch.receipt.readIndices.length; row++) {
+                                        const readIndex = batch.receipt.readIndices[row];
+                                        const validSeq = Math.max(1, Math.min(seqLen, Math.ceil(seqLen * (batch.receipt.resizedWidths[row] / batch.receipt.paddedWidth))));
+                                        const fused = decodeCompactCtcRow(
+                                            argmax.data as ArrayLike<number | bigint>,
+                                            maxprob.data as Float32Array,
+                                            spaceprob.data as Float32Array,
+                                            row * seqLen,
+                                            validSeq,
+                                            vocabSize,
+                                            alignedDict,
+                                            {spaceRecovery},
+                                        );
+                                        let text = fused.text;
+                                        if (spaceRecovery && fused.hasSpaceAmbiguity && fused.trace.validSteps > 0) {
+                                            const crop = extractResizedDirectCropRgba(directSource.data, directSource.width, directSource.height, expandedBoxes[readIndex], {
+                                                boxOffsetX: directSource.offsetX, boxOffsetY: directSource.offsetY, rotateVerticalCrops,
+                                            })!;
+                                            text = whitespace.refineDirectRow(crop.pixels, crop.width, text, fused.positions, {
+                                                indices: fused.trace.indices, spaces: fused.trace.spaces, valid: fused.trace.validSteps, paddedWidth: batch.receipt.paddedWidth, seqLen,
+                                            }, dictionary);
+                                        }
+                                        decoded[readIndex] = {text: pruneEnhancedSpuriousSpaces(text), confidence: fused.confidence};
+                                    }
+                                } finally {
+                                    for (const outTensor of Object.values(compactOut)) outTensor?.dispose?.();
+                                }
+                                continue;
+                            }
                             const output = await runInference(tensor);
                             const [, seqLen, numClasses] = output.dims;
                             const alignedDict = alignCtcDictionary(dictionary, numClasses);
@@ -392,7 +434,7 @@ export async function createBrowserMangaOcr(signal?: AbortSignal, progress?: Pro
             activeDetectionMap = undefined;
             if (observation && image === observation.canvas && typeof limit === 'number' && limit > 0) {
                 const frame = observation.frame, resizeRatio = Math.min(1, limit / Math.max(frame.width, frame.height));
-                if (pagePixelsForDetection) activeDetectionPixels = {data: pagePixelsForDetection, width: frame.pageWidth, height: frame.pageHeight, offsetX: frame.x, offsetY: frame.y, scale: 1 / resizeRatio};
+                activeDetectionPixels = {data: pagePixelsForDetection!, width: frame.pageWidth, height: frame.pageHeight, offsetX: frame.x, offsetY: frame.y, scale: 1 / resizeRatio};
             }
             try {
                 this.lastDetectedBoxes = [];
@@ -435,10 +477,24 @@ export async function createBrowserMangaOcr(signal?: AbortSignal, progress?: Pro
             return true;
         }
         private originalSource: MangaOriginalSource | undefined;
+        private async withDirectCropSource<T>(target: HTMLCanvasElement | OffscreenCanvas, width: number, height: number, operation: () => Promise<T>): Promise<T> {
+            const previous = activeRecognitionPixels;
+            const ctx = getOcr2dContext(target, {willReadFrequently: true});
+            if (ctx && width > 0 && height > 0) {
+                activeRecognitionPixels = {canvas: target, data: ctx.getImageData(0, 0, width, height).data, width, height, offsetX: 0, offsetY: 0};
+            }
+            try { return await operation(); }
+            finally { activeRecognitionPixels = previous; }
+        }
+        async recognizeCropManga(crop: HTMLCanvasElement | OffscreenCanvas, options: {flatten: true; noCache: true; strategy: 'per-box'}) {
+            return await this.withDirectCropSource(crop, crop.width, crop.height, () => this.recognizeManga(crop, options));
+        }
         async recoverDetectionFrames(canvas: HTMLCanvasElement | OffscreenCanvas, pixels: Uint8ClampedArray, page: MangaOcrPage, bubbles: NonNullable<MangaOcrPage['bubbles']>): Promise<void> {
             const records = this.detector instanceof MangaDetection ? this.detector.detectionCore.takeRefinements() : [];
             await runDetectionFrameRecovery(records, canvas, pixels, page, bubbles, async (crop, w, h) => {
-                const results = await this.recognitor!.run(crop, [{x: 0, y: 0, width: w, height: h}], this.options.recognition!.charactersDictionary, 'per-box', {recBatchSize: 1});
+                const results = await this.withDirectCropSource(crop, w, h, () =>
+                    this.recognitor!.run(crop, [{x: 0, y: 0, width: w, height: h}], this.options.recognition!.charactersDictionary, 'per-box'),
+                );
                 this.checkInferenceFailure();
                 return results;
             }, activeSignal);
@@ -446,7 +502,9 @@ export async function createBrowserMangaOcr(signal?: AbortSignal, progress?: Pro
         async recoverRotatedLabels(canvas: HTMLCanvasElement | OffscreenCanvas, pixels: Uint8ClampedArray, page: MangaOcrPage, bubbles: NonNullable<MangaOcrPage['bubbles']>): Promise<void> {
             const detector = this.detector as MangaDetection;
             await runRotatedLabelRecovery(rotatedLabelParents, canvas, pixels, page, bubbles, this.budget, async crop => {
-                const result = await this.recognize(crop, {flatten: true, noCache: true, strategy: 'per-box'});
+                const result = await this.withDirectCropSource(crop, crop.width, crop.height, () =>
+                    this.recognize(crop, {flatten: true, noCache: true, strategy: 'per-box'}),
+                );
                 assertMangaOcrActive(activeSignal);
                 this.checkInferenceFailure();
                 return result.results.filter(item => !detector.detectionCore.rejects(item.box));
@@ -489,7 +547,9 @@ export async function createBrowserMangaOcr(signal?: AbortSignal, progress?: Pro
                 ctx.translate(crop.width, crop.height);
                 ctx.rotate(Math.PI);
                 ctx.drawImage(canvas, box.x, box.y, box.width, box.height, 0, 0, crop.width, crop.height);
-                const candidates = await this.recognitor!.run(crop, [{x: 0, y: 0, width: crop.width, height: crop.height}], this.options.recognition!.charactersDictionary, 'per-box', {...options, recBatchSize: 1});
+                const candidates = await this.withDirectCropSource(crop, crop.width, crop.height, () =>
+                    this.recognitor!.run(crop, [{x: 0, y: 0, width: crop.width, height: crop.height}], this.options.recognition!.charactersDictionary, 'per-box', options),
+                );
                 assertMangaOcrActive(activeSignal);
                 this.checkInferenceFailure();
                 return candidates
@@ -513,8 +573,10 @@ export async function createBrowserMangaOcr(signal?: AbortSignal, progress?: Pro
                 if (this.detector instanceof MangaDetection) this.detector.lastDetectedBoxes = [];
                 return await runMangaRetryAndDeskewPass({
                     canvas, page, detectedBoxes, detectionCore, budget: this.budget, activeSignal, activeProfile, deskewSource,
-                    recognizeCanvas: target => this.recognize(target, options),
-                    recognizeBoxes: (target, boxes) => this.recognitor!.run(target, boxes, this.options.recognition!.charactersDictionary, 'per-box', {...options, recBatchSize: 1}),
+                    recognizeCanvas: target => this.withDirectCropSource(target, target.width, target.height, () => this.recognize(target, options)),
+                    recognizeBoxes: (target, boxes) => this.withDirectCropSource(target, target.width, target.height, () =>
+                        this.recognitor!.run(target, boxes, this.options.recognition!.charactersDictionary, 'per-box', options),
+                    ),
                     recognizeRotated180: (target, box) => this.recognizeRotated180(target, box, options),
                     checkInferenceFailure: () => this.checkInferenceFailure(),
                 });
@@ -549,8 +611,10 @@ export async function createBrowserMangaOcr(signal?: AbortSignal, progress?: Pro
                                 activeDetectionMap = {data: detOutput.data, width: detOutput.dims[3], height: detOutput.dims[2]};
                         }
                         if (isRec && args[0]?.x && output && typeof output === 'object') {
-                            const first = Object.keys(output)[0];
-                            if (first) whitespace.observeOutput(args[0].x, output[first]);
+                            if (!(MANGA_REC_ARGMAX_OUTPUT in output)) {
+                                const first = Object.keys(output)[0];
+                                if (first) whitespace.observeOutput(args[0].x, output[first]);
+                            }
                         }
                         return output;
                     };
@@ -653,7 +717,7 @@ export async function createBrowserMangaOcr(signal?: AbortSignal, progress?: Pro
                             const directRgba = alphaBackground !== undefined
                                 ? compositeOcrAlphaBackground(context, canvas.width, canvas.height, pixels.data, alphaBackground)
                                 : pixels.data;
-                            if (alphaBackground === undefined) pagePixelsForDetection = pixels.data;
+                            pagePixelsForDetection = directRgba;
                             const {recognition: boxes, ownership} = isImage ? {recognition: [], ownership: []} : findMangaBubbleLayout(pixels.data, canvas.width, canvas.height);
                             let page: MangaOcrPage;
                             const opaqueDeskew = alphaBackground === undefined ? pixels.data : undefined;
@@ -677,8 +741,8 @@ export async function createBrowserMangaOcr(signal?: AbortSignal, progress?: Pro
                                     page = {results: mergeMangaOcrTiles(pages, width, height), ...(numericEvidence.length ? {numericEvidence} : {})};
                                 } finally { tileCanvas.width = 0; tileCanvas.height = 0; }
                             }
-                            const bubbles = await runBubbleReOcrPass(canvas, pixels.data, boxes, page, c => service.recognizeManga(c, sdkOptions), options.signal);
-                            if (!isImage) await runRubyRescuePass(canvas, pixels.data, width, height, page, bubbles, service.budget, c => service.recognizeManga(c, sdkOptions), options.signal, sourcePixels => service.tryReserveMangaRubyRescue(sourcePixels));
+                            const bubbles = await runBubbleReOcrPass(canvas, pixels.data, boxes, page, c => service.recognizeCropManga(c, sdkOptions), options.signal);
+                            if (!isImage) await runRubyRescuePass(canvas, pixels.data, width, height, page, bubbles, service.budget, c => service.recognizeCropManga(c, sdkOptions), options.signal, sourcePixels => service.tryReserveMangaRubyRescue(sourcePixels));
                             assertMangaOcrActive(options.signal);
                             await service.recoverDetectionFrames(canvas, pixels.data, page, bubbles);
                             await service.recoverRotatedLabels(canvas, pixels.data, page, bubbles);

@@ -14,7 +14,8 @@ import {
     type DispatchBackpressureTracker,
 } from '@/src/services/translation/batchPolicy';
 import {translateTextBatch, translateTextBatchStreaming} from '@/src/services/translation/client';
-import {supportsNativeTranslationBatch} from '@/src/services/translation/capabilities';
+import {services} from '@/src/core/config/catalog';
+import {supportsNativeTranslationBatch, supportsOnDeviceTranslationBatch} from '@/src/services/translation/capabilities';
 import {validateNativeBatchResults} from '@/src/core/translation/nativeBatch';
 import {hasTranslationContent} from '@/src/core/translation/result';
 import {
@@ -36,6 +37,8 @@ import {translateSlotsIndividually, translateTextSlotsDirectly} from './slotExec
 
 const NATIVE_BATCH_ADAPTIVE_SLOT_CAPS = [8, 16, 32] as const;
 const NATIVE_BATCH_MAX_CHARACTERS = 4_000;
+const CHROME_ON_DEVICE_BATCH_MAX_CHARACTERS = 16_000;
+const LOCAL_ON_DEVICE_BATCH_MAX_CHARACTERS = 10_000;
 export const AI_PROGRESSIVE_INITIAL_WAVE_CAPS = [2, 2, 2, 2] as const;
 const AI_BATCH_COLLECTION_MS = 32;
 /** 限流冷却期间单次延后冲刷的上限；到期后重新查询冷却提示，让未满批次继续吸收新段落。 */
@@ -253,6 +256,19 @@ export function getAIBatchSlotCap(configuredMax: number, wave: number, progressi
     return Math.min(configuredMax, AI_PROGRESSIVE_INITIAL_WAVE_CAPS[wave]!);
 }
 
+/** 当扩展环境支持持久 runtime.connect Port 时默认启用渐进式 AI 多段流式推送；脚本版与显式关闭时回退非流式。 */
+function isAiProgressiveStreamingEnabled(snapshot: FullPageTranslationConfigSnapshot): boolean {
+    const explicit = (snapshot as {aiProgressiveStreaming?: boolean}).aiProgressiveStreaming;
+    if (explicit !== undefined) return Boolean(explicit);
+    if (import.meta.env.BROWSER === 'userscript') return false;
+    const runtimeGlobal = globalThis as {
+        chrome?: {runtime?: {connect?: unknown}};
+        browser?: {runtime?: {connect?: unknown}};
+    };
+    return typeof runtimeGlobal.chrome?.runtime?.connect === 'function'
+        || typeof runtimeGlobal.browser?.runtime?.connect === 'function';
+}
+
 function takeTranslationBatch(
     pending: readonly TranslationBatchTask[],
     startIndex: number,
@@ -277,13 +293,18 @@ function takeTranslationBatch(
         if (previous && !native && !canShareReadingBatch(previous, next)) break;
         const nextCharacters = next.origins.reduce((total, origin) => total + (origin?.length ?? 0), 0);
         const nextTextSlots = next.origins.length;
+        const onDevice = supportsOnDeviceTranslationBatch(next.snapshot.service);
         const configuredAISlots = normalizeAiMultiSegmentMaxSegments(next.snapshot.aiMultiSegmentMaxSegments);
-        const aiProgressive = Boolean((next.snapshot as {aiProgressiveStreaming?: boolean}).aiProgressiveStreaming);
+        const aiProgressive = isAiProgressiveStreamingEnabled(next.snapshot);
         // 首批短标题先出两条，不让首屏等整张列表生成完；因限流保持过的任务直接使用稳态上限。
         const aiCap = getAIBatchSlotCap(configuredAISlots, next.coalesced ? Number.POSITIVE_INFINITY : aiBatchWave, aiProgressive);
         const maxTextSlots = native ? nativeMaxSlots : next.listItem ? Math.min(aiCap, aiBatchWave === 0 ? 2 : 4) : aiCap;
-        const maxCharacters = native ? NATIVE_BATCH_MAX_CHARACTERS
-            : normalizeAiMultiSegmentMaxCharacters(next.snapshot.aiMultiSegmentMaxCharacters);
+        const maxCharacters = onDevice
+            ? (next.snapshot.service === services.chromeTranslator
+                ? CHROME_ON_DEVICE_BATCH_MAX_CHARACTERS
+                : LOCAL_ON_DEVICE_BATCH_MAX_CHARACTERS)
+            : native ? NATIVE_BATCH_MAX_CHARACTERS
+                : normalizeAiMultiSegmentMaxCharacters(next.snapshot.aiMultiSegmentMaxCharacters);
         if (batch.length > 0 && (
             textSlots + nextTextSlots > maxTextSlots
             || characters + nextCharacters > maxCharacters
@@ -337,9 +358,11 @@ async function splitOutputLimitedBatch(tasks: readonly TranslationBatchTask[], q
 async function executeTranslationBatch(tasks: TranslationBatchTask[], queue: TranslationBatchQueue): Promise<void> {
     const activeTasks = tasks.filter((task) => !task.settled && !task.signal?.aborted);
     if (activeTasks.length === 0) return;
-    const native = supportsNativeTranslationBatch(activeTasks[0]!.snapshot.service);
+    const service = activeTasks[0]!.snapshot.service;
+    const native = supportsNativeTranslationBatch(service);
+    const arrayBatch = native || supportsOnDeviceTranslationBatch(service);
     const pressureKey = backpressureKey(activeTasks[0]!.snapshot);
-    if (!native && queue.disabledAIKeys.has(activeTasks[0]!.aiCircuitKey)) {
+    if (!arrayBatch && queue.disabledAIKeys.has(activeTasks[0]!.aiCircuitKey)) {
         await fallbackTranslationBatchTasks(activeTasks, queue);
         return;
     }
@@ -355,16 +378,17 @@ async function executeTranslationBatch(tasks: TranslationBatchTask[], queue: Tra
                 () => queue.disabledAIKeys.add(task.aiCircuitKey),
                 task.context,
                 task.discourseContext,
+                true,
             ));
             queue.backpressure.observeSuccess(pressureKey);
         } catch (error) {
             queue.backpressure.observeFailure(pressureKey, error);
-            if (!native && isOutputLengthLimitError(error)) {
+            if (!arrayBatch && isOutputLengthLimitError(error)) {
                 // 单候选输出超长：改为逐槽请求，协议本身仍可用，不熔断。
                 await fallbackTranslationBatchTasks([task], queue);
                 return;
             }
-            if (!native && shouldFallbackAITranslationBatch(error)) {
+            if (!arrayBatch && shouldFallbackAITranslationBatch(error)) {
                 queue.disabledAIKeys.add(task.aiCircuitKey);
                 await fallbackTranslationBatchTasks([task], queue);
                 return;
@@ -387,7 +411,7 @@ async function executeTranslationBatch(tasks: TranslationBatchTask[], queue: Tra
     });
 
     const origins = activeTasks.flatMap((task) => [...task.origins]);
-    const aiProgressive = !native && Boolean((snapshot as {aiProgressiveStreaming?: boolean}).aiProgressiveStreaming);
+    const aiProgressive = !arrayBatch && isAiProgressiveStreamingEnabled(snapshot);
     try {
         let response: string[];
         if (aiProgressive && typeof translateTextBatchStreaming === 'function') {
@@ -410,6 +434,7 @@ async function executeTranslationBatch(tasks: TranslationBatchTask[], queue: Tra
                 createSnapshotTranslateOptions(snapshot, {
                     discourseContext: mergeDiscourseContexts(activeTasks.map(task => task.discourseContext ?? '')) || undefined,
                     aiMultiSegment: true,
+                    skipLanguageDetection: true,
                     signal: controller.signal,
                     queueSession: sharedQueueSession,
                 }),
@@ -435,7 +460,8 @@ async function executeTranslationBatch(tasks: TranslationBatchTask[], queue: Tra
                 activeTasks[0]!.context,
                 createSnapshotTranslateOptions(snapshot, {
                     discourseContext: mergeDiscourseContexts(activeTasks.map(task => task.discourseContext ?? '')) || undefined,
-                    ...(native ? {} : {aiMultiSegment: true}),
+                    ...(arrayBatch ? {} : {aiMultiSegment: true}),
+                    skipLanguageDetection: true,
                     signal: controller.signal,
                     queueSession: sharedQueueSession,
                 }),
@@ -458,9 +484,9 @@ async function executeTranslationBatch(tasks: TranslationBatchTask[], queue: Tra
         queue.backpressure.observeSuccess(pressureKey);
     } catch (error) {
         queue.backpressure.observeFailure(pressureKey, error);
-        if (!native && isOutputLengthLimitError(error)) {
+        if (!arrayBatch && isOutputLengthLimitError(error)) {
             await splitOutputLimitedBatch(activeTasks, queue);
-        } else if (!native && shouldFallbackAITranslationBatch(error)) {
+        } else if (!arrayBatch && shouldFallbackAITranslationBatch(error)) {
             queue.disabledAIKeys.add(activeTasks[0]!.aiCircuitKey);
             await fallbackTranslationBatchTasks(activeTasks, queue);
         } else if (!isAbortError(error) || activeTasks.some((task) => !task.settled)) {
@@ -602,7 +628,8 @@ export function enqueueTranslationBatchTask(
     discourseContext?: string,
 ): Promise<string[]> {
     throwIfAborted(signal);
-    const native = supportsNativeTranslationBatch(snapshot.service);
+    const native = supportsNativeTranslationBatch(snapshot.service)
+        || supportsOnDeviceTranslationBatch(snapshot.service);
     const queues = native ? nativeTranslationBatchQueues : translationBatchQueues;
     let queue = queues.get(session);
     if (!queue) {

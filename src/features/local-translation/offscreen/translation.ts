@@ -52,6 +52,7 @@ const HUNYUAN_PACKED_BATCH_MAX_CHARS = 1_600;
 let translationWorker: Worker | null = null;
 let workerGeneration = 0;
 let translationWorkerModel: LocalTranslationModelId | '' = '';
+const loadedOpusModels = new Set<LocalTranslationModelId>();
 let workerRequestId = 0;
 const pendingWorkerRequests = new Map<number, PendingWorkerRequest>();
 const runInTranslationQueue = createLocalInferenceBudget(1);
@@ -74,7 +75,7 @@ const downloads = createLocalTranslationDownloadManager({
     },
     beforeRemove: (model) => {
         readyModels.delete(model);
-        if (translationWorkerModel === model) {
+        if (translationWorkerModel === model || loadedOpusModels.has(model)) {
             clearIdleDispose();
             terminateWorker(new Error('LOCAL_TRANSLATION_MODEL_REMOVED'));
         }
@@ -131,6 +132,7 @@ function terminateWorker(error?: Error): void {
     const current = translationWorker;
     translationWorker = null;
     translationWorkerModel = '';
+    loadedOpusModels.clear();
     sharedLocalModelResidency.markDisposed('local-translation');
     current?.terminate();
     if (error) rejectPending(error);
@@ -202,8 +204,13 @@ function requestWorkerNow(
 ): Promise<WorkerResponse> {
     clearIdleDispose();
     const requestedModel = normalizeLocalTranslationModel(message.model);
+    const requestedEngine = getLocalTranslationModel(requestedModel).engine;
     if (translationWorker && translationWorkerModel && translationWorkerModel !== requestedModel) {
-        terminateWorker(new Error('本地翻译模型已切换'));
+        const currentEngine = getLocalTranslationModel(translationWorkerModel).engine;
+        // 两个 OPUS 模型共用 Worker 内 LRU(2) 会话缓存，切换时避免终止重建导致 ORT WASM 重编译。
+        if (currentEngine !== 'opus' || requestedEngine !== 'opus') {
+            terminateWorker(new Error('本地翻译模型已切换'));
+        }
     }
 
     const worker = getWorker();
@@ -212,6 +219,7 @@ function requestWorkerNow(
         return Promise.reject(createAbortError());
     }
     translationWorkerModel = requestedModel;
+    if (requestedEngine === 'opus') loadedOpusModels.add(requestedModel);
     const releaseResidency = sharedLocalModelResidency.acquire('local-translation', () => terminateWorker());
     const requestId = ++workerRequestId;
     return new Promise<WorkerResponse>((resolve, reject) => {
@@ -350,6 +358,36 @@ function resolveBatchEntryMeta(request: LocalTranslationRequest):
     return {kind: 'translate', model, sourceLanguage, targetLanguage};
 }
 
+function linkPackedRunSignals(
+    batchSignal: AbortSignal | undefined,
+    itemSignals: ReadonlyArray<AbortSignal | undefined>,
+): {signal?: AbortSignal; allItemsAborted: () => boolean; cleanup: () => void} {
+    const definedItemSignals = itemSignals.filter((item): item is AbortSignal => item !== undefined);
+    if (definedItemSignals.length === 0 || definedItemSignals.length < itemSignals.length) {
+        return {signal: batchSignal, allItemsAborted: () => false, cleanup: () => undefined};
+    }
+    const controller = new AbortController();
+    const isAllItemsAborted = () => definedItemSignals.every((item) => item.aborted);
+    const onBatchAbort = () => controller.abort();
+    const onItemAbort = () => {
+        if (isAllItemsAborted()) controller.abort();
+    };
+    batchSignal?.addEventListener('abort', onBatchAbort, {once: true});
+    for (const item of definedItemSignals) {
+        item.addEventListener('abort', onItemAbort, {once: true});
+    }
+    return {
+        signal: controller.signal,
+        allItemsAborted: isAllItemsAborted,
+        cleanup: () => {
+            batchSignal?.removeEventListener('abort', onBatchAbort);
+            for (const item of definedItemSignals) {
+                item.removeEventListener('abort', onItemAbort);
+            }
+        },
+    };
+}
+
 async function ensureLocalModelReady(
     model: LocalTranslationModelId,
     signal: AbortSignal | undefined,
@@ -360,6 +398,25 @@ async function ensureLocalModelReady(
     if (unavailableModels?.has(model)) throw new Error('LOCAL_TRANSLATION_NOT_DOWNLOADED');
     const cachedUpdatedAt = readyModels.get(model);
     if (cachedUpdatedAt !== undefined) return cachedUpdatedAt;
+    if (typeof downloads.isModelReady === 'function') {
+        const linked = linkAbortSignals(lifetime, signal);
+        let fastResult: {ready: boolean; updatedAt?: number};
+        try {
+            fastResult = await raceWithAbort(
+                Promise.resolve().then(() => downloads.isModelReady!(model)),
+                linked.signal,
+            );
+        } finally {
+            linked.cleanup();
+        }
+        if (!fastResult.ready) {
+            unavailableModels?.add(model);
+            throw new Error('LOCAL_TRANSLATION_NOT_DOWNLOADED');
+        }
+        const updatedAt = fastResult.updatedAt ?? Date.now();
+        readyModels.set(model, updatedAt);
+        return updatedAt;
+    }
     const state = await readStatus(signal, lifetime);
     if (generation !== cancellationGeneration) throw createAbortError();
     syncReadyModels(state);
@@ -458,7 +515,7 @@ export async function translateLocalText(
     return raceWithAbort(queued, signal);
 }
 
-/** 单次排队执行一批本地翻译：连续同模型同语言项打包发往 Worker（OPUS 长度合批 / 混元编号合批），保留单会话安全与逐项取消隔离。 */
+/** 按子批（packed run 或单条）分别进出串行队列：连续同模型同语言项打包发往 Worker（含协作取消），子批间让位给 priority: 'interactive' 请求避免饥饿。 */
 export async function translateLocalBatch(
     requests: readonly LocalTranslationBatchItem[],
     options: LocalTranslationBatchOptions = {},
@@ -472,7 +529,7 @@ export async function translateLocalBatch(
         ?? (requests.some((item) => item.priority === 'interactive') ? 'interactive' : 'batch');
     activeTranslations++;
     clearIdleDispose();
-    const queued = runInTranslationQueue(async (): Promise<LocalTranslationBatchItemResult[]> => {
+    const runBatch = async (): Promise<LocalTranslationBatchItemResult[]> => {
         const results = new Array<LocalTranslationBatchItemResult>(requests.length);
         const unavailableModels = new Set<LocalTranslationModelId>();
         const recordItemError = (index: number, item: LocalTranslationBatchItem, error: unknown) => {
@@ -490,6 +547,10 @@ export async function translateLocalBatch(
         };
         const runSingleEntry = async (index: number, item: LocalTranslationBatchItem) => {
             const idField = item.id !== undefined ? {id: item.id} : {};
+            if (item.signal?.aborted) {
+                results[index] = {index, ...idField, success: false, cancelled: true, error: '本地翻译请求已取消'};
+                return;
+            }
             const linked = linkAbortSignals(batchSignal, item.signal);
             let itemLoadMs: number | undefined;
             try {
@@ -528,14 +589,13 @@ export async function translateLocalBatch(
                 index += 1;
                 continue;
             }
-            if (item.signal) {
-                await runSingleEntry(index, item);
-                index += 1;
-                continue;
-            }
             const meta = resolveBatchEntryMeta(item);
             if (meta.kind === 'direct' || item.text.startsWith(PACKED_LOCAL_BATCH_PREFIX)) {
-                await runSingleEntry(index, item);
+                await runInTranslationQueue(
+                    () => runSingleEntry(index, item),
+                    batchSignal,
+                    queuePriority,
+                );
                 index += 1;
                 continue;
             }
@@ -548,7 +608,7 @@ export async function translateLocalBatch(
             let cursor = index + 1;
             while (cursor < requests.length && run.length < maxItems) {
                 const next = requests[cursor]!;
-                if (next.signal) break;
+                if (next.signal?.aborted) break;
                 const nextMeta = resolveBatchEntryMeta(next);
                 if (nextMeta.kind === 'direct') break;
                 const candidate: PackableBatchEntry = {index: cursor, id: next.id, item: next, ...nextMeta};
@@ -558,52 +618,69 @@ export async function translateLocalBatch(
                 cursor += 1;
             }
             if (run.length === 1) {
-                await runSingleEntry(index, item);
+                await runInTranslationQueue(
+                    () => runSingleEntry(index, item),
+                    batchSignal,
+                    queuePriority,
+                );
                 index += 1;
                 continue;
             }
-            let updatedAt = 0;
-            try {
-                updatedAt = await ensureLocalModelReady(anchor.model, batchSignal, generation, lifetime, unavailableModels);
-                const response = await requestWorker({
-                    type: 'translate',
-                    model: anchor.model,
-                    text: PACKED_LOCAL_BATCH_PREFIX + JSON.stringify(run.map(entry => entry.item.text)),
-                    sourceLanguage: anchor.sourceLanguage,
-                    targetLanguage: anchor.targetLanguage,
-                    ...(anchor.item.format ? {format: anchor.item.format} : {}),
-                    ...(anchor.item.priority ? {priority: anchor.item.priority} : {}),
-                }, TRANSLATION_TIMEOUT_MS, batchSignal);
+            await runInTranslationQueue(async () => {
                 if (generation !== cancellationGeneration || batchSignal?.aborted) throw createAbortError();
-                const decoded = parsePackedBatchResult(response.result, run.length);
-                if (decoded) {
-                    if (response.loadMs !== undefined) options.onModelLoad?.(response.loadMs);
-                    run.forEach((entry, offset) => {
-                        const entryId = entry.id !== undefined ? {id: entry.id} : {};
-                        results[entry.index] = {
-                            index: entry.index,
-                            ...entryId,
-                            success: true,
-                            result: decoded[offset]!,
-                            ...(offset === 0 && response.loadMs !== undefined ? {loadMs: response.loadMs} : {}),
-                        };
-                    });
-                } else {
-                    for (const entry of run) await runSingleEntry(entry.index, entry.item);
+                const linkedRun = linkPackedRunSignals(batchSignal, run.map((entry) => entry.item.signal));
+                let updatedAt = 0;
+                try {
+                    updatedAt = await ensureLocalModelReady(anchor.model, linkedRun.signal, generation, lifetime, unavailableModels);
+                    const response = await requestWorker({
+                        type: 'translate',
+                        model: anchor.model,
+                        text: PACKED_LOCAL_BATCH_PREFIX + JSON.stringify(run.map(entry => entry.item.text)),
+                        sourceLanguage: anchor.sourceLanguage,
+                        targetLanguage: anchor.targetLanguage,
+                        ...(anchor.item.format ? {format: anchor.item.format} : {}),
+                        ...(anchor.item.priority ? {priority: anchor.item.priority} : {}),
+                    }, TRANSLATION_TIMEOUT_MS, linkedRun.signal);
+                    if (generation !== cancellationGeneration || batchSignal?.aborted) throw createAbortError();
+                    const decoded = parsePackedBatchResult(response.result, run.length);
+                    if (decoded) {
+                        if (response.loadMs !== undefined) options.onModelLoad?.(response.loadMs);
+                        run.forEach((entry, offset) => {
+                            const entryId = entry.id !== undefined ? {id: entry.id} : {};
+                            if (entry.item.signal?.aborted) {
+                                results[entry.index] = {index: entry.index, ...entryId, success: false, cancelled: true, error: '本地翻译请求已取消'};
+                                return;
+                            }
+                            results[entry.index] = {
+                                index: entry.index,
+                                ...entryId,
+                                success: true,
+                                result: decoded[offset]!,
+                                ...(offset === 0 && response.loadMs !== undefined ? {loadMs: response.loadMs} : {}),
+                            };
+                        });
+                    } else {
+                        for (const entry of run) await runSingleEntry(entry.index, entry.item);
+                    }
+                } catch (error) {
+                    handleModelUnavailableError(error, anchor.model, updatedAt, generation, linkedRun.signal, unavailableModels);
+                    if (generation !== cancellationGeneration || batchSignal?.aborted) throw createAbortError();
+                    if (linkedRun.allItemsAborted()) {
+                        for (const entry of run) recordItemError(entry.index, entry.item, error);
+                    } else if (isModelUnavailableError(error)) {
+                        for (const entry of run) recordItemError(entry.index, entry.item, error);
+                    } else {
+                        for (const entry of run) await runSingleEntry(entry.index, entry.item);
+                    }
+                } finally {
+                    linkedRun.cleanup();
                 }
-            } catch (error) {
-                handleModelUnavailableError(error, anchor.model, updatedAt, generation, batchSignal, unavailableModels);
-                if (generation !== cancellationGeneration || batchSignal?.aborted) throw createAbortError();
-                if (isModelUnavailableError(error)) {
-                    for (const entry of run) recordItemError(entry.index, entry.item, error);
-                } else {
-                    for (const entry of run) await runSingleEntry(entry.index, entry.item);
-                }
-            }
+            }, batchSignal, queuePriority);
             index = cursor;
         }
         return results;
-    }, batchSignal, queuePriority).finally(() => {
+    };
+    const queued = runBatch().finally(() => {
         activeTranslations--;
         scheduleIdleDispose();
     });

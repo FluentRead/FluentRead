@@ -191,6 +191,11 @@ function waitRetry(delay: number, signal: AbortSignal): Promise<void> {
   });
 }
 
+function isLoopbackHost(hostname: string): boolean {
+  const host = hostname.toLowerCase();
+  return host === 'localhost' || host === '127.0.0.1' || host === '[::1]' || host === '::1';
+}
+
 export const standaloneOpenAIExecution: OpenAICompatibleExecution = {
   async run(call) {
     const url = new URL(`${call.endpoint.baseURL.replace(/\/$/u, '')}/chat/completions`);
@@ -202,11 +207,12 @@ export const standaloneOpenAIExecution: OpenAICompatibleExecution = {
       ...call.headers,
       'user-agent': ['ai/7.0.165 ai-sdk-provider-utils/5.0.76', readRuntimeUserAgent(globalThis).toLowerCase()].filter(Boolean).join(' '),
     }).entries());
+    const baseRetryDelayMs = isLoopbackHost(url.hostname) ? 250 : 2000;
     const send = async (retry: number): Promise<string> => {
       try { return await attempt(call, url.toString(), headers); }
       catch (error) {
         if (!(error instanceof HttpFailure) || !error.isRetryable || retry >= call.maxRetries) throw error;
-        const delay = retryDelay(error, 2000 * 2 ** retry);
+        const delay = retryDelay(error, baseRetryDelayMs * 2 ** retry);
         if (delay === null) throw error;
         await waitRetry(delay, call.signal);
         return send(retry + 1);

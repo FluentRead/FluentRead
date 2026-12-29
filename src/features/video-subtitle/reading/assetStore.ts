@@ -59,6 +59,14 @@ async function readVerified(
         if (body) void body.cancel().catch(() => undefined);
         throw new Error(`Reading data response invalid: ${file.name}`);
     }
+    if (!verifyDigest) {
+        const buffer = await abortable(() => response.arrayBuffer(), signal);
+        active(signal);
+        if (buffer.byteLength !== file.size) {
+            throw new Error(`Reading data integrity mismatch: ${file.name}`);
+        }
+        return buffer;
+    }
     const bytes = new Uint8Array(file.size), reader = body.getReader();
     let offset = 0;
     try {
@@ -77,12 +85,10 @@ async function readVerified(
     if (offset !== file.size) {
         throw new Error(`Reading data integrity mismatch: ${file.name}`);
     }
-    if (verifyDigest) {
-        const digest = await computeSha256(bytes);
-        active(signal);
-        if (Array.from(digest, value => value.toString(16).padStart(2, '0')).join('') !== file.sha256) {
-            throw new Error(`Reading data integrity mismatch: ${file.name}`);
-        }
+    const digest = await computeSha256(bytes);
+    active(signal);
+    if (Array.from(digest, value => value.toString(16).padStart(2, '0')).join('') !== file.sha256) {
+        throw new Error(`Reading data integrity mismatch: ${file.name}`);
     }
     return bytes.buffer;
 }

@@ -27,7 +27,12 @@ import {
     isModelThinkingPreference,
     type ModelThinkingPreference,
 } from '@/src/core/config/modelThinking';
-import {applyModelThinkingPreference, isLocalQwenTranslation, type ModelThinkingProtocol} from './modelThinking';
+import {
+    applyModelThinkingPreference,
+    isLocalOpenAIService,
+    isLocalQwenTranslation,
+    type ModelThinkingProtocol,
+} from './modelThinking';
 import {
     buildClaudeSystemPayload,
     buildClaudeUserContent,
@@ -294,7 +299,15 @@ function withThinkingPreference(
         service,
         model,
         preference: currentModelThinking(current, service, preferenceModel, thinkingOverride),
+        localEndpoint: protocol === 'openai-chat' && isLocalOpenAIService(current, service),
     }).payload;
+}
+
+function hasLocalThinkingOverride(customFields?: Record<string, unknown>): boolean {
+    if (!customFields) return false;
+    return Object.hasOwn(customFields, 'think')
+        || Object.hasOwn(customFields, 'reasoning_effort')
+        || Object.hasOwn(customFields, 'chat_template_kwargs');
 }
 
 function isPlainRecord(value: unknown): value is Record<string, unknown> {
@@ -327,6 +340,10 @@ function finalizeThinkingPayload(
     // 此时不猜自动字段；用户在同一请求体中提供的 thinking/reasoning 仍会保留。
     if (Object.prototype.hasOwnProperty.call(payload, 'model')
         && customized.model !== payload.model) return customized;
+    // 本地服务若已由 customBody 显式指定思考控制字段，则跳过默认关闭注入避免互斥参数。
+    if (protocol === 'openai-chat'
+        && isLocalOpenAIService(current, service)
+        && hasLocalThinkingOverride(customFields)) return customized;
     const withThinking = withThinkingPreference(
         customized,
         current,
@@ -419,6 +436,7 @@ export function buildOpenAIChatPayload(request: TranslationTemplateRequest): Rec
 
     const payload: Record<string, unknown> = {
         'model': model,
+        ...(service === services.ollama ? {keep_alive: '15m'} : {}),
         ...(localDirect ? {temperature: 0} : {}),
         'messages': omitSystemRole
             ? [{'role': 'user', 'content': imageParts(imageInput, userContent, 'openai')}]

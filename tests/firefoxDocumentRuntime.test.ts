@@ -296,10 +296,11 @@ describe('Firefox and Safari shared DOM runtime', () => {
         await expect(send({type: 'STOP_SELECTION_TTS', ...route})).resolves.toEqual({success: true});
         expect(audios[1].pause).toHaveBeenCalledOnce();
         expect(notifications).toEqual([
+            {type: 'OFFSCREEN_BOOTSTRAPPED'},
             expect.objectContaining({...route, state: 'ended'}),
             expect.objectContaining({...route, state: 'stopped'}),
         ]);
-        expect(readLastError).toHaveBeenCalledTimes(2);
+        expect(readLastError).toHaveBeenCalledTimes(3);
     });
 
     it('uses same-origin extensionPageMessaging for Firefox MV2 when available with safe fallback and destroy fast-fail', async () => {
@@ -667,14 +668,14 @@ describe('offscreen 本地模型进度通知边界', () => {
         const op1 = send('FLUENT_READ_IMAGE_TRANSLATE_OFFSCREEN', {image: 'data:image/png;base64,AA==', sourceLanguage: 'en'});
         const op2 = send('FLUENT_READ_IMAGE_RENDER_PRE_RECOGNIZED_OFFSCREEN', {image: 'data:image/png;base64,AA==', sourceLanguage: 'en', regions: [{bbox: [1, 1, 10, 10], source: 'a', translation: 'b'}]});
         await vi.advanceTimersByTimeAsync(14_999);
-        expect(sent).toHaveLength(0);
+        expect(sent).toEqual([{type: 'OFFSCREEN_BOOTSTRAPPED'}]);
         await vi.advanceTimersByTimeAsync(1);
-        expect(sent).toEqual([{type: 'fluentReadOffscreenKeepAlive'}]);
+        expect(sent).toEqual([{type: 'OFFSCREEN_BOOTSTRAPPED'}, {type: 'fluentReadOffscreenKeepAlive'}]);
         // Settling one of two concurrent ops keeps the single heartbeat timer alive.
         gates[0].resolve({success: true});
         await op1;
         await vi.advanceTimersByTimeAsync(15_000);
-        expect(sent).toHaveLength(2);
+        expect(sent).toHaveLength(3);
         // Throwing sendMessage inside heartbeat does not break active operations.
         shouldThrow = true;
         await vi.advanceTimersByTimeAsync(15_000);
@@ -683,13 +684,13 @@ describe('offscreen 本地模型进度通知边界', () => {
         gates[1].reject(new Error('repair failed'));
         expect(await op2).toMatchObject({success: false});
         await vi.advanceTimersByTimeAsync(30_000);
-        expect(sent).toHaveLength(2);
+        expect(sent).toHaveLength(3);
         // pagehide clears an active timer immediately.
         const op3 = send('FLUENT_READ_AREA_TRANSLATE_OFFSCREEN', {image: 'data:image/png;base64,AA==', sourceLanguage: 'en', selection: {left: 0, top: 0, width: 10, height: 10, viewportWidth: 100, viewportHeight: 100}});
         await vi.advanceTimersByTimeAsync(0);
         page.dispatchEvent(new Event('pagehide'));
         await vi.advanceTimersByTimeAsync(30_000);
-        expect(sent).toHaveLength(2);
+        expect(sent).toHaveLength(3);
         gates[2].resolve({success: true});
         await op3;
         vi.useRealTimers();

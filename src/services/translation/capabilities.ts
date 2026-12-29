@@ -34,6 +34,11 @@ export function supportsNativeTranslationBatch(service: string): boolean {
     return isNativeBatchTranslationService(service);
 }
 
+/** 端侧翻译服务通过专用离屏批处理消息（LOCAL_TRANSLATE_BATCH / CHROME_TRANSLATE_BATCH）合批，不走远端原生 HTTP 协议。 */
+export function supportsOnDeviceTranslationBatch(service: string): boolean {
+    return service === services.chromeTranslator || service === services.localTranslation;
+}
+
 /**
  * 只有明确实现 string[] -> string[] 契约的 provider 才能接收批量 origin。
  * 部分免费 provider 和 AI SDK 会逐条执行并返回等长数组，这不等于一次原生 HTTP 合批。

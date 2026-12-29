@@ -846,7 +846,7 @@ export function createDocumentSegmentTranslator(
                     resolve();
                 };
                 releaseRamp = unlockRamp;
-                const processBatch = async (batch: DocumentSegment[], single: boolean, deadlineAt: number | undefined): Promise<void> => {
+                const processBatch = async (batch: DocumentSegment[], single: boolean, deadlineAt: number | undefined, allowProtectionSplit = true): Promise<void> => {
                     const requestTimeout = single ? singleRequestTimeout : batchRequestTimeout;
                     const preparedContext = discourse
                         ? prepareDiscourse(batch[0].id, batch.map(segment => segment.source))!.context
@@ -938,9 +938,11 @@ export function createDocumentSegmentTranslator(
                             return;
                         }
                         if (stopped) return;
-                        if (!single && batch.length > 1 && isOutputLengthLimitError(error)) {
-                            // 输出截断时二分拆批并下调会话批上限，不触发协议失效熔断。
-                            const partial = extractPartialBatchTranslations(error, batch.length);
+                        // 仅对 AI 多段的占位符损坏尝试一次拆批。丢弃未通过校验的结果，沿用原截止时间和保护规则。
+                        const protectionSplit = aiMultiSegment && allowProtectionSplit
+                            && (error as {code?: unknown} | null)?.code === 'GLOSSARY_PLACEHOLDER_INVALID';
+                        if (!single && batch.length > 1 && (protectionSplit || isOutputLengthLimitError(error))) {
+                            const partial = protectionSplit ? undefined : extractPartialBatchTranslations(error, batch.length);
                             const remaining = batch.filter((segment, index) => {
                                 if (streamedValues.has(segment.id)) return false;
                                 const preserved = partial?.[index];
@@ -949,16 +951,17 @@ export function createDocumentSegmentTranslator(
                                 return false;
                             });
                             if (partial && remaining.length < batch.length) reportProgress();
-                            dynamicItemLimit = Math.max(1, Math.min(dynamicItemLimit, Math.floor(batch.length / 2)));
+                            if (!protectionSplit) dynamicItemLimit = Math.max(1, Math.min(dynamicItemLimit, Math.floor(batch.length / 2)));
                             if (!remaining.length) return;
                             if (remaining.length === 1) {
                                 await runParallelFallback(remaining, deadlineAt);
                                 return;
                             }
                             const [left, right] = splitBatchForOutputLimit(remaining, segment => segment.source.length);
-                            await processBatch(left, false, deadlineAt);
+                            const canSplitAgain = allowProtectionSplit && !protectionSplit;
+                            await processBatch(left, false, deadlineAt, canSplitAgain);
                             if (stopped) return;
-                            await processBatch(right, false, deadlineAt);
+                            await processBatch(right, false, deadlineAt, canSplitAgain);
                             return;
                         }
                         if (untranslatedEcho(error) || (aiMultiSegment && invalidAIMultiSegment(error))) {

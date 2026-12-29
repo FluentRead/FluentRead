@@ -2368,6 +2368,33 @@ describe('document translation batch profiles and AI slow-start ramp', () => {
         expect(mocks.translateTextBatch.mock.calls.map(([batch]) => batch.length)).toEqual([2, 10, 12, 2]);
     });
 
+    it('revalidates both halves after a damaged placeholder without reusing invalid partials or shrinking later batches', async () => {
+        const segments = Array.from({length: 24}, (_, id) => ({id, source: `row-${String(id).padStart(2, '0')}`}));
+        const translate = reader();
+        mocks.translateTextBatch.mockRejectedValueOnce(Object.assign(new Error('bad marker'), {
+            code: 'GLOSSARY_PLACEHOLDER_INVALID', partialTranslations: Array(12).fill('unverified'),
+        }));
+        const result = await translate(segments, {fileName: 'guide.pdf', batchConcurrency: 1});
+        expect(mocks.translateTextBatch.mock.calls.map(([batch]) => batch.length)).toEqual([12, 6, 6, 12]);
+        expect(result).toEqual(segments.map(segment => `译 ${segment.source}`));
+    });
+
+    it.each([
+        ['GLOSSARY_PLACEHOLDER_INVALID', true, 4, 2],
+        ['GLOSSARY_PLACEHOLDER_INVALID', true, 1, 1],
+        ['GLOSSARY_PLACEHOLDER_INVALID', false, 4, 1],
+        ['PRIVACY_RESTORE_FAILED', true, 4, 1],
+        ['PRIVACY_CONTENT_BLOCKED', true, 4, 1],
+    ] as const)('stops on %s (AI=%s, size=%i) without unbounded retries or publishing damaged text', async (code, ai, length, calls) => {
+        const translate = reader(ai);
+        const onSegment = vi.fn();
+        mocks.translateTextBatch.mockRejectedValue(Object.assign(new Error('invalid'), {code}));
+        const segments = Array.from({length}, (_, id) => ({id, source: `slot-${id}`}));
+        await expect(translate(segments, {fileName: 'guide.pdf', onSegment})).rejects.toThrow('invalid');
+        expect(mocks.translateTextBatch).toHaveBeenCalledTimes(calls);
+        expect(onSegment).not.toHaveBeenCalled();
+    });
+
     it.each(['native', 'anchor', 'single worker', 'other page', 'section context', 'retranslate'])(
         'keeps the existing batch profile for %s', async mode => {
             const segments = Array.from({length: 12}, (_, id) => ({id, source: `line-${id}`}));

@@ -4,7 +4,7 @@ import {dirname} from 'node:path';
 
 import JSZip from 'jszip';
 import {SaxesParser} from 'saxes';
-import {PDFDocument, PDFImage} from 'pdf-lib';
+import {PDFDocument, PDFImage, StandardFonts} from 'pdf-lib';
 import {afterAll, beforeAll, describe, expect, it, vi} from 'vitest';
 
 import {
@@ -19,6 +19,7 @@ import {
     parseDocumentFile,
     type PdfPageRasterizer,
 } from '@/src/features/document-translation/services/binary';
+import {pdfOverlayBlocks} from '@/src/features/document-translation/core/pdfBlockFit';
 import {pdfPagesNeedingOcr} from '@/src/features/document-translation/services/pdfOcr';
 import {configurePdfResources, getPdfResources} from '@/src/features/document-translation/services/pdfResources';
 
@@ -73,6 +74,30 @@ function copyArrayBuffer(bytes: Uint8Array): ArrayBuffer {
 }
 
 describe('binary document translation formats', () => {
+    it('keeps a multiline structured listing in the original PDF without skipping surrounding text', async () => {
+        const pdf = await PDFDocument.create();
+        const page = pdf.addPage([612, 792]);
+        const font = await pdf.embedFont(StandardFonts.Courier);
+        const before = 'Choose a color for the room. You can give each room a name.';
+        const after = 'A different color can be selected later.';
+        page.drawText(before, {x: 64, y: 720, font, size: 11, maxWidth: 330, lineHeight: 13});
+        const listing = ['{', '  "color": "deep blue",', '  "rooms": [', '    { "name": "studio", "lights": 3 }', '  ]', '}'];
+        listing.forEach((line, i) => page.drawText(line, {x: 85, y: 670 - i * 12, font, size: 10}));
+        page.drawText(after, {x: 64, y: 560, font, size: 11});
+        const bytes = await pdf.save();
+        const original = bytes.slice();
+        const parsed = await parseBinaryDocument('colors.pdf', bytes);
+        if (parsed.binary?.kind !== 'pdf') throw new Error('Expected PDF');
+        const {blocks, segmentIndexes} = parsed.binary.pages[0];
+        expect(parsed.segments.map(segment => segment.source)).toEqual([before, after]);
+        expect(segmentIndexes).toEqual([0, 1]);
+        expect(pdfOverlayBlocks(parsed.binary.pages[0]).map(({block}) => block.segmentIndex)).toEqual([0, 1]);
+        const code = blocks.slice(1, -1);
+        expect(code.map(block => block.source).join('').replace(/\s/gu, '')).toBe(listing.join('').replace(/\s/gu, ''));
+        expect(code.every(block => block.preserveSource && block.segmentIndex === -1)).toBe(true);
+        expect(bytes).toEqual(original);
+    });
+
     it('detects unlabelled JPEG bytes and checks cancellation after loading the PDF source before rasterization', async () => {
         const parsed = await parseBinaryDocument('sample.pdf', loadBytes('sample.pdf'));
         const translations = parsed.segments.map(() => '完整译文');

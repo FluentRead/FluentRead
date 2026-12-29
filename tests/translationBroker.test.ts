@@ -2937,8 +2937,9 @@ describe('translation broker', () => {
         const firstResponse = deferred<string | string[]>();
         const recoveryResponse = deferred<string>();
         let recoverySignal: AbortSignal | undefined;
+        const summaryResponse = deferred<string>();
         mocks.service.mockImplementation((message: {summaryPrompt?: string; pageContext?: string; abortSignal: AbortSignal}) => {
-            if (message.summaryPrompt) return Promise.resolve(englishPageSummary);
+            if (message.summaryPrompt) return mode === 'multi-segment' ? summaryResponse.promise : Promise.resolve(englishPageSummary);
             if (message.pageContext) return firstResponse.promise;
             recoverySignal = message.abortSignal;
             return recoveryResponse.promise;
@@ -2972,6 +2973,8 @@ describe('translation broker', () => {
         expect(waiterFailure).toHaveBeenCalledWith(expect.objectContaining({name: 'AbortError'}));
         expect(waiterSuccess).not.toHaveBeenCalled();
         expect(mocks.service.mock.calls.filter(([message]) => !message.summaryPrompt)).toHaveLength(2);
+        summaryResponse.resolve(englishPageSummary);
+        await flushMicrotasks(20);
     });
 
     it('污染单条槽协议缓存整包无上下文复验后接受合法长扩写，不再逐槽软恢复', async () => {
@@ -3391,6 +3394,15 @@ describe('translation broker', () => {
             ambiguity: 'Evidence only.',
             evidence: [{kind: 'nearby', blockId: '1', section: '1:Overview', position: 'block 1', source: 'Intro.'}],
         });
+
+        // 冷首包不阻塞等待摘要，后台完成后复用同一摘要的后续批次与单段悬浮共享持久缓存。
+        await expect(translateWithCache({
+            origin: ['Warm up summary.'],
+            pageContext,
+            discourseContext,
+            aiMultiSegment: true,
+        })).resolves.toEqual(['Warm up summary.']);
+        await flushMicrotasks(20);
 
         await expect(translateWithCache({
             origin: ['Cache warming reduces latency.', 'Batch requests share context.', 'Cache warming reduces latency.'],

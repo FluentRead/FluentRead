@@ -532,9 +532,9 @@ describe('local TTS worker device fallback', () => {
             const wasmScope = await start();
             const response = await send(wasmScope, {requestId: 61, type: 'synthesize', device: 'wasm', text: 'One. Two.'}, 1);
             expect(response.success).toBe(true);
-            expect(mocks.paceLocalInitialization).toHaveBeenCalledWith(expect.any(Function), {});
+            expect(mocks.paceLocalInitialization).toHaveBeenCalledWith(expect.any(Function), {maxRestMs: 48});
             expect(mocks.paceLocalInference.mock.calls[0][1]).toEqual({skipRest: true});
-            expect(mocks.paceLocalInference.mock.calls[1][1]).toEqual({});
+            expect(mocks.paceLocalInference.mock.calls[1][1]).toEqual({maxRestMs: 48});
             const wav = new DataView(response.audio as ArrayBuffer);
             expect(wav.getInt16(46, true)).toBe(-32768);
             expect(wav.getInt16(48, true)).toBe(32767);
@@ -748,5 +748,125 @@ describe('local TTS worker device fallback', () => {
         const workerScope = await start();
         const ready = await send(workerScope, {requestId: 93, type: 'prepare', device: 'wasm'}, 1);
         expect(ready).toMatchObject({requestId: 93, success: true, backend: 'wasm'});
+    });
+
+    it('caches phrase/chunk phonemes in bounded 512-entry LRU and bypasses model.stream on repeat', async () => {
+        mocks.probeWebGpu.mockResolvedValue({available: false});
+        const tokenizer = vi.fn((phonemes: string) => ({input_ids: [phonemes.length]}));
+        const generateFromIds = vi.fn(async () => ({audio: new Float32Array([0.2, 0.3]), sampling_rate: 24_000}));
+        let streamCalls = 0;
+        const model = {
+            tokenizer,
+            generate_from_ids: generateFromIds,
+            stream: vi.fn(async function* (text: string) {
+                streamCalls += 1;
+                if (text === 'no-phonemes') {
+                    yield {text, audio: {audio: new Float32Array([0.2]), sampling_rate: 24_000}};
+                    return;
+                }
+                yield {text, phonemes: `ph:${text}`, audio: {audio: new Float32Array([0.2, 0.3]), sampling_rate: 24_000}};
+            }),
+            model: {dispose: vi.fn()},
+        };
+        mocks.fromPretrained.mockResolvedValueOnce(model);
+        const workerScope = await start();
+        let count = 0;
+        const first = await send(workerScope, {requestId: 100, type: 'synthesize', device: 'wasm', text: 'p0'}, ++count);
+        expect(first.success).toBe(true);
+        expect(streamCalls).toBe(1);
+        expect(generateFromIds).not.toHaveBeenCalled();
+
+        // Repeat hits phoneme LRU cache and invokes tokenizer + generate_from_ids without model.stream.
+        const hit = await send(workerScope, {requestId: 101, type: 'synthesize', device: 'wasm', text: 'p0'}, ++count);
+        expect(hit.success).toBe(true);
+        expect(streamCalls).toBe(1);
+        expect(tokenizer).toHaveBeenCalledWith('ph:p0', {truncation: true});
+        expect(generateFromIds).toHaveBeenCalledTimes(1);
+
+        // Missing phonemes disables caching for that segment.
+        await send(workerScope, {requestId: 102, type: 'synthesize', device: 'wasm', text: 'no-phonemes'}, ++count);
+        const beforeMiss = streamCalls;
+        await send(workerScope, {requestId: 103, type: 'synthesize', device: 'wasm', text: 'no-phonemes'}, ++count);
+        expect(streamCalls).toBe(beforeMiss + 1);
+
+        // Evict p0 after filling 512 newer entries (batch directly via postMessage listener to avoid 512x50ms waitFor polling).
+        const waitCount = (target: number) => new Promise<void>((resolve) => {
+            if (workerScope.postMessage.mock.calls.length >= target) { resolve(); return; }
+            const orig = workerScope.postMessage.getMockImplementation() as ((...args: unknown[]) => unknown) | undefined;
+            workerScope.postMessage.mockImplementation((...args: unknown[]) => {
+                orig?.(...args);
+                if (workerScope.postMessage.mock.calls.length >= target) {
+                    if (orig) workerScope.postMessage.mockImplementation(orig);
+                    resolve();
+                }
+            });
+        });
+        for (let i = 1; i <= 512; i += 1) {
+            workerScope.onmessage?.({data: {requestId: 200 + i, type: 'synthesize', device: 'wasm', text: `p${i}`}} as MessageEvent);
+        }
+        count += 512;
+        await waitCount(count);
+        const beforeEvicted = streamCalls;
+        await send(workerScope, {requestId: 900, type: 'synthesize', device: 'wasm', text: 'p0'}, ++count);
+        expect(streamCalls).toBe(beforeEvicted + 1);
+
+        // Multi-threaded WASM load failure locks single-thread inference and emits retryWithCpu.
+        mocks.localHighThroughputWasmThreads.mockReturnValue(4);
+        mocks.fromPretrained.mockRejectedValueOnce(new Error('pthread spawn failed'));
+        const mtFailScope = await start();
+        const mtRes = await send(mtFailScope, {requestId: 1, type: 'prepare', device: 'wasm'}, 1);
+        expect(mtRes).toMatchObject({success: false, retryWithCpu: true});
+        mocks.localHighThroughputWasmThreads.mockReset();
+
+        // Defensive edge paths: probe rejection, trimmed chunk text, empty text, GPU synthesize-stream retry, dispose when idle, invalid messages.
+        mocks.probeWebGpu.mockRejectedValueOnce(new Error('probe boom'));
+        mocks.fromPretrained.mockResolvedValueOnce(modelFrom(async function* () {
+            yield {text: '  Alpha.  ', audio: {audio: new Float32Array([0.3, -0.3]), sampling_rate: 24_000}};
+        }));
+        const edgeScope = await start();
+        edgeScope.onmessage?.({data: {}} as MessageEvent);
+        const badReq = await send(edgeScope, {requestId: 1, type: 'bogus'}, 1);
+        expect(badReq.success).toBe(false);
+        const disposedIdle = await send(edgeScope, {requestId: 2, type: 'dispose'}, 2);
+        expect(disposedIdle.success).toBe(true);
+        const emptyRes = await send(edgeScope, {requestId: 3, type: 'synthesize', text: '   '}, 3);
+        expect(emptyRes.success).toBe(false);
+        const trimmedRes = await send(edgeScope, {requestId: 4, type: 'synthesize', text: 'Alpha.'}, 4);
+        expect(trimmedRes.success).toBe(true);
+
+        // GPU failure inside synthesize-stream emits retryWithCpu: true.
+        mocks.probeWebGpu.mockResolvedValueOnce({available: true});
+        mocks.fromPretrained.mockResolvedValueOnce(modelFrom(async function* () {
+            throw new Error('gpu stream boom');
+        }));
+        const gpuStreamScope = await start();
+        const gpuStreamErr = await send(gpuStreamScope, {requestId: 1, type: 'synthesize-stream', text: 'hello'}, 1);
+        expect(gpuStreamErr).toMatchObject({success: false, retryWithCpu: true});
+
+        // Cancelling synthesize-stream and synthesize mid-iteration invokes stream.return?.() safely even if it rejects.
+        mocks.probeWebGpu.mockResolvedValueOnce({available: false});
+        const cancelStreamScope = await start();
+        let activeId = 1;
+        mocks.fromPretrained.mockResolvedValueOnce(modelFrom((() => ({
+            [Symbol.asyncIterator]() {
+                return {
+                    async next() {
+                        cancelStreamScope.onmessage?.({data: {requestId: activeId, type: 'cancel'}} as MessageEvent);
+                        return {done: false, value: {text: 'a', audio: {audio: new Float32Array([0.1]), sampling_rate: 24_000}}};
+                    },
+                    return() {
+                        return Promise.reject(new Error('return failed'));
+                    },
+                };
+            },
+        })) as unknown as () => AsyncGenerator<unknown>));
+        const cancelledStream = await send(cancelStreamScope, {requestId: 1, type: 'synthesize-stream', device: 'wasm', text: 'hello'}, 1);
+        expect(cancelledStream).toMatchObject({success: false, cancelled: true});
+        activeId = 2;
+        const cancelledSynth = await send(cancelStreamScope, {requestId: 2, type: 'synthesize', device: 'wasm', text: 'hello'}, 2);
+        expect(cancelledSynth).toMatchObject({success: false, cancelled: true});
+        await Promise.resolve();
+        await Promise.resolve();
+        await new Promise((resolve) => setTimeout(resolve, 0));
     });
 });

@@ -232,12 +232,12 @@ describe('Wave 0+1 Heavy Compute: Local AI Threading & Cooperative Pacer Helpers
     it('selects WebGPU skipRest, multicore cooperative yield, and high-throughput WASM threads safely', async () => {
         expect(localCooperativePacerOptions(true, 2)).toEqual({skipRest: true});
         expect(localCooperativePacerOptions(false, 8)).toEqual({maxRestMs: 16});
-        expect(localCooperativePacerOptions(false, 4)).toEqual({});
-        expect(localCooperativePacerOptions(false, Number.NaN)).toEqual({});
+        expect(localCooperativePacerOptions(false, 4)).toEqual({maxRestMs: 48});
+        expect(localCooperativePacerOptions(false, Number.NaN)).toEqual({maxRestMs: 48});
         vi.stubGlobal('navigator', {hardwareConcurrency: 8, deviceMemory: 8});
         expect(localCooperativePacerOptions(false)).toEqual({maxRestMs: 16});
         vi.stubGlobal('navigator', undefined);
-        expect(localCooperativePacerOptions(false)).toEqual({});
+        expect(localCooperativePacerOptions(false)).toEqual({maxRestMs: 48});
         vi.stubGlobal('crossOriginIsolated', true);
         vi.stubGlobal('SharedArrayBuffer', class {});
         expect(localHighThroughputWasmThreads()).toBe(1);
@@ -502,7 +502,7 @@ describe('Wave 0+1 Heavy Compute: Image / Manga Transferables & GPU Resize', () 
         const patch = {image: new Float32Array(3 * 64 * 64), mask: new Float32Array(64 * 64), width: 64, height: 64};
         const req = client.request<Float32Array>({type: 'inpaint', patch});
         await vi.waitFor(() => expect(postMessage).toHaveBeenCalledOnce());
-        expect(postMessage.mock.calls[0]?.[1]).toEqual([patch.image.buffer]);
+        expect(postMessage.mock.calls[0]?.[1]).toEqual([patch.image.buffer, patch.mask.buffer]);
         const msg = postMessage.mock.calls[0]![0];
         worker.onmessage({data: {requestId: msg.requestId, success: true, result: new Float32Array(3)} as MangaInferenceResponse});
         await expect(req).resolves.toBeInstanceOf(Float32Array);

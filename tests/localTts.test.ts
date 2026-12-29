@@ -451,36 +451,43 @@ describe('local TTS offscreen worker owner', () => {
         worker.reply({requestId:worker.lastMessage.requestId,success:true,audio:new ArrayBuffer(4)});await first;
         const idle=timers.mock.calls.at(-1)!;expect(idle[1]).toBe(120_000);
         const firstId=worker.lastMessage.requestId;
-        if(phase==='cache')check.mockImplementationOnce(()=>new Promise<boolean>(resolve=>{finishCheck=resolve;}));
+        if(phase==='cache'){
+            // 冷启动未预热时校验缓存期间到达的旧空闲回调必须被忽略。
+            owner.disposeLocalTtsWorker();
+            check.mockImplementationOnce(()=>new Promise<boolean>(resolve=>{finishCheck=resolve;}));
+            const next=owner.synthesizeLocalTts('next','en-US','auto');
+            (idle[0] as ()=>void)();
+            finishCheck(true);
+            const nextWorker=await ownerWorkerAt(1);
+            nextWorker.reply({requestId:nextWorker.lastMessage.requestId,success:true,audio:new ArrayBuffer(4)});
+            await expect(next).resolves.toMatchObject({contentType:'audio/wav'});
+            owner.disposeLocalTtsWorker();timers.mockRestore();
+            return;
+        }
         const next=owner.synthesizeLocalTts('next','en-US','auto');
-        if(phase==='worker')await vi.waitFor(()=>expect(worker.lastMessage.requestId).toBeGreaterThan(firstId));
-        (idle[0] as ()=>void)();expect(worker.terminated).toBe(false);
-        if(phase==='cache')finishCheck(true);
         await vi.waitFor(()=>expect(worker.lastMessage.requestId).toBeGreaterThan(firstId));
+        (idle[0] as ()=>void)();expect(worker.terminated).toBe(false);
+        expect(check).toHaveBeenCalledTimes(1);
         worker.reply({requestId:worker.lastMessage.requestId,success:true,audio:new ArrayBuffer(4)});
         await expect(next).resolves.toMatchObject({contentType:'audio/wav'});
         owner.disposeLocalTtsWorker();timers.mockRestore();
     });
 
-    it('新请求开始校验缓存时撤销旧回收计时，迟到的校验继续使用暖Worker', async () => {
+    it('新请求开始校验缓存时撤销旧回收计时，暖Worker跳过重复缓存校验', async () => {
         vi.useFakeTimers();
         vi.stubGlobal('navigator', {});
-        let checked!: (value: boolean) => void;
-        const deferredCheck = new Promise<boolean>(resolve => {checked = resolve;});
-        const cacheCheck = vi.fn(async () => true).mockImplementationOnce(async () => true)
-            .mockImplementationOnce(() => deferredCheck);
+        const cacheCheck = vi.fn(async () => true);
         const owner = await loadLocalTtsOwner({isLocalTtsModelCached: cacheCheck});
         const first = owner.synthesizeLocalTts('first', 'en-US', 'auto');
         const worker = await ownerWorkerAt(0);
         worker.reply({requestId: worker.lastMessage.requestId, success: true, audio: new ArrayBuffer(4)});
         await first;
+        expect(cacheCheck).toHaveBeenCalledTimes(1);
         const firstId = worker.lastMessage.requestId;
         await vi.advanceTimersByTimeAsync(119_999);
         const next = owner.synthesizeLocalTts('next', 'en-US', 'auto');
-        expect(vi.getTimerCount()).toBe(0);
-        await vi.advanceTimersByTimeAsync(120_001);
-        expect(worker.terminated).toBe(false);
-        checked(true);
+        // 暖 Worker 跳过重复 CacheStorage 检查并直接发往现有 Worker，同时撤销旧空闲回收计时。
+        expect(cacheCheck).toHaveBeenCalledTimes(1);
         await vi.waitFor(() => expect(worker.lastMessage.requestId).toBeGreaterThan(firstId));
         expect(LocalTtsOwnerFakeWorker.instances).toHaveLength(1);
         worker.reply({requestId: worker.lastMessage.requestId, success: true, audio: new ArrayBuffer(4)});
@@ -627,16 +634,14 @@ describe('local TTS offscreen worker owner', () => {
     it('invalidates a hanging cache read on disposal, ignores its late failure and permits a fresh request', async () => {
         let fail!: (error: Error) => void;
         const status = new Promise<boolean>((_resolve, reject) => {fail = reject;});
-        const cache = vi.fn(() => status).mockResolvedValueOnce(true).mockImplementationOnce(() => status).mockResolvedValue(true);
+        const cache = vi.fn(() => status).mockImplementationOnce(() => status).mockResolvedValue(true);
         const owner = await loadLocalTtsOwner({isLocalTtsModelCached: cache});
-        const first = owner.synthesizeLocalTts('first', 'en-US', 'auto');
-        const worker = await ownerWorkerAt(0);worker.reply({requestId:worker.lastMessage.requestId,success:true,audio:new ArrayBuffer(4)});await first;
         const old = owner.synthesizeLocalTts('old', 'en-US', 'auto');
         const canceled = expect(old).rejects.toMatchObject({name:'AbortError'});
         owner.disposeLocalTtsWorker();await canceled;
         fail(new Error('late cache failure'));await Promise.resolve();
         const fresh = owner.synthesizeLocalTts('fresh', 'en-US', 'auto');
-        const next = await ownerWorkerAt(1);next.reply({requestId:next.lastMessage.requestId,success:true,audio:new ArrayBuffer(4)});
+        const next = await ownerWorkerAt(0);next.reply({requestId:next.lastMessage.requestId,success:true,audio:new ArrayBuffer(4)});
         await expect(fresh).resolves.toMatchObject({contentType:'audio/wav'});
     });
 
@@ -733,6 +738,14 @@ describe('local TTS offscreen worker owner', () => {
         complete();
         await expect(prepared).resolves.toMatchObject({warm: false});
         await owner.removeLocalTtsModel();
+        await expect(owner.prepareLocalTtsModel(false, undefined, undefined, {preference: 'mirror', customMirrorUrl: 'https://mirror.example/'})).resolves.toMatchObject({warm: false});
+        const {sharedLocalModelResidency} = await import('@/src/shared/onnx/modelResidency');
+        const first = owner.synthesizeLocalTts('residency-test', 'en-US', 'auto');
+        const worker = await ownerWorkerAt(0);
+        worker.reply({requestId: worker.lastMessage.requestId, success: true, audio: new ArrayBuffer(4), backend: 'wasm'});
+        await first;
+        sharedLocalModelResidency.evictIdle(0);
+        expect(worker.terminated).toBe(true);
         expect(cache).toHaveBeenCalledWith(progress);
     });
 
@@ -883,6 +896,11 @@ describe('local TTS offscreen worker owner', () => {
         expect(cpuWorker.lastMessage).toMatchObject({type: 'synthesize', text: 'gpu-hang', device: 'wasm'});
         cpuWorker.reply({requestId: cpuWorker.lastMessage.requestId, success: true, audio: new ArrayBuffer(8), backend: 'wasm'});
         await expect(next).resolves.toMatchObject({backend: 'wasm'});
+        // Subsequent utterance after sessionGpuUnavailable skips GPU probe directly with device: 'wasm'.
+        const nextCpu = owner.synthesizeLocalTts('after-gpu-fail', 'en-US', 'auto');
+        await vi.waitFor(() => expect(cpuWorker.lastMessage).toMatchObject({type: 'synthesize', text: 'after-gpu-fail', device: 'wasm'}));
+        cpuWorker.reply({requestId: cpuWorker.lastMessage.requestId, success: true, audio: new ArrayBuffer(8), backend: 'wasm'});
+        await expect(nextCpu).resolves.toMatchObject({backend: 'wasm'});
         owner.disposeLocalTtsWorker();
         expect(vi.getTimerCount()).toBe(0);
     });
@@ -1063,8 +1081,8 @@ describe('local TTS offscreen worker owner', () => {
         const shortReplay = await owner.synthesizeLocalTtsWavStream('Short cached', 'en-US', 'auto', vi.fn());
         expect(shortReplay.samplingRate).toBe(24_000);
 
-        const bigStream = owner.synthesizeLocalTtsWavStream('Oversize stream', 'en-US', 'auto', vi.fn());
         const beforeBigId = worker.lastMessage.requestId as number;
+        const bigStream = owner.synthesizeLocalTtsWavStream('Oversize stream', 'en-US', 'auto', vi.fn());
         await vi.waitFor(() => expect(worker.lastMessage.requestId).toBeGreaterThan(beforeBigId));
         const bigId = worker.lastMessage.requestId as number;
         worker.reply({requestId: bigId, success: true, chunk: true, chunkIndex: 0, audio: makeWav(17 * 1024 * 1024), samplingRate: 24_000, backend: 'wasm'});
@@ -1084,8 +1102,8 @@ describe('local TTS offscreen worker owner', () => {
         worker.reply({requestId: worker.lastMessage.requestId, success: true, done: true, backend: 'wasm'});
         await expect(emptyStream).rejects.toThrow('本地 TTS 未返回音频');
 
-        const blankStream = owner.synthesizeLocalTtsWavStream('   ', 'en-US', 'auto', vi.fn());
         const beforeBlankId = worker.lastMessage.requestId as number;
+        const blankStream = owner.synthesizeLocalTtsWavStream('   ', 'en-US', 'auto', vi.fn());
         await vi.waitFor(() => expect(worker.lastMessage.requestId).toBeGreaterThan(beforeBlankId));
         worker.reply({requestId: worker.lastMessage.requestId, success: false, error: '本地 TTS 文本为空'});
         await expect(blankStream).rejects.toThrow('本地 TTS 文本为空');
@@ -1232,6 +1250,11 @@ describe('local TTS offscreen worker owner', () => {
         expect(await callRoute(streamRoutes, {
             type: 'PLAY_SELECTION_TTS', tabId: 1, clientRequestId: 'play-stream-1', playbackToken: tokStream, offscreenAudioId: streamHandleId, contentType: 'audio/wav',
         })).toEqual({success: true});
+        // Double-claim of already-claimed stream handle is rejected while handle remains readable for background caching.
+        const tokStreamDup = await reserveToken(streamRoutes, 'play-stream-dup');
+        expect(await callRoute(streamRoutes, {
+            type: 'PLAY_SELECTION_TTS', tabId: 1, clientRequestId: 'play-stream-dup', playbackToken: tokStreamDup, offscreenAudioId: streamHandleId, contentType: 'audio/wav',
+        })).toMatchObject({success: false, errorCode: 'offscreen-audio-missing'});
         expect(streamControllers[0].appendChunk).toHaveBeenCalledTimes(2);
         emitChunk({audio: makeWav(3), samplingRate: 24_000, durationSeconds: 0.5, chunkIndex: 3, voice: 'zf_001', timings: [{startChar: 4, endChar: 8, startTime: 1, endTime: 1.5}]});
         emitChunk({audio: makeWav(3), samplingRate: 24_000, durationSeconds: 0.5, chunkIndex: 4, voice: 'zf_001'});

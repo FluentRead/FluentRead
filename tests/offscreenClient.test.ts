@@ -2,6 +2,7 @@ import {afterEach, describe, expect, it, vi} from 'vitest';
 import {
     chromeOffscreenClient,
     createOffscreenClient,
+    OFFSCREEN_BOOTSTRAPPED_MESSAGE_TYPE,
     OFFSCREEN_READY_MESSAGE_TYPE,
     type OffscreenDocumentApi,
     type OffscreenRuntimeApi,
@@ -1590,5 +1591,101 @@ describe('Offscreen platform client', () => {
         expect(client.getDocumentEpoch()).toBe(0);
         await expect(client.send({type: 'FIRST'})).resolves.toEqual({success: true, generation: 3});
         expect(client.getDocumentEpoch()).toBeGreaterThan(1);
+    });
+
+    it('resolves waitForReceiver immediately on OFFSCREEN_BOOTSTRAPPED push handshake and cleans up listener', async () => {
+        const listeners = new Set<(message: unknown) => void>();
+        const addListener = vi.fn((fn: (message: unknown) => void) => { listeners.add(fn); });
+        const removeListener = vi.fn((fn: (message: unknown) => void) => { listeners.delete(fn); });
+        const sendMessage = vi.fn((message: unknown, callback: (response: unknown) => void) => {
+            if ((message as {type?: unknown})?.type === OFFSCREEN_READY_MESSAGE_TYPE) {
+                // Keep READY polling pending so only OFFSCREEN_BOOTSTRAPPED resolves promptly
+                return;
+            }
+            callback({success: true});
+        });
+        const runtime: OffscreenRuntimeApi = {
+            getContexts: vi.fn(async () => []),
+            onMessage: {addListener, removeListener},
+            sendMessage,
+        };
+        const createDocument = vi.fn(async () => {
+            // Emit unrelated message first (ignored), then push-ready bootstrap
+            for (const fn of [...listeners]) fn({type: 'UNRELATED'});
+            for (const fn of [...listeners]) fn({type: OFFSCREEN_BOOTSTRAPPED_MESSAGE_TYPE});
+        });
+        const client = createOffscreenClient({
+            getRuntime: () => runtime,
+            getOffscreen: () => ({createDocument}),
+        });
+
+        await client.ensureDocument();
+        expect(addListener).toHaveBeenCalledOnce();
+        expect(removeListener).toHaveBeenCalledOnce();
+        expect(listeners.size).toBe(0);
+
+        // Sending immediately after bootstrap hits the ready fast path without re-querying contexts
+        await expect(client.send({type: 'FAST_MSG'})).resolves.toEqual({success: true});
+        expect(runtime.getContexts).toHaveBeenCalledTimes(1);
+
+        // Cleanup failures during removeListener are isolated
+        const brokenRuntime: OffscreenRuntimeApi = {
+            getContexts: vi.fn(async () => []),
+            onMessage: {
+                addListener: (fn) => { listeners.add(fn); },
+                removeListener: () => { throw new Error('listener detached'); },
+            },
+            sendMessage: (message, callback) => {
+                if ((message as {type?: unknown})?.type === OFFSCREEN_READY_MESSAGE_TYPE) {
+                    callback({success: true, ready: true});
+                }
+            },
+        };
+        const brokenClient = createOffscreenClient({
+            getRuntime: () => brokenRuntime,
+            getOffscreen: () => ({createDocument: vi.fn(async () => undefined)}),
+        });
+        await expect(brokenClient.ensureDocument()).resolves.toBeUndefined();
+
+        // Covers bootstrap arriving mid-READY response, mid-READY error, and external abort during bootstrap wait
+        let pendingReadyCb: ((res: unknown) => void) | undefined;
+        let runtimeErr: {message?: string} | undefined;
+        const midRuntime: OffscreenRuntimeApi = {
+            get lastError() { return runtimeErr; },
+            getContexts: vi.fn(async () => []),
+            onMessage: {addListener: (fn) => { listeners.add(fn); }, removeListener: (fn) => { listeners.delete(fn); }},
+            sendMessage: (message, callback) => {
+                if ((message as {type?: unknown})?.type === OFFSCREEN_READY_MESSAGE_TYPE) pendingReadyCb = callback;
+            },
+        };
+        const midClient = createOffscreenClient({
+            getRuntime: () => midRuntime,
+            getOffscreen: () => ({createDocument: vi.fn(async () => undefined)}),
+        });
+        const midEnsure = midClient.ensureDocument();
+        await vi.waitFor(() => expect(pendingReadyCb).toBeTypeOf('function'));
+        // Advance epoch via empty hasDocument check before OFFSCREEN_BOOTSTRAPPED arrives
+        await expect(midClient.hasDocument()).resolves.toBe(false);
+        for (const fn of [...listeners]) fn({type: OFFSCREEN_BOOTSTRAPPED_MESSAGE_TYPE});
+        pendingReadyCb!({success: true, ready: true});
+        await expect(midEnsure).resolves.toBeUndefined();
+
+        const abortListeners = new Set<(message: unknown) => void>();
+        const abortRuntime: OffscreenRuntimeApi = {
+            getContexts: vi.fn(async () => []),
+            onMessage: {addListener: (fn) => { abortListeners.add(fn); }, removeListener: (fn) => { abortListeners.delete(fn); }},
+            sendMessage: () => undefined,
+        };
+        const abortClient = createOffscreenClient({
+            getRuntime: () => abortRuntime,
+            getOffscreen: () => ({createDocument: vi.fn(async () => undefined)}),
+            preparationTimeoutMs: 120,
+        });
+        const ac = new AbortController();
+        const abortedEnsure = abortClient.ensureDocument({signal: ac.signal});
+        await vi.waitFor(() => expect(abortListeners.size).toBe(1), {interval: 5});
+        ac.abort();
+        await expect(abortedEnsure).rejects.toMatchObject({name: 'AbortError'});
+        await vi.waitFor(() => expect(abortListeners.size).toBe(0), {interval: 10});
     });
 });

@@ -14,9 +14,11 @@ import {
 } from '@/src/core/assets/mirrors';
 import {
     EDGE_MIRROR_ORIGINS,
+    EDGE_MIRROR_PROBE_SESSION_KEY,
     EDGE_MIRROR_PROBE_TTL_MS,
     classifyMirrorOrigin,
     getCachedMirrorProbeResults,
+    hydrateMirrorProbeResultsFromSession,
     isPublicMirrorHostname,
     normalizeCustomMirrorUrl,
     normalizeEdgeMirrorPreference,
@@ -461,5 +463,79 @@ describe('edge AI mirror policy and storage budget', () => {
 
         setSharedModelMirrorPreferences({customMirrorUrl: 'http://invalid'});
         expect(getSharedModelMirrorPreferences().customMirrorUrl).toBe('');
+    });
+
+    it('persists and hydrates mirror probe results via storage.session best-effort', async () => {
+        const sessionData = new Map<string, unknown>();
+        vi.stubGlobal('chrome', {
+            storage: {
+                session: {
+                    get: vi.fn(async (key: string) => ({[key]: sessionData.get(key)})),
+                    set: vi.fn(async (items: Record<string, unknown>) => {
+                        for (const [k, v] of Object.entries(items)) sessionData.set(k, v);
+                    }),
+                    remove: vi.fn(async (key: string) => { sessionData.delete(key); }),
+                },
+            },
+        });
+
+        const now = 50_000;
+        const probes: EdgeMirrorProbeResult[] = [
+            {id: 'hf-mirror', origin: EDGE_MIRROR_ORIGINS['hf-mirror'], reachable: true, latencyMs: 25, probedAt: now - 100},
+        ];
+        recordMirrorProbeResults(probes);
+        await Promise.resolve();
+        expect(sessionData.has(EDGE_MIRROR_PROBE_SESSION_KEY)).toBe(true);
+
+        // Simulate SW restart: clear in-memory array without wiping session storage
+        const storedCopy = sessionData.get(EDGE_MIRROR_PROBE_SESSION_KEY);
+        resetMirrorProbeResults();
+        await Promise.resolve();
+        sessionData.set(EDGE_MIRROR_PROBE_SESSION_KEY, [
+            null,
+            {origin: 'bad'},
+            ...(storedCopy as EdgeMirrorProbeResult[]),
+        ]);
+        const hydrated = await hydrateMirrorProbeResultsFromSession(now);
+        expect(hydrated).toHaveLength(1);
+        expect(hydrated[0]?.origin).toBe(EDGE_MIRROR_ORIGINS['hf-mirror']);
+
+        // When session returns non-array or throws, degrades safely
+        sessionData.set(EDGE_MIRROR_PROBE_SESSION_KEY, 'not-an-array');
+        expect(await hydrateMirrorProbeResultsFromSession(now)).toHaveLength(1);
+        vi.stubGlobal('chrome', {
+            storage: {session: {get: vi.fn(async () => { throw new Error('quota'); })}},
+        });
+        expect(await hydrateMirrorProbeResultsFromSession(now)).toHaveLength(1);
+
+        // When session storage has valid entries while memory cache is already non-empty, keep memory cache
+        sessionData.set(EDGE_MIRROR_PROBE_SESSION_KEY, storedCopy);
+        vi.stubGlobal('chrome', {
+            storage: {session: {get: vi.fn(async (key: string) => ({[key]: sessionData.get(key)}))}},
+        });
+        expect(await hydrateMirrorProbeResultsFromSession(now)).toHaveLength(1);
+        // When session storage is empty (valid.length === 0)
+        resetMirrorProbeResults();
+        vi.stubGlobal('chrome', {
+            storage: {session: {get: vi.fn(async () => ({[EDGE_MIRROR_PROBE_SESSION_KEY]: []}))}},
+        });
+        expect(await hydrateMirrorProbeResultsFromSession(now)).toEqual([]);
+
+        // Session storage set/remove rejections are swallowed cleanly
+        vi.stubGlobal('chrome', {
+            storage: {
+                session: {
+                    set: vi.fn(async () => { throw new Error('session-set-fail'); }),
+                    remove: vi.fn(async () => { throw new Error('session-remove-fail'); }),
+                },
+            },
+        });
+        recordMirrorProbeResults(probes);
+        resetMirrorProbeResults();
+        await Promise.resolve();
+
+        // When session storage is absent altogether
+        vi.unstubAllGlobals();
+        expect(await hydrateMirrorProbeResultsFromSession(now)).toEqual([]);
     });
 });

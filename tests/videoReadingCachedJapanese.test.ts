@@ -98,4 +98,121 @@ describe('cached Japanese dictionary integration', () => {
             vi.resetModules();
         }
     });
+
+    it('batches .dat reads via getMany in a single readonly IndexedDB transaction and handles faults cleanly', async () => {
+        const {createIdbDecompressedDictionaryCache} = await import('@/src/features/video-subtitle/reading/cachedJapaneseTokenizer');
+        const emptyCache = createIdbDecompressedDictionaryCache('fluentread-kuromoji-dat-test-empty');
+        expect(await emptyCache.getMany!([])).toEqual(new Map());
+
+        const originalIdb = globalThis.indexedDB;
+        try {
+            // No IndexedDB -> empty Map.
+            Object.defineProperty(globalThis, 'indexedDB', {configurable: true, value: undefined});
+            const noIdb = createIdbDecompressedDictionaryCache('fluentread-kuromoji-dat-test-none');
+            expect(await noIdb.getMany!(['a'])).toEqual(new Map());
+
+            // Single readonly transaction reads hits, skips empty/error entries.
+            const bufA = new Uint8Array([1, 2, 3]).buffer;
+            const bufEmpty = new ArrayBuffer(0);
+            const txCalls: string[] = [];
+            let throwTx = false;
+            const fakeDb = {
+                objectStoreNames: {contains: () => true},
+                createObjectStore: vi.fn(),
+                close: vi.fn(),
+                onversionchange: null as (() => void) | null,
+                transaction: (_store: string, mode: string) => {
+                    txCalls.push(mode);
+                    if (throwTx) throw new Error('tx failed');
+                    const tx = {
+                        oncomplete: null as (() => void) | null,
+                        onerror: null as (() => void) | null,
+                        onabort: null as (() => void) | null,
+                        objectStore: () => ({
+                            get: (key: string) => {
+                                const req: {result?: unknown; onsuccess: (() => void) | null; onerror: (() => void) | null} = {
+                                    onsuccess: null,
+                                    onerror: null,
+                                };
+                                queueMicrotask(() => {
+                                    if (key === 'err') req.onerror?.();
+                                    else if (key === 'a') { req.result = bufA; req.onsuccess?.(); }
+                                    else if (key === 'empty') { req.result = bufEmpty; req.onsuccess?.(); }
+                                    else { req.result = undefined; req.onsuccess?.(); }
+                                });
+                                return req;
+                            },
+                        }),
+                    };
+                    return tx;
+                },
+            };
+            Object.defineProperty(globalThis, 'indexedDB', {
+                configurable: true,
+                value: {
+                    open: () => {
+                        const req: {result?: unknown; onupgradeneeded: (() => void) | null; onsuccess: (() => void) | null; onerror: (() => void) | null; onblocked: (() => void) | null} = {
+                            result: fakeDb,
+                            onupgradeneeded: null,
+                            onsuccess: null,
+                            onerror: null,
+                            onblocked: null,
+                        };
+                        queueMicrotask(() => req.onsuccess?.());
+                        return req;
+                    },
+                },
+            });
+            const idbCache = createIdbDecompressedDictionaryCache('fluentread-kuromoji-dat-test-ok');
+            const hits = await idbCache.getMany!(['a', 'empty', 'miss', 'err']);
+            expect(txCalls).toEqual(['readonly']);
+            expect(hits.size).toBe(1);
+            expect(hits.get('a')).toBe(bufA);
+
+            // Only-error batch and multi-key error-before-success settle cleanly; tx.onabort firing before/after req completion settles once.
+            expect(await idbCache.getMany!(['err'])).toEqual(new Map());
+            const errThenOk = await idbCache.getMany!(['err', 'a']);
+            expect(errThenOk.get('a')).toBe(bufA);
+            let fireAbort!: () => void;
+            const origTx = fakeDb.transaction;
+            fakeDb.transaction = (_store: string, mode: string) => {
+                txCalls.push(mode);
+                const tx = {
+                    oncomplete: null as (() => void) | null,
+                    onerror: null as (() => void) | null,
+                    onabort: null as (() => void) | null,
+                    objectStore: () => ({
+                        get: () => {
+                            const req: {result?: unknown; onsuccess: (() => void) | null; onerror: (() => void) | null} = {onsuccess: null, onerror: null};
+                            queueMicrotask(() => { fireAbort(); req.onsuccess?.(); });
+                            return req;
+                        },
+                    }),
+                };
+                fireAbort = () => { tx.onabort?.(); tx.oncomplete?.(); };
+                return tx;
+            };
+            expect(await idbCache.getMany!(['a'])).toEqual(new Map());
+            fakeDb.transaction = origTx;
+
+            throwTx = true;
+            expect(await idbCache.getMany!(['a'])).toEqual(new Map());
+            idbCache.close?.();
+        } finally {
+            Object.defineProperty(globalThis, 'indexedDB', {configurable: true, value: originalIdb});
+        }
+
+        // Builder uses getMany once and falls back cleanly when getMany rejects.
+        const {createCachedJapaneseBuilder: createBuilder} = await import('@/src/features/video-subtitle/reading/cachedJapaneseTokenizer');
+        const getManyReject = vi.fn(async () => { throw new Error('idb boom'); });
+        const fallbackCache = {
+            get: vi.fn(async () => null),
+            getMany: getManyReject,
+            put: vi.fn(async () => undefined),
+            close: vi.fn(),
+        };
+        const romanize = createJapaneseRomanizer(createBuilder(bytesFromPackage, undefined, fallbackCache));
+        expect(await romanize('猫', 'cache/')).toBe('neko');
+        expect(getManyReject).toHaveBeenCalledTimes(1);
+    });
 });

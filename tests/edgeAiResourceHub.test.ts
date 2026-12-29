@@ -402,6 +402,7 @@ describe('edge AI resource hub service, handlers, routes, and engine gaps', () =
             [downloadProgressKey(videoModelDownloadId('base'))]: {loaded: 20_000_000, total: 140_000_000},
         };
         const sparseAdapters = createEdgeAiHubOffscreenAdapters({
+            inventoryCacheTtlMs: 0,
             offscreen: {
                 send: vi.fn(async (msg: Record<string, unknown>) => {
                     if (msg.type === 'EDGE_AI_SYNC_MIRROR_STATE') throw new Error('offscreen cold');
@@ -1237,5 +1238,50 @@ describe('edge AI resource hub service, handlers, routes, and engine gaps', () =
         await adapters.engines.localAsr.remove('tiny');
         const afterRemove = await adapters.engines.localAsr.list();
         expect(afterRemove.find(item => item.modelId === 'tiny')).toMatchObject({downloaded: false, phase: 'idle'});
+    });
+
+    it('caches engine inventory for 15s and invalidates on mutations or forced overview refresh', async () => {
+        let clock = 1_000;
+        const offscreenSend = vi.fn(async (message: Record<string, unknown>) => {
+            if (message.type === 'LOCAL_TRANSLATION_STATUS') return {success: true, models: [], tasks: []};
+            if (message.type === 'FLUENT_READ_MANGA_MODEL_STATUS_OFFSCREEN') return {success: true, ready: true, inpaintingReady: false};
+            if (message.type === 'LOCAL_TTS_STATUS') return {success: true, models: []};
+            return {success: true};
+        });
+        const adapters = createEdgeAiHubOffscreenAdapters({
+            offscreen: {send: offscreenSend as never},
+            storage: {get: async () => ({}), set: async () => undefined},
+            readVideoCacheState: async () => ({models: [], localModels: [], sharedModels: []}),
+            now: () => clock,
+        });
+
+        await adapters.engines.localTranslation.list();
+        await adapters.engines.localTranslation.list();
+        expect(offscreenSend.mock.calls.filter(([m]) => (m as {type: string}).type === 'LOCAL_TRANSLATION_STATUS')).toHaveLength(1);
+
+        // Mutation invalidates immediately
+        await adapters.engines.localTranslation.pause('fluentread/opus-zh-en');
+        await adapters.engines.localTranslation.list();
+        expect(offscreenSend.mock.calls.filter(([m]) => (m as {type: string}).type === 'LOCAL_TRANSLATION_STATUS')).toHaveLength(2);
+
+        // Cache hit for OCR & TTS, expires after 15s TTL
+        await adapters.engines.localOcr.list();
+        await adapters.engines.localOcr.list();
+        expect(offscreenSend.mock.calls.filter(([m]) => (m as {type: string}).type === 'FLUENT_READ_MANGA_MODEL_STATUS_OFFSCREEN')).toHaveLength(1);
+        clock += 15_001;
+        await adapters.engines.localOcr.list();
+        expect(offscreenSend.mock.calls.filter(([m]) => (m as {type: string}).type === 'FLUENT_READ_MANGA_MODEL_STATUS_OFFSCREEN')).toHaveLength(2);
+
+        await adapters.engines.localTts.list();
+        await adapters.engines.localTts.list();
+        expect(offscreenSend.mock.calls.filter(([m]) => (m as {type: string}).type === 'LOCAL_TTS_STATUS')).toHaveLength(1);
+        await adapters.engines.localTts.cancel('kokoro-v1.1-zh');
+        await adapters.engines.localTts.list();
+        expect(offscreenSend.mock.calls.filter(([m]) => (m as {type: string}).type === 'LOCAL_TTS_STATUS')).toHaveLength(2);
+
+        await adapters.engines.localAsr.list();
+        await adapters.engines.localAsr.list();
+        await adapters.engines.localAsr.cancel('tiny');
+        await adapters.engines.localAsr.list();
     });
 });

@@ -603,4 +603,138 @@ describe('verified resumable model downloads', () => {
     await expect(downloadTranslationArtifact(file, new AbortController().signal, () => undefined))
       .rejects.toThrow('LOCAL_TRANSLATION_INTEGRITY');
   });
+
+  it('pipelines multi-chunk cache.put writes at bounded depth 2 and prefers verified shared directory direct reads', {timeout: 15_000}, async () => {
+    const bytes = new Uint8Array(MODEL_CHUNK_SIZE * 3 + 10).fill(5);
+    const file = fileFor(bytes);
+    let inFlightPuts = 0;
+    let peakPuts = 0;
+    const origPut = cache.put.getMockImplementation()!;
+    cache.put.mockImplementation(async (key: string, value: Response) => {
+      if (key.includes('fluent-read-part=')) {
+        inFlightPuts += 1;
+        peakPuts = Math.max(peakPuts, inFlightPuts);
+        await new Promise((resolve) => setTimeout(resolve, 10));
+        inFlightPuts -= 1;
+      }
+      return origPut(key, value);
+    });
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(bytes)));
+    try {
+      await downloadTranslationArtifact(file, new AbortController().signal, () => undefined);
+      expect(peakPuts).toBeLessThanOrEqual(2);
+      expect(peakPuts).toBe(2);
+      expect(await artifactComplete(file)).toBe(true);
+    } finally {
+      cache.put.mockImplementation(origPut);
+    }
+
+    // Direct shared directory hit bypasses CacheStorage completely.
+    const sharedMod = await import('@/src/shared/onnx/sharedModelDirectory');
+    const matchSpy = vi.fn(async () => new Response(bytes, {headers: {'Content-Length': String(bytes.length)}}));
+    const putSpy = vi.fn(async () => undefined);
+    const openSpy = vi.spyOn(sharedMod, 'openSharedModelNamespaceCache').mockImplementation(async (opts) => {
+      opts.resolveIdentity(artifactUrl(file));
+      return {
+        match: matchSpy,
+        put: putSpy,
+        putWithProgress: vi.fn(),
+      };
+    });
+    try {
+      entries.clear();
+      cache.match.mockClear();
+      const blob = await translationArtifactBlob(file);
+      expect(blob.size).toBe(bytes.length);
+      expect(cache.match).not.toHaveBeenCalled();
+
+      // Undefined response, mismatched Content-Length, mismatched actual blob size, or throwing shared match falls back cleanly.
+      matchSpy.mockResolvedValueOnce(undefined as any);
+      await expect(translationArtifactBlob(file)).rejects.toThrow('LOCAL_TRANSLATION_NOT_DOWNLOADED');
+      matchSpy.mockResolvedValueOnce(new Response(bytes, {headers: {'Content-Length': '123'}}));
+      await expect(translationArtifactBlob(file)).rejects.toThrow('LOCAL_TRANSLATION_NOT_DOWNLOADED');
+      matchSpy.mockResolvedValueOnce(new Response(new Uint8Array([1, 2]), {headers: {'Content-Length': String(bytes.length)}}));
+      await expect(translationArtifactBlob(file)).rejects.toThrow('LOCAL_TRANSLATION_NOT_DOWNLOADED');
+      matchSpy.mockRejectedValueOnce(new Error('shared read error'));
+      await expect(translationArtifactBlob(file)).rejects.toThrow('LOCAL_TRANSLATION_NOT_DOWNLOADED');
+
+      const catalogFile = getTranslationArtifacts(LOCAL_TRANSLATION_MODEL_IDS.opusZhEn).find((f) => f.path === 'config.json')!;
+      matchSpy.mockResolvedValueOnce(new Response(new Uint8Array(catalogFile.size), {headers: {'Content-Length': String(catalogFile.size)}}));
+      const directRes = await matchTranslationArtifact(artifactUrl(catalogFile));
+      expect(directRes?.headers.get('Content-Length')).toBe(String(catalogFile.size));
+
+      // Hydrate from shared directory during downloadTranslationArtifact (success, miss, reject, and failing body+cancel).
+      entries.clear();
+      matchSpy.mockResolvedValueOnce(new Response(bytes, {headers: {'Content-Length': String(bytes.length)}}));
+      await downloadTranslationArtifact(file, new AbortController().signal, () => undefined);
+      expect(await artifactComplete(file)).toBe(true);
+
+      entries.clear();
+      matchSpy.mockResolvedValueOnce(undefined as any);
+      vi.stubGlobal('fetch', vi.fn(async () => new Response(bytes)));
+      await downloadTranslationArtifact(file, new AbortController().signal, () => undefined);
+      expect(await artifactComplete(file)).toBe(true);
+
+      entries.clear();
+      matchSpy.mockRejectedValueOnce(new Error('shared match error'));
+      vi.stubGlobal('fetch', vi.fn(async () => new Response(bytes)));
+      await downloadTranslationArtifact(file, new AbortController().signal, () => undefined);
+      expect(await artifactComplete(file)).toBe(true);
+
+      entries.clear();
+      const failingSharedBody = new ReadableStream<Uint8Array>({
+        start(ctrl) { ctrl.enqueue(new Uint8Array(bytes.length + 1)); },
+        cancel: async () => { throw new Error('cancel fail'); },
+      });
+      matchSpy.mockResolvedValueOnce(new Response(failingSharedBody, {headers: {'Content-Length': String(bytes.length)}}));
+      putSpy.mockRejectedValueOnce(new Error('shared write denied'));
+      vi.stubGlobal('fetch', vi.fn(async () => new Response(bytes)));
+      await downloadTranslationArtifact(file, new AbortController().signal, () => undefined);
+      expect(await artifactComplete(file)).toBe(true);
+
+      // openSharedModelNamespaceCache rejecting falls back cleanly.
+      openSpy.mockRejectedValueOnce(new Error('idb locked'));
+      expect(await translationArtifactBlob(file)).toBeInstanceOf(Blob);
+    } finally {
+      openSpy.mockRestore();
+    }
+
+    // Pipeline error inside enqueuePut propagates cleanly:
+    // (a) 1-chunk file where cache.put rejects asynchronously after reader done (hits post-drain check)
+    const smallFile = fileFor(new Uint8Array([1, 2, 3]));
+    const putOrig = cache.put.getMockImplementation()!;
+    entries.clear();
+    cache.put.mockImplementationOnce(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 15));
+      throw new DOMException('full-small', 'QuotaExceededError');
+    });
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(new Uint8Array([1, 2, 3]))));
+    try {
+      await expect(downloadTranslationArtifact(smallFile, new AbortController().signal, () => undefined))
+        .rejects.toMatchObject({name: 'QuotaExceededError'});
+    } finally {
+      cache.put.mockImplementation(putOrig);
+    }
+
+    // (b) multi-chunk file where chunk 0 rejects slowly while chunk 1 is also in flight (hits while-loop check)
+    entries.clear();
+    let putCalls = 0;
+    cache.put.mockImplementation(async (key: string, value: Response) => {
+      if (key.includes('fluent-read-part=')) {
+        const call = ++putCalls;
+        if (call <= 2) {
+          await new Promise((resolve) => setTimeout(resolve, 10));
+          throw new DOMException('disk full ' + call, 'QuotaExceededError');
+        }
+      }
+      return putOrig(key, value);
+    });
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(bytes)));
+    try {
+      await expect(downloadTranslationArtifact(file, new AbortController().signal, () => undefined))
+        .rejects.toMatchObject({name: 'QuotaExceededError'});
+    } finally {
+      cache.put.mockImplementation(putOrig);
+    }
+  });
 });

@@ -4,13 +4,14 @@ import {
     getSharedVideoAiDirectoryStatus, readSharedVideoAiModels, sharedModelFileUrl, supportsSharedVideoAiDirectory,
 } from '@/src/features/video-subtitle/sharedModelDirectory';
 import {getVideoAiModelFileSets} from '@/src/features/video-subtitle/modelFiles';
+import {resetSharedModelDirectoryCache} from '@/src/shared/onnx/sharedModelDirectory';
 import {sharedDirectoryFixture} from './helpers/sharedVideoModelDirectory';
 import {registerUiLanguageBundle, translate, translateLegacyText} from '@/src/core/i18n';
 import {sharedVideoModelChineseMessages, sharedVideoModelLegacyText, sharedVideoModelMessages} from '@/src/core/i18n/messages/sharedVideoModel';
 import {UI_LANGUAGE_BUNDLES} from '@/src/core/i18n/bundles';
 import {currentUserscriptLanguageBundle, zhCNMessages as userscriptZhCNMessages} from '../userscript/languageBundles';
 
-afterEach(() => {vi.unstubAllGlobals();});
+afterEach(() => {resetSharedModelDirectoryCache(); vi.unstubAllGlobals();});
 
 const url = sharedModelFileUrl('tiny', 'config.json');
 const data = () => new Response('valid model bytes', {headers: {'Content-Length': '17'}});
@@ -102,6 +103,7 @@ describe('user-authorized shared Whisper directory', () => {
         expect(progress).toHaveBeenLastCalledWith(17, 17);
         const key = [...f.files.keys()].find(key => key.endsWith('/config.json'))!;
         f.files.set(key, new TextEncoder().encode('wrong model bytes'));
+        resetSharedModelDirectoryCache();
         await expect((await cache.match(url))!.text()).rejects.toThrow('校验失败');
         expect(f.removed).toEqual([`${key}.fluentread.json`]);
         await expect(cache.match(url)).resolves.toBeUndefined();
@@ -187,11 +189,13 @@ describe('user-authorized shared Whisper directory', () => {
         const f = sharedDirectoryFixture(); f.setStored(f.handle);
         const cache = (await createSharedVideoAiModelCache())!;
         await cache.put(url, data());
+        resetSharedModelDirectoryCache();
         f.faults.read = true;
         await expect((await cache.match(url))!.text()).rejects.toThrow('read disconnected');
         f.faults.read = false;
         const key = [...f.files.keys()].find(key => key.endsWith('/config.json'))!;
         f.files.set(key, new TextEncoder().encode('wrong model bytes'));
+        resetSharedModelDirectoryCache();
         f.permissions('granted', 'denied');
         const readOnly = (await createSharedVideoAiModelCache())!;
         await expect((await readOnly.match(url))!.text()).rejects.toThrow('校验失败');

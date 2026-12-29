@@ -64,7 +64,10 @@ import {
   SILERO_VAD_SAMPLE_RATE,
   SILERO_VAD_STATE_SHAPE,
   SILERO_VAD_WINDOW_SAMPLES,
+  acquireSharedSileroVadSession,
   createSileroVadSession,
+  disposeSharedSileroVadSession,
+  releaseSharedSileroVadSession,
   detectSpeechSegments,
   loadSileroVadModelBytes,
   segmentProbabilitiesToSpeechRanges,
@@ -599,7 +602,7 @@ describe('segmentProbabilitiesToSpeechRanges and detectSpeechSegments', () => {
       output: createTensor('float32', new Float32Array([0.8]), [1, 1]),
       stateN: createTensor('float32', new Float32Array(256), [2, 1, 128]),
     }));
-    const ok = await detectSpeechSegments(new Float32Array(512 * 10 + 100), {
+    const ok = await detectSpeechSegments(new Float32Array(512 * 10 + 100).fill(0.1), {
       ort: fake.ort,
       modelBytes: new Uint8Array([1]),
       resolveWasmPaths: () => ({ mjs: '/ort.mjs', wasm: '/ort.wasm' }),
@@ -973,5 +976,104 @@ describe('speechPacker', () => {
         words: [{ text: 'b', startMs: 500, endMs: 530 }],
       },
     ]);
+  });
+
+  it('skips LSTM on sustained digital silence and reuses/idle-disposes shared VAD session', async () => {
+    vi.useFakeTimers();
+    const run = vi.fn(async () => ({
+      output: { data: new Float32Array([0.1]), dims: [1, 1], dispose: vi.fn() },
+      stateN: { data: new Float32Array(256), dims: [2, 1, 128], dispose: vi.fn() },
+    }));
+    const release = vi.fn(async () => undefined);
+    const ort = {
+      env: { wasm: { numThreads: 1 } },
+      Tensor: class { constructor(public type: string, public data: any, public dims: readonly number[]) {} dispose = vi.fn(); },
+      InferenceSession: { create: vi.fn(async () => ({ run, release })) },
+    };
+    const sess = await createSileroVadSession({ modelBytes: new Uint8Array([1]), ort: ort as any, createSession: async () => ({ run, release }) });
+    const frames = await sess.processChunk(new Float32Array(512 * 6));
+    expect(frames).toHaveLength(6);
+    expect(run).toHaveBeenCalledTimes(2);
+    expect(frames.slice(2).every(f => f.probability === 0)).toBe(true);
+    await sess.processChunk(new Float32Array(512).fill(0.2));
+    expect(run).toHaveBeenCalledTimes(3);
+    await sess.dispose();
+
+    release.mockClear();
+    const s1 = await acquireSharedSileroVadSession({ ort: ort as any, modelBytes: new Uint8Array([1]), resolveWasmPaths: () => ({ mjs: '/a', wasm: '/b' }) });
+    const s2 = await acquireSharedSileroVadSession({ ort: ort as any, modelBytes: new Uint8Array([1]) });
+    expect(s1).toBe(s2);
+    releaseSharedSileroVadSession(100);
+    expect(release).not.toHaveBeenCalled();
+    releaseSharedSileroVadSession(100);
+    releaseSharedSileroVadSession(100); // idempotent when users already 0
+    await vi.advanceTimersByTimeAsync(100);
+    expect(release).toHaveBeenCalledOnce();
+    // Acquiring again while idle timer is pending cancels the timer
+    await acquireSharedSileroVadSession({ ort: ort as any, modelBytes: new Uint8Array([1]), resolveWasmPaths: () => ({ mjs: '/a', wasm: '/b' }) });
+    releaseSharedSileroVadSession(500);
+    await acquireSharedSileroVadSession({ ort: ort as any, modelBytes: new Uint8Array([1]), resolveWasmPaths: () => ({ mjs: '/a', wasm: '/b' }) });
+    await vi.advanceTimersByTimeAsync(600);
+    expect(release).toHaveBeenCalledOnce();
+    await disposeSharedSileroVadSession();
+    // Cover negative sample amplitude branch in digital-silence check
+    const negSess = await createSileroVadSession({ ort: ort as any, modelBytes: new Uint8Array([1]), resolveWasmPaths: () => ({ mjs: '/a', wasm: '/b' }) });
+    const negFrames = await negSess.processChunk(new Float32Array(512).fill(-0.2));
+    expect(negFrames).toHaveLength(1);
+    await negSess.dispose();
+    // Cover shared-session branch inside detectSpeechSegments (error disposal + finally release)
+    const savedCaches = globalThis.caches;
+    const savedFetch = globalThis.fetch;
+    try {
+      Object.defineProperty(globalThis, 'caches', { configurable: true, value: undefined });
+      Object.defineProperty(globalThis, 'fetch', { configurable: true, value: vi.fn(async () => { throw new Error('no net'); }) });
+      const fallbackRes = await detectSpeechSegments(new Float32Array(512).fill(0.1));
+      expect(fallbackRes.fallback).toBe(true);
+    } finally {
+      Object.defineProperty(globalThis, 'caches', { configurable: true, value: savedCaches });
+      Object.defineProperty(globalThis, 'fetch', { configurable: true, value: savedFetch });
+    }
+    vi.useRealTimers();
+  });
+
+  it('disposes shared Silero VAD session when detectSpeechSegments fails after acquiring it', async () => {
+    const savedCaches = globalThis.caches;
+    const savedLocation = globalThis.location;
+    const run = vi.fn<() => Promise<unknown>>(async () => { throw new Error('shared run boom'); });
+    const release = vi.fn(async () => undefined);
+    vi.resetModules();
+    vi.doMock('onnxruntime-web', () => ({
+      env: { wasm: { numThreads: 1 } },
+      Tensor: class { constructor(public type: string, public data: Float32Array | BigInt64Array, public dims: readonly number[]) {} dispose = vi.fn(); },
+      InferenceSession: { create: vi.fn(async () => ({ run, release })) },
+    }));
+    vi.doMock('@/src/shared/onnx/wasmBinary', () => ({
+      assertOnnxWasmRuntimeSupported: vi.fn(),
+      configureOnnxWasmBackend: vi.fn(),
+      resolveOnnxWasmAssetPaths: () => ({ mjs: '/a.mjs', wasm: '/a.wasm' }),
+    }));
+    Object.defineProperty(globalThis, 'location', { configurable: true, value: { href: 'https://example.com/' } });
+    Object.defineProperty(globalThis, 'caches', {
+      configurable: true,
+      value: { open: vi.fn(async () => ({ match: vi.fn(async () => new Response(new Uint8Array([1, 2, 3]))) })) },
+    });
+    try {
+      const fresh = await import('@/src/features/video-subtitle/offscreen/sileroVad');
+      const res = await fresh.detectSpeechSegments(new Float32Array(512).fill(0.2));
+      expect(res.fallback).toBe(true);
+      expect(res.reason).toContain('shared run boom');
+      expect(release).toHaveBeenCalledTimes(1);
+      // Successful shared-session run hits finally -> releaseSharedSileroVadSession()
+      run.mockResolvedValueOnce({ output: { data: new Float32Array([0.8]) }, stateN: { data: new Float32Array(256), dims: [2, 1, 128] } });
+      const ok = await fresh.detectSpeechSegments(new Float32Array(512).fill(0.2));
+      expect(ok.fallback).toBe(false);
+      await fresh.disposeSharedSileroVadSession();
+    } finally {
+      vi.doUnmock('onnxruntime-web');
+      vi.doUnmock('@/src/shared/onnx/wasmBinary');
+      Object.defineProperty(globalThis, 'caches', { configurable: true, value: savedCaches });
+      Object.defineProperty(globalThis, 'location', { configurable: true, value: savedLocation });
+      vi.resetModules();
+    }
   });
 });

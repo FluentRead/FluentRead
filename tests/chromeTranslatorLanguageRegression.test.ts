@@ -387,6 +387,59 @@ it('Chrome 批量翻译通过 CHROME_TRANSLATE_BATCH 单次往返并覆盖分块
             makeMsg('zero', {requestTimeoutMs: 0}),
         ]);
         expect(timeoutSpy.mock.calls.at(-1)?.[1]?.timeoutMs).toBe(1);
+
+        // Per-item abort forwards OFFSCREEN_CANCEL_CHROME_TRANSLATION_MESSAGE_TYPE via sendIfPresent (swallowing reject).
+        const itemCancel = new AbortController();
+        const sendIfPresent = vi.fn(async () => { throw new Error('closed'); });
+        const cancelBatchTranslator = fresh.createChromeBatchTranslator({
+            capabilities: {browserTranslation: true},
+            offscreenClient: {
+                send: vi.fn(async (msg: any) => {
+                    itemCancel.abort();
+                    return {success: true, requestId: msg.requestId, results: msg.items.map(() => ({success: true, result: 'ok'}))};
+                }) as any,
+                sendIfPresent,
+            },
+            createRequestId: () => `cc-${++seq}`,
+        });
+        await cancelBatchTranslator([
+            freshSnapshot({origin: 'x', sourceLanguage: 'en', targetLanguage: 'ja', abortSignal: itemCancel.signal}, mocks.config),
+            freshSnapshot({origin: 'y', sourceLanguage: 'en', targetLanguage: 'ja'}, mocks.config),
+        ]);
+        expect(sendIfPresent).toHaveBeenCalledWith({
+            type: 'CANCEL_CHROME_TRANSLATE_OFFSCREEN',
+            requestId: expect.any(String),
+        });
+
+        // On-device Chrome batch lifts artificial 4,000-char aggregate IPC cap (still capped at maxItems: 32).
+        const bigA = 'A'.repeat(3_000);
+        const bigB = 'B'.repeat(3_000);
+        freshSpy.mockResolvedValueOnce({
+            success: true,
+            requestId: 'batch-uuid',
+            results: [{success: true, result: 'ja-A'}, {success: true, result: 'ja-B'}],
+        });
+        const callsBefore = freshSpy.mock.calls.length;
+        await expect(fresh.translateChromeTextBatch(
+            freshSnapshot({origin: [bigA, bigB], sourceLanguage: 'en', targetLanguage: 'ja'}, mocks.config),
+        )).resolves.toEqual(['ja-A', 'ja-B']);
+        expect(freshSpy.mock.calls.length - callsBefore).toBe(1);
+
+        // Single chromeTranslator rejects with AbortError if aborted while send resolves.
+        const singleAbort = new AbortController();
+        const singleAbortTranslator = fresh.createChromeTranslator({
+            capabilities: {browserTranslation: true},
+            offscreenClient: {
+                send: vi.fn(async (msg: any) => {
+                    singleAbort.abort();
+                    return {success: true, requestId: msg.requestId, result: 'late'};
+                }) as any,
+            },
+            createRequestId: () => 'single-abort',
+        });
+        await expect(singleAbortTranslator(
+            freshSnapshot({origin: 'x', sourceLanguage: 'en', targetLanguage: 'ja', abortSignal: singleAbort.signal}, mocks.config),
+        )).rejects.toMatchObject({name: 'AbortError'});
         freshSpy.mockRestore();
     } finally {
         vi.doUnmock('@/src/platform/browser/capabilities');

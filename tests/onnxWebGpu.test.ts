@@ -1,7 +1,14 @@
 import {afterEach, describe, expect, it, vi} from 'vitest';
-import {probeWebGpu, probeWebGpuAdapter} from '@/src/shared/onnx/webgpu';
+import {
+    getCachedWebGpuAdapterProbe,
+    isWebGpuBackendFailed,
+    markWebGpuBackendFailed,
+    probeWebGpu,
+    probeWebGpuAdapter,
+    resetWebGpuProbeCache,
+} from '@/src/shared/onnx/webgpu';
 
-afterEach(() => { vi.unstubAllGlobals(); vi.useRealTimers(); });
+afterEach(() => { resetWebGpuProbeCache(); vi.unstubAllGlobals(); vi.useRealTimers(); });
 
 describe('local audio hardware WebGPU probe', () => {
     it('uses a high-performance hardware adapter without allocating a device', async () => {
@@ -110,5 +117,44 @@ describe('local audio hardware WebGPU probe', () => {
             .resolves.toEqual({available: false, f16: false, info: ''});
         await expect(probeWebGpuAdapter(makeNav(null)))
             .resolves.toEqual({available: false, f16: false, info: ''});
+    });
+
+    it('memoizes getCachedWebGpuAdapterProbe and short-circuits via cross-engine GPU failure ledger', async () => {
+        const requestAdapter = vi.fn().mockResolvedValue({
+            info: {vendor: 'apple', architecture: 'metal'},
+            features: {has: (f: string) => f === 'shader-f16'},
+        });
+        vi.stubGlobal('navigator', {gpu: {requestAdapter}});
+
+        const first = await getCachedWebGpuAdapterProbe();
+        const second = await getCachedWebGpuAdapterProbe();
+        expect(first).toEqual({available: true, f16: true, info: 'apple / metal'});
+        expect(second).toEqual(first);
+        expect(requestAdapter).toHaveBeenCalledTimes(1);
+
+        // Explicit navigatorOverride bypasses memoized cache without polluting it
+        const overrideAdapter = vi.fn().mockResolvedValue({info: {vendor: 'override'}});
+        await expect(getCachedWebGpuAdapterProbe({gpu: {requestAdapter: overrideAdapter}}))
+            .resolves.toEqual({available: true, f16: false, info: 'override'});
+        expect(requestAdapter).toHaveBeenCalledTimes(1);
+
+        // Specific adapter failure marks only that adapter failed
+        markWebGpuBackendFailed('device-lost', 'Apple / Metal');
+        expect(isWebGpuBackendFailed('apple / metal')).toBe(true);
+        expect(isWebGpuBackendFailed('nvidia / rtx')).toBe(false);
+        expect(isWebGpuBackendFailed()).toBe(false);
+        await expect(getCachedWebGpuAdapterProbe()).resolves.toEqual({available: false, f16: false, info: ''});
+
+        // Global failure ledger short-circuits before calling requestAdapter
+        resetWebGpuProbeCache();
+        markWebGpuBackendFailed('');
+        expect(isWebGpuBackendFailed()).toBe(true);
+        expect(isWebGpuBackendFailed('any-gpu')).toBe(true);
+        requestAdapter.mockClear();
+        await expect(getCachedWebGpuAdapterProbe()).resolves.toEqual({available: false, f16: false, info: ''});
+        expect(requestAdapter).not.toHaveBeenCalled();
+
+        resetWebGpuProbeCache();
+        expect(isWebGpuBackendFailed()).toBe(false);
     });
 });

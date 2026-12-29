@@ -1173,4 +1173,149 @@ describe('content composition, runtime messages and legacy cache cleanup', () =>
         expect(runtime.getState().phase).toBe('active');
         ac.abort();
     });
+
+    it('handles non-ASCII whitespace budget calculation and live repaint range limit guard', async () => {
+        const f = fixture();
+        const longP = f.document.createElement('p');
+        longP.textContent = Array.from({length: 60}, (_, i) => `Signal\u00a0Token${i}`).join(' ');
+        f.document.body.appendChild(longP);
+        const controller = installInformationHighlight(f.document, {...defaults, density: 'low', style: 'background'}, {});
+        // Before enable (painted.size === 0), updatePreferences skips live repaint cleanly.
+        controller.updatePreferences({...defaults, density: 'medium', style: 'background'});
+        controller.setEnabled(true);
+        await f.settle();
+        controller.updatePreferences({...defaults, density: 'high', style: 'heatmap'});
+        await f.settle();
+        expect(controller.getState().phase).toBe('active');
+        // Detached paragraph triggers fallback from repaintLiveParagraphs() to schedule(true, 0).
+        longP.remove();
+        controller.updatePreferences({...defaults, density: 'low', style: 'background'});
+        await f.settle();
+        controller.dispose();
+
+        // Loop 1 & Loop 2 4ms cooperative rAF yield + mid-yield cancel (monotonic clock advances 5ms per call).
+        const runWithMonotonicClock = async (cancelOnYieldIndex?: number) => {
+            const cf = fixture();
+            let nowMs = 0;
+            cf.window.performance.now = () => (nowMs += 5);
+            for (let i = 0; i < 6; i += 1) {
+                const p = cf.document.createElement('p');
+                p.textContent = `Extraordinary analytical paragraph ${i} with distinctive terminology 2026.`;
+                cf.document.body.appendChild(p);
+            }
+            const c = installInformationHighlight(cf.document, {...defaults}, {});
+            c.setEnabled(true);
+            if (cancelOnYieldIndex !== undefined) {
+                await vi.advanceTimersByTimeAsync(1440);
+                // Advance until analyze() enters Loop 1 (queuedParagraphs > 0), then cancel on the requested yield.
+                let seenAnalyze = 0;
+                for (let step = 0; step < 80; step += 1) {
+                    if (c.getState().queuedParagraphs > 0) {
+                        seenAnalyze += 1;
+                        if (seenAnalyze === cancelOnYieldIndex) {
+                            c.setEnabled(false);
+                            break;
+                        }
+                    }
+                    await cf.flush();
+                }
+                await cf.flush();
+            } else {
+                await cf.settle();
+                expect(c.getState().phase).toBe('active');
+            }
+            c.dispose();
+        };
+        await runWithMonotonicClock();
+        for (const k of [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]) await runWithMonotonicClock(k);
+        // Flip isCurrent() to false during Loop 1 and Loop 2 yields (using fixture.slow() so Proxy performance.now advances 5ms/call).
+        for (const targetYield of [1, 8]) {
+            const yf = fixture();
+            yf.slow();
+            for (let i = 0; i < 6; i += 1) {
+                const p = yf.document.createElement('p');
+                p.textContent = `Yielding paragraph ${i} with distinctive algorithmic metrics 2026.`;
+                yf.document.body.appendChild(p);
+            }
+            let alive = true;
+            let analyzeYields = 0;
+            const yc = installInformationHighlight(yf.document, {...defaults}, {isCurrent: () => alive});
+            yc.setEnabled(true);
+            await vi.advanceTimersByTimeAsync(1440);
+            for (let s = 0; s < 120; s += 1) {
+                if (yc.getState().queuedParagraphs > 0 && ++analyzeYields === targetYield) {
+                    alive = false;
+                }
+                await yf.flush();
+            }
+            yc.dispose();
+        }
+
+        // Single-pass click-to-translate: paragraph bounding-box pruning (ranges.length > 1) + 1.5px near hit.
+        const clickF = fixture();
+        const cp = clickF.document.createElement('p');
+        const t1 = clickF.document.createTextNode('Extraordinary ');
+        const em = clickF.document.createElement('em');
+        em.textContent = 'algorithm';
+        const t2 = clickF.document.createTextNode(' with HyperionQuantum metrics inside paragraph 2026.');
+        cp.append(t1, em, t2);
+        clickF.document.body.appendChild(cp);
+        const origCreateRange = clickF.document.createRange;
+        clickF.document.createRange = () => {
+            const r = origCreateRange();
+            const baseGetBounding = r.getBoundingClientRect.bind(r);
+            return Object.assign(r, {
+                getBoundingClientRect: () => ({...baseGetBounding(), left: 0, right: 200, width: 200, height: 20}),
+                getClientRects: () => [
+                    {left: 0, right: 0, top: 20, bottom: 40, width: 0, height: 20},
+                    {left: 10, right: 80, top: 20, bottom: 40, width: 70, height: 20},
+                ],
+            });
+        };
+        const translated = vi.fn();
+        const clickRegister = vi.spyOn(clickF.document, 'addEventListener');
+        const clickCtrl = installInformationHighlight(clickF.document, {...defaults, clickToTranslate: true, density: 'high'}, {translateRange: translated});
+        clickCtrl.setEnabled(true);
+        await clickF.settle();
+        const fireClick = (clientX: number, clientY: number) => {
+            const listener = clickRegister.mock.calls.find(([name]) => name === 'click')?.[1] as EventListener | undefined;
+            listener?.({isTrusted: true, button: 0, detail: 1, clientX, clientY, composedPath: () => [cp], preventDefault: vi.fn()} as unknown as EventListenerOrEventListenerObject as unknown as Event);
+        };
+        // Outside bounding box (y=100) pruned cleanly.
+        fireClick(50, 100);
+        // Within 1.5px tolerance (x=9) hits nearMatch.
+        fireClick(9, 30);
+        // Outside X bounding box (x=500) pruned cleanly.
+        fireClick(500, 30);
+        clickCtrl.dispose();
+
+        // Live repaint exceeding 4096 range limit reports INFORMATION_HIGHLIGHT_PAGE_LIMIT.
+        const limF = fixture();
+        for (let i = 0; i < 95; i += 1) {
+            const p = limF.document.createElement('p');
+            p.textContent = Array.from({length: 48}, (_, j) => `Term${i}X${j}`).join(' ');
+            limF.document.body.appendChild(p);
+        }
+        const limCtrl = installInformationHighlight(limF.document, {...defaults, density: 'low', style: 'background'}, {});
+        limCtrl.setEnabled(true);
+        await limF.settle();
+        limCtrl.updatePreferences({...defaults, density: 'high', style: 'heatmap'});
+        await limF.settle();
+        expect(limCtrl.getState().errorCode).toBe('INFORMATION_HIGHLIGHT_PAGE_LIMIT');
+        limCtrl.dispose();
+
+        // Cache eviction (>128 entries) triggers live repaint fallback re-score cleanly.
+        const evictF = fixture();
+        for (let i = 0; i < 130; i += 1) {
+            const p = evictF.document.createElement('p');
+            p.textContent = `UniqueEvictionParagraph${i} featuring distinctive signal token ${i}.`;
+            evictF.document.body.appendChild(p);
+        }
+        const evictCtrl = installInformationHighlight(evictF.document, {...defaults, density: 'low', style: 'background'}, {});
+        evictCtrl.setEnabled(true);
+        await evictF.settle();
+        evictCtrl.updatePreferences({...defaults, density: 'medium', style: 'background'});
+        await evictF.settle();
+        evictCtrl.dispose();
+    });
 });

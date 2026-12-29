@@ -58,9 +58,13 @@ vi.mock('@/src/shared/onnx/wasmBinary', async () => {
         ),
     };
 });
-const webGpuMocks = vi.hoisted(() => ({
-    probeWebGpuAdapter: vi.fn(async () => ({available: false, f16: false, info: ''})),
-}));
+const webGpuMocks = vi.hoisted(() => {
+    const probeWebGpuAdapter = vi.fn(async (..._args: unknown[]) => ({available: false, f16: false, info: ''}));
+    return {
+        probeWebGpuAdapter,
+        getCachedWebGpuAdapterProbe: (...args: unknown[]) => probeWebGpuAdapter(...args),
+    };
+});
 
 vi.mock('@/src/shared/onnx/webgpu', () => webGpuMocks);
 const modelCacheMocks = vi.hoisted(() => ({
@@ -329,10 +333,15 @@ describe('视频 AI Worker timestamp parser', () => {
         scope.onmessage({data: {requestId: 1, type: 'prepare', model: 'small'}});
         await waitForWorkerMessages(scope, 1);
         const expectedSmallDtype = isWebGpu ? 'q4' : 'q8';
-        const expectedSmallEncoder = isWebGpu ? 'fp32' : 'q8';
+        // Non-Apple GPU with shader-f16 uses fp16 encoder; Apple/Metal or non-f16 falls back to fp32.
+        const expectedSmallEncoder = isFp16 ? 'fp16' : (isWebGpu ? 'fp32' : 'q8');
         expect(workerMocks.pipeline).toHaveBeenCalledWith('automatic-speech-recognition', 'onnx-community/whisper-small', expect.objectContaining({
             device: isWebGpu ? 'webgpu' : 'wasm',
-            dtype: isWebGpu ? {encoder_model: 'fp32', decoder_model_merged: 'q4'} : 'q8',
+            dtype: isFp16
+                ? {encoder_model: 'fp16', decoder_model_merged: 'q4'}
+                : isWebGpu
+                    ? {encoder_model: 'fp32', decoder_model_merged: 'q4'}
+                    : 'q8',
             session_options: isWebGpu
                 ? {enableCpuMemArena: false, enableMemPattern: false, executionMode: 'sequential'}
                 : {extra: {optimization: {disable_specified_optimizers: 'QDQSelectorActionTransformer'}}, enableCpuMemArena: false, enableMemPattern: false, executionMode: 'sequential'},
@@ -352,7 +361,7 @@ describe('视频 AI Worker timestamp parser', () => {
         }));
         expect(scope.postMessage.mock.calls[2][0].detectedLanguage).toBeUndefined();
         const expectedBaseDtype = isFp16 ? 'fp16' : (isWebGpu ? 'q4' : 'q8');
-        const expectedBaseEncoder = isFp16 ? 'fp32' : (isWebGpu ? 'q4' : 'q8');
+        const expectedBaseEncoder = isFp16 ? 'fp16' : (isWebGpu ? 'q4' : 'q8');
         scope.onmessage({data: {requestId: 4, type: 'prepare', model: 'base'}});
         await waitForWorkerMessages(scope, 4);
         expect(small.dispose).toHaveBeenCalledOnce();
@@ -1492,9 +1501,9 @@ describe('视频 AI Worker timestamp parser', () => {
                     await waitForWorkerMessages(scope, 1);
                     const opts = workerMocks.pipeline.mock.calls[0][2];
                     expect(opts.device).toBe('webgpu');
-                    expect(opts.dtype).toEqual({encoder_model: 'fp32', decoder_model_merged: 'fp16'});
+                    expect(opts.dtype).toEqual({encoder_model: 'fp16', decoder_model_merged: 'fp16'});
                     expect(opts.session_options).not.toHaveProperty('preferredOutputLocation');
-                    expect(scope.postMessage).toHaveBeenLastCalledWith(expect.objectContaining({success: true, backend: 'webgpu', dtype: 'fp16', encoderDtype: 'fp32', decoderDtype: 'fp16'}));
+                    expect(scope.postMessage).toHaveBeenLastCalledWith(expect.objectContaining({success: true, backend: 'webgpu', dtype: 'fp16', encoderDtype: 'fp16', decoderDtype: 'fp16'}));
                 } else {
                     scope.onmessage({data: {
                         requestId: 1, type: 'transcribe', model: 'base',

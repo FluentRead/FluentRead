@@ -200,7 +200,8 @@ describe('漫画局部神经修补',()=>{
         expect(protection).toBeDefined();expect(createMangaPatch(input,128,128,other).alpha).toBeUndefined();
         const port={run:vi.fn(async patch=>zero(patch)),release:vi.fn()},runtime=createMangaInpaintingRuntime(async()=>port);
         const result=await runtime.repair(input,128,128,regions,undefined,undefined,undefined,undefined,{protection});
-        expect(port.run).toHaveBeenCalledTimes(2);expect(input).toEqual(original);
+        // 两个邻近区域合并为单次 <=512×512 多掩码 LaMa 推理，同时严格跳过透明保护区 RGBA。
+        expect(port.run).toHaveBeenCalledOnce();expect(input).toEqual(original);
         expect(result.slice((50*128+50)*4,(50*128+52)*4)).toEqual(original.slice((50*128+50)*4,(50*128+52)*4));
         expect(result[(50*128+54)*4]).toBe(0);await runtime.dispose();
     });
@@ -277,16 +278,16 @@ describe('漫画局部神经修补',()=>{
         mocks.workerRequest.mockImplementationOnce(async()=>{controller.abort();throw new DOMException('cancelled','AbortError');});
         await expect(mangaInpaintingRuntime.repair(input,128,128,[region,region],controller.signal,undefined,progress)).rejects.toMatchObject({name:'AbortError'});
         expect(mocks.workerRequest).toHaveBeenCalledOnce();expect(mocks.workerRelease).not.toHaveBeenCalled();
-        expect(progress.mock.calls).toEqual([[0,2]]);expect(input.every(value=>value===255)).toBe(true);
+        expect(progress.mock.calls).toEqual([[0,1]]);expect(input.every(value=>value===255)).toBe(true);
         await mangaInpaintingRuntime.repair(input,128,128,[region]);
         expect(mocks.workerPrepare).toHaveBeenCalledOnce();expect(mocks.workerRequest).toHaveBeenCalledTimes(2);
     });
 
-    it('浏览器修补按 COI 与共享内存选择两条 WASM 线程，每次 run 都经过 pacer',async()=>{
+    it('浏览器修补按 COI 与共享内存选择高吞吐 WASM 线程，每次 run 都经过 pacer',async()=>{
         vi.stubGlobal('navigator',{hardwareConcurrency:8,deviceMemory:8});
         vi.stubGlobal('crossOriginIsolated',true);vi.stubGlobal('SharedArrayBuffer',class {});
         const port=await createBrowserMangaInpainter(),patch={image:new Float32Array(3),mask:new Float32Array(1),width:1,height:1};
-        expect(mocks.wasm.numThreads).toBe(2);
+        expect(mocks.wasm.numThreads).toBe(4);
         expect(mocks.wasm.wasmPaths).toEqual({mjs:'chrome-extension://test/fluent-read-ai/ort-wasm-simd-threaded.jspi.mjs',wasm:'chrome-extension://test/fluent-read-ai/ort-wasm-simd-threaded.jspi.wasm'});
         expect(await port.run(patch)).toEqual(new Float32Array([.25]));
         const failure=new Error('paced inference failed');mocks.run.mockRejectedValueOnce(failure);
@@ -299,7 +300,10 @@ describe('漫画局部神经修补',()=>{
         mocks.gpu.mockResolvedValue({available:true,info:'hardware'});
         mocks.create.mockRejectedValueOnce(new Error('GPU init'));
         const port=await createBrowserMangaInpainter();
-        expect(mocks.create.mock.calls.map(call=>call[1].executionProviders)).toEqual([['webgpu','wasm'],['wasm']]);
+        expect(mocks.create.mock.calls.map(call=>call[1].executionProviders)).toEqual([
+            [{name:'webgpu',preferredLayout:'NCHW',validationMode:'wgpuOnly'},'wasm'],
+            ['wasm'],
+        ]);
         await port.release();
         mocks.gpu.mockResolvedValue({available:false,info:''});mocks.create.mockRejectedValueOnce(new Error('CPU init'));
         await expect(createBrowserMangaInpainter()).rejects.toThrow('CPU init');expect(mocks.create).toHaveBeenCalledTimes(3);
@@ -312,7 +316,7 @@ describe('漫画局部神经修补',()=>{
         const gpu={run:vi.fn().mockRejectedValue(new Error('GPU')),release:vi.fn(async()=>{})};
         const cpu={run:mocks.run,release:vi.fn(async()=>{})};mocks.create.mockResolvedValueOnce(gpu).mockResolvedValueOnce(cpu);
         const port=await createBrowserMangaInpainter(),patch={image:new Float32Array(3),mask:new Float32Array(1),width:1,height:1};
-        expect(await port.run(patch)).toEqual(new Float32Array([.25]));expect(mocks.create.mock.calls[0][1].executionProviders).toEqual(['webgpu','wasm']);await port.release();expect(cpu.release).toHaveBeenCalledOnce();
+        expect(await port.run(patch)).toEqual(new Float32Array([.25]));expect(mocks.create.mock.calls[0][1].executionProviders).toEqual([{name:'webgpu',preferredLayout:'NCHW',validationMode:'wgpuOnly'},'wasm']);await port.release();expect(cpu.release).toHaveBeenCalledOnce();
         const aborted=new AbortController(),second={run:vi.fn().mockRejectedValue(new Error('GPU')),release:vi.fn(async()=>{})};
         mocks.create.mockResolvedValueOnce(second).mockImplementationOnce(async()=>{aborted.abort();return cpu;});
         const retry=await createBrowserMangaInpainter();await expect(retry.run(patch,aborted.signal)).rejects.toMatchObject({name:'AbortError'});expect(cpu.release).toHaveBeenCalledTimes(2);
@@ -324,7 +328,7 @@ describe('漫画局部神经修补',()=>{
         expect(mapping.patch.width%64).toBe(0);expect(mapping.patch.image[0]).toBe(1);expect(mapping.patch.mask).toContain(1);expect(mapping.patch.mask).toContain(0);
         const giant=createMangaPatch(new Uint8ClampedArray(1000*1000*4),1000,1000,{...region,bbox:{x0:0,y0:0,x1:1000,y1:1000}});
         expect(giant.patch.width).toBe(512);expect(giant.patch.height).toBe(512);
-        expect(createMangaPatch(pixels(),128,128,{...region,bbox:{x0:0,y0:0,x1:4,y1:4}}).patch.width).toBe(64);
+        expect(createMangaPatch(pixels(),128,128,{...region,bbox:{x0:0,y0:0,x1:4,y1:4}}).patch.width).toBe(128);
         const edge={...region,fontSize:1,bbox:{x0:0,y0:0,x1:4,y1:4}},edgeMapping=createMangaPatch(pixels(),128,128,edge);
         applyMangaPatch(pixels(),128,edge,edgeMapping,zero(edgeMapping.patch));
     });
@@ -594,7 +598,7 @@ describe('漫画局部神经修补',()=>{
         expect(await port.run(patch)).toEqual(new Float32Array([0.25]));expect(mocks.tensor.mock.calls.map(c=>c[2])).toEqual([[1,3,1,1],[1,1,1,1]]);
         expect(mocks.outputDispose).toHaveBeenCalledOnce();expect(mocks.tensorDispose).toHaveBeenCalledTimes(2);
         mocks.run.mockRejectedValueOnce(new Error('run'));await expect(port.run(patch)).rejects.toThrow('run');expect(mocks.tensorDispose).toHaveBeenCalledTimes(4);
-        await port.release();expect(mocks.release).toHaveBeenCalledOnce();expect(mocks.wasm.numThreads).toBe(1);expect(mocks.create).toHaveBeenCalledWith(expect.any(ArrayBuffer),{executionProviders:['wasm'],graphOptimizationLevel:'all'});
+        await port.release();expect(mocks.release).toHaveBeenCalledOnce();expect(mocks.wasm.numThreads).toBe(1);expect(mocks.create).toHaveBeenCalledWith(expect.any(ArrayBuffer),{executionProviders:['wasm'],graphOptimizationLevel:'all',enableMemPattern:true,preferredPrecision:'fp32',extra:{session:{set_denormal_as_zero:'1',flush_to_zero:'1'}}});
     });
     it('创建模型后取消会释放会话，下载后预取消不创建 ONNX 会话',async()=>{
         const abort=new AbortController();mocks.create.mockImplementationOnce(async()=>{abort.abort();return {release:mocks.release}});
@@ -923,9 +927,9 @@ describe('漫画局部神经修补',()=>{
         expect(mocks.pace).toHaveBeenLastCalledWith(expect.any(Function), {skipRest: true});
         // 第二次触发 GPU 失败 -> CPU 回退
         await port.run(patch);
-        // 第三次已处于 CPU 状态，不再跳过休眠
+        // 第三次已处于 CPU 状态，不再跳过休眠，使用有界协作让出选项
         await port.run(patch);
-        expect(mocks.pace).toHaveBeenLastCalledWith(expect.any(Function), undefined);
+        expect(mocks.pace).toHaveBeenLastCalledWith(expect.any(Function), expect.objectContaining({maxRestMs: expect.any(Number)}));
         await port.release();
     });
     it('弯曲黑边气泡在确定性快路径与 LaMa 路径（含原尺寸与缩小补丁）均不打穿气泡墙，多行无损 PNG 气泡跳过 LaMa', async () => {
@@ -1303,6 +1307,33 @@ describe('漫画局部神经修补',()=>{
         } finally {
             await runtime.dispose();
             vi.useRealTimers();
+        }
+    });
+
+    it('远距纹理区域不合并并预构建下一块，邻近区域合并时回退 bbox 作为 sourceBoxes', async () => {
+        const w = 800, h = 800;
+        const pixels = new Uint8ClampedArray(w * h * 4);
+        for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+            const p = (y * w + x) * 4;
+            pixels[p] = (x * 37 + y * 13) & 255;
+            pixels[p + 1] = (x * 19 + y * 43) & 255;
+            pixels[p + 2] = (x * 53 + y * 7) & 255;
+            pixels[p + 3] = 255;
+        }
+        const run = vi.fn(async (patch: {width: number; height: number}) => new Float32Array(patch.width * patch.height * 3).fill(0.5));
+        const port = {run, release: vi.fn(async () => undefined)};
+        const runtime = createMangaInpaintingRuntime(async () => port);
+        try {
+            // 3 regions: first two nearby (coalesced without sourceBoxes), third >512px away (stays separate -> triggers prefetch)
+            const out = await runtime.repair(pixels, w, h, [
+                {text: 'A', bbox: {x0: 10, y0: 10, x1: 60, y1: 40}, fontSize: 16},
+                {text: 'B', bbox: {x0: 70, y0: 10, x1: 120, y1: 40}, fontSize: 20},
+                {text: 'C', bbox: {x0: 660, y0: 660, x1: 720, y1: 700}, fontSize: 16},
+            ]);
+            expect(out.byteLength).toBe(pixels.byteLength);
+            expect(run).toHaveBeenCalledTimes(2);
+        } finally {
+            await runtime.dispose();
         }
     });
 });

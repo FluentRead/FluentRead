@@ -21,6 +21,7 @@ import {
     LOCAL_TTS_MODEL_CACHE_NAME,
     LOCAL_TTS_VOICE_CACHE_NAME,
 } from '@/src/core/config/localTts';
+import {resetSharedModelDirectoryCache} from '@/src/shared/onnx/sharedModelDirectory';
 import {sharedDirectoryFixture} from './helpers/sharedVideoModelDirectory';
 
 type MemoryCache = {
@@ -269,6 +270,7 @@ describe('local TTS model cache upgrade compatibility', () => {
 
         // 篡改共享目录中的 config.json 触发 SHA-256 校验失败，仅该文件回退网络重下并自动修复共享副本
         installCaches();
+        resetSharedModelDirectoryCache();
         fixture.files.set(sharedConfigKey!, new Uint8Array([99, 99, 99]));
         const repairFetcher = vi.fn(async () => new Response(new Uint8Array([11, 22, 33]), {headers: {'Content-Length': '3'}}));
         vi.stubGlobal('fetch', repairFetcher);
@@ -278,6 +280,7 @@ describe('local TTS model cache upgrade compatibility', () => {
 
         // IndexedDB 打开失败时零报错回退到 CacheStorage + 网络下载
         installCaches();
+        resetSharedModelDirectoryCache();
         fixture.faults.idb = {phase: 'open', error: new Error('idb unavailable')};
         const fallbackFetcher = vi.fn(async () => new Response(new Uint8Array([1, 2]), {headers: {'Content-Length': '2'}}));
         vi.stubGlobal('fetch', fallbackFetcher);

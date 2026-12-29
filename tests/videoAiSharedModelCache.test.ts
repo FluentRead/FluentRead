@@ -2,6 +2,7 @@ import {afterEach, describe, expect, it, vi} from 'vitest';
 import {createVideoAiModelCache, cacheVideoAiQ4ModelFiles, getVideoAiModelFileUrl, moveVideoAiModelToSharedDirectory, readCachedVideoAiModelState, removeVideoAiModelFiles} from '@/src/features/video-subtitle/offscreen/modelCache';
 import * as sharedDirectory from '@/src/features/video-subtitle/sharedModelDirectory';
 import {createSharedVideoAiModelCache, SHARED_VIDEO_AI_DIRECTORY_PERMISSION_ERROR} from '@/src/features/video-subtitle/sharedModelDirectory';
+import {resetSharedModelDirectoryCache} from '@/src/shared/onnx/sharedModelDirectory';
 import {VIDEO_AI_Q4_MODEL_FILES} from '@/src/features/video-subtitle/modelFiles';
 import {sharedDirectoryFixture} from './helpers/sharedVideoModelDirectory';
 
@@ -101,7 +102,21 @@ describe('shared model and browser-cache integration', () => {
         await shared.put(url, new Response('original:config.json'));
         const key = [...f.files.keys()].find(key => key.endsWith('/config.json'))!;
         f.files.set(key, new TextEncoder().encode('corrupt!:config.json'));
-        await moveVideoAiModelToSharedDirectory('tiny');
+        resetSharedModelDirectoryCache();
+        const origCancel = ReadableStream.prototype.cancel;
+        let injected = false;
+        ReadableStream.prototype.cancel = vi.fn(function (this: ReadableStream, reason?: unknown) {
+            if (!injected && (new Error().stack?.includes('modelCache.ts:435') || new Error().stack?.includes('modelCache.ts:436'))) {
+                injected = true;
+                return Promise.reject(new Error('cancel ignore'));
+            }
+            return origCancel.call(this, reason);
+        });
+        try {
+            await moveVideoAiModelToSharedDirectory('tiny');
+        } finally {
+            ReadableStream.prototype.cancel = origCancel;
+        }
         expect(await (await shared.match(url))!.text()).toBe('original:config.json');
         expect(local.files.size).toBe(0);
         expect(f.removed).toContain(`${key}.fluentread.json`);

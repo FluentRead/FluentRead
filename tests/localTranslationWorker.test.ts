@@ -261,9 +261,9 @@ describe('actual local translation Worker message boundary', () => {
         expect(active.loadModel).toHaveBeenCalledWith([blob], expect.objectContaining({
             n_gpu_layers: mode === 'gpu' ? 99 : 0, n_threads: 1, n_ctx: 2048, n_batch: 512, n_ubatch: 256,
         }));
-        expect(mocks.paceInit).toHaveBeenCalledWith(expect.any(Function), mode === 'cpu' ? {} : {skipRest: true});
-        if (mode === 'fallback') expect(mocks.paceInit).toHaveBeenLastCalledWith(expect.any(Function), {});
-        expect(mocks.paceInference).toHaveBeenCalledWith(expect.any(Function), mode === 'gpu' ? {skipRest: true} : {});
+        expect(mocks.paceInit).toHaveBeenCalledWith(expect.any(Function), mode === 'cpu' ? {maxRestMs: 48} : {skipRest: true});
+        if (mode === 'fallback') expect(mocks.paceInit).toHaveBeenLastCalledWith(expect.any(Function), {maxRestMs: 48});
+        expect(mocks.paceInference).toHaveBeenCalledWith(expect.any(Function), mode === 'gpu' ? {skipRest: true} : {maxRestMs: 48});
         expect(active.createChatCompletion).toHaveBeenCalledTimes(2);
         expect(active.createChatCompletion).toHaveBeenCalledWith(expect.objectContaining({
             abortSignal: expect.any(AbortSignal), max_tokens: 96, cache_prompt: true, stream: true,
@@ -426,18 +426,28 @@ describe('actual local translation Worker message boundary', () => {
         expect(computeLocalTranslationMaxTokens('a'.repeat(600), 'opus')).toBe(512);
         expect(computeLocalTranslationMaxTokens('a'.repeat(600), 'hunyuan')).toBe(768);
 
-        // Also cover resolveTranslationWasmThreads edge branches (missing/non-finite navigator fields and low cores).
-        const {resolveTranslationWasmThreads} = await import('@/src/features/local-translation/offscreen/translation.worker');
+        // Also cover resolveTranslationWasmThreads (including M4 10-core 5->4 guard) and resolveOpusLengthBatchMax.
+        const {resolveTranslationWasmThreads, resolveOpusLengthBatchMax} = await import('@/src/features/local-translation/offscreen/translation.worker');
         const prevCoi = (globalThis as {crossOriginIsolated?: boolean}).crossOriginIsolated;
         try {
             mocks.threads.mockReturnValue(2);
             Object.defineProperty(globalThis, 'crossOriginIsolated', {value: true, configurable: true});
             vi.stubGlobal('navigator', {hardwareConcurrency: Number.NaN, deviceMemory: undefined});
             expect(resolveTranslationWasmThreads()).toBe(2);
+            expect(resolveOpusLengthBatchMax()).toBe(6);
             vi.stubGlobal('navigator', {hardwareConcurrency: 2, deviceMemory: 16});
             expect(resolveTranslationWasmThreads()).toBe(2);
+            expect(resolveOpusLengthBatchMax()).toBe(6);
+            vi.stubGlobal('navigator', {hardwareConcurrency: 10, deviceMemory: 16});
+            expect(resolveTranslationWasmThreads()).toBe(4);
+            expect(resolveOpusLengthBatchMax()).toBe(8);
             vi.stubGlobal('navigator', {hardwareConcurrency: 12});
             expect(resolveTranslationWasmThreads()).toBe(6);
+            expect(resolveOpusLengthBatchMax()).toBe(6);
+            vi.stubGlobal('navigator', {hardwareConcurrency: Number.NaN, deviceMemory: 8});
+            expect(resolveOpusLengthBatchMax()).toBe(6);
+            Object.defineProperty(globalThis, 'crossOriginIsolated', {value: false, configurable: true});
+            expect(resolveOpusLengthBatchMax()).toBe(6);
         } finally {
             Object.defineProperty(globalThis, 'crossOriginIsolated', {value: prevCoi, configurable: true});
         }
@@ -501,14 +511,15 @@ describe('actual local translation Worker message boundary', () => {
         await vi.waitFor(() => expect(postMessage.mock.calls.some(([m]) => m.requestId === 33)).toBe(true));
         expect(postMessage.mock.calls.find(([m]) => m.requestId === 33)![0]).toEqual({requestId: 33, success: false, error: 'LOCAL_TRANSLATION_CANCELLED'});
 
-        // Multi-group OPUS request (>6 unique chunks) yields setTimeout(0) only between groups.
+        // Multi-group OPUS request (>6 unique chunks) has no redundant setTimeout(0) after paceLocalInference.
         scheduledDelays.length = 0;
         const sevenChunks = ['P1.', 'P2.', 'P3.', 'P4.', 'P5.', 'P6.', 'P7.'].join('\n\n');
         const multiGroup = await sendAndWait({...command, requestId: 4, text: sevenChunks});
         expect(multiGroup).toMatchObject({success: true, result: ['T:P1.', 'T:P2.', 'T:P3.', 'T:P4.', 'T:P5.', 'T:P6.', 'T:P7.'].join('\n\n')});
-        expect(scheduledDelays).toEqual([90_000, 0]);
+        expect(multiGroup.loadMs).toBeGreaterThanOrEqual(0);
+        expect(scheduledDelays).toEqual([90_000]);
 
-        // Hunyuan intra-call chunk dedup + blank-line preservation + inter-chunk-only yield.
+        // Hunyuan intra-call chunk dedup + blank-line preservation + no redundant setTimeout(0) yield.
         const engine = hunyuanEngine();
         engine.createChatCompletion.mockImplementation(async (options: {messages?: Array<{content: string}>; onData?: (chunk: unknown) => void}) => {
             const prompt = options.messages?.[0]?.content || '';
@@ -522,10 +533,10 @@ describe('actual local translation Worker message boundary', () => {
         const hunyuanDup = await sendAndWait({...command, model: LOCAL_TRANSLATION_MODEL_IDS.hunyuan, requestId: 5, text: '\n\n  Alpha.\n\nBeta.\n\n  Alpha.  '});
         expect(hunyuanDup).toMatchObject({success: true, result: '\n\n  甲\n\n乙\n\n  甲  '});
         expect(engine.createChatCompletion).toHaveBeenCalledTimes(2);
-        expect(scheduledDelays).toEqual([90_000, 0, 0]);
+        expect(scheduledDelays).toEqual([90_000]);
     });
 
-    it.each(['throw-on-abort', 'resolve-after-abort'] as const)('aborts Hunyuan streaming early on mid-stream repetition (%s) without corrupting the engine', async mode => {
+    it.each(['throw-on-abort', 'resolve-after-abort'] as const)('aborts Hunyuan streaming early on mid-stream repetition (%s) every 8 tokens and checks on completion', async mode => {
         const engine = hunyuanEngine();
         mocks.engine.mockReturnValue(engine);
         mocks.artifacts.mockReturnValue([{}]);
@@ -534,6 +545,10 @@ describe('actual local translation Worker message boundary', () => {
         let emittedAfterAbort = 0;
         engine.createChatCompletion.mockImplementationOnce(async (options: {onData?: (chunk: unknown) => void; abortSignal?: AbortSignal}) => {
             options.onData?.({choices: [{delta: {content: prefix}}]});
+            for (let i = 0; i < 6; i++) {
+                options.onData?.({choices: [{delta: {content: '好'}}]});
+            }
+            // 8th token triggers the throttled repetition check and aborts mid-stream.
             options.onData?.({choices: [{delta: {content: '重复'.repeat(10)}}]});
             if (options.abortSignal?.aborted) {
                 if (mode === 'throw-on-abort') throw new Error('WllamaAbortError');
@@ -546,6 +561,11 @@ describe('actual local translation Worker message boundary', () => {
         const bad = await reply(scope, {...hunyuanCommand, requestId: 1});
         expect(bad).toMatchObject({success: false, error: 'LOCAL_TRANSLATION_REPETITION'});
         expect(emittedAfterAbort).toBe(0);
+        // Short stream (<8 tokens) still caught by final repetition check on completion.
+        engine.createChatCompletion.mockImplementationOnce(streamHunyuanChunks([
+            {content: '重复'.repeat(10), finish_reason: 'stop'},
+        ]));
+        expect(await reply(scope, {...hunyuanCommand, requestId: 11})).toMatchObject({success: false, error: 'LOCAL_TRANSLATION_REPETITION'});
         engine.createChatCompletion.mockImplementationOnce(streamHunyuanChunks([
             {content: 'ab'.repeat(10), finish_reason: 'stop'},
         ]));
@@ -661,44 +681,17 @@ describe('actual local translation Worker message boundary', () => {
         await vi.advanceTimersByTimeAsync(0);
         expect(scope2.postMessage).toHaveBeenLastCalledWith({requestId: 2, success: false, error: 'LOCAL_TRANSLATION_TIMEOUT'});
 
-        // Cancel & timeout between OPUS groups and between Hunyuan chunks while paused on setTimeout(0).
-        const pendingYields: Array<() => void> = [];
-        const originalSetTimeout = globalThis.setTimeout;
+        // Cancel & timeout while OPUS batch call is in flight (before batchOutput unpacks).
         const postMessage = vi.fn(), addEventListener = vi.fn();
-        const controllableTimeout = ((fn: () => void, ms?: number) => {
-            if (ms === 0) {
-                pendingYields.push(fn);
-                return 0 as unknown as ReturnType<typeof setTimeout>;
-            }
-            return originalSetTimeout(fn, ms);
-        }) as unknown as typeof setTimeout;
         vi.resetModules();
-        vi.stubGlobal('self', {postMessage, addEventListener, setTimeout: controllableTimeout, clearTimeout, location: {href: 'chrome-extension://test/localTranslationWorker.js'}});
+        vi.stubGlobal('self', {postMessage, addEventListener, setTimeout, clearTimeout, location: {href: 'chrome-extension://test/localTranslationWorker.js'}});
         const batchTranslator = Object.assign(vi.fn(async (input: string | string[]): Promise<unknown> => (
             Array.isArray(input) ? input.map(() => ({translation_text: '分块译文'})) : [{translation_text: '分块译文'}]
         )), {dispose: mocks.dispose});
         mocks.pipeline.mockResolvedValue(batchTranslator);
-        const engine = hunyuanEngine();
-        mocks.engine.mockReturnValue(engine);
-        mocks.artifacts.mockReturnValue([{}]);
-        mocks.artifactBlob.mockResolvedValue(new Blob(['model']));
         (await import('@/src/app/offscreen/localTranslationWorker')).startLocalTranslationWorkerApp();
         const listener = addEventListener.mock.calls[0][1] as (event: {data: unknown}) => void;
 
-        const seven = ['C1.', 'C2.', 'C3.', 'C4.', 'C5.', 'C6.', 'C7.'].join('\n\n');
-        listener({data: {...command, requestId: 3, text: seven}});
-        await vi.waitFor(() => expect(pendingYields).toHaveLength(1));
-        listener({data: {requestId: 3, type: 'cancel'}});
-        pendingYields.shift()!();
-        await vi.waitFor(() => expect(postMessage).toHaveBeenCalledWith({requestId: 3, success: false, error: 'LOCAL_TRANSLATION_CANCELLED'}));
-
-        listener({data: {...command, requestId: 4, text: seven}});
-        await vi.waitFor(() => expect(pendingYields).toHaveLength(1));
-        await vi.advanceTimersByTimeAsync(90_000);
-        pendingYields.shift()!();
-        await vi.waitFor(() => expect(postMessage).toHaveBeenCalledWith({requestId: 4, success: false, error: 'LOCAL_TRANSLATION_TIMEOUT'}));
-
-        // Cancel & timeout while OPUS batch call is in flight (before batchOutput unpacks).
         let finishBatch!: (v: unknown) => void;
         batchTranslator.mockImplementationOnce(() => new Promise(resolve => { finishBatch = resolve; }));
         listener({data: {...command, requestId: 41, text: 'BatchA.\n\nBatchB.'}});
@@ -715,19 +708,6 @@ describe('actual local translation Worker message boundary', () => {
         finishBatchTimeout([{translation_text: 'C'}, {translation_text: 'D'}]);
         await vi.waitFor(() => expect(postMessage).toHaveBeenCalledWith({requestId: 42, success: false, error: 'LOCAL_TRANSLATION_TIMEOUT'}));
 
-        // Hunyuan cancel & timeout between chunks.
-        const hunyuanCommand = {...command, model: LOCAL_TRANSLATION_MODEL_IDS.hunyuan};
-        listener({data: {...hunyuanCommand, requestId: 5, text: 'Chunk A.\n\nChunk B.'}});
-        await vi.waitFor(() => expect(pendingYields).toHaveLength(1));
-        listener({data: {requestId: 5, type: 'cancel'}});
-        pendingYields.shift()!();
-        await vi.waitFor(() => expect(postMessage).toHaveBeenCalledWith({requestId: 5, success: false, error: 'LOCAL_TRANSLATION_CANCELLED'}));
-
-        listener({data: {...hunyuanCommand, requestId: 6, text: 'First.\n\nSecond.'}});
-        await vi.waitFor(() => expect(pendingYields).toHaveLength(1));
-        await vi.advanceTimersByTimeAsync(90_000);
-        pendingYields.shift()!();
-        await vi.waitFor(() => expect(postMessage).toHaveBeenCalledWith({requestId: 6, success: false, error: 'LOCAL_TRANSLATION_TIMEOUT'}));
         expect(vi.getTimerCount()).toBe(0);
     });
 
@@ -766,6 +746,104 @@ describe('actual local translation Worker message boundary', () => {
         expect(worker.parseHunyuanPackedOutput('[0]   \n[1] 第二。', ['First.', 'Second.'])).toBeNull();
         expect(worker.parseHunyuanPackedOutput('[0] 含 [1] 标记\n[1] 第二。', ['First.', 'Second.'])).toBeNull();
         expect(worker.parseHunyuanPackedOutput('[0] ' + '重复'.repeat(12) + '\n[1] 第二。', ['First.', 'Second.'])).toBeNull();
+
+        expect(worker.parseHunyuanPackedOutputPartial('ignored line\n[5] out\n[0] 第一。\n[1] ' + '重复'.repeat(12) + '\n[2] 第三。', ['A', 'B', 'C'])).toEqual(['第一。', null, '第三。']);
+        expect(worker.parseHunyuanPackedOutputPartial('[0] 第一。\n[0] 覆盖\n[1] 第二。', ['A', 'B'])).toEqual([null, '第二。']);
+        expect(worker.parseHunyuanPackedOutputPartial('[1] 第二。\n[0] 第一。', ['A', 'B'])).toEqual([null, null]);
+        expect(worker.parseHunyuanPackedOutputPartial('[0]   \n[1] 第二。', ['A', 'B'])).toEqual([null, '第二。']);
+    });
+
+    it('falls back safely from multi-threaded wllama load failure to n_threads: 1 on both GPU+CPU and CPU-only paths', async () => {
+        vi.stubGlobal('crossOriginIsolated', true);
+        vi.stubGlobal('navigator', {hardwareConcurrency: 8, deviceMemory: 8});
+        const gpuFail = hunyuanEngine();
+        gpuFail.loadModel.mockRejectedValue(new Error('gpu failed'));
+        const cpuMtFail = hunyuanEngine();
+        cpuMtFail.loadModel.mockRejectedValue(new Error('pthread failed'));
+        cpuMtFail.exit.mockRejectedValueOnce(new Error('exit failed'));
+        const cpuSingle = hunyuanEngine('单线程成功');
+        mocks.engine
+            .mockReturnValueOnce(gpuFail)
+            .mockReturnValueOnce(cpuMtFail)
+            .mockReturnValueOnce(cpuSingle);
+        vi.stubGlobal('WebAssembly', {Suspending: class {}});
+        vi.stubGlobal('navigator', {...hardwareGpu(), hardwareConcurrency: 8, deviceMemory: 8});
+        mocks.artifacts.mockReturnValue([{}]);
+        mocks.artifactBlob.mockResolvedValue(new Blob(['model']));
+        const scope = await start();
+        const hunyuanCommand = {...command, model: LOCAL_TRANSLATION_MODEL_IDS.hunyuan};
+        expect(await reply(scope, {...hunyuanCommand, requestId: 1})).toMatchObject({success: true, result: '单线程成功', backend: 'wasm'});
+        expect(gpuFail.loadModel).toHaveBeenCalledWith([expect.any(Blob)], expect.objectContaining({n_gpu_layers: 99, n_threads: 4}));
+        expect(cpuMtFail.loadModel).toHaveBeenCalledWith([expect.any(Blob)], expect.objectContaining({n_gpu_layers: 0, n_threads: 4}));
+        expect(cpuSingle.loadModel).toHaveBeenCalledWith([expect.any(Blob)], expect.objectContaining({n_gpu_layers: 0, n_threads: 1}));
+
+        // CPU-only multi-thread failure -> falls back directly to n_threads: 1.
+        vi.resetModules();
+        vi.stubGlobal('WebAssembly', {});
+        const cpuMtFail2 = hunyuanEngine();
+        cpuMtFail2.loadModel.mockRejectedValue(new Error('pthread blocked'));
+        const cpuSingle2 = hunyuanEngine('回退单线程');
+        mocks.engine.mockReturnValueOnce(cpuMtFail2).mockReturnValueOnce(cpuSingle2);
+        const scope2 = await start();
+        expect(await reply(scope2, {...hunyuanCommand, requestId: 2})).toMatchObject({success: true, result: '回退单线程', backend: 'wasm'});
+        expect(cpuMtFail2.loadModel).toHaveBeenCalledWith([expect.any(Blob)], expect.objectContaining({n_gpu_layers: 0, n_threads: 4}));
+        expect(cpuSingle2.loadModel).toHaveBeenCalledWith([expect.any(Blob)], expect.objectContaining({n_gpu_layers: 0, n_threads: 1}));
+    });
+
+    it('re-runs only missing or corrupted indices when a packed Hy-MT output is partially valid', async () => {
+        const PREFIX = '__FR_LOCAL_BATCH_V1__:';
+        const engine = hunyuanEngine();
+        mocks.engine.mockReturnValue(engine);
+        mocks.artifacts.mockReturnValue([{}]);
+        mocks.artifactBlob.mockResolvedValue(new Blob(['model']));
+        const scope = await start();
+        const hunyuanCommand = {...command, model: LOCAL_TRANSLATION_MODEL_IDS.hunyuan};
+        engine.createChatCompletion
+            .mockImplementationOnce(streamHunyuanChunks([{content: '[0] 第一。\n[2] 第三。', finish_reason: 'stop'}]))
+            .mockImplementationOnce(streamHunyuanChunks([{content: '补跑第二。', finish_reason: 'stop'}]));
+        const partialRes = await reply(scope, {...hunyuanCommand, requestId: 1, text: `${PREFIX}${JSON.stringify(['One.', 'Two.', 'Three.'])}`});
+        expect(partialRes).toMatchObject({success: true, result: `${PREFIX}${JSON.stringify(['第一。', '补跑第二。', '第三。'])}`});
+        expect(engine.createChatCompletion).toHaveBeenCalledTimes(2);
+
+        // Unsupported OPUS language pair handled cleanly inside previousEngine lookup.
+        expect(await reply(scope, {...command, requestId: 2, sourceLanguage: 'fr', targetLanguage: 'zh'}))
+            .toMatchObject({success: false, error: 'LOCAL_TRANSLATION_LANGUAGE_UNSUPPORTED'});
+
+        // groupOpusChunksByLength handles blank/whitespace-only inputs.
+        const {groupOpusChunksByLength} = await import('@/src/features/local-translation/offscreen/translation.worker');
+        expect(groupOpusChunksByLength(['', '   '])).toEqual([]);
+
+        // Cancel and timeout detected at the start of subsequent OPUS groups.
+        vi.resetModules();
+        let groupCall = 0;
+        let freshScope!: Awaited<ReturnType<typeof start>>;
+        const multiGroupTranslator = Object.assign(vi.fn(async (input: string | string[]) => {
+            groupCall += 1;
+            if (groupCall === 1) {
+                freshScope.send({requestId: 30, type: 'cancel'});
+            }
+            return Array.isArray(input) ? input.map(() => ({translation_text: 'ok'})) : [{translation_text: 'ok'}];
+        }), {dispose: mocks.dispose});
+        mocks.pipeline.mockResolvedValue(multiGroupTranslator);
+        freshScope = await start();
+        const sevenChunks = ['P1.', 'P2.', 'P3.', 'P4.', 'P5.', 'P6.', 'P7.'].join('\n\n');
+        freshScope.send({...command, requestId: 30, text: sevenChunks});
+        await vi.waitFor(() => expect(freshScope.postMessage.mock.calls.some(([m]) => m.requestId === 30)).toBe(true));
+        expect(freshScope.postMessage.mock.calls.find(([m]) => m.requestId === 30)![0]).toMatchObject({success: false, error: 'LOCAL_TRANSLATION_CANCELLED'});
+        // Timeout between OPUS groups (using fake timers only for requestId 31).
+        vi.resetModules();
+        vi.useFakeTimers();
+        const timeoutScope = await start();
+        let tGroup = 0;
+        mocks.pipeline.mockResolvedValue(Object.assign(vi.fn(async (input: string | string[]) => {
+            tGroup += 1;
+            if (tGroup === 1) vi.advanceTimersByTime(90_000);
+            return Array.isArray(input) ? input.map(() => ({translation_text: 'ok'})) : [{translation_text: 'ok'}];
+        }), {dispose: mocks.dispose}));
+        timeoutScope.send({...command, requestId: 31, text: sevenChunks});
+        await vi.advanceTimersByTimeAsync(10);
+        expect(timeoutScope.postMessage.mock.calls.find(([m]) => m.requestId === 31)?.[0]).toMatchObject({success: false, error: 'LOCAL_TRANSLATION_TIMEOUT'});
+        vi.useRealTimers();
     });
 
     it('runs packed OPUS batches through groupOpusChunksByLength(6) and packed Hy-MT with automatic single-cue fallback', async () => {

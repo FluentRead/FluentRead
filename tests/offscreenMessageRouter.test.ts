@@ -1532,6 +1532,10 @@ describe('Offscreen 本地模型可取消请求', () => {
         expect(injectedLocalRes.results[1]).toMatchObject({index: 1, success: false, error: '本地翻译结果无效'});
         expect(injectedLocalRes.results[2]).toMatchObject({index: 2, success: false, cancelled: true});
         expect(injectedLocalRes.results[3]).toMatchObject({index: 3, success: false, error: 'boom'});
+        // Items with an explicit id receive an item-scoped signal; items without an id omit signal so packed batching works.
+        const receivedBatchItems = translateBatch.mock.calls[0]?.[0] as Array<{id?: string; signal?: AbortSignal}>;
+        expect(receivedBatchItems[0]?.signal).toBeInstanceOf(AbortSignal);
+        expect(receivedBatchItems[1]).not.toHaveProperty('signal');
 
         translateBatch.mockResolvedValueOnce([] as never);
         expect((await dispatch({
@@ -1753,7 +1757,7 @@ describe('Offscreen 本地模型可取消请求', () => {
                     expect(runtimeListener({target: 'offscreen', type: 'LOCAL_TRANSLATION_STATUS'}, {id: runtimeId}, resolveResponse)).toBe(true);
                 });
                 await configureNotifications.mock.calls[0][0](translationSnapshot());
-                expect(nativeSend).toHaveBeenCalledOnce();
+                expect(nativeReceived).toContainEqual({type: 'OFFSCREEN_BOOTSTRAPPED'});
                 expect(nativeReceived).toContainEqual({type: 'fluentReadLocalTranslationDownloadProgress', snapshot: translationSnapshot()});
                 expect(parentReceived).toHaveLength(0);
             } else {

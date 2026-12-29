@@ -1391,6 +1391,47 @@ describe('Offscreen 圈选裁剪生命周期', () => {
         expect(images[0].src).toBe('');
         expect(canvases[0].width).toBe(0);
     });
+
+    it('DOM 可用时 translateAreaInOffscreen 直接内存裁剪并并行 PNG 编码（含与不含 createImageBitmap）', async () => {
+        class FakeBitmap { closed = false; close() { this.closed = true; } }
+        const createdBitmaps: FakeBitmap[] = [];
+        vi.stubGlobal('HTMLImageElement', TestImage);
+        vi.stubGlobal('ImageBitmap', FakeBitmap);
+        vi.stubGlobal('createImageBitmap', vi.fn(async () => {
+            const bm = new FakeBitmap();
+            createdBitmaps.push(bm);
+            return bm;
+        }));
+        const resBitmap = await translateAreaInOffscreen('area-direct', 'en', '', selection);
+        expect(resBitmap.image).toBe('data:image/png;base64,translated');
+        expect(createdBitmaps).toHaveLength(1);
+        expect(createdBitmaps[0].closed).toBe(true);
+        expect(mocks.recognize).toHaveBeenCalledWith('', 'en', undefined, expect.objectContaining({profile: 'area', useCache: false}));
+
+        // Fallback to canvas directly when createImageBitmap is unavailable
+        vi.stubGlobal('createImageBitmap', undefined);
+        const resCanvas = await translateAreaInOffscreen('area-canvas', 'en', '', selection);
+        expect(resCanvas.lines.length).toBeGreaterThan(0);
+
+        // Missing 2d context & empty OCR lines throw explicit errors
+        nullContext = true;
+        await expect(translateAreaInOffscreen('area-no-ctx', 'en', '', selection)).rejects.toThrow('浏览器不支持区域截图处理');
+        nullContext = false;
+        mocks.recognize.mockResolvedValueOnce([]);
+        await expect(translateAreaInOffscreen('area-empty', 'en', '', selection)).rejects.toThrow('没有识别到圈选区域文字');
+        // Fallback width/height when naturalWidth/naturalHeight are 0
+        vi.stubGlobal('Image', class extends TestImage {
+            override naturalWidth = 0;
+            override naturalHeight = 0;
+            override width = 800;
+            override height = 400;
+        });
+        const resFallbackSize = await translateAreaInOffscreen('area-fallback-size', 'en', '', selection);
+        expect(resFallbackSize.lines.length).toBeGreaterThan(0);
+        // DOM allocation throw hits finally with canvas undefined
+        vi.stubGlobal('document', {createElement: () => { throw new Error('dom alloc fail'); }});
+        await expect(translateAreaInOffscreen('area-alloc-fail', 'en', '', selection)).rejects.toThrow('dom alloc fail');
+    });
 });
 
 describe('Offscreen 图片文本 RPC 预算', () => {
@@ -3677,6 +3718,26 @@ describe('Wave B1 offscreenRuntime reliability, LaMa, speculative overlap, Visio
         });
         await translateImageInOffscreen('spec-lama-fallback', 'en', 'Doc');
         expect(repairSpy).toHaveBeenCalledTimes(1);
+
+        // 3b. Partial consumption: clean solid region + textured region with LaMa cached -> only deferred textured boxes hit runUnifiedBackgroundRepair
+        repairSpy.mockClear();
+        const mixedPixels = makeTexturedPixels(w, h, [{y0: 74, y1: 106, x0: 16, x1: 144}]);
+        for (let y = 0; y < 64; y += 1) for (let x = 0; x < w; x += 1) mixedPixels.set([255, 255, 255, 255], (y * w + x) * 4);
+        for (let y = 22; y < 40; y += 1) for (let x = 22; x < 130; x += 6) mixedPixels.set([20, 20, 20, 255], (y * w + x) * 4);
+        ordinaryAlphaCanvas(w, h, mixedPixels);
+        mocks.mangaRecognize.mockResolvedValueOnce([
+            {text: 'Clean', bbox: {x0: 16, y0: 16, x1: 144, y1: 48}},
+            {text: 'Textured', bbox: {x0: 16, y0: 74, x1: 144, y1: 106}},
+        ]);
+        sendMessage.mockImplementation((msg, cb) => {
+            if (msg.type === 'fluentReadImageTranslateTexts') {
+                setTimeout(() => cb({success: true, translations: ['纯净', '纹理']}), 25);
+            }
+        });
+        await translateImageInOffscreen('spec-partial', 'en', 'Doc');
+        expect(repairSpy).toHaveBeenCalledTimes(1);
+        expect(repairSpy.mock.calls[0][3]).toHaveLength(1);
+        expect(repairSpy.mock.calls[0][3][0].bbox.y0).toBeGreaterThanOrEqual(70);
         vi.unstubAllGlobals();
         vi.stubGlobal('Image', TestImage);
         vi.stubGlobal('chrome', {runtime});

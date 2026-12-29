@@ -305,6 +305,36 @@ describe('离屏读音Worker资源归属', () => {
     runtime.dispose();
     await expect(runtime.annotateBatch([input])).rejects.toMatchObject({name: 'AbortError'});
   });
+
+  it('extends idle TTL during active video playback session and restores base TTL when paused/ended', async () => {
+    vi.useFakeTimers();
+    const w = fakeWorker();
+    const runtime = createReadingAnnotationRuntime({createWorker: () => w.instance, idleMs: 60_000, playbackIdleMs: 300_000});
+    const job = runtime.annotate(input);
+    w.reply({id: 1, ok: true, result: reading});
+    await job;
+    runtime.setPlaybackActive(true);
+    vi.advanceTimersByTime(180_000);
+    expect(w.instance.terminate).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(120_000);
+    expect(w.instance.terminate).toHaveBeenCalledOnce();
+
+    const w2 = fakeWorker();
+    const runtime2 = createReadingAnnotationRuntime({createWorker: () => w2.instance, idleMs: 60_000});
+    runtime2.setPlaybackActive(true);
+    const job2 = runtime2.annotate(input);
+    w2.reply({id: 1, ok: true, result: reading});
+    await job2;
+    vi.advanceTimersByTime(240_000);
+    expect(w2.instance.terminate).not.toHaveBeenCalled();
+    runtime2.setPlaybackActive(false);
+    vi.advanceTimersByTime(59_999);
+    expect(w2.instance.terminate).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(1);
+    expect(w2.instance.terminate).toHaveBeenCalledOnce();
+    runtime.dispose();
+    runtime2.dispose();
+  });
 });
 
 describe('后台读音发送方与取消隔离', () => {

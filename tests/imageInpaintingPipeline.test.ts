@@ -398,14 +398,14 @@ describe('inpainting/neuralLama', () => {
         expect(mapping!.sourceHeight).toBe(40);
         expect(mapping!.contentWidth).toBe(40);
         expect(mapping!.contentHeight).toBe(40);
-        expect(mapping!.patch.width).toBe(64);
-        expect(mapping!.patch.height).toBe(64);
+        expect(mapping!.patch.width).toBe(128);
+        expect(mapping!.patch.height).toBe(128);
         // Mirrored pad pixel matches valid border RGB, mask stays 0
         expect(mapping!.patch.image[45]).toBeCloseTo(100 / 255, 5);
         expect(mapping!.patch.mask[45]).toBe(0);
-        expect(mapping!.patch.mask[50 * 64 + 50]).toBe(0);
+        expect(mapping!.patch.mask[50 * 128 + 50]).toBe(0);
         // Target center pixel masked as 1
-        expect(mapping!.patch.mask[20 * 64 + 20]).toBe(1);
+        expect(mapping!.patch.mask[20 * 128 + 20]).toBe(1);
     });
 
     it('supports area-weighted downscaling <= 512 and custom stroke masks', () => {
@@ -423,6 +423,13 @@ describe('inpainting/neuralLama', () => {
         expect(mapping).toBeDefined();
         expect(mapping!.patch.width).toBeLessThanOrEqual(512);
         expect(mapping!.patch.height).toBeLessThanOrEqual(512);
+
+        // Cover snapLamaBucket 256 / 384 / 512 and custom non-64 align branch
+        const big = createCanvas(450, 320, 120, 140, 160, 255);
+        expect(buildNeuralCropMapping(big, 450, 320, {x0: 10, y0: 10, x1: 160, y1: 220}, {padding: 0})!.patch).toMatchObject({width: 256, height: 256});
+        expect(buildNeuralCropMapping(big, 450, 320, {x0: 10, y0: 10, x1: 300, y1: 270}, {padding: 0})!.patch).toMatchObject({width: 384, height: 384});
+        expect(buildNeuralCropMapping(big, 450, 320, {x0: 10, y0: 10, x1: 420, y1: 310}, {padding: 0})!.patch).toMatchObject({width: 512, height: 384});
+        expect(buildNeuralCropMapping(big, 450, 320, {x0: 10, y0: 10, x1: 60, y1: 50}, {padding: 0, align: 32})!.patch).toMatchObject({width: 64, height: 64});
         expect(mapping!.patch.width % 64).toBe(0);
         expect(mapping!.patch.height % 64).toBe(0);
 

@@ -425,8 +425,8 @@ export function createVideoPlayerLocator(options: VideoPlayerLocatorOptions = {}
       }
       if (isVideoContent(record.target) || [...record.addedNodes, ...record.removedNodes].some(containsVideo)) return true;
       // 原生字幕逐词替换 Text/span、进度文字和 tooltip 不改变视频身份。
-      // 控件结构另由 binding 观察；独立浮层宿主不包裹原视频，同时忽略原播放器内部子树更新。
-      return !(selected?.player.contains(record.target) || (selectedNativePlayer !== null && containsDeep(selectedNativePlayer, record.target)));
+      // 控件结构另由 binding 观察；已选中且仍连接的视频不因播放器内或外部的非视频子树更新（聊天、推荐、#cinematics 等）触发重扫。
+      return !hasConnectedSelected;
     });
     if (records.length && !relevant.length) return;
     const playerChanged = relevant.some((record) => {

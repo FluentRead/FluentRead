@@ -20,7 +20,10 @@ export function createSubtitleLayoutObserver(onLayout: () => void, isYoutubePage
     const element = node instanceof Element ? node : node.parentElement;
     return Boolean(element?.closest(OWN_UI_SELECTOR));
   };
-  const isScrubber = (node: Node) => node instanceof Element && node.matches(YOUTUBE_SCRUBBER_SELECTOR);
+  const isScrubber = (node: Node) => {
+    const element = node instanceof Element ? node : node.parentElement;
+    return Boolean(element?.closest(YOUTUBE_SCRUBBER_SELECTOR));
+  };
   const queryControls = (scope: HTMLElement) => Array.from(scope.querySelectorAll<HTMLElement>(YOUTUBE_SUBTITLE_CONTROLS_SELECTOR)).filter(node => !ownUi(node));
   const scheduleSubtitleLayout = () => {
     if (destroyed || layoutFrame !== undefined) return;
@@ -41,8 +44,8 @@ export function createSubtitleLayoutObserver(onLayout: () => void, isYoutubePage
       && [...record.addedNodes, ...record.removedNodes].some(node => node instanceof Element
         && (node.matches(learningSelector) || node.matches('.fluent-read-video-learning-frame.fluent-read-video-ui[data-fluent-read-ui="video-subtitle"]')
           && node.querySelector(learningSelector))))) scheduleSubtitleLayout();
-    const relevant = records.filter(record => !ownUi(record.target)
-      && (record.type === 'attributes' ? !isScrubber(record.target)
+    const relevant = records.filter(record => !ownUi(record.target) && !isScrubber(record.target)
+      && (record.type === 'attributes' ? true
         : [...record.addedNodes, ...record.removedNodes].some(node => !ownUi(node))));
     if (!relevant.length) return;
     // 容器重绑或新增第二个视频后立即收回旧订阅，避免继续读取其它视频的控件。

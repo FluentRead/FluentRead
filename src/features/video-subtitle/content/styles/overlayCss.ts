@@ -377,6 +377,12 @@ opacity: 1 !important;
 visibility: visible !important;
 pointer-events: auto !important;
 }
+@supports (-moz-appearance: none) {
+#${subtitlePanelId},
+.${fallbackControlsClass} {
+backdrop-filter: none !important;
+}
+}
 .fluent-read-html-media-host[hidden] {
 display: none !important;
 }

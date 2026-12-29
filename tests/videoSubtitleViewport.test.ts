@@ -979,10 +979,81 @@ describe('X video subtitle viewport', () => {
     ], {} as MutationObserver);
     expect(querySpy).toHaveBeenCalledWith(YOUTUBE_SUBTITLE_CONTROLS_SELECTOR);
     expect(frames).toHaveLength(1);
+    frames.shift()?.(48);
+
+    // 进度条/时间戳子树内部的 childList 与文本节点更新同样过滤，避免每秒时钟跳变重查控件。
+    querySpy.mockClear();
+    const timeText = f.document.createTextNode('0:02');
+    timeCurrent.appendChild(timeText);
+    const scrubberContainer = f.document.createElement('div');
+    scrubberContainer.className = 'ytp-scrubber-container';
+    const scrubberInner = f.document.createElement('div');
+    scrubberContainer.appendChild(scrubberInner);
+    f.player.appendChild(scrubberContainer);
+    callbacks[0]([
+      {type: 'childList', target: timeCurrent, addedNodes: [timeText], removedNodes: []} as unknown as MutationRecord,
+      {type: 'childList', target: timeText, addedNodes: [], removedNodes: []} as unknown as MutationRecord,
+      {type: 'attributes', attributeName: 'style', target: scrubberInner, addedNodes: [], removedNodes: []} as unknown as MutationRecord,
+    ], {} as MutationObserver);
+    expect(querySpy).not.toHaveBeenCalled();
+    expect(frames).toHaveLength(0);
     observer.destroy();
     frames.length = 0;
     observer.observe(f.player, f.video);
     expect(frames).toHaveLength(0);
+  });
+
+  it('omits clip-path when all viewport insets are <= 0.5 and clears scroll host clip-path on transition back from letterboxed', () => {
+    const f = fixture({
+      player: rect(0, 0, 1280, 720),
+      layer: rect(0, 0, 1280, 720),
+      video: rect(0, 0, 1280, 720),
+      intrinsic: [1920, 1080],
+      objectFit: 'contain',
+    });
+    Object.defineProperty(f.window, 'location', {configurable: true, value: new URL('https://www.youtube.com/watch?v=X82PTmSGbpo')});
+    const overlay = getOrCreateTranslationOverlay(f.player);
+    overlay.textContent = '16:9 windowed caption';
+    const container = f.document.createElement('div');
+    f.player.appendChild(container);
+    const host = f.document.createElement('div');
+    host.id = VIDEO_SUBTITLE_SCROLL_HOST_ID;
+    f.document.body.appendChild(host);
+
+    // Standard 16:9 windowed mode (all 4 insets = 0): no clip-path mask surface
+    syncTranslationOverlayPosition(container);
+    expect(f.layer.style.getPropertyValue('clip-path') || '').toBe('');
+    syncSubtitleScrollHostState(f.layer);
+    expect(host.style.getPropertyValue('clip-path') || '').toBe('');
+
+    // Sub-pixel rounding (<= 0.5px on all 4 edges): still omits clip-path
+    Object.defineProperty(f.video, 'videoWidth', {configurable: true, value: 1279});
+    Object.defineProperty(f.video, 'videoHeight', {configurable: true, value: 719});
+    Object.defineProperty(f.video, 'getBoundingClientRect', {configurable: true, value: () => rect(0.5, 0.5, 1279, 719)});
+    Object.defineProperty(f.video, 'offsetWidth', {configurable: true, value: 1279});
+    Object.defineProperty(f.video, 'offsetHeight', {configurable: true, value: 719});
+    Object.defineProperty(f.window, 'location', {configurable: true, value: new URL('https://www.youtube.com/watch?v=X82PTmSGbpo&t=1')});
+    syncTranslationOverlayPosition(container);
+    expect(f.layer.style.getPropertyValue('clip-path') || '').toBe('');
+
+    // Letterboxed video (top/bottom inset > 0.5px): applies clip-path and mirrors to scroll host
+    Object.defineProperty(f.video, 'videoWidth', {configurable: true, value: 1920});
+    Object.defineProperty(f.video, 'videoHeight', {configurable: true, value: 800});
+    Object.defineProperty(f.video, 'getBoundingClientRect', {configurable: true, value: () => rect(0, 0, 1280, 720)});
+    Object.defineProperty(f.video, 'offsetWidth', {configurable: true, value: 1280});
+    Object.defineProperty(f.video, 'offsetHeight', {configurable: true, value: 720});
+    syncTranslationOverlayPosition(container);
+    expect(f.layer.style.getPropertyValue('clip-path')).toContain('inset(');
+    syncSubtitleScrollHostState(f.layer);
+    expect(host.style.getPropertyValue('clip-path')).toBe(f.layer.style.getPropertyValue('clip-path'));
+
+    // Transition back to standard 16:9: removes clip-path cleanly from both layer and scroll host
+    Object.defineProperty(f.video, 'videoWidth', {configurable: true, value: 1920});
+    Object.defineProperty(f.video, 'videoHeight', {configurable: true, value: 1080});
+    syncTranslationOverlayPosition(container);
+    expect(f.layer.style.getPropertyValue('clip-path') || '').toBe('');
+    syncSubtitleScrollHostState(f.layer);
+    expect(host.style.getPropertyValue('clip-path') || '').toBe('');
   });
 
   it('字号适配缓存区分显示模式与逐字高亮开关，且 0 高度测量不污染缓存', () => {

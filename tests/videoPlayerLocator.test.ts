@@ -488,6 +488,78 @@ describe('video player locator', () => {
     locator.destroy();
   });
 
+  it('ignores unrelated non-video childList churn outside YouTube #movie_player while reacting to video add/remove', () => {
+    vi.useFakeTimers();
+    const fixture = setup(
+      '<ytd-watch-flexy><div id="movie_player"><video></video></div><div id="chat"></div><div id="related"></div><div id="cinematics"></div></ytd-watch-flexy>',
+      'https://www.youtube.com/watch?v=X82PTmSGbpo',
+    );
+    let notify!: MutationCallback;
+    const frameState: {callback?: () => void} = {};
+    const flushFrame = () => { frameState.callback?.(); frameState.callback = undefined; };
+    Object.defineProperty(fixture.window, 'requestAnimationFrame', {
+      configurable: true,
+      value: (callback: () => void) => { frameState.callback = callback; return 21; },
+    });
+    vi.stubGlobal('MutationObserver', class {
+      constructor(callback: MutationCallback) { notify = callback; }
+      observe() {}
+      disconnect() {}
+    });
+    const locator = createVideoPlayerLocator({document: fixture.document, window: fixture.window});
+    expect(locator.sync()?.player.id).toBe('movie_player');
+    const scans = vi.spyOn(fixture.document, 'querySelectorAll');
+    scans.mockClear();
+    const mutation = (record: object) => notify([record] as MutationRecord[], {} as MutationObserver);
+    const chat = fixture.document.getElementById('chat')!;
+    const related = fixture.document.getElementById('related')!;
+    const cinematics = fixture.document.getElementById('cinematics')!;
+
+    for (let index = 0; index < 40; index += 1) {
+      mutation({type: 'childList', target: chat, addedNodes: [fixture.document.createElement('div')], removedNodes: []});
+      mutation({type: 'childList', target: related, addedNodes: [fixture.document.createElement('span')], removedNodes: []});
+      mutation({type: 'childList', target: cinematics, addedNodes: [fixture.document.createElement('canvas')], removedNodes: []});
+      vi.advanceTimersByTime(16);
+    }
+    vi.advanceTimersByTime(500);
+    expect(frameState.callback).toBeUndefined();
+    expect(scans).not.toHaveBeenCalledWith('video');
+
+    // Adding a video subtree outside #movie_player still schedules immediate sync
+    const previewWrap = fixture.document.createElement('div');
+    const previewVideo = fixture.document.createElement('video');
+    previewWrap.appendChild(previewVideo);
+    related.appendChild(previewWrap);
+    mutation({type: 'childList', target: related, addedNodes: [previewWrap], removedNodes: []});
+    expect(frameState.callback).toBeTypeOf('function');
+    flushFrame();
+    expect(scans).toHaveBeenCalledWith('video');
+
+    // Removing a video subtree triggers immediate sync
+    scans.mockClear();
+    previewWrap.remove();
+    mutation({type: 'childList', target: related, addedNodes: [], removedNodes: [previewWrap]});
+    expect(frameState.callback).toBeTypeOf('function');
+    flushFrame();
+    expect(scans).toHaveBeenCalledWith('video');
+
+    // When no connected video is selected yet, a non-video childList mutation schedules a deferred scan,
+    // and inserting a video before 250ms cancels the deferred timeout and syncs immediately.
+    const deferredLocator = createVideoPlayerLocator({document: fixture.document, window: fixture.window});
+    const clearTimeoutSpy = vi.spyOn(fixture.window, 'clearTimeout');
+    mutation({type: 'childList', target: related, addedNodes: [fixture.document.createElement('div')], removedNodes: []});
+    expect(frameState.callback).toBeUndefined();
+    const lateVideo = fixture.document.createElement('video');
+    related.appendChild(lateVideo);
+    mutation({type: 'childList', target: related, addedNodes: [lateVideo], removedNodes: []});
+    expect(clearTimeoutSpy).toHaveBeenCalled();
+    expect(frameState.callback).toBeTypeOf('function');
+    flushFrame();
+    deferredLocator.destroy();
+    locator.destroy();
+    scans.mockRestore();
+  });
+
   it('ignores FluentRead-owned mutation records and coalesces external records into one frame', () => {
     vi.useFakeTimers();
     const fixture = setup('<div class="player"><video></video></div>');

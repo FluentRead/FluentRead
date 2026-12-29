@@ -313,4 +313,35 @@ describe('executable enforcement of former agent prose rules', () => {
 
         expect(violations, '禁止新增非标准数值字重，请仅使用 400 / 500 / 600 / 700').toEqual([]);
     });
+
+    it('禁止在 document 或 ownerDocument 上绑定 wheel / onwheel 监听，避免抑制 Chromium legacy mousewheel（#1840）', () => {
+        const srcFiles = walkFiles('src', rel => /\.(?:ts|tsx|js|mjs|cjs|vue)$/u.test(rel));
+        const stripScriptComments = (code: string): string => code.replace(
+            /("(?:\\.|[^"\\\r\n])*"|'(?:\\.|[^'\\\r\n])*'|`(?:\\.|[^`\\])*`)|\/\*[\s\S]*?\*\/|\/\/[^\r\n]*/gu,
+            (_match, literal: string | undefined) => (literal ?? ' '),
+        );
+        const docWheelPattern = /\b(?:document|ownerDocument)\s*\??\.\s*(?:addEventListener\s*\(\s*['"`]wheel['"`]|onwheel\s*=)/u;
+        const violations: string[] = [];
+
+        for (const rel of srcFiles) {
+            const source = readProject(rel);
+            const code = rel.endsWith('.vue')
+                ? [
+                    ...[...source.matchAll(/<script\b[^>]*>([\s\S]*?)<\/script>/giu)].map(m => stripScriptComments(m[1])),
+                    source
+                        .replace(/<script\b[^>]*>[\s\S]*?<\/script>/giu, ' ')
+                        .replace(/<style\b[^>]*>[\s\S]*?<\/style>/giu, ' ')
+                        .replace(/<!--[\s\S]*?-->/gu, ' '),
+                ].join('\n')
+                : stripScriptComments(source);
+            if (docWheelPattern.test(code)) {
+                violations.push(rel);
+            }
+        }
+
+        expect(
+            violations,
+            '禁止在 document / ownerDocument 上注册 wheel 或 onwheel 监听：Chromium 会抑制同节点派发的 legacy mousewheel，导致 B 站全屏滚轮调音量失效（#1840）。请改绑到 window 或扩展自有 UI 元素。',
+        ).toEqual([]);
+    });
 });

@@ -6,6 +6,7 @@
  */
 const DEFAULT_MAX_PACER_REST_MS = 1_500;
 const MULTICORE_COOPERATIVE_YIELD_MS = 16;
+const LOW_CORE_COOPERATIVE_YIELD_MS = 48;
 
 export interface InferencePacerOptions {
     /** 跳过本次执行前后的计算间歇，适用于 WebGPU 硬件加速等非 CPU 占满路径。 */
@@ -48,14 +49,14 @@ export function localHighThroughputWasmThreads(
     return raw === 5 ? 4 : raw;
 }
 
-/** WebGPU 跳过人工休眠；6 核及以上 CPU 使用轻量 16ms 协作让出上限，低核设备保持保守节流。 */
+/** WebGPU 跳过人工休眠；6 核及以上 CPU 使用轻量 16ms 协作让出上限，低核设备使用有界 48ms 协作让出上限。 */
 export function localCooperativePacerOptions(
     isWebGpu: boolean,
     cores: number = globalThis.navigator?.hardwareConcurrency ?? 1,
 ): InferencePacerOptions {
     if (isWebGpu) return {skipRest: true};
     const hardware = Number.isFinite(cores) && cores >= 1 ? Math.floor(cores) : 1;
-    return hardware >= 6 ? {maxRestMs: MULTICORE_COOPERATIVE_YIELD_MS} : {};
+    return {maxRestMs: hardware >= 6 ? MULTICORE_COOPERATIVE_YIELD_MS : LOW_CORE_COOPERATIVE_YIELD_MS};
 }
 
 export function createLocalInferenceBudget(limit: number) {

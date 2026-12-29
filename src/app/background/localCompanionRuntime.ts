@@ -69,6 +69,78 @@ function createBrowserPrefsStore(): LocalCompanionPreferencesStore {
     };
 }
 
+let backgroundRouter: LocalCompanionRouter | undefined;
+let backgroundClientInvalidate: (() => void) | undefined;
+let cachedCompanionEnabled = false;
+let storageListenerInstalled = false;
+
+function installStorageInvalidationListener(): void {
+    if (storageListenerInstalled) return;
+    const onChanged = (browser as {storage?: {onChanged?: {addListener?: (cb: (changes: Record<string, {newValue?: unknown}>, area: string) => void) => void}}}).storage?.onChanged;
+    if (typeof onChanged?.addListener !== 'function') return;
+    storageListenerInstalled = true;
+    onChanged.addListener((changes, area) => {
+        if (area !== 'local') return;
+        const prefsChange = changes[LOCAL_COMPANION_PREFS_STORAGE_KEY];
+        if (prefsChange) {
+            cachedCompanionEnabled = prefsChange.newValue
+                ? normalizeLocalCompanionPreferences(prefsChange.newValue).enabled
+                : false;
+            backgroundRouter?.invalidateCache?.();
+        }
+        if (LOCAL_COMPANION_PAIRING_STORAGE_KEY in changes) {
+            backgroundClientInvalidate?.();
+            backgroundRouter?.invalidateCache?.();
+        }
+    });
+}
+
+function createTrackedBrowserPrefsStore(): LocalCompanionPreferencesStore {
+    const base = createBrowserPrefsStore();
+    return {
+        async read() {
+            const prefs = await base.read();
+            cachedCompanionEnabled = prefs.enabled;
+            return prefs;
+        },
+        async write(next: LocalCompanionPreferences) {
+            await base.write(next);
+            cachedCompanionEnabled = next.enabled;
+        },
+    };
+}
+
+/** 同步快速读取最近已知的 Local Companion 启用状态，未启用时零异步开销直接走浏览器端侧。 */
+export function isCompanionEnabledFast(): boolean {
+    return cachedCompanionEnabled;
+}
+
+/** 获取进程级单例 Local Companion 后台路由器，并在存储变更时自动失效缓存。 */
+export function getBackgroundLocalCompanionRouter(): LocalCompanionRouter {
+    installStorageInvalidationListener();
+    if (!backgroundRouter) {
+        const client = createLocalCompanionClient({
+            tokenStore: createBrowserTokenStore(),
+            browserTarget: import.meta.env?.BROWSER,
+        });
+        backgroundClientInvalidate = () => client.invalidateTokenCache?.();
+        backgroundRouter = createLocalCompanionRouter({
+            client,
+            prefsStore: createTrackedBrowserPrefsStore(),
+        });
+    }
+    return backgroundRouter;
+}
+
+/** 仅用于测试重置单例缓存状态。 */
+export function resetBackgroundLocalCompanionRuntime(): void {
+    backgroundRouter?.invalidateCache?.();
+    backgroundRouter = undefined;
+    backgroundClientInvalidate = undefined;
+    cachedCompanionEnabled = false;
+    storageListenerInstalled = false;
+}
+
 export interface LocalCompanionHandlerDeps {
     readonly router?: LocalCompanionRouter;
     readonly isTrustedSender?: (sender: ConfigPersistenceContext['sender']) => boolean;
@@ -78,21 +150,7 @@ export interface LocalCompanionHandlerDeps {
 export function createLocalCompanionHandler<TContext extends ConfigPersistenceContext = ConfigPersistenceContext>(
     deps: LocalCompanionHandlerDeps = {},
 ): BackgroundMessageHandler<TContext, LocalCompanionRuntimeMessage> {
-    let defaultRouter: LocalCompanionRouter | undefined;
-    const getRouter = (): LocalCompanionRouter => {
-        if (deps.router) return deps.router;
-        if (!defaultRouter) {
-            const client = createLocalCompanionClient({
-                tokenStore: createBrowserTokenStore(),
-                browserTarget: import.meta.env?.BROWSER,
-            });
-            defaultRouter = createLocalCompanionRouter({
-                client,
-                prefsStore: createBrowserPrefsStore(),
-            });
-        }
-        return defaultRouter;
-    };
+    const getRouter = (): LocalCompanionRouter => deps.router ?? getBackgroundLocalCompanionRouter();
 
     const isTrusted = deps.isTrustedSender ?? ((sender) =>
         isTrustedSettingsSender(sender, browser.runtime.id, browser.runtime.getURL('/options.html')));

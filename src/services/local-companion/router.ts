@@ -65,6 +65,7 @@ export interface LocalCompanionRouter {
     pair(code: string): Promise<LocalCompanionStatusSnapshot>;
     unpair(): Promise<LocalCompanionStatusSnapshot>;
     updatePreferences(patch: Partial<LocalCompanionPreferences>): Promise<LocalCompanionStatusSnapshot>;
+    invalidateCache?(): void;
     routeCompute<T>(request: {
         readonly capability: LocalCompanionCapability;
         readonly invokeCompanion: (endpoint: string) => Promise<T>;
@@ -73,8 +74,15 @@ export interface LocalCompanionRouter {
     }): Promise<ComputeRouteOutcome<T>>;
 }
 
-const DEFAULT_CAPABILITY_CACHE_TTL_MS = 15_000;
+const DEFAULT_CAPABILITY_CACHE_TTL_MS = 5 * 60_000;
 const DEFAULT_FAILURE_COOLDOWN_MS = 10_000;
+const MAX_FAILURE_COOLDOWN_MS = 120_000;
+
+function computeCooldownMs(baseMs: number, consecutiveFailures: number): number {
+    if (consecutiveFailures <= 1) return baseMs;
+    if (consecutiveFailures === 2) return Math.min(MAX_FAILURE_COOLDOWN_MS, baseMs * 3);
+    return Math.min(MAX_FAILURE_COOLDOWN_MS, baseMs * 12);
+}
 
 function extractDiscoveredCapabilities(manifest: CompanionCapabilitiesManifest | null): LocalCompanionCapability[] {
     if (!manifest) return [];
@@ -84,22 +92,56 @@ function extractDiscoveredCapabilities(manifest: CompanionCapabilitiesManifest |
 /** 创建统一 Local Companion 算力路由器，保证离线/超时/429/503 时毫秒级无感回退浏览器端侧算力。 */
 export function createLocalCompanionRouter(options: LocalCompanionRouterOptions): LocalCompanionRouter {
     const cacheTtlMs = options.capabilityCacheTtlMs ?? DEFAULT_CAPABILITY_CACHE_TTL_MS;
-    const cooldownMs = options.failureCooldownMs ?? DEFAULT_FAILURE_COOLDOWN_MS;
+    const baseCooldownMs = options.failureCooldownMs ?? DEFAULT_FAILURE_COOLDOWN_MS;
     const now = options.now ?? (() => Date.now());
 
     let cachedManifest: CompanionCapabilitiesManifest | null = null;
     let cachedBaseUrl = '';
     let cachedAt = 0;
+    let inFlightManifest: {baseUrl: string; promise: Promise<CompanionCapabilitiesManifest>} | null = null;
+    let cachedRawPrefs: LocalCompanionPreferences | null = null;
+    let cachedPairing: {readonly paired: boolean; readonly maskedToken: string} | null = null;
     let cooldownUntil = 0;
+    let consecutiveFailures = 0;
     let lastErrorCode: string | undefined;
     let lastCheckedAt: number | undefined;
     let degraded = false;
 
-    function resetCache(): void {
+    function resetManifestCache(): void {
         cachedManifest = null;
         cachedBaseUrl = '';
         cachedAt = 0;
+        inFlightManifest = null;
         cooldownUntil = 0;
+        consecutiveFailures = 0;
+    }
+
+    function invalidateCache(): void {
+        resetManifestCache();
+        cachedRawPrefs = null;
+        cachedPairing = null;
+    }
+
+    async function readRawPreferences(): Promise<LocalCompanionPreferences> {
+        if (cachedRawPrefs) return cachedRawPrefs;
+        const loaded = await options.prefsStore.read();
+        cachedRawPrefs = loaded;
+        return loaded;
+    }
+
+    async function readPairingStatus(): Promise<{readonly paired: boolean; readonly maskedToken: string}> {
+        if (cachedPairing) return cachedPairing;
+        const loaded = await options.client.getPairingStatus();
+        cachedPairing = loaded;
+        return loaded;
+    }
+
+    function recordFailure(code: string): void {
+        consecutiveFailures += 1;
+        lastErrorCode = code;
+        lastCheckedAt = now();
+        cooldownUntil = lastCheckedAt + computeCooldownMs(baseCooldownMs, consecutiveFailures);
+        degraded = true;
     }
 
     async function loadManifest(baseUrl: string, force: boolean, signal?: AbortSignal): Promise<CompanionCapabilitiesManifest> {
@@ -107,20 +149,29 @@ export function createLocalCompanionRouter(options: LocalCompanionRouterOptions)
         if (!force && cachedManifest && cachedBaseUrl === baseUrl && currentTime - cachedAt < cacheTtlMs) {
             return cachedManifest;
         }
-        const manifest = await options.client.discoverCapabilities(baseUrl, signal);
-        cachedManifest = manifest;
-        cachedBaseUrl = baseUrl;
-        cachedAt = now();
-        cooldownUntil = 0;
-        degraded = false;
-        lastErrorCode = undefined;
-        lastCheckedAt = cachedAt;
-        return manifest;
+        if (!force && inFlightManifest && inFlightManifest.baseUrl === baseUrl) {
+            return inFlightManifest.promise;
+        }
+        const pending = options.client.discoverCapabilities(baseUrl, signal).then((manifest) => {
+            cachedManifest = manifest;
+            cachedBaseUrl = baseUrl;
+            cachedAt = now();
+            cooldownUntil = 0;
+            consecutiveFailures = 0;
+            degraded = false;
+            lastErrorCode = undefined;
+            lastCheckedAt = cachedAt;
+            return manifest;
+        }).finally(() => {
+            if (inFlightManifest?.promise === pending) inFlightManifest = null;
+        });
+        inFlightManifest = {baseUrl, promise: pending};
+        return pending;
     }
 
     async function buildSnapshot(forceProbe: boolean): Promise<LocalCompanionStatusSnapshot> {
-        const preferences = normalizeLocalCompanionPreferences(await options.prefsStore.read());
-        const pairing = await options.client.getPairingStatus();
+        const preferences = normalizeLocalCompanionPreferences(await readRawPreferences());
+        const pairing = await readPairingStatus();
 
         if (!preferences.enabled) {
             return {
@@ -137,11 +188,9 @@ export function createLocalCompanionRouter(options: LocalCompanionRouterOptions)
                 await loadManifest(preferences.baseUrl, true);
             } catch (error) {
                 const code = error instanceof LocalCompanionError ? error.code : 'unreachable';
-                lastErrorCode = code;
-                lastCheckedAt = now();
+                recordFailure(code);
                 cachedManifest = null;
                 degraded = pairing.paired;
-                cooldownUntil = lastCheckedAt + cooldownMs;
             }
         }
 
@@ -178,24 +227,27 @@ export function createLocalCompanionRouter(options: LocalCompanionRouterOptions)
         testConnection(): Promise<LocalCompanionStatusSnapshot> {
             return buildSnapshot(true);
         },
+        invalidateCache,
         async pair(code: string): Promise<LocalCompanionStatusSnapshot> {
-            const preferences = normalizeLocalCompanionPreferences(await options.prefsStore.read());
-            await options.client.pair(preferences.baseUrl, code);
-            resetCache();
+            const preferences = normalizeLocalCompanionPreferences(await readRawPreferences());
+            const result = await options.client.pair(preferences.baseUrl, code);
+            cachedPairing = result;
+            resetManifestCache();
             degraded = false;
             lastErrorCode = undefined;
             return buildSnapshot(true);
         },
         async unpair(): Promise<LocalCompanionStatusSnapshot> {
-            const preferences = normalizeLocalCompanionPreferences(await options.prefsStore.read());
+            const preferences = normalizeLocalCompanionPreferences(await readRawPreferences());
             await options.client.unpair(preferences.baseUrl);
-            resetCache();
+            cachedPairing = {paired: false, maskedToken: ''};
+            resetManifestCache();
             degraded = false;
             lastErrorCode = undefined;
             return buildSnapshot(false);
         },
         async updatePreferences(patch: Partial<LocalCompanionPreferences>): Promise<LocalCompanionStatusSnapshot> {
-            const current = normalizeLocalCompanionPreferences(await options.prefsStore.read());
+            const current = normalizeLocalCompanionPreferences(await readRawPreferences());
             const next = normalizeLocalCompanionPreferences({
                 ...current,
                 ...patch,
@@ -205,8 +257,9 @@ export function createLocalCompanionRouter(options: LocalCompanionRouterOptions)
                 },
             });
             await options.prefsStore.write(next);
+            cachedRawPrefs = next;
             if (next.baseUrl !== current.baseUrl || !next.enabled) {
-                resetCache();
+                resetManifestCache();
                 degraded = false;
                 lastErrorCode = undefined;
             }
@@ -218,7 +271,7 @@ export function createLocalCompanionRouter(options: LocalCompanionRouterOptions)
             readonly runBrowserFallback: () => Promise<T>;
             readonly signal?: AbortSignal;
         }): Promise<ComputeRouteOutcome<T>> {
-            const rawPrefs = await options.prefsStore.read();
+            const rawPrefs = await readRawPreferences();
             const preferences = normalizeLocalCompanionPreferences(rawPrefs);
             if (!preferences.enabled) {
                 return {route: 'browser', result: await request.runBrowserFallback(), fallbackReason: 'disabled'};
@@ -231,7 +284,7 @@ export function createLocalCompanionRouter(options: LocalCompanionRouterOptions)
                 return {route: 'browser-fallback', result: await request.runBrowserFallback(), fallbackReason: 'invalid-endpoint'};
             }
 
-            const pairing = await options.client.getPairingStatus();
+            const pairing = await readPairingStatus();
             if (!pairing.paired) {
                 return {route: 'browser-fallback', result: await request.runBrowserFallback(), fallbackReason: 'unpaired'};
             }
@@ -249,10 +302,7 @@ export function createLocalCompanionRouter(options: LocalCompanionRouterOptions)
             const handleCompanionError = async (error: unknown): Promise<ComputeRouteOutcome<T>> => {
                 if (request.signal?.aborted) throw error;
                 const code = error instanceof LocalCompanionError ? error.code : 'unreachable';
-                lastErrorCode = code;
-                lastCheckedAt = now();
-                cooldownUntil = lastCheckedAt + cooldownMs;
-                degraded = true;
+                recordFailure(code);
                 return {
                     route: 'browser-fallback',
                     result: await request.runBrowserFallback(),
@@ -280,6 +330,7 @@ export function createLocalCompanionRouter(options: LocalCompanionRouterOptions)
             try {
                 const result = await request.invokeCompanion(descriptor.endpoint);
                 degraded = false;
+                consecutiveFailures = 0;
                 lastErrorCode = undefined;
                 return {route: 'companion', result};
             } catch (error) {

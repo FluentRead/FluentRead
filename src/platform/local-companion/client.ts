@@ -62,6 +62,7 @@ export interface LocalCompanionClientOptions {
 
 export interface LocalCompanionClient {
     getPairingStatus(): Promise<{readonly paired: boolean; readonly maskedToken: string}>;
+    invalidateTokenCache?(): void;
     probeHealth(baseUrl: string, signal?: AbortSignal): Promise<LocalCompanionHealthInfo>;
     discoverCapabilities(baseUrl: string, signal?: AbortSignal): Promise<CompanionCapabilitiesManifest>;
     pair(baseUrl: string, code: string, signal?: AbortSignal): Promise<{readonly paired: true; readonly maskedToken: string}>;
@@ -72,10 +73,16 @@ export interface LocalCompanionClient {
         payload: unknown,
         signal?: AbortSignal,
     ): Promise<TResponse>;
+    invokeCapabilityBinary?(
+        baseUrl: string,
+        endpoint: string,
+        payload: unknown,
+        signal?: AbortSignal,
+    ): Promise<ArrayBuffer>;
     pushSyncSnapshot(baseUrl: string, envelope: CompanionSyncEnvelope, signal?: AbortSignal): Promise<{readonly ok: true}>;
 }
 
-const DEFAULT_PROBE_TIMEOUT_MS = 3_500;
+const DEFAULT_PROBE_TIMEOUT_MS = 400;
 const DEFAULT_INVOKE_TIMEOUT_MS = 30_000;
 
 function assertAllowedContext(browserTarget: string | undefined): void {
@@ -144,23 +151,40 @@ export function createLocalCompanionClient(options: LocalCompanionClientOptions)
     const fetchFn = options.fetchImpl ?? globalThis.fetch.bind(globalThis);
     const probeTimeoutMs = options.probeTimeoutMs ?? DEFAULT_PROBE_TIMEOUT_MS;
     const invokeTimeoutMs = options.invokeTimeoutMs ?? DEFAULT_INVOKE_TIMEOUT_MS;
+    let cachedToken: string | undefined;
+    let tokenLoaded = false;
 
-    async function requestJson(
+    const invalidateTokenCache = (): void => {
+        cachedToken = undefined;
+        tokenLoaded = false;
+    };
+
+    const readCachedToken = async (): Promise<string | undefined> => {
+        if (tokenLoaded) return cachedToken;
+        const token = await options.tokenStore.read();
+        cachedToken = token;
+        tokenLoaded = true;
+        return token;
+    };
+
+    async function performRequest(
         baseUrl: string,
         path: string,
         init: {
             readonly method: 'GET' | 'POST';
             readonly body?: unknown;
+            readonly binaryPayload?: boolean;
             readonly requireAuth?: boolean;
             readonly timeoutMs: number;
             readonly signal?: AbortSignal;
+            readonly responseType?: 'json' | 'arrayBuffer';
         },
     ): Promise<unknown> {
         assertAllowedContext(options.browserTarget);
         const origin = requireLoopbackOrigin(baseUrl);
         let token: string | undefined;
         if (init.requireAuth) {
-            token = await options.tokenStore.read();
+            token = await readCachedToken();
             if (!token) {
                 throw new LocalCompanionError('unpaired', '尚未与本地算力伴侣完成配对');
             }
@@ -169,12 +193,21 @@ export function createLocalCompanionClient(options: LocalCompanionClientOptions)
         const timed = createTimedSignal(init.timeoutMs, init.signal);
         try {
             const headers: Record<string, string> = {};
-            if (init.method === 'POST') headers['Content-Type'] = 'application/json';
+            let requestBody: BodyInit | undefined;
+            if (init.method === 'POST') {
+                if (init.binaryPayload && (init.body instanceof ArrayBuffer || ArrayBuffer.isView(init.body))) {
+                    headers['Content-Type'] = 'application/octet-stream';
+                    requestBody = init.body as BodyInit;
+                } else {
+                    headers['Content-Type'] = 'application/json';
+                    requestBody = JSON.stringify(init.body);
+                }
+            }
             if (token) headers.Authorization = `Bearer ${token}`;
             const response = await fetchFn(`${origin}${path}`, {
                 method: init.method,
                 headers,
-                ...(init.method === 'POST' ? {body: JSON.stringify(init.body)} : {}),
+                ...(requestBody !== undefined ? {body: requestBody} : {}),
                 credentials: 'omit',
                 redirect: 'error',
                 cache: 'no-store',
@@ -183,6 +216,9 @@ export function createLocalCompanionClient(options: LocalCompanionClientOptions)
             });
             if (!response.ok) {
                 throw classifyHttpStatus(response.status);
+            }
+            if (init.responseType === 'arrayBuffer') {
+                return await response.arrayBuffer();
             }
             try {
                 return await response.json();
@@ -200,12 +236,25 @@ export function createLocalCompanionClient(options: LocalCompanionClientOptions)
         }
     }
 
+    const requestJson = (
+        baseUrl: string,
+        path: string,
+        init: {
+            readonly method: 'GET' | 'POST';
+            readonly body?: unknown;
+            readonly requireAuth?: boolean;
+            readonly timeoutMs: number;
+            readonly signal?: AbortSignal;
+        },
+    ): Promise<unknown> => performRequest(baseUrl, path, {...init, responseType: 'json'});
+
     return {
         async getPairingStatus() {
-            const token = await options.tokenStore.read();
+            const token = await readCachedToken();
             const paired = Boolean(token && token.length >= 16);
             return {paired, maskedToken: paired ? maskCompanionToken(token) : ''};
         },
+        invalidateTokenCache,
         async probeHealth(baseUrl: string, signal?: AbortSignal): Promise<LocalCompanionHealthInfo> {
             const raw = await requestJson(baseUrl, '/health', {
                 method: 'GET',
@@ -263,11 +312,13 @@ export function createLocalCompanionClient(options: LocalCompanionClientOptions)
                 throw new LocalCompanionError('invalid-response', '伴侣未返回有效配对令牌');
             }
             await options.tokenStore.write(token);
+            cachedToken = token;
+            tokenLoaded = true;
             return {paired: true as const, maskedToken: maskCompanionToken(token)};
         },
         async unpair(baseUrl: string, signal?: AbortSignal): Promise<void> {
             assertAllowedContext(options.browserTarget);
-            const existing = await options.tokenStore.read();
+            const existing = await readCachedToken();
             if (existing && normalizeLocalCompanionBaseUrl(baseUrl)) {
                 try {
                     await requestJson(baseUrl, '/v1/fluentread/unpair', {
@@ -282,6 +333,8 @@ export function createLocalCompanionClient(options: LocalCompanionClientOptions)
                 }
             }
             await options.tokenStore.clear();
+            cachedToken = undefined;
+            tokenLoaded = true;
         },
         async invokeCapability<TResponse = unknown>(
             baseUrl: string,
@@ -297,6 +350,23 @@ export function createLocalCompanionClient(options: LocalCompanionClientOptions)
                 timeoutMs: invokeTimeoutMs,
                 signal,
             }) as TResponse;
+        },
+        async invokeCapabilityBinary(
+            baseUrl: string,
+            endpoint: string,
+            payload: unknown,
+            signal?: AbortSignal,
+        ): Promise<ArrayBuffer> {
+            assertSafeEndpoint(endpoint);
+            return await performRequest(baseUrl, endpoint, {
+                method: 'POST',
+                body: payload,
+                binaryPayload: true,
+                requireAuth: true,
+                timeoutMs: invokeTimeoutMs,
+                signal,
+                responseType: 'arrayBuffer',
+            }) as ArrayBuffer;
         },
         async pushSyncSnapshot(baseUrl: string, envelope: CompanionSyncEnvelope, signal?: AbortSignal) {
             await requestJson(baseUrl, '/v1/fluentread/sync/snapshot', {

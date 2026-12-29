@@ -2303,6 +2303,113 @@ describe('document translation batch recovery and priority optimizations', () =>
 });
 
 describe('document translation batch profiles and AI slow-start ramp', () => {
+    function reader(ai = true) {
+        mocks.translateTextBatch.mockImplementation(async (sources: string[]) => sources.map(source => `译 ${source}`));
+        return createDocumentSegmentTranslator({
+            waitUntilReady: mocks.waitUntilReady,
+            getDefaultService: () => ai ? 'openai' : 'microsoft',
+            supportsBatch: () => !ai,
+            supportsAIMultiSegment: () => ai,
+            getBatchProfile: () => ({items: 12, characters: 300, concurrency: 6}),
+            translateText: mocks.translateText,
+            translateTextBatch: mocks.translateTextBatch,
+        });
+    }
+
+    it('uses the active mapped page for the first AI wave, then fills normal batches even on a dense page', async () => {
+        const segments = Array.from({length: 36}, (_, id) => ({id, source: `item-${id}`}));
+        const map = new Map(segments.map(({id}) => [id, id < 8 ? 0 : 1]));
+        const key = {pages: {map}, start: 1};
+        const focus = [...segments.slice(8), ...segments.slice(0, 8)];
+        const translate = reader();
+        const result = await translate(segments, {
+            fileName: 'report', prioritize: () => focus, priorityKey: () => key,
+        });
+        const calls = mocks.translateTextBatch.mock.calls;
+        expect(calls.map(([batch]) => batch.length)).toEqual([4, 8, 12, 12]);
+        expect(calls.flatMap(([batch]) => batch)).toEqual(focus.map(segment => segment.source));
+        expect(calls.slice(0, 2).every(call => call[2].priority === 'interactive')).toBe(true);
+        expect(result).toEqual(segments.map(segment => `译 ${segment.source}`));
+    });
+
+    it('respects page boundaries, oversized paragraphs, duplicate slots and the caller concurrency limit', async () => {
+        const sources = ['saved', 'a'.repeat(151), 'short', 'short', ...Array.from({length: 13}, (_, i) => `next-${i}`)];
+        const segments = sources.map((source, id) => ({id, source}));
+        const map = new Map(segments.map(({id}) => [id, Number(id >= 4)]));
+        const result = await reader()(segments, {
+            fileName: 'book.pdf', prioritize: pending => pending, priorityKey: () => ({pages: {map}, start: 0}),
+            initialTranslations: ['保留'], batchConcurrency: 2,
+        });
+        expect(mocks.translateTextBatch.mock.calls.map(([batch]) => batch)).toEqual([
+            [sources[1]], ['short', ...sources.slice(4, 14)], sources.slice(14),
+        ]);
+        expect(result).toEqual(['保留', ...sources.slice(1).map(source => `译 ${source}`)]);
+    });
+
+    it('keeps every later batch intact when a long paragraph caps the first request', async () => {
+        const segments = Array.from({length: 24}, (_, id) => ({id, source: id === 0 ? 'x'.repeat(100) : `s${id}`}));
+        const key = {pages: {map: new Map(segments.map(({id}) => [id, Math.floor(id / 12)]))}, start: 0};
+        await reader()(segments, {fileName: 'scanned.pdf', prioritize: pending => pending, priorityKey: () => key});
+        const calls = mocks.translateTextBatch.mock.calls;
+        expect(calls.map(([batch]) => batch.length)).toEqual([1, 11, 12]);
+        expect(calls[2][2].priority).toBe('batch');
+    });
+
+    it('stops the first request at a short page and does not restart the split after a priority change', async () => {
+        const segments = Array.from({length: 26}, (_, id) => ({id, source: `item-${id}`}));
+        const map = new Map(segments.map(({id}) => [id, id < 2 ? 0 : 1]));
+        let key = {pages: {map}, start: 0};
+        const translate = reader();
+        mocks.translateTextBatch.mockImplementation(async (sources: string[]) => {
+            key = {pages: {map}, start: 1};
+            return sources.map(source => `译 ${source}`);
+        });
+        await translate(segments, {fileName: 'notes', prioritize: pending => pending, priorityKey: () => key});
+        expect(mocks.translateTextBatch.mock.calls.map(([batch]) => batch.length)).toEqual([2, 10, 12, 2]);
+    });
+
+    it('revalidates both halves after a damaged placeholder without reusing invalid partials or shrinking later batches', async () => {
+        const segments = Array.from({length: 24}, (_, id) => ({id, source: `row-${String(id).padStart(2, '0')}`}));
+        const translate = reader();
+        mocks.translateTextBatch.mockRejectedValueOnce(Object.assign(new Error('bad marker'), {
+            code: 'GLOSSARY_PLACEHOLDER_INVALID', partialTranslations: Array(12).fill('unverified'),
+        }));
+        const result = await translate(segments, {fileName: 'guide.pdf', batchConcurrency: 1});
+        expect(mocks.translateTextBatch.mock.calls.map(([batch]) => batch.length)).toEqual([12, 6, 6, 12]);
+        expect(result).toEqual(segments.map(segment => `译 ${segment.source}`));
+    });
+
+    it.each([
+        ['GLOSSARY_PLACEHOLDER_INVALID', true, 4, 2],
+        ['GLOSSARY_PLACEHOLDER_INVALID', true, 1, 1],
+        ['GLOSSARY_PLACEHOLDER_INVALID', false, 4, 1],
+        ['PRIVACY_RESTORE_FAILED', true, 4, 1],
+        ['PRIVACY_CONTENT_BLOCKED', true, 4, 1],
+    ] as const)('stops on %s (AI=%s, size=%i) without unbounded retries or publishing damaged text', async (code, ai, length, calls) => {
+        const translate = reader(ai);
+        const onSegment = vi.fn();
+        mocks.translateTextBatch.mockRejectedValue(Object.assign(new Error('invalid'), {code}));
+        const segments = Array.from({length}, (_, id) => ({id, source: `slot-${id}`}));
+        await expect(translate(segments, {fileName: 'guide.pdf', onSegment})).rejects.toThrow('invalid');
+        expect(mocks.translateTextBatch).toHaveBeenCalledTimes(calls);
+        expect(onSegment).not.toHaveBeenCalled();
+    });
+
+    it.each(['native', 'anchor', 'single worker', 'other page', 'section context', 'retranslate'])(
+        'keeps the existing batch profile for %s', async mode => {
+            const segments = Array.from({length: 12}, (_, id) => ({id, source: `line-${id}`}));
+            const map = new Map(segments.map(({id}) => [id, 0]));
+            await reader(mode !== 'native')(segments, {
+                fileName: 'anything.pdf', prioritize: pending => pending,
+                priorityKey: () => ({pages: mode === 'anchor' ? null : {map}, start: mode === 'other page' ? 1 : 0}),
+                batchConcurrency: mode === 'single worker' ? 1 : 6,
+                enableAIContext: mode === 'section context',
+                retranslateIds: mode === 'retranslate' ? new Set(map.keys()) : undefined,
+            });
+            expect(mocks.translateTextBatch.mock.calls.map(([batch]) => batch)).toEqual([segments.map(segment => segment.source)]);
+        },
+    );
+
     it('uses gateway getBatchProfile as defaults while allowing caller options only to tighten', async () => {
         const translator = createDocumentSegmentTranslator({
             waitUntilReady: mocks.waitUntilReady,

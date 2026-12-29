@@ -272,7 +272,8 @@ interface ChromeCachedResource {
     promise: Promise<ChromeResource>;
     resource?: ChromeResource;
     status?: ChromeModelStatus;
-    queue: Promise<void>;
+    activeSlots: number;
+    readonly slotWaiters: Array<() => void>;
     timer?: ReturnType<typeof setTimeout>;
     lastUsed: number;
     retired: boolean;
@@ -314,6 +315,10 @@ function wakeChromeResourceWaiters(cache: ChromeResourceCache): void {
     cache.waiters.clear();
 }
 
+function wakeAllSlotWaiters(entry: ChromeCachedResource): void {
+    while (entry.slotWaiters.length > 0) entry.slotWaiters.shift()!();
+}
+
 function removeChromeResource(cache: ChromeResourceCache, entry: ChromeCachedResource): void {
     if (entry.removed) return;
     entry.removed = true;
@@ -321,6 +326,7 @@ function removeChromeResource(cache: ChromeResourceCache, entry: ChromeCachedRes
     cache.entries.delete(entry.key);
     // create.signal 是整个实例的生命周期，不能绑定某一个翻译请求。
     entry.controller.abort();
+    wakeAllSlotWaiters(entry);
     if (entry.resource) safelyDestroy(entry.resource);
     wakeChromeResourceWaiters(cache);
 }
@@ -381,15 +387,15 @@ function getOrCreateChromeResourceCache(environment: ChromeTranslationEnvironmen
 }
 
 /**
- * 同语言对首次并发共享创建；同实例任务串行，但取消只结束当前请求。
- * 容量满时只淘汰无租约的最旧实例，所有实例忙碌时等待，避免额外第三个语言对。
+ * 同语言对首次并发共享创建；translator 实例支持受控并发 min(4, max(1, floor(cores/2)))，language-detector 保持严格串行，取消只结束当前请求。
+ * 最多缓存 4 个语言对（1 个检测器），容量满时只淘汰无租约的最旧实例，所有实例忙碌时等待。
  */
 async function runCachedChromeOperation<T extends ChromeResource, R>(
     environment: ChromeTranslationEnvironment,
     key: string,
     kind: ChromeModelKind,
     create: (signal: AbortSignal, reporter: ChromeModelStatusReporter) => Promise<T>,
-    operation: (resource: T, lifecycleSignal: AbortSignal, markRetired: () => void) => Promise<R>,
+    operation: (resource: T, lifecycleSignal: AbortSignal) => Promise<R>,
     signal?: AbortSignal,
     reporter?: ChromeModelStatusReporter,
 ): Promise<R> {
@@ -405,7 +411,7 @@ async function runCachedChromeOperation<T extends ChromeResource, R>(
             break;
         }
         const peers = [...cache.entries.values()].filter(item => item.kind === kind);
-        const capacity = kind === 'translator' ? 2 : 1;
+        const capacity = kind === 'translator' ? 4 : 1;
         if (existing) {
             // retired 实例仍有租约；最后一个租约释放时会移除并唤醒等待者。
             await waitForChromeResourceCapacity(cache, signal);
@@ -421,7 +427,7 @@ async function runCachedChromeOperation<T extends ChromeResource, R>(
         }
         entry = {
             key, kind, controller: new AbortController(), subscribers: new Set(),
-            promise: Promise.resolve({} as T), queue: Promise.resolve(), lastUsed: Date.now(),
+            promise: Promise.resolve({} as T), activeSlots: 0, slotWaiters: [], lastUsed: Date.now(),
             retired: false, removed: false, drainTimedOut: false,
         };
         cache.entries.set(key, entry);
@@ -462,7 +468,7 @@ async function runCachedChromeOperation<T extends ChromeResource, R>(
     entry.subscribers.add(subscriber);
     signal?.addEventListener('abort', cancelUnconsumedCreation, {once: true});
     if (entry.status) reportModelStatus(reporter, entry.status, signal);
-    let unlock: (() => void) | undefined;
+    let slotAcquired = false;
     let drainTimer: ReturnType<typeof setTimeout> | undefined;
     const handleActiveAbort = () => {
         drainTimer = setTimeout(() => {
@@ -470,28 +476,43 @@ async function runCachedChromeOperation<T extends ChromeResource, R>(
             removeChromeResource(leasedCache, leasedEntry);
         }, CHROME_CANCEL_DRAIN_TIMEOUT_MS);
     };
+    const slotLimit = kind === 'translator' ? resolveChromeBatchConcurrency() : 1;
     const job = (async () => {
         try {
             const resource = await awaitWithAbort(leasedEntry.promise, signal) as T;
-            const previous = leasedEntry.queue;
-            const slot = new Promise<void>(resolve => { unlock = resolve; });
-            leasedEntry.queue = previous.then(() => slot);
-            await awaitWithAbort(awaitWithAbort(previous, leasedEntry.controller.signal), signal);
+            while (leasedEntry.activeSlots >= slotLimit) {
+                throwIfAborted(signal);
+                throwIfAborted(leasedEntry.controller.signal);
+                let wake!: () => void;
+                const waited = new Promise<void>(resolve => { wake = resolve; });
+                leasedEntry.slotWaiters.push(wake);
+                try {
+                    await awaitWithAbort(awaitWithAbort(waited, leasedEntry.controller.signal), signal);
+                } finally {
+                    const waiterIndex = leasedEntry.slotWaiters.indexOf(wake);
+                    if (waiterIndex >= 0) leasedEntry.slotWaiters.splice(waiterIndex, 1);
+                }
+            }
             throwIfAborted(signal);
             throwIfAborted(leasedEntry.controller.signal);
             if (leasedEntry.retired) {
                 throw createNamedError('InvalidStateError', 'Chrome 本地模型实例已失效，请重新翻译');
             }
+            leasedEntry.activeSlots += 1;
+            slotAcquired = true;
             // 原生取消通常立即确认；错误实现迟迟不收尾时销毁实例，避免永久占住队列。
             signal?.addEventListener('abort', handleActiveAbort, {once: true});
             return await awaitWithAbort(
-                operation(resource, leasedEntry.controller.signal, () => { leasedEntry.retired = true; }),
+                operation(resource, leasedEntry.controller.signal),
                 leasedEntry.controller.signal,
             );
         } catch (error) {
             // 单次取消或输入过长不销毁共享实例；底层失效待其余租约完成后重建。
             if (!signal?.aborted && !leasedEntry.controller.signal.aborted
-                && !(error instanceof Error && error.name === 'QuotaExceededError')) leasedEntry.retired = true;
+                && !(error instanceof Error && error.name === 'QuotaExceededError')) {
+                leasedEntry.retired = true;
+                wakeAllSlotWaiters(leasedEntry);
+            }
             if (leasedEntry.drainTimedOut && !signal?.aborted) {
                 throw createNamedError('InvalidStateError', 'Chrome 本地模型未响应取消，已释放实例，请重新翻译');
             }
@@ -501,7 +522,10 @@ async function runCachedChromeOperation<T extends ChromeResource, R>(
         signal?.removeEventListener('abort', cancelUnconsumedCreation);
         signal?.removeEventListener('abort', handleActiveAbort);
         if (drainTimer !== undefined) clearTimeout(drainTimer);
-        unlock?.();
+        if (slotAcquired) {
+            leasedEntry.activeSlots -= 1;
+            leasedEntry.slotWaiters.shift()?.();
+        }
         releaseChromeResource(leasedCache, leasedEntry, subscriber);
     });
     // caller 立即取消，内部 job 仍持有正在执行的实例，直到原生推理确认收尾。
@@ -1012,18 +1036,9 @@ function linkBatchSignals(
     };
 }
 
-interface ResolvedChromeBatchEntry {
-    readonly index: number;
-    readonly id?: string;
-    readonly text: string;
-    readonly sourceLanguage: string;
-    readonly targetLanguage: string;
-    readonly signal?: AbortSignal;
-}
-
 /**
- * 在单次调用中按语言对分组并以有界并发执行 Chrome 批量翻译。
- * 现代 API 在同一语言对单次租约内并发复用缓存实例，避免破坏单条调用的串行隔离语义；
+ * 在单次调用中以流水线方式执行语言检测与翻译（消除全局 Phase-1 detect-all 屏障），
+ * 对相同 sourceLanguageDetectionText 在批内复用检测结果，并借助 runCachedChromeOperation 的有界并发与 4 语言对缓存完成翻译。
  * 单项取消、配额超限或参数错误仅隔离到对应槽位，整批取消与容器卸载立即中止所有在途子任务。
  */
 export async function translateBatchWithChromeApi(
@@ -1038,9 +1053,7 @@ export async function translateBatchWithChromeApi(
 
     const concurrency = resolveChromeBatchConcurrency(options.maxConcurrency);
     const results = new Array<ChromeBatchTranslationItemResult>(items.length);
-    const modernTranslator = typeof environment.Translator?.create === 'function';
-    const grouped = new Map<string, {sourceLanguage: string; targetLanguage: string; entries: ResolvedChromeBatchEntry[]}>();
-    const legacyEntries: ResolvedChromeBatchEntry[] = [];
+    const batchDetectedLanguages = new Map<string, Promise<string>>();
     const cancelledSlot = (index: number, id?: string): ChromeBatchTranslationItemResult => ({
         index,
         ...(id !== undefined ? {id} : {}),
@@ -1058,6 +1071,19 @@ export async function translateBatchWithChromeApi(
         const friendly = friendlyChromeTranslationError(error, sourceLanguage, targetLanguage);
         if (isAbortError(friendly)) return cancelledSlot(index, id);
         return {index, ...(id !== undefined ? {id} : {}), success: false, error: friendly};
+    };
+
+    const detectForBatch = (detectionText: string, itemSignal?: AbortSignal): Promise<string> => {
+        let pending = batchDetectedLanguages.get(detectionText);
+        if (!pending) {
+            pending = detectChromeLanguage(detectionText, environment, signal, options.reporter)
+                .catch((error) => {
+                    batchDetectedLanguages.delete(detectionText);
+                    throw error;
+                });
+            batchDetectedLanguages.set(detectionText, pending);
+        }
+        return awaitWithAbort(pending, itemSignal);
     };
 
     const indexed = items.map((item, index) => ({item, index}));
@@ -1094,12 +1120,8 @@ export async function translateBatchWithChromeApi(
             }
             let detectedGenericChinese = false;
             if (sourceLanguage === 'auto') {
-                sourceLanguage = await detectChromeLanguage(
-                    request.sourceLanguageDetectionText ?? request.text,
-                    environment,
-                    linked.signal,
-                    options.reporter,
-                );
+                const detectionText = request.sourceLanguageDetectionText ?? request.text;
+                sourceLanguage = await detectForBatch(detectionText, linked.signal);
                 detectedGenericChinese = sourceLanguage === 'zh';
             }
             throwIfChromeEnvironmentDisposed(environment);
@@ -1114,25 +1136,20 @@ export async function translateBatchWithChromeApi(
                 };
                 return;
             }
-            const entry: ResolvedChromeBatchEntry = {
-                index,
-                ...(item.id !== undefined ? {id: item.id} : {}),
-                text: request.text,
+            const translated = await performChromeTranslation(
+                request.text,
                 sourceLanguage,
                 targetLanguage,
-                signal: item.signal,
+                environment,
+                linked.signal,
+                options.reporter,
+            );
+            results[index] = {
+                index,
+                ...(item.id !== undefined ? {id: item.id} : {}),
+                success: true,
+                result: translated,
             };
-            if (modernTranslator) {
-                const key = JSON.stringify([sourceLanguage.toLowerCase(), targetLanguage.toLowerCase()]);
-                let group = grouped.get(key);
-                if (!group) {
-                    group = {sourceLanguage, targetLanguage, entries: []};
-                    grouped.set(key, group);
-                }
-                group.entries.push(entry);
-            } else {
-                legacyEntries.push(entry);
-            }
         } catch (error) {
             if (signal?.aborted) throw createAbortError();
             results[index] = failedSlot(index, item.id, error, sourceLanguage, targetLanguage);
@@ -1140,113 +1157,6 @@ export async function translateBatchWithChromeApi(
             linked.cleanup();
         }
     });
-
-    if (modernTranslator) {
-        const groupList = [...grouped.entries()];
-        await runBoundedWorkers(groupList, Math.min(2, concurrency), async ([key, group]) => {
-            try {
-                await runCachedChromeOperation(
-                    environment,
-                    key,
-                    'translator',
-                    async (creationSignal, sharedReporter) => (await acquireChromeTranslator(
-                        environment,
-                        {sourceLanguage: group.sourceLanguage, targetLanguage: group.targetLanguage},
-                        creationSignal,
-                        sharedReporter,
-                    )).translator,
-                    async (translator, lifecycleSignal, markRetired) => {
-                        await runBoundedWorkers(group.entries, concurrency, async (entry) => {
-                            if (signal?.aborted || lifecycleSignal.aborted) throw createAbortError();
-                            if (entry.signal?.aborted) {
-                                results[entry.index] = cancelledSlot(entry.index, entry.id);
-                                return;
-                            }
-                            const linked = linkBatchSignals(signal, entry.signal);
-                            try {
-                                const translated = await translateWithChromeTranslator(
-                                    entry.text,
-                                    translator,
-                                    true,
-                                    linked.signal,
-                                    lifecycleSignal,
-                                );
-                                results[entry.index] = {
-                                    index: entry.index,
-                                    ...(entry.id !== undefined ? {id: entry.id} : {}),
-                                    success: true,
-                                    result: translated,
-                                };
-                            } catch (error) {
-                                if (signal?.aborted || lifecycleSignal.aborted) throw createAbortError();
-                                if (!isAbortError(error) && !(error instanceof Error && error.name === 'QuotaExceededError')) {
-                                    markRetired();
-                                }
-                                results[entry.index] = failedSlot(
-                                    entry.index,
-                                    entry.id,
-                                    error,
-                                    group.sourceLanguage,
-                                    group.targetLanguage,
-                                );
-                            } finally {
-                                linked.cleanup();
-                            }
-                        });
-                    },
-                    signal,
-                    options.reporter,
-                );
-            } catch (error) {
-                if (signal?.aborted || isAbortError(error)) throw createAbortError();
-                for (const entry of group.entries) {
-                    results[entry.index] = failedSlot(
-                        entry.index,
-                        entry.id,
-                        error,
-                        group.sourceLanguage,
-                        group.targetLanguage,
-                    );
-                }
-            }
-        });
-    } else if (legacyEntries.length > 0) {
-        await runBoundedWorkers(legacyEntries, concurrency, async (entry) => {
-            if (signal?.aborted) throw createAbortError();
-            if (entry.signal?.aborted) {
-                results[entry.index] = cancelledSlot(entry.index, entry.id);
-                return;
-            }
-            const linked = linkBatchSignals(signal, entry.signal);
-            try {
-                const translated = await performChromeTranslation(
-                    entry.text,
-                    entry.sourceLanguage,
-                    entry.targetLanguage,
-                    environment,
-                    linked.signal,
-                    options.reporter,
-                );
-                results[entry.index] = {
-                    index: entry.index,
-                    ...(entry.id !== undefined ? {id: entry.id} : {}),
-                    success: true,
-                    result: translated,
-                };
-            } catch (error) {
-                if (signal?.aborted) throw createAbortError();
-                results[entry.index] = failedSlot(
-                    entry.index,
-                    entry.id,
-                    error,
-                    entry.sourceLanguage,
-                    entry.targetLanguage,
-                );
-            } finally {
-                linked.cleanup();
-            }
-        });
-    }
 
     return results;
 }

@@ -66,33 +66,60 @@ export function buildHunyuanPackedPrompt(items: readonly string[], source: strin
     return `Translate each numbered subtitle line below into ${targetName}. Preserve every [0], [1], ... index prefix exactly, one line per item, and output only the numbered translations without merging, skipping, or explanation:\n\n${numbered}`;
 }
 
+/** 部分解析混元编号多字幕输出：保留顺序正确且合法的 [k] 行，仅将缺失、乱序、重复或损坏的索引标为 null 供单条补跑。 */
+export function parseHunyuanPackedOutputPartial(output: string, sources: readonly string[]): Array<string | null> {
+    const results = new Array<string | null>(sources.length).fill(null);
+    const seen = new Set<number>();
+    let lastIndex = -1;
+    let outOfOrder = false;
+    const lines = output.split(/\r?\n/u).map(line => line.trim()).filter(Boolean);
+    for (const line of lines) {
+        const match = line.match(/^\[(\d+)\]\s*(.+)$/u);
+        if (!match) continue;
+        const idx = Number(match[1]);
+        if (!Number.isInteger(idx) || idx < 0 || idx >= sources.length) continue;
+        if (idx < lastIndex) {
+            outOfOrder = true;
+            break;
+        }
+        lastIndex = idx;
+        if (seen.has(idx)) {
+            results[idx] = null;
+            continue;
+        }
+        seen.add(idx);
+        const value = match[2]!.trim();
+        if (!value || /\[\d+\]/u.test(value)) continue;
+        try {
+            assertLocalTranslationOutput(value, sources[idx]!);
+        } catch {
+            continue;
+        }
+        results[idx] = value;
+    }
+    if (outOfOrder) results.fill(null);
+    return results;
+}
+
 /** 严格校验混元编号多字幕输出：行数、顺序编号、非空、无多余标记泄漏和无重复退化。 */
 export function parseHunyuanPackedOutput(output: string, sources: readonly string[]): string[] | null {
-    const lines = output.split(/\r?\n/u).map(line => line.trim()).filter(Boolean);
-    if (lines.length !== sources.length) return null;
-    const results: string[] = [];
-    for (let index = 0; index < sources.length; index += 1) {
-        const match = lines[index]!.match(/^\[(\d+)\]\s*(.+)$/u);
-        if (!match || Number(match[1]) !== index) return null;
-        const value = match[2]!.trim();
-        if (!value || /\[\d+\]/u.test(value)) return null;
-        try {
-            assertLocalTranslationOutput(value, sources[index]!);
-        } catch {
-            return null;
-        }
-        results.push(value);
-    }
-    return results;
+    const partial = parseHunyuanPackedOutputPartial(output, sources);
+    return partial.every((item): item is string => item !== null) ? partial : null;
 }
 
 function extensionUrl(path: string): string { return new URL(path, self.location.href).toString(); }
 
-/** COI+SAB 且 8GB+ 多核设备上为 OPUS 推理放宽线程上限（最高 6 线程），否则沿用 localWasmThreads()。 */
+/** COI+SAB 且 8GB+ 多核设备上为 OPUS 推理复用 localHighThroughputWasmThreads()（含 Apple M4 10–11 核 5 -> 4 守卫），否则沿用 localWasmThreads()。 */
 export function resolveTranslationWasmThreads(): number {
     const base = localWasmThreads();
-    if (base <= 1 || globalThis.crossOriginIsolated !== true || typeof SharedArrayBuffer === 'undefined') {
-        return base;
+    if (base <= 1) return base;
+    return Math.max(base, localHighThroughputWasmThreads());
+}
+
+/** COI+SAB 且 8GB+ 多核设备上将 OPUS 长度合批上限提升至 8，其余设备保持 6。 */
+export function resolveOpusLengthBatchMax(): number {
+    if (globalThis.crossOriginIsolated !== true || typeof SharedArrayBuffer === 'undefined') {
+        return OPUS_LENGTH_BATCH_MAX;
     }
     const nav = globalThis.navigator as {hardwareConcurrency?: number; deviceMemory?: number} | undefined;
     const cores = typeof nav?.hardwareConcurrency === 'number' && Number.isFinite(nav.hardwareConcurrency)
@@ -100,9 +127,8 @@ export function resolveTranslationWasmThreads(): number {
         : 1;
     const memory = typeof nav?.deviceMemory === 'number' && Number.isFinite(nav.deviceMemory)
         ? nav.deviceMemory
-        : 8;
-    if (memory < 8 || cores < 4) return base;
-    return Math.min(6, Math.max(base, Math.floor(cores * 0.5)));
+        : 0;
+    return memory >= 8 && cores >= 4 ? 8 : OPUS_LENGTH_BATCH_MAX;
 }
 
 /** 将非空分块按字符长度升序分组（每组 4–8 块），减少 OPUS 批量推理填充开销并保留原索引。 */
@@ -284,9 +310,8 @@ async function getTranslator(request: Extract<WorkerRequest, {type: 'translate'}
 }
 
 /**
- * 计算混元 Wllama 推理线程数：调用 `localHighThroughputWasmThreads()` 计算设备上限，
- * 但当前打包的静态 `wllama.worker.js`（`scripts/testing/wllama-extension-build.ts`）无 pthread 引导且会在 `nbThread > 1` 时抛错，
- * 因此在启用多线程 WASM 资源前安全收敛为 1。
+ * 计算混元 Wllama 推理线程数：调用 `localHighThroughputWasmThreads()` 计算设备上限；
+ * 当静态 `wllama.worker.js` 支持 `em-pthread` 引导时在 COI+SAB 环境下启用多线程（否则安全收敛为 1）。
  */
 export function resolveWllamaThreadCount(pthreadBootstrapAvailable = false): number {
     const recommended = localHighThroughputWasmThreads();
@@ -313,23 +338,41 @@ async function getHunyuan(model: string, checkAborted: () => void): Promise<Wlla
     };
     const supportsGpu = 'Suspending' in WebAssembly && await detectWebGpuAvailable();
     checkAborted();
+    const preferredThreads = resolveWllamaThreadCount(true);
     let engine = makeEngine();
-    const load = (gpu: boolean) => paceLocalInitialization(() => engine.loadModel([blob], {
-        n_ctx: 2048, n_batch: 512, n_ubatch: 256, n_threads: resolveWllamaThreadCount(false), n_parallel: 1,
+    const load = (gpu: boolean, threads: number) => paceLocalInitialization(() => engine.loadModel([blob], {
+        n_ctx: 2048, n_batch: 512, n_ubatch: 256, n_threads: threads, n_parallel: 1,
         n_gpu_layers: gpu ? 99 : 0, warmup: false, jinja: true,
         cache_idle_slots: false, ctx_shift: false,
     }), localCooperativePacerOptions(gpu));
     try {
-        await load(supportsGpu);
+        await load(supportsGpu, preferredThreads);
         // 能力探测和请求 GPU 层数不证明实际卸载；无执行证据时保持未知。
         hunyuanGpu = supportsGpu;
         backend = supportsGpu ? undefined : 'wasm';
     } catch (error) {
         await engine.exit().catch(() => undefined);
         checkAborted();
-        if (!supportsGpu) throw error;
+        if (!supportsGpu && preferredThreads <= 1) throw error;
         engine = makeEngine();
-        try { await load(false); } catch (fallbackError) { await engine.exit().catch(() => undefined); throw fallbackError; }
+        try {
+            if (supportsGpu) {
+                try {
+                    await load(false, preferredThreads);
+                } catch (cpuMtError) {
+                    if (preferredThreads <= 1) throw cpuMtError;
+                    await engine.exit().catch(() => undefined);
+                    checkAborted();
+                    engine = makeEngine();
+                    await load(false, 1);
+                }
+            } else {
+                await load(false, 1);
+            }
+        } catch (fallbackError) {
+            await engine.exit().catch(() => undefined);
+            throw fallbackError;
+        }
         hunyuanGpu = false;
         backend = 'wasm';
     }
@@ -357,14 +400,25 @@ async function translate(request: Extract<WorkerRequest, {type: 'translate'}>): 
         stop.interrupt();
     }, MAX_INFERENCE_MS);
     try {
-        const previous = hunyuan;
+        const modelInfo = getLocalTranslationModel(request.model);
+        const previousEngine = isHunyuan
+            ? hunyuan
+            : (modelInfo.engine === 'opus'
+                ? (() => {
+                    try {
+                        return translators.get(resolveOpusTranslationRepository(request.model, request.sourceLanguage, request.targetLanguage));
+                    } catch {
+                        return undefined;
+                    }
+                })()
+                : translators.get(request.model));
         const started = performance.now();
         const checkAborted = () => {
             if (cancelled) throw new Error('LOCAL_TRANSLATION_CANCELLED');
             if (timedOut) throw new Error('LOCAL_TRANSLATION_TIMEOUT');
         };
         const engine = isHunyuan ? await getHunyuan(request.model, checkAborted) : await getTranslator(request, checkAborted);
-        const loadMs = previous === engine ? 0 : performance.now() - started;
+        const loadMs = previousEngine === engine ? 0 : performance.now() - started;
         checkAborted();
         const packedItems = tryParsePackedLocalBatch(request.text);
         const runHunyuanCompletion = async (prompt: string, maxTokens: number, repetitionSource: string) => {
@@ -372,6 +426,7 @@ async function translate(request: Extract<WorkerRequest, {type: 'translate'}>): 
             const forwardAbort = () => chunkAbort.abort();
             abort.signal.addEventListener('abort', forwardAbort, {once: true});
             let streamed = '';
+            let streamedTokens = 0;
             let finishReason: string | null | undefined;
             let repetitionAborted = false;
             try {
@@ -388,7 +443,8 @@ async function translate(request: Extract<WorkerRequest, {type: 'translate'}>): 
                         const piece = choice?.delta?.content;
                         if (!piece) return;
                         streamed += piece;
-                        if (streamed.length >= 16 && hasStreamRepetition(streamed, piece.length, repetitionSource)) {
+                        streamedTokens += 1;
+                        if (streamedTokens % 8 === 0 && streamed.length >= 16 && hasStreamRepetition(streamed, piece.length, repetitionSource)) {
                             repetitionAborted = true;
                             chunkAbort.abort();
                         }
@@ -404,6 +460,10 @@ async function translate(request: Extract<WorkerRequest, {type: 'translate'}>): 
             }
             if (cancelled) throw new Error('LOCAL_TRANSLATION_CANCELLED');
             if (timedOut) throw new Error('LOCAL_TRANSLATION_TIMEOUT');
+            if (!repetitionAborted && streamedTokens % 8 !== 0 && streamed.length >= 16
+                && hasStreamRepetition(streamed, 0, repetitionSource)) {
+                repetitionAborted = true;
+            }
             return {streamed, finishReason, repetitionAborted};
         };
         const translateHunyuanChunks = async (targetChunks: readonly string[], chunkCache: Map<string, string>): Promise<string> => {
@@ -429,9 +489,6 @@ async function translate(request: Extract<WorkerRequest, {type: 'translate'}>): 
                 const cleaned = outcome.streamed.trim();
                 chunkCache.set(trimmed, cleaned);
                 chunkResults[index] = chunk.match(/^\s*/u)![0] + cleaned + chunk.match(/\s*$/u)![0];
-                if (index < targetChunks.length - 1) {
-                    await new Promise((resolve) => self.setTimeout(resolve, 0));
-                }
             }
             return chunkResults.join('');
         };
@@ -439,6 +496,7 @@ async function translate(request: Extract<WorkerRequest, {type: 'translate'}>): 
             const chunkCache = new Map<string, string>();
             if (packedItems) {
                 const canPack = packedItems.every(item => !/[\r\n]/u.test(item) && !/\[\d+\]/u.test(item));
+                let partial: Array<string | null> | null = null;
                 if (canPack) {
                     const combined = packedItems.join('\n');
                     const packedMaxTokens = Math.min(1024, computeLocalTranslationMaxTokens(combined, 'hunyuan') + packedItems.length * 8);
@@ -447,19 +505,21 @@ async function translate(request: Extract<WorkerRequest, {type: 'translate'}>): 
                         packedMaxTokens,
                         combined,
                     );
-                    const parsed = !outcome.repetitionAborted && outcome.finishReason !== 'length'
-                        ? parseHunyuanPackedOutput(outcome.streamed, packedItems)
+                    partial = !outcome.repetitionAborted && outcome.finishReason !== 'length'
+                        ? parseHunyuanPackedOutputPartial(outcome.streamed, packedItems)
                         : null;
-                    if (parsed) {
-                        return {result: PACKED_LOCAL_BATCH_PREFIX + JSON.stringify(parsed), loadMs};
+                    if (partial && partial.every((item): item is string => item !== null)) {
+                        return {result: PACKED_LOCAL_BATCH_PREFIX + JSON.stringify(partial), loadMs};
                     }
                 }
                 const itemResults: string[] = [];
                 for (let itemIndex = 0; itemIndex < packedItems.length; itemIndex += 1) {
-                    itemResults.push(await translateHunyuanChunks(splitLocalTranslationText(packedItems[itemIndex]!), chunkCache));
-                    if (itemIndex < packedItems.length - 1) {
-                        await new Promise((resolve) => self.setTimeout(resolve, 0));
+                    const accepted = partial?.[itemIndex];
+                    if (accepted !== null && accepted !== undefined) {
+                        itemResults.push(accepted);
+                        continue;
                     }
+                    itemResults.push(await translateHunyuanChunks(splitLocalTranslationText(packedItems[itemIndex]!), chunkCache));
                 }
                 return {result: PACKED_LOCAL_BATCH_PREFIX + JSON.stringify(itemResults), loadMs};
             }
@@ -506,10 +566,8 @@ async function translate(request: Extract<WorkerRequest, {type: 'translate'}>): 
             no_repeat_ngram_size: 4, repetition_penalty: 1.1, stopping_criteria: stop,
         };
         const opusPaceOptions = localCooperativePacerOptions(false);
-        const groups = groupOpusChunksByLength(uniqueFirstChunks);
+        const groups = groupOpusChunksByLength(uniqueFirstChunks, resolveOpusLengthBatchMax());
         for (let groupIndex = 0; groupIndex < groups.length; groupIndex += 1) {
-            if (cancelled) throw new Error('LOCAL_TRANSLATION_CANCELLED');
-            if (timedOut) throw new Error('LOCAL_TRANSLATION_TIMEOUT');
             const group = groups[groupIndex]!;
             if (group.texts.length === 1) {
                 const singleText = group.texts[0]!;
@@ -544,15 +602,12 @@ async function translate(request: Extract<WorkerRequest, {type: 'translate'}>): 
                     }
                 }
             }
-            if (groupIndex < groups.length - 1) {
-                await new Promise((resolve) => self.setTimeout(resolve, 0));
-            }
         }
         if (packedItems) {
             const itemResults = itemRanges.map(({start, end}) => results.slice(start, end).join(''));
-            return {result: PACKED_LOCAL_BATCH_PREFIX + JSON.stringify(itemResults)};
+            return {result: PACKED_LOCAL_BATCH_PREFIX + JSON.stringify(itemResults), loadMs};
         }
-        return {result: results.join('')};
+        return {result: results.join(''), loadMs};
     } finally {
         self.clearTimeout(timer);
         activeCancels.delete(request.requestId);

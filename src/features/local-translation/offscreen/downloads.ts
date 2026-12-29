@@ -213,6 +213,33 @@ export function createLocalTranslationDownloadManager(dependencies: LocalTransla
             await initialize();
             return snapshot();
         },
+        /** 仅检查单个请求模型的就绪状态，避免冷启动翻译时全量扫描全部 10 个模型。 */
+        async isModelReady(value: unknown): Promise<{ready: boolean; updatedAt?: number}> {
+            const model = requireModel(value);
+            if (initialized) {
+                await initialized;
+                const state = states.get(model);
+                return state?.phase === 'ready' ? {ready: true, updatedAt: state.updatedAt} : {ready: false};
+            }
+            const descriptor = getLocalTranslationModel(model);
+            const cache = await caches.open(LOCAL_MODEL_CACHE);
+            const response = await cache.match(STATE_URL);
+            const saved = await response?.json().catch(() => undefined) as {version: 2; tasks: StoredDownloadState[]} | undefined;
+            const previous = saved?.version === 2 && Array.isArray(saved.tasks)
+                ? saved.tasks.find((state) => state.model === model) : undefined;
+            const reverify = !descriptor.legacy && previous?.phase !== 'idle'
+                && (previous?.needsReverification === true || previous?.error === 'integrity');
+            if (reverify) return {ready: false};
+            let complete: boolean;
+            if (descriptor.legacy) {
+                complete = await isLocalTranslationModelCached(model);
+            } else {
+                const artifacts = getTranslationArtifacts(model);
+                complete = artifacts.length > 0 && (await Promise.all(artifacts.map((file) => artifactComplete(file)))).every(Boolean);
+            }
+            if (!complete) return {ready: false};
+            return {ready: true, updatedAt: Math.max(Date.now(), (previous?.updatedAt || 0) + 1)};
+        },
         // 只在 Worker 报告模型文件缺失时核查，避免每次翻译都扫描大模型分块。
         async reconcileUnavailable(value: unknown, expectedUpdatedAt: number, reason: 'missing' | 'integrity' = 'missing'): Promise<void> {
             await initialize();

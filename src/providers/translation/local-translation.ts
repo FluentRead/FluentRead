@@ -14,10 +14,10 @@ import {normalizeLocalTranslationModel, localTranslationErrorKey} from '@/src/co
 import {normalizeUiLanguage, translate} from '@/src/core/i18n';
 import {ensureUiLanguageBundle} from '@/src/platform/i18n/uiLanguageBundles';
 import {
-    chromeOffscreenClient,
     OFFSCREEN_CANCEL_LOCAL_TRANSLATION_MESSAGE_TYPE,
     type OffscreenClient,
 } from '@/src/platform/offscreen/client';
+import {extensionDomClient} from '@/src/platform/offscreen/extensionClient';
 import {localTranslationOffscreenAdapter} from '@/src/platform/offscreen/localTranslation';
 import {translateNativeTextBatch} from './native-batch';
 
@@ -26,7 +26,7 @@ export const LOCAL_TRANSLATE_BATCH_SIZE = 32;
 
 export interface LocalTranslationBatchOptions {
     readonly maxItems?: number;
-    readonly offscreenClient?: Pick<OffscreenClient, 'send'>;
+    readonly offscreenClient?: Pick<OffscreenClient, 'send'> & Partial<Pick<OffscreenClient, 'sendIfPresent'>>;
     readonly createRequestId?: () => string;
 }
 
@@ -48,8 +48,27 @@ interface LocalBatchOffscreenResponse {
     readonly error?: string;
 }
 
+const NON_RETRYABLE_LOCAL_ERROR_CODES = [
+    'LOCAL_TRANSLATION_NOT_DOWNLOADED',
+    'LOCAL_TRANSLATION_LANGUAGE_UNSUPPORTED',
+    'LOCAL_TRANSLATION_BROWSER_UNSUPPORTED',
+    'LOCAL_TRANSLATION_MODEL_REMOVED',
+    'LOCAL_TRANSLATION_REPETITION',
+    'LOCAL_TRANSLATION_OUTPUT_LIMIT',
+    'LOCAL_TRANSLATION_INVALID_REQUEST',
+    'LOCAL_TRANSLATION_INVALID_MODEL',
+] as const;
+
+function isNonRetryableLocalError(error: unknown): boolean {
+    const message = error instanceof Error ? error.message : String(error || '');
+    return NON_RETRYABLE_LOCAL_ERROR_CODES.some((code) => message.includes(code));
+}
+
 function unsupportedBrowserError(): Error {
-    return Object.assign(new Error('当前浏览器不支持本地模型翻译，请切换到其他翻译服务'), {localTranslationErrorKey: 'settings.localTranslation.error.browser'});
+    return Object.assign(new Error('当前浏览器不支持本地模型翻译，请切换到其他翻译服务'), {
+        localTranslationErrorKey: 'settings.localTranslation.error.browser',
+        retryable: false,
+    });
 }
 
 function buildLocalTranslationPayload(message: TranslationProviderRequest<string>) {
@@ -85,7 +104,37 @@ async function localizeLocalTranslationError(error: unknown, uiLanguage: unknown
     const language = normalizeUiLanguage(uiLanguage);
     await ensureUiLanguageBundle(language);
     const errorKey = localTranslationErrorKey(error);
-    return Object.assign(new Error(translate(errorKey, language)), {localTranslationErrorKey: errorKey});
+    return Object.assign(
+        new Error(translate(errorKey, language)),
+        {
+            localTranslationErrorKey: errorKey,
+            ...(isNonRetryableLocalError(error) ? {retryable: false} : {}),
+        },
+    );
+}
+
+function attachItemCancelListeners(
+    client: Pick<OffscreenClient, 'send'> & Partial<Pick<OffscreenClient, 'sendIfPresent'>>,
+    items: ReadonlyArray<{readonly id: string; readonly signal?: AbortSignal}>,
+): () => void {
+    if (typeof client.sendIfPresent !== 'function') return () => undefined;
+    const sendIfPresent = client.sendIfPresent;
+    const cleanups: Array<() => void> = [];
+    for (const item of items) {
+        const signal = item.signal;
+        if (!signal) continue;
+        const onAbort = () => {
+            void sendIfPresent({
+                type: OFFSCREEN_CANCEL_LOCAL_TRANSLATION_MESSAGE_TYPE,
+                requestId: item.id,
+            }).catch(() => undefined);
+        };
+        signal.addEventListener('abort', onAbort, {once: true});
+        cleanups.push(() => signal.removeEventListener('abort', onAbort));
+    }
+    return () => {
+        for (const cleanup of cleanups) cleanup();
+    };
 }
 
 function deriveChunkSignal(
@@ -133,7 +182,7 @@ export async function translateLocalTranslationBatch(
     if (import.meta.env.BROWSER === 'userscript' || !browserCapabilities.extensionDom) {
         throw unsupportedBrowserError();
     }
-    const client = options.offscreenClient ?? chromeOffscreenClient;
+    const client = options.offscreenClient ?? extensionDomClient;
     const createRequestId = options.createRequestId ?? (() => crypto.randomUUID());
     const chunkSize = Math.min(
         LOCAL_TRANSLATE_BATCH_SIZE,
@@ -162,6 +211,10 @@ export async function translateLocalTranslationBatch(
         const chunk = valid.slice(offset, offset + chunkSize);
         const batchRequestId = createRequestId();
         const chunkSignal = deriveChunkSignal(chunk.map((item) => item.message.abortSignal));
+        const cleanupItemCancels = attachItemCancelListeners(
+            client,
+            chunk.map((item) => ({id: item.id, signal: item.message.abortSignal})),
+        );
         const timeoutMs = chunk.reduce((max, item) => Math.max(max, item.timeoutMs), 1);
         try {
             const response = await client.send<LocalBatchOffscreenResponse | undefined>({
@@ -249,6 +302,7 @@ export async function translateLocalTranslationBatch(
                 };
             }
         } finally {
+            cleanupItemCancels();
             chunkSignal.cleanup();
         }
     }

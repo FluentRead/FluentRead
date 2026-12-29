@@ -503,7 +503,7 @@ export function createTranslationRoutes(dependencies: TranslationRouteDependenci
                                         : {}),
                                     ...(entry.request.format !== undefined ? {format: entry.request.format} : {}),
                                     ...(entry.request.priority !== undefined ? {priority: entry.request.priority} : {}),
-                                    signal: entry.controller.signal,
+                                    ...(entry.id !== undefined ? {signal: entry.controller.signal} : {}),
                                 })),
                                 {
                                     signal: batchSignal,

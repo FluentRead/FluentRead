@@ -89,23 +89,27 @@ async function mount(path: string, values: Record<string, any> = {}) {
 }
 
 describe('PopupLanguageSelect 实际事件归属', () => {
-  function touchViewport(coarse: boolean) {
+  function touchViewport(queryMatcher: boolean | ((query: string) => boolean)) {
     const viewport = Object.assign(document.createElement('div'), {width: 320, height: 600, offsetLeft: 0, offsetTop: 0});
     const frames = new Map<number, FrameRequestCallback>();let nextFrame = 0;
+    const matchMedia = vi.fn((query: string) => ({matches: typeof queryMatcher === 'function' ? queryMatcher(query) : queryMatcher}));
     Object.defineProperties(win, {visualViewport: {configurable: true, value: viewport},
-      matchMedia: {configurable: true, value: () => ({matches: coarse})},
+      matchMedia: {configurable: true, value: matchMedia},
       requestAnimationFrame: {configurable: true, value: (callback: FrameRequestCallback) => {frames.set(++nextFrame, callback);return nextFrame}},
       cancelAnimationFrame: {configurable: true, value: (id: number) => frames.delete(id)}});
     const add = vi.spyOn(viewport, 'addEventListener'), remove = vi.spyOn(viewport, 'removeEventListener');
-    return {viewport, frames, add, remove, flush: () => {const pending = [...frames.values()];frames.clear();for (const callback of pending) callback(0)}};
+    return {viewport, frames, add, remove, matchMedia, flush: () => {const pending = [...frames.values()];frames.clear();for (const callback of pending) callback(0)}};
   }
   function currentTouchHeight() {
     return handles(select())['touch-height'] ?? null;
   }
-  it.each(['coarse', 'android'])('%s 语言列表随可见高度及平移重算，关闭取消已排队更新并拒绝旧浮层写入', async mode => {
-    const v = touchViewport(mode === 'coarse');if (mode === 'android') document.documentElement.setAttribute('data-fluentread-android-popup', '');
+  it.each(['coarse', 'android', 'safari-touch'])('%s 语言列表随可见高度及平移重算，关闭取消已排队更新并拒绝旧浮层写入', async mode => {
+    const v = touchViewport(query => mode === 'coarse' && query === '(pointer: coarse)');
+    if (mode === 'android') document.documentElement.setAttribute('data-fluentread-android-popup', '');
+    if (mode === 'safari-touch') document.documentElement.setAttribute('data-fluentread-safari-touch-popup', '');
     await mount(selectPath, {modelValue: 'en'});await open();const first = select();
     expect(currentTouchHeight()).toBe(600);
+    if (mode === 'coarse') expect(v.matchMedia).toHaveBeenCalledWith('(pointer: coarse)');
     v.viewport.height = 58;v.viewport.offsetTop = 240;v.viewport.dispatchEvent(new win.Event('resize'));v.viewport.dispatchEvent(new win.Event('scroll'));
     expect(v.frames.size).toBe(1);v.flush();await settle();
     expect(currentTouchHeight()).toBe(58);
@@ -118,6 +122,55 @@ describe('PopupLanguageSelect 实际事件归属', () => {
     expect(currentTouchHeight()).toBeNull();
     await open();staleClose();await settle();expect(state.menuOpen).toBe(true);expect(fixture.selectBlur).toHaveBeenCalledOnce();
     handles(select())['onUpdate:modelValue']('de');expectOneUpdate('de');
+  });
+  it('混合触控笔记本 (pointer: fine + any-pointer: coarse) 不误触发触屏语言浮层，matchMedia 异常仍保留宿主标记', async () => {
+    const hybrid = touchViewport(query => query === '(any-pointer: coarse)');
+    await mount(selectPath, {modelValue: 'en'});await open();
+    expect(hybrid.matchMedia).toHaveBeenCalledWith('(pointer: coarse)');
+    expect(hybrid.matchMedia).not.toHaveBeenCalledWith('(any-pointer: coarse)');
+    expect(currentTouchHeight()).toBeNull();
+    expect(document.querySelector('.popup-language-close')).toBeNull();
+    select().show(false);await settle();
+    hybrid.matchMedia.mockImplementation(() => {throw new Error('unsupported');});
+    await open();
+    expect(currentTouchHeight()).toBeNull();
+    expect(document.querySelector('.popup-language-close')).toBeNull();
+    select().show(false);await settle();
+    document.documentElement.setAttribute('data-fluentread-safari-touch-popup', '');
+    await open();
+    expect(currentTouchHeight()).toBe(600);
+    expect(document.querySelector('.popup-language-close')).not.toBeNull();
+    hybrid.viewport.dispatchEvent(new win.Event('resize'));
+    const lateFrame = [...hybrid.frames.values()].at(-1)!;
+    select().show(false);await settle();
+    lateFrame(0);await settle();
+    expect(currentTouchHeight()).toBeNull();
+  });
+  it('未知语言值回退展示原始值', async () => {
+    await mount(selectPath, {modelValue: 'xx-custom'});
+    expect(document.querySelector('[data-select-port]')?.textContent).toContain('xx-custom');
+  });
+  it('触屏视口回调在菜单关闭或上下文失效后触发时不回写高度', async () => {
+    let capturedUpdate: (() => void) | undefined;
+    vi.doMock('@/src/platform/dom/visualViewport', async () => {
+      const actual = await vi.importActual<typeof import('@/src/platform/dom/visualViewport')>('@/src/platform/dom/visualViewport');
+      return {
+        ...actual,
+        observeVisualViewport: (cb: () => void) => {capturedUpdate = cb; return () => {};},
+      };
+    });
+    try {
+      const v = touchViewport(true);
+      await mount(selectPath, {modelValue: 'en'});await open();
+      expect(capturedUpdate).toBeTypeOf('function');
+      expect(currentTouchHeight()).toBe(600);
+      select().show(false);await settle();
+      v.viewport.height = 123;
+      capturedUpdate!();await settle();
+      expect(currentTouchHeight()).toBeNull();
+    } finally {
+      vi.doUnmock('@/src/platform/dom/visualViewport');
+    }
   });
   it.each(['disabled', 'cached', 'pagehide', 'unmount'])('%s 释放触屏语言列表订阅，排队及迟到的浮层回调不再写入', async reason => {
     const v = touchViewport(true);await mount(selectPath, {modelValue: 'en'});await open();expect(currentTouchHeight()).toBe(600);

@@ -184,7 +184,7 @@ h2 { margin-bottom: 0; font-size: var(--fr-text-lg, 15px); line-height: var(--fr
   display: grid; grid-template-columns: minmax(0, 1fr); min-width: 0; max-width: 100%; min-height: 0; margin-top: 8px; padding: 0;
   overflow: hidden; border: 0; border-radius: 0; background: none; box-shadow: none;
 }
-.site-rule-actions { display: flex; flex-wrap: nowrap; align-items: center; justify-content: flex-start; gap: 3px; min-width: 0; max-width: 100%; }
+.site-rule-actions { display: flex; flex-wrap: nowrap; align-items: stretch; justify-content: flex-start; gap: 3px; min-width: 0; max-width: 100%; }
 .site-rule-button {
   display: inline-flex; flex: 1 1 auto; align-items: center; justify-content: space-between; gap: 3px; min-width: 0; height: 26px; min-height: 26px; max-width: 100%; padding: 0 4px;
   border: 1px solid var(--line);
@@ -877,6 +877,9 @@ footer > button { justify-self: end; }
   .section-translate-button > span, .site-rule-button > span, .feature-copy > *,
   .popup-translation-count, .opensource-link > span:not(.external-mark), footer > button .cache-clear-label
 ) { min-width: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; overflow-wrap: normal; }
+:root:is(:lang(en), :lang(fr), :lang(ru), :lang(es), :lang(ja)) .popup-shell[data-interface-skin] .site-rule-actions {
+  align-items: stretch;
+}
 :root:is(:lang(en), :lang(fr), :lang(ru), :lang(es), :lang(ja)) .popup-shell[data-interface-skin] .site-rule-button {
   height: auto;
   min-height: 26px;
@@ -891,8 +894,16 @@ footer > button { justify-self: end; }
   overflow-wrap: break-word;
 }
 
-/* any-pointer 同时覆盖触屏与连接鼠标的 iPad；46px 为原生 sheet 缩放留余量，并非任意缩放下 44px 的保证。 */
-@media (any-pointer: coarse) {
+/* 抵消共享组件在混合触控笔记本上命中的 any-pointer 规则；真触屏（pointer: coarse）及 Android/Safari 触屏标记在下方恢复 46px/16px。 */
+:root .popup-shell[data-interface-skin] .language-pair .popup-language-select.fr-select-lite__trigger { min-height: var(--fr-control-min-height, 38px); }
+:root .fluentread-popup-language-popper .fr-select-lite__search { font-size: var(--fr-text-base, 13px); }
+:root .fluentread-popup-language-popper .fr-select-lite__option { min-height: 32px; }
+:root .popup-shell[data-interface-skin] .translate-action > .fluentread-diagnostic button { min-width: 0; min-height: 24px; height: auto; }
+:root .popup-shell[data-interface-skin] .translate-action > .fluentread-diagnostic .diagnostic-trigger { width: 24px; height: 24px; padding: 3px; }
+:root .popup-shell[data-interface-skin] .translate-action > .fluentread-diagnostic .diagnostic-close { flex-basis: 22px; width: 22px; height: 22px; padding: 0; }
+
+/* 仅对主指针为 coarse 的真触屏设备启用 46px 命中预算，避免 Windows/Linux/ChromeOS 触屏笔记本在 mouse+touch 混合输入下误触发换行与膨胀；iPad+鼠标由 Safari 标记单独接管。 */
+@media (pointer: coarse) {
   :root .popup-shell[data-interface-skin] .language-pair { grid-template-columns: minmax(0, 1fr) 44px minmax(0, 1fr); }
   :root .popup-shell[data-interface-skin] .language-swap-button { width: 44px; min-width: 44px; min-height: 46px; height: 46px; }
   :root .popup-shell .plugin-disabled-enable-button,
@@ -911,13 +922,16 @@ footer > button { justify-self: end; }
     min-height: 46px;
     height: auto;
   }
-  :root .popup-shell[data-interface-skin] .site-rule-button { font-size: 12px; line-height: 1.4; white-space: normal; text-align: start; }
+  :root .popup-shell[data-interface-skin] .site-rule-actions { align-items: stretch; }
+  :root .popup-shell[data-interface-skin] .site-rule-button { font-size: 12px; line-height: 1.4; white-space: normal; text-align: start; padding-block: 5px; }
   :root .popup-shell[data-interface-skin] .site-rule-button > span { min-width: 0; white-space: normal; overflow: visible; text-overflow: clip; overflow-wrap: anywhere; }
 
   /* 自助诊断与重试在 Popup 内沿用相同触摸预算，桌面仍保留紧凑状态入口。 */
   :root .popup-shell .fluentread-diagnostic button,
   :root .popup-shell .page-font-retry,
   :root .popup-startup-recovery button { min-width: 46px; min-height: 46px; height: auto; }
+  :root .popup-shell[data-interface-skin] .translate-action > .fluentread-diagnostic .diagnostic-trigger,
+  :root .popup-shell[data-interface-skin] .translate-action > .fluentread-diagnostic .diagnostic-close { flex-basis: 46px; width: 46px; height: 46px; }
   :root .popup-shell .fluentread-diagnostic { flex-basis: 46px; width: 46px; height: 46px; }
   :root .popup-shell .fluentread-diagnostic .diagnostic-close { flex-basis: 46px; }
   :root .popup-shell .translation-meta { flex-wrap: wrap; row-gap: 6px; }
@@ -929,61 +943,70 @@ footer > button { justify-self: end; }
   :root .popup-shell .display-mode-slot[data-tool-count="3"] { gap: 4px; flex-basis: max(146px, var(--popup-secondary-action-width)); width: max(146px, var(--popup-secondary-action-width)); }
 }
 
-/* Firefox Android 的固定扩展容器可能报告 fine pointer；已确认的 Android 容器仍使用与 coarse 相同的触摸命中预算。 */
-:root[data-fluentread-android-popup] .popup-shell .brand-icon-link { min-width: 46px; min-height: 46px; align-items: center; justify-content: center; }
-:root[data-fluentread-android-popup] .popup-shell[data-interface-skin] .language-pair { grid-template-columns: minmax(0, 1fr) 44px minmax(0, 1fr); }
-:root[data-fluentread-android-popup] .popup-shell[data-interface-skin] .language-swap-button { width: 44px; min-width: 44px; min-height: 46px; height: 46px; }
-:root[data-fluentread-android-popup] .popup-shell .plugin-disabled-enable-button,
-:root[data-fluentread-android-popup] .popup-shell .plugin-disabled-settings-link { min-width: 46px; min-height: 46px; height: auto; }
-:root[data-fluentread-android-popup] .popup-shell[data-interface-skin] .translate-action { --diagnostic-space: 50px; }
-:root[data-fluentread-android-popup] .popup-shell[data-interface-skin] .translate-action > .fluentread-diagnostic .diagnostic-trigger { right: 0; }
-:root[data-fluentread-android-popup] .popup-shell[data-interface-skin] .translate-action.has-section-translation > .fluentread-diagnostic .diagnostic-trigger { right: calc(var(--popup-secondary-action-width) + 6px); }
-:root[data-fluentread-android-popup] .popup-shell[data-interface-skin] .translate-action > .translate-button,
-:root[data-fluentread-android-popup] .popup-shell[data-interface-skin] .translate-action > .section-translate-button {
+/* Firefox Android 固定扩展容器可能报告 fine pointer，Safari iPad+鼠标亦需触屏命中预算；复用同一套 46px 触屏规则。 */
+:root:is([data-fluentread-android-popup], [data-fluentread-safari-touch-popup]) .popup-shell .brand-icon-link { min-width: 46px; min-height: 46px; align-items: center; justify-content: center; }
+:root:is([data-fluentread-android-popup], [data-fluentread-safari-touch-popup]) .popup-shell[data-interface-skin] .language-pair { grid-template-columns: minmax(0, 1fr) 44px minmax(0, 1fr); }
+:root:is([data-fluentread-android-popup], [data-fluentread-safari-touch-popup]) .popup-shell[data-interface-skin] .language-swap-button { width: 44px; min-width: 44px; min-height: 46px; height: 46px; }
+:root:is([data-fluentread-android-popup], [data-fluentread-safari-touch-popup]) .popup-shell .plugin-disabled-enable-button,
+:root:is([data-fluentread-android-popup], [data-fluentread-safari-touch-popup]) .popup-shell .plugin-disabled-settings-link { min-width: 46px; min-height: 46px; height: auto; }
+:root:is([data-fluentread-android-popup], [data-fluentread-safari-touch-popup]) .popup-shell[data-interface-skin] .translate-action { --diagnostic-space: 50px; }
+:root:is([data-fluentread-android-popup], [data-fluentread-safari-touch-popup]) .popup-shell[data-interface-skin] .translate-action > .fluentread-diagnostic .diagnostic-trigger { right: 0; }
+:root:is([data-fluentread-android-popup], [data-fluentread-safari-touch-popup]) .popup-shell[data-interface-skin] .translate-action.has-section-translation > .fluentread-diagnostic .diagnostic-trigger { right: calc(var(--popup-secondary-action-width) + 6px); }
+:root:is([data-fluentread-android-popup], [data-fluentread-safari-touch-popup]) .popup-shell[data-interface-skin] .translate-action > .translate-button,
+:root:is([data-fluentread-android-popup], [data-fluentread-safari-touch-popup]) .popup-shell[data-interface-skin] .translate-action > .section-translate-button {
   min-height: 46px;
   height: auto;
 }
-:root[data-fluentread-android-popup] .popup-shell[data-interface-skin] :is(.header-actions button, .site-rule-button, footer > button, .opensource-link, .provider-summary) {
+:root:is([data-fluentread-android-popup], [data-fluentread-safari-touch-popup]) .popup-shell[data-interface-skin] :is(.header-actions button, .site-rule-button, footer > button, .opensource-link, .provider-summary) {
   min-width: 46px;
   min-height: 46px;
   height: auto;
 }
-:root[data-fluentread-android-popup] .popup-shell[data-interface-skin] .site-rule-button { font-size: 12px; line-height: 1.4; white-space: normal; text-align: start; padding-block: 5px; }
-:root[data-fluentread-android-popup] .popup-shell[data-interface-skin] .site-rule-button > span { min-width: 0; white-space: normal; overflow: visible; text-overflow: clip; overflow-wrap: anywhere; }
+:root:is([data-fluentread-android-popup], [data-fluentread-safari-touch-popup]) .popup-shell[data-interface-skin] .site-rule-actions { align-items: stretch; }
+:root:is([data-fluentread-android-popup], [data-fluentread-safari-touch-popup]) .popup-shell[data-interface-skin] .site-rule-button { font-size: 12px; line-height: 1.4; white-space: normal; text-align: start; padding-block: 5px; }
+:root:is([data-fluentread-android-popup], [data-fluentread-safari-touch-popup]) .popup-shell[data-interface-skin] .site-rule-button > span { min-width: 0; white-space: normal; overflow: visible; text-overflow: clip; overflow-wrap: anywhere; }
 @media (max-width: 380px) {
   :root .popup-shell[data-interface-skin] .brand { gap: 6px; }
   :root .popup-shell[data-interface-skin] .header-actions { gap: 4px; }
   :root .popup-shell[data-interface-skin] .header-actions > .donation-button,
-  :root .popup-shell[data-interface-skin] .header-actions > .settings-button { gap: 3px; min-width: 46px; padding-inline: 6px; }
+  :root .popup-shell[data-interface-skin] .header-actions > .settings-button { gap: 3px; padding-inline: 6px; }
+  :root:is([data-fluentread-android-popup], [data-fluentread-safari-touch-popup]) .popup-shell[data-interface-skin] .header-actions > .donation-button,
+  :root:is([data-fluentread-android-popup], [data-fluentread-safari-touch-popup]) .popup-shell[data-interface-skin] .header-actions > .settings-button { min-width: 46px; }
+}
+@media (pointer: coarse) and (max-width: 380px) {
+  :root .popup-shell[data-interface-skin] .header-actions > .donation-button,
+  :root .popup-shell[data-interface-skin] .header-actions > .settings-button { min-width: 46px; }
 }
 @media (max-width: 340px) {
-  :root[data-fluentread-android-popup] .popup-shell { padding-inline: 8px; }
-  :root[data-fluentread-android-popup] .popup-shell .popup-header { gap: 4px; }
-  :root[data-fluentread-android-popup] .popup-shell .brand { gap: 4px; }
-  :root[data-fluentread-android-popup] .popup-shell .header-actions { gap: 4px; }
-  :root[data-fluentread-android-popup] .popup-shell .brand-icon-link { min-width: 44px; min-height: 44px; }
-  :root[data-fluentread-android-popup] .popup-shell[data-interface-skin] :is(.donation-button, .settings-button) { min-width: 46px; padding-inline: 5px; gap: 3px; }
-  :root[data-fluentread-android-popup] .popup-shell[data-interface-skin] .sidebar-translation-entry { min-width: 46px; width: 46px; }
-  :root[data-fluentread-android-popup] .popup-shell[data-interface-skin] .site-rule-button { font-size: 11px; padding-inline: 5px; }
+  :root:is([data-fluentread-android-popup], [data-fluentread-safari-touch-popup]) .popup-shell { padding-inline: 8px; }
+  :root:is([data-fluentread-android-popup], [data-fluentread-safari-touch-popup]) .popup-shell .popup-header { gap: 4px; }
+  :root:is([data-fluentread-android-popup], [data-fluentread-safari-touch-popup]) .popup-shell .brand { gap: 4px; }
+  :root:is([data-fluentread-android-popup], [data-fluentread-safari-touch-popup]) .popup-shell .header-actions { gap: 4px; }
+  :root:is([data-fluentread-android-popup], [data-fluentread-safari-touch-popup]) .popup-shell .brand-icon-link { min-width: 44px; min-height: 44px; }
+  :root:is([data-fluentread-android-popup], [data-fluentread-safari-touch-popup]) .popup-shell[data-interface-skin] :is(.donation-button, .settings-button) { min-width: 46px; padding-inline: 5px; gap: 3px; }
+  :root:is([data-fluentread-android-popup], [data-fluentread-safari-touch-popup]) .popup-shell[data-interface-skin] .sidebar-translation-entry { min-width: 46px; width: 46px; }
+  :root:is([data-fluentread-android-popup], [data-fluentread-safari-touch-popup]) .popup-shell[data-interface-skin] .site-rule-button { font-size: 11px; padding-inline: 5px; }
 }
 
 /* 自助诊断与恢复按钮在 Popup 内沿用相同触摸预算，桌面仍保留紧凑状态入口。 */
-:root[data-fluentread-android-popup] .popup-shell .fluentread-diagnostic button,
-:root[data-fluentread-android-popup] .popup-startup-recovery button { min-width: 46px; min-height: 46px; height: auto; }
-:root[data-fluentread-android-popup] .popup-shell .fluentread-diagnostic { flex-basis: 46px; width: 46px; height: 46px; }
-:root[data-fluentread-android-popup] .popup-shell .fluentread-diagnostic .diagnostic-close { flex-basis: 46px; }
+:root:is([data-fluentread-android-popup], [data-fluentread-safari-touch-popup]) .popup-shell .fluentread-diagnostic button,
+:root:is([data-fluentread-android-popup], [data-fluentread-safari-touch-popup]) .popup-startup-recovery button { min-width: 46px; min-height: 46px; height: auto; }
+:root:is([data-fluentread-android-popup], [data-fluentread-safari-touch-popup]) .popup-shell[data-interface-skin] .translate-action > .fluentread-diagnostic .diagnostic-trigger,
+:root:is([data-fluentread-android-popup], [data-fluentread-safari-touch-popup]) .popup-shell[data-interface-skin] .translate-action > .fluentread-diagnostic .diagnostic-close { flex-basis: 46px; width: 46px; height: 46px; }
+:root:is([data-fluentread-android-popup], [data-fluentread-safari-touch-popup]) .popup-shell .fluentread-diagnostic { flex-basis: 46px; width: 46px; height: 46px; }
+:root:is([data-fluentread-android-popup], [data-fluentread-safari-touch-popup]) .popup-shell .fluentread-diagnostic .diagnostic-close { flex-basis: 46px; }
 
 /* 语言列表 teleport 到 body；专属类只约束 Popup，不改变 Options 和其他 UiSelectLite。 */
-@media (any-pointer: coarse) {
+@media (pointer: coarse) {
   :root .popup-shell[data-interface-skin] .language-pair .popup-language-select.fr-select-lite__trigger { min-width: 46px; min-height: 46px; }
   :root .popup-shell .popup-language-select .fr-select-lite__label { font-size: 16px; }
   :root .fluentread-popup-language-popper .fr-select-lite__search { font-size: 16px; }
   :root .fluentread-popup-language-popper .fr-select-lite__option { min-height: 46px; font-size: 16px; }
 }
-:root[data-fluentread-android-popup] .popup-shell[data-interface-skin] .language-pair .popup-language-select.fr-select-lite__trigger { min-width: 46px; min-height: 46px; }
-:root[data-fluentread-android-popup] .popup-shell .popup-language-select .fr-select-lite__label { font-size: 16px; }
-:root[data-fluentread-android-popup] .fluentread-popup-language-popper .fr-select-lite__search { font-size: 16px; }
-:root[data-fluentread-android-popup] .fluentread-popup-language-popper .fr-select-lite__option { min-height: 46px; font-size: 16px; }
+:root:is([data-fluentread-android-popup], [data-fluentread-safari-touch-popup]) .popup-shell[data-interface-skin] .language-pair .popup-language-select.fr-select-lite__trigger { min-width: 46px; min-height: 46px; }
+:root:is([data-fluentread-android-popup], [data-fluentread-safari-touch-popup]) .popup-shell .popup-language-select .fr-select-lite__label { font-size: 16px; }
+:root:is([data-fluentread-android-popup], [data-fluentread-safari-touch-popup]) .fluentread-popup-language-popper .fr-select-lite__search { font-size: 16px; }
+:root:is([data-fluentread-android-popup], [data-fluentread-safari-touch-popup]) .fluentread-popup-language-popper .fr-select-lite__option { min-height: 46px; font-size: 16px; }
 /* 变量只在触屏菜单打开时存在；极矮视口优先保留关闭，选项仍由自己的 scrollbar 滚动。 */
 .fluentread-popup-language-popper[style*="--fluentread-popup-language-height"] .el-select-dropdown {
   display: flex; flex-direction: column; max-height: max(0px, calc(var(--fluentread-popup-language-height) - 10px)); overflow: hidden;
@@ -1000,11 +1023,11 @@ footer > button { justify-self: end; }
   display: block; width: 100%; min-width: 46px; min-height: 46px; padding: 6px 12px; border: 0; border-radius: 9px;
   background: var(--surface-soft); color: var(--ink); font-size: 16px; cursor: pointer;
 }
-:root[data-fluentread-android-popup] .popup-shell .translation-meta { flex-wrap: wrap; row-gap: 6px; }
-:root[data-fluentread-android-popup] .popup-shell[data-interface-skin] .translation-meta > .site-rule-row[data-popup-module="siteRule"] { flex: 1 1 280px; }
-:root[data-fluentread-android-popup] .popup-shell .display-mode-button { width: 46px; height: 46px; flex-shrink: 0; }
-:root[data-fluentread-android-popup] .popup-shell .information-highlight-entry svg { width: 18px; height: 18px; }
-:root[data-fluentread-android-popup] .popup-shell .information-highlight-entry.is-active::after { top: 6px; right: 6px; width: 6px; height: 6px; }
-:root[data-fluentread-android-popup] .popup-shell .page-font-retry { min-width: 46px; min-height: 46px; }
-:root[data-fluentread-android-popup] .popup-shell .display-mode-slot[data-tool-count="2"] { gap: 6px; flex-basis: max(98px, var(--popup-secondary-action-width)); width: max(98px, var(--popup-secondary-action-width)); }
-:root[data-fluentread-android-popup] .popup-shell .display-mode-slot[data-tool-count="3"] { gap: 4px; flex-basis: max(146px, var(--popup-secondary-action-width)); width: max(146px, var(--popup-secondary-action-width)); }
+:root:is([data-fluentread-android-popup], [data-fluentread-safari-touch-popup]) .popup-shell .translation-meta { flex-wrap: wrap; row-gap: 6px; }
+:root:is([data-fluentread-android-popup], [data-fluentread-safari-touch-popup]) .popup-shell[data-interface-skin] .translation-meta > .site-rule-row[data-popup-module="siteRule"] { flex: 1 1 280px; }
+:root:is([data-fluentread-android-popup], [data-fluentread-safari-touch-popup]) .popup-shell .display-mode-button { width: 46px; height: 46px; flex-shrink: 0; }
+:root:is([data-fluentread-android-popup], [data-fluentread-safari-touch-popup]) .popup-shell .information-highlight-entry svg { width: 18px; height: 18px; }
+:root:is([data-fluentread-android-popup], [data-fluentread-safari-touch-popup]) .popup-shell .information-highlight-entry.is-active::after { top: 6px; right: 6px; width: 6px; height: 6px; }
+:root:is([data-fluentread-android-popup], [data-fluentread-safari-touch-popup]) .popup-shell .page-font-retry { min-width: 46px; min-height: 46px; }
+:root:is([data-fluentread-android-popup], [data-fluentread-safari-touch-popup]) .popup-shell .display-mode-slot[data-tool-count="2"] { gap: 6px; flex-basis: max(98px, var(--popup-secondary-action-width)); width: max(98px, var(--popup-secondary-action-width)); }
+:root:is([data-fluentread-android-popup], [data-fluentread-safari-touch-popup]) .popup-shell .display-mode-slot[data-tool-count="3"] { gap: 4px; flex-basis: max(146px, var(--popup-secondary-action-width)); width: max(146px, var(--popup-secondary-action-width)); }

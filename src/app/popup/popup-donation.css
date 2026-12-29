@@ -59,9 +59,9 @@
 :root[data-reduced-motion="true"] .donation-fade-leave-active .donation-card { transition: none; }
 :root:lang(zh) .donation-description { text-wrap: wrap; }
 
-@media (any-pointer: coarse) {
+@media (pointer: coarse) {
   :root .popup-shell .donation-close { width: 46px; height: 46px; }
   :root .popup-shell .donation-card h2 { padding-right: 44px; }
 }
-:root[data-fluentread-android-popup] .popup-shell .donation-close { width: 46px; height: 46px; }
-:root[data-fluentread-android-popup] .popup-shell .donation-card h2 { padding-right: 44px; }
+:root:is([data-fluentread-android-popup], [data-fluentread-safari-touch-popup]) .popup-shell .donation-close { width: 46px; height: 46px; }
+:root:is([data-fluentread-android-popup], [data-fluentread-safari-touch-popup]) .popup-shell .donation-card h2 { padding-right: 44px; }

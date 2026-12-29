@@ -1687,5 +1687,41 @@ describe('Offscreen platform client', () => {
         ac.abort();
         await expect(abortedEnsure).rejects.toMatchObject({name: 'AbortError'});
         await vi.waitFor(() => expect(abortListeners.size).toBe(0), {interval: 10});
+
+        // Forced rebuild forwards caller AbortSignal into waitForReceiver's pollController (covers forwardAbort)
+        const rebuildListeners = new Set<(message: unknown) => void>();
+        let rebuildErr: {message?: string} | undefined;
+        let rebuildReadySent = false;
+        const rebuildRuntime: OffscreenRuntimeApi = {
+            get lastError() { return rebuildErr; },
+            getContexts: vi.fn(async () => [{}]),
+            onMessage: {addListener: (fn) => { rebuildListeners.add(fn); }, removeListener: (fn) => { rebuildListeners.delete(fn); }},
+            sendMessage: (message, callback) => {
+                const type = (message as {type?: unknown}).type;
+                if (type === OFFSCREEN_READY_MESSAGE_TYPE) {
+                    if (!rebuildReadySent) {
+                        rebuildReadySent = true;
+                        callback({success: true, ready: true});
+                    }
+                    return;
+                }
+                rebuildErr = {message: 'Could not establish connection. Receiving end does not exist.'};
+                callback(undefined);
+                rebuildErr = undefined;
+            },
+        };
+        const rebuildClient = createOffscreenClient({
+            getRuntime: () => rebuildRuntime,
+            getOffscreen: () => ({
+                closeDocument: vi.fn(async () => undefined),
+                createDocument: vi.fn(async () => undefined),
+            }),
+        });
+        const rebuildAc = new AbortController();
+        const rebuildSend = rebuildClient.send({type: 'PING'}, {signal: rebuildAc.signal});
+        await vi.waitFor(() => expect(rebuildListeners.size).toBe(1), {interval: 5});
+        rebuildAc.abort();
+        await expect(rebuildSend).rejects.toMatchObject({name: 'AbortError'});
+        await vi.waitFor(() => expect(rebuildListeners.size).toBe(0), {interval: 10});
     });
 });

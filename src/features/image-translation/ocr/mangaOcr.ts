@@ -434,7 +434,7 @@ export async function createBrowserMangaOcr(signal?: AbortSignal, progress?: Pro
             activeDetectionMap = undefined;
             if (observation && image === observation.canvas && typeof limit === 'number' && limit > 0) {
                 const frame = observation.frame, resizeRatio = Math.min(1, limit / Math.max(frame.width, frame.height));
-                if (pagePixelsForDetection) activeDetectionPixels = {data: pagePixelsForDetection, width: frame.pageWidth, height: frame.pageHeight, offsetX: frame.x, offsetY: frame.y, scale: 1 / resizeRatio};
+                activeDetectionPixels = {data: pagePixelsForDetection!, width: frame.pageWidth, height: frame.pageHeight, offsetX: frame.x, offsetY: frame.y, scale: 1 / resizeRatio};
             }
             try {
                 this.lastDetectedBoxes = [];

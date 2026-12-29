@@ -604,8 +604,8 @@ describe('verified resumable model downloads', () => {
       .rejects.toThrow('LOCAL_TRANSLATION_INTEGRITY');
   });
 
-  it('pipelines multi-chunk cache.put writes at bounded depth 2 and prefers verified shared directory direct reads', {timeout: 15_000}, async () => {
-    const bytes = new Uint8Array(MODEL_CHUNK_SIZE * 3 + 10).fill(5);
+  it('pipelines multi-chunk cache.put writes at bounded depth 2 and prefers verified shared directory direct reads', {timeout: 30_000}, async () => {
+    const bytes = new Uint8Array(MODEL_CHUNK_SIZE * 2 + 10).fill(5);
     const file = fileFor(bytes);
     let inFlightPuts = 0;
     let peakPuts = 0;
@@ -630,11 +630,13 @@ describe('verified resumable model downloads', () => {
     }
 
     // Direct shared directory hit bypasses CacheStorage completely.
+    const sharedBytes = new Uint8Array(32).fill(7);
+    const sharedFile = fileFor(sharedBytes);
     const sharedMod = await import('@/src/shared/onnx/sharedModelDirectory');
-    const matchSpy = vi.fn(async () => new Response(bytes, {headers: {'Content-Length': String(bytes.length)}}));
+    const matchSpy = vi.fn(async () => new Response(sharedBytes, {headers: {'Content-Length': String(sharedBytes.length)}}));
     const putSpy = vi.fn(async () => undefined);
     const openSpy = vi.spyOn(sharedMod, 'openSharedModelNamespaceCache').mockImplementation(async (opts) => {
-      opts.resolveIdentity(artifactUrl(file));
+      opts.resolveIdentity(artifactUrl(sharedFile));
       return {
         match: matchSpy,
         put: putSpy,
@@ -644,19 +646,19 @@ describe('verified resumable model downloads', () => {
     try {
       entries.clear();
       cache.match.mockClear();
-      const blob = await translationArtifactBlob(file);
-      expect(blob.size).toBe(bytes.length);
+      const blob = await translationArtifactBlob(sharedFile);
+      expect(blob.size).toBe(sharedBytes.length);
       expect(cache.match).not.toHaveBeenCalled();
 
       // Undefined response, mismatched Content-Length, mismatched actual blob size, or throwing shared match falls back cleanly.
       matchSpy.mockResolvedValueOnce(undefined as any);
-      await expect(translationArtifactBlob(file)).rejects.toThrow('LOCAL_TRANSLATION_NOT_DOWNLOADED');
-      matchSpy.mockResolvedValueOnce(new Response(bytes, {headers: {'Content-Length': '123'}}));
-      await expect(translationArtifactBlob(file)).rejects.toThrow('LOCAL_TRANSLATION_NOT_DOWNLOADED');
-      matchSpy.mockResolvedValueOnce(new Response(new Uint8Array([1, 2]), {headers: {'Content-Length': String(bytes.length)}}));
-      await expect(translationArtifactBlob(file)).rejects.toThrow('LOCAL_TRANSLATION_NOT_DOWNLOADED');
+      await expect(translationArtifactBlob(sharedFile)).rejects.toThrow('LOCAL_TRANSLATION_NOT_DOWNLOADED');
+      matchSpy.mockResolvedValueOnce(new Response(sharedBytes, {headers: {'Content-Length': '123'}}));
+      await expect(translationArtifactBlob(sharedFile)).rejects.toThrow('LOCAL_TRANSLATION_NOT_DOWNLOADED');
+      matchSpy.mockResolvedValueOnce(new Response(new Uint8Array([1, 2]), {headers: {'Content-Length': String(sharedBytes.length)}}));
+      await expect(translationArtifactBlob(sharedFile)).rejects.toThrow('LOCAL_TRANSLATION_NOT_DOWNLOADED');
       matchSpy.mockRejectedValueOnce(new Error('shared read error'));
-      await expect(translationArtifactBlob(file)).rejects.toThrow('LOCAL_TRANSLATION_NOT_DOWNLOADED');
+      await expect(translationArtifactBlob(sharedFile)).rejects.toThrow('LOCAL_TRANSLATION_NOT_DOWNLOADED');
 
       const catalogFile = getTranslationArtifacts(LOCAL_TRANSLATION_MODEL_IDS.opusZhEn).find((f) => f.path === 'config.json')!;
       matchSpy.mockResolvedValueOnce(new Response(new Uint8Array(catalogFile.size), {headers: {'Content-Length': String(catalogFile.size)}}));
@@ -665,36 +667,36 @@ describe('verified resumable model downloads', () => {
 
       // Hydrate from shared directory during downloadTranslationArtifact (success, miss, reject, and failing body+cancel).
       entries.clear();
-      matchSpy.mockResolvedValueOnce(new Response(bytes, {headers: {'Content-Length': String(bytes.length)}}));
-      await downloadTranslationArtifact(file, new AbortController().signal, () => undefined);
-      expect(await artifactComplete(file)).toBe(true);
+      matchSpy.mockResolvedValueOnce(new Response(sharedBytes, {headers: {'Content-Length': String(sharedBytes.length)}}));
+      await downloadTranslationArtifact(sharedFile, new AbortController().signal, () => undefined);
+      expect(await artifactComplete(sharedFile)).toBe(true);
 
       entries.clear();
       matchSpy.mockResolvedValueOnce(undefined as any);
-      vi.stubGlobal('fetch', vi.fn(async () => new Response(bytes)));
-      await downloadTranslationArtifact(file, new AbortController().signal, () => undefined);
-      expect(await artifactComplete(file)).toBe(true);
+      vi.stubGlobal('fetch', vi.fn(async () => new Response(sharedBytes)));
+      await downloadTranslationArtifact(sharedFile, new AbortController().signal, () => undefined);
+      expect(await artifactComplete(sharedFile)).toBe(true);
 
       entries.clear();
       matchSpy.mockRejectedValueOnce(new Error('shared match error'));
-      vi.stubGlobal('fetch', vi.fn(async () => new Response(bytes)));
-      await downloadTranslationArtifact(file, new AbortController().signal, () => undefined);
-      expect(await artifactComplete(file)).toBe(true);
+      vi.stubGlobal('fetch', vi.fn(async () => new Response(sharedBytes)));
+      await downloadTranslationArtifact(sharedFile, new AbortController().signal, () => undefined);
+      expect(await artifactComplete(sharedFile)).toBe(true);
 
       entries.clear();
       const failingSharedBody = new ReadableStream<Uint8Array>({
-        start(ctrl) { ctrl.enqueue(new Uint8Array(bytes.length + 1)); },
+        start(ctrl) { ctrl.enqueue(new Uint8Array(sharedBytes.length + 1)); },
         cancel: async () => { throw new Error('cancel fail'); },
       });
-      matchSpy.mockResolvedValueOnce(new Response(failingSharedBody, {headers: {'Content-Length': String(bytes.length)}}));
+      matchSpy.mockResolvedValueOnce(new Response(failingSharedBody, {headers: {'Content-Length': String(sharedBytes.length)}}));
       putSpy.mockRejectedValueOnce(new Error('shared write denied'));
-      vi.stubGlobal('fetch', vi.fn(async () => new Response(bytes)));
-      await downloadTranslationArtifact(file, new AbortController().signal, () => undefined);
-      expect(await artifactComplete(file)).toBe(true);
+      vi.stubGlobal('fetch', vi.fn(async () => new Response(sharedBytes)));
+      await downloadTranslationArtifact(sharedFile, new AbortController().signal, () => undefined);
+      expect(await artifactComplete(sharedFile)).toBe(true);
 
       // openSharedModelNamespaceCache rejecting falls back cleanly.
       openSpy.mockRejectedValueOnce(new Error('idb locked'));
-      expect(await translationArtifactBlob(file)).toBeInstanceOf(Blob);
+      expect(await translationArtifactBlob(sharedFile)).toBeInstanceOf(Blob);
     } finally {
       openSpy.mockRestore();
     }

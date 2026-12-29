@@ -8,6 +8,7 @@ import {getPdfResources, hasCustomPdfAssetRoot} from './pdfResources';
 import {createPdfBinaryDataFactory, type PdfBinaryDataFactoryConstructor} from './pdfBinaryDataFactory';
 import {createPdfDocumentSource} from './pdfRangeTransport';
 import {type PdfLayoutAtom, type PdfLayoutBlock} from '../core/pdfLayoutAnalysis';
+import {pdfStructuredListings} from '../core/pdfStructuredListings';
 import {createPdfComputeWorkerPool, PDF_PARSE_PREFETCH_WINDOW} from './pdfLayoutWorkerPool';
 import {extractPdfOperatorArtifacts, type PdfClippedTextOccurrence} from '../core/pdfLayoutGeometry';
 import {type VerticalTextSourceItem, type VerticalTextSourceStyle} from '../core/pdfFigureText';
@@ -523,7 +524,12 @@ export function filterClippedFormTextAtoms(atoms: PdfLayoutAtom[], clipped: read
 export function pdfPageSegments(layoutBlocks: readonly PdfLayoutBlock[], pageNumber: number, segments: DocumentSegment[]): {blocks: PdfDocumentBlock[]; segmentIndexes: number[]} {
     const segmentIndexes: number[] = [];
     const blocks: PdfDocumentBlock[] = [];
+    const listings = pdfStructuredListings(layoutBlocks);
     layoutBlocks.forEach((block, blockIndex) => {
+        if (listings.has(block)) {
+            blocks.push({...block, preserveSource: true, segmentIndex: -1});
+            return;
+        }
         if (block.kind === 'formula' || (block.kind === 'table' && block.preserveSource) || block.kind === 'figure-label' || block.kind === 'footer' || block.kind === 'metadata') {
             blocks.push({...block, segmentIndex: -1});
             return;

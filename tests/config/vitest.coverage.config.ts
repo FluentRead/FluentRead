@@ -732,6 +732,7 @@ export default defineConfig({
                 'src/features/document-translation/ui/pdfOcrTextLayer.ts',
                 'src/features/document-translation/core/pdfLayoutAnalysis.ts',
                 'src/features/document-translation/core/pdfLayoutGeometry.ts',
+                'src/features/document-translation/core/pdfStructuredListings.ts',
                 'src/features/document-translation/core/pdfLineGrouping.ts',
                 'src/features/document-translation/core/pdfRegionsAndMath.ts',
                 'src/features/document-translation/core/pdfBorderlessTable.ts',

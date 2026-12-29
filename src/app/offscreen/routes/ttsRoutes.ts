@@ -199,7 +199,7 @@ export function createTtsRoutes(dependencies: OffscreenMessageDependencies): Off
                     : undefined;
                 if (handleId) {
                     const entry = getHandle(handleId);
-                    if (!entry) {
+                    if (!entry || (entry.kind === 'stream' && entry.claimed)) {
                         return {
                             success: false,
                             error: '本地 TTS 音频句柄已失效',
@@ -243,7 +243,7 @@ export function createTtsRoutes(dependencies: OffscreenMessageDependencies): Off
                         }
                         throw error;
                     }
-                    offscreenHandles.delete(handleId);
+                    // 保留已认领的流句柄至 TTL/释放/淘汰，便于后台在播放期间异步读取拼合后的完整 WAV 写入 L1/L2 缓存。
                     entry.controller = controller;
                     for (let index = 1; index < entry.chunks.length; index += 1) {
                         const queued = entry.chunks[index]!;

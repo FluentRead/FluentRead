@@ -28,8 +28,30 @@ import {parseLocalTtsWorkerRequest, type LocalTtsWorkerRequest as WorkerRequest,
 type LocalTtsDevice = InferenceBackend;
 
 const VOICE_MEMORY_CACHE_MAX_ENTRIES = 16;
+const PHONEME_CACHE_MAX_ENTRIES = 512;
 const workerCacheHandles = new WeakMap<CacheStorage, Map<string, Promise<Cache>>>();
 const voiceMemoryCache = new Map<string, ArrayBuffer>();
+interface CachedPhonemeChunk {
+    readonly text: string;
+    readonly phonemes: string;
+}
+const phonemeCache = new Map<string, readonly CachedPhonemeChunk[]>();
+
+function readCachedPhonemes(key: string): readonly CachedPhonemeChunk[] | undefined {
+    const cached = phonemeCache.get(key);
+    if (!cached) return undefined;
+    phonemeCache.delete(key);
+    phonemeCache.set(key, cached);
+    return cached;
+}
+
+function storeCachedPhonemes(key: string, chunks: readonly CachedPhonemeChunk[]): void {
+    phonemeCache.delete(key);
+    if (phonemeCache.size >= PHONEME_CACHE_MAX_ENTRIES) {
+        phonemeCache.delete(phonemeCache.keys().next().value!);
+    }
+    phonemeCache.set(key, chunks);
+}
 
 function readCachedVoiceResponse(url: string): Response | null {
     const bytes = voiceMemoryCache.get(url);
@@ -238,7 +260,8 @@ async function getModel(): Promise<KokoroTTS> {
         return await loadModel(preferred);
     } catch (error) {
         if (isLocalCacheError(error) || (preferred !== 'webgpu' && localHighThroughputWasmThreads() === 1)) throw error;
-        // GPU 初始化可能已污染当前 ORT runtime；外层必须重建 Worker 后再尝试 CPU。
+        // 仅在多核 WASM/pthread 本身加载失败时锁定单线程；GPU 回退只禁用 WebGPU，保留多线程 WASM。
+        if (preferred !== 'webgpu') forceSingleThreadInference();
         gpuUnavailable = true;
         throw retryWithCpuError(error);
     }
@@ -377,6 +400,56 @@ interface StreamChunkPayload {
     readonly timings: SpeechCue[];
 }
 
+async function* iterateSegmentWithPhonemeCache(
+    model: KokoroTTS,
+    segment: {text: string; maxChunkLength: number},
+    voice: string,
+    speed: number,
+    requestId: number,
+): AsyncGenerator<{text?: unknown; phonemes?: unknown; audio: {audio: Float32Array | readonly Float32Array[]; sampling_rate: number}}> {
+    const fastModel = model as unknown as {
+        tokenizer?: (phonemes: string, options: {truncation: boolean}) => {input_ids: unknown};
+        generate_from_ids?: (inputIds: unknown, options: {voice: string; speed: number}) => Promise<{audio: Float32Array | readonly Float32Array[]; sampling_rate: number}>;
+    };
+    const canBypassPhonemizer = typeof fastModel.tokenizer === 'function' && typeof fastModel.generate_from_ids === 'function';
+    const cacheKey = `${voice.charAt(0)}|${segment.maxChunkLength}|${segment.text}`;
+    const cached = canBypassPhonemizer ? readCachedPhonemes(cacheKey) : undefined;
+    if (cached) {
+        for (const chunk of cached) {
+            throwIfCancelled(requestId);
+            const {input_ids} = fastModel.tokenizer!(chunk.phonemes, {truncation: true});
+            const audio = await fastModel.generate_from_ids!(input_ids, {voice, speed});
+            yield {text: chunk.text, phonemes: chunk.phonemes, audio};
+        }
+        return;
+    }
+    const collected: CachedPhonemeChunk[] = [];
+    let cacheable = canBypassPhonemizer;
+    const stream = model.stream(segment.text, {voice: voice as never, speed, maxChunkLength: segment.maxChunkLength})[Symbol.asyncIterator]();
+    try {
+        while (true) {
+            const next = await stream.next();
+            if (next.done) break;
+            const item = next.value;
+            if (cacheable) {
+                if (typeof item.text === 'string' && item.text && typeof item.phonemes === 'string' && item.phonemes.trim()) {
+                    collected.push({text: item.text, phonemes: item.phonemes.trim()});
+                } else {
+                    cacheable = false;
+                }
+            }
+            yield item;
+        }
+        if (cacheable && collected.length > 0 && !cancelledRequestIds.has(requestId)) {
+            storeCachedPhonemes(cacheKey, collected);
+        }
+    } finally {
+        if (cancelledRequestIds.has(requestId)) {
+            void Promise.resolve(stream.return?.()).catch(() => undefined);
+        }
+    }
+}
+
 async function synthesizeWithModel(
     model: KokoroTTS,
     text: string,
@@ -403,7 +476,7 @@ async function synthesizeWithModel(
         : [{text, maxChunkLength: 180}];
 
     for (const segment of segments) {
-        const stream = model.stream(segment.text, {voice: voice as never, speed, maxChunkLength: segment.maxChunkLength})[Symbol.asyncIterator]();
+        const stream = iterateSegmentWithPhonemeCache(model, segment, voice, speed, requestId);
         try {
             while (true) {
                 const paceOptions = isFirstChunk ? {skipRest: true} : localCooperativePacerOptions(false);
@@ -458,7 +531,7 @@ async function synthesizeWithModel(
                 }
             }
         } finally {
-            if (cancelledRequestIds.has(requestId)) void Promise.resolve(stream.return?.()).catch(() => undefined);
+            if (cancelledRequestIds.has(requestId)) void stream.return?.(undefined);
         }
     }
     if (totalSamples === 0) throw new Error('本地 TTS 生成了静音音频');
@@ -575,7 +648,7 @@ async function synthesizeStreamWithModel(
     };
 
     for (const segment of segments) {
-        const stream = model.stream(segment.text, {voice: voice as never, speed, maxChunkLength: segment.maxChunkLength})[Symbol.asyncIterator]();
+        const stream = iterateSegmentWithPhonemeCache(model, segment, voice, speed, request.requestId);
         try {
             while (true) {
                 throwIfCancelled(request.requestId);
@@ -610,7 +683,7 @@ async function synthesizeStreamWithModel(
             }
         } finally {
             if (cancelledRequestIds.has(request.requestId)) {
-                void Promise.resolve(stream.return?.()).catch(() => undefined);
+                void stream.return?.(undefined);
             }
         }
     }
@@ -672,7 +745,7 @@ async function synthesize(
 }
 
 async function lockCpuForWorker(): Promise<void> {
-    forceSingleThreadInference();
+    // 仅禁用 WebGPU，避免把 GPU 不可用误锁成单线程 WASM；pthread 故障由实际 WASM 加载失败单独锁定。
     cpuLocked = true;
     gpuUnavailable = true;
     if (modelBackend === 'webgpu') await disposeModel();

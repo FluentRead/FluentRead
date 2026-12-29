@@ -79,6 +79,34 @@ function isAsciiString(value: string): boolean {
     return true;
 }
 
+const NON_ASCII_WHITESPACE_RE = /\s/u;
+
+/** 零拷贝统计非空白 UTF-16 字符数，避免 selectInformationSpans 为整段分配正则替换副本。 */
+function nonWhitespaceLength(text: string): number {
+    let count = 0;
+    for (let i = 0; i < text.length; i += 1) {
+        const code = text.charCodeAt(i);
+        if (code === 32 || (code >= 9 && code <= 13)) continue;
+        if (code >= 0x00a0 && NON_ASCII_WHITESPACE_RE.test(text[i]!)) continue;
+        count += 1;
+    }
+    return count;
+}
+
+/** 快速词项小写化：纯 CJK/假名/韩文或无大写 ASCII 零分配直返，避免 locale 查找开销。 */
+function fastLowerKey(segment: string): string {
+    let hasUpper = false;
+    for (let i = 0; i < segment.length; i += 1) {
+        const code = segment.charCodeAt(i);
+        if (code >= 65 && code <= 90) {
+            hasUpper = true;
+        } else if (code >= 128 && (code < 0x3000 || code > 0xd7af)) {
+            return segment.toLowerCase();
+        }
+    }
+    return hasUpper ? segment.toLowerCase() : segment;
+}
+
 function codePointLength(value: string): number {
     if (isAsciiString(value)) return value.length;
     let count = 0;
@@ -114,10 +142,10 @@ function characterRarity(key: string): number {
 function englishRarity(key: string): number {
     const englishRank = getEnglishRank();
     const ascii = isAsciiString(key) ? key : key.normalize('NFD').replace(COMBINING_MARKS_RE, '');
-    const rank = englishRank.get(ascii)
-        ?? (ascii.endsWith('ies') || ascii.endsWith('ied') ? englishRank.get(ascii.replace(ENGLISH_IES_IED_RE, 'y')) : undefined)
-        ?? englishRank.get(ascii.replace(ENGLISH_SUFFIX_RE, ''))
-        ?? (ascii.endsWith('ing') || ascii.endsWith('ed') ? englishRank.get(ascii.replace(ENGLISH_ING_ED_RE, 'e')) : undefined);
+    let rank = englishRank.get(ascii);
+    if (rank === undefined && (ascii.endsWith('ies') || ascii.endsWith('ied'))) rank = englishRank.get(ascii.replace(ENGLISH_IES_IED_RE, 'y'));
+    if (rank === undefined) rank = englishRank.get(ascii.replace(ENGLISH_SUFFIX_RE, ''));
+    if (rank === undefined && (ascii.endsWith('ing') || ascii.endsWith('ed'))) rank = englishRank.get(ascii.replace(ENGLISH_ING_ED_RE, 'e'));
     return rank === undefined ? 1 : Math.sqrt(rank / englishRank.size) * 0.8;
 }
 
@@ -148,7 +176,7 @@ export function informationWordSpans(text: string): InformationWordSpan[] {
     const segmenter = getWordSegmenter();
     if (segmenter) {
         for (const part of segmenter.segment(text)) {
-            if (part.isWordLike) candidates.push({start: part.index, end: part.index + part.segment.length, key: part.segment.toLocaleLowerCase()});
+            if (part.isWordLike) candidates.push({start: part.index, end: part.index + part.segment.length, key: fastLowerKey(part.segment)});
         }
     } else {
         // 后备只按原文匹配；连续汉字拆成双字单位，避免把整句误作一个词或更改原文。
@@ -161,7 +189,7 @@ export function informationWordSpans(text: string): InformationWordSpan[] {
                     const key = characters.slice(i, i + 2).join('');
                     candidates.push({start: start + offset, end: start + offset + key.length, key}); offset += key.length;
                 }
-            } else candidates.push({start, end: start + match[0].length, key: match[0].toLocaleLowerCase()});
+            } else candidates.push({start, end: start + match[0].length, key: fastLowerKey(match[0])});
         }
     }
     return candidates;
@@ -197,32 +225,38 @@ export function scoreExtractedInformationKeywords(
     const leadBreak = text.length >= 80 ? text.search(LEAD_BREAK_RE) : -1;
     const leadEnd = text.length >= 80 ? Math.min(leadBreak === -1 ? text.length : leadBreak, Math.floor(text.length * 0.3)) : 0;
     const seen = new Set<string>();
+    const termMemo = new Map<string, {firstScore: number; repeatScore: number}>();
 
     return {
         engine: 'local-tfidf-v6',
         spans: extracted.candidates.map(word => {
             const original = text.slice(word.start, word.end);
-            const asciiKey = isAsciiString(word.key);
-            const length = asciiKey ? word.key.length : codePointLength(word.key);
             const repeated = seen.has(word.key);
             seen.add(word.key);
-            const tf = extracted.counts.get(word.key)!;
-            const df = hasCorpus ? Math.min(docCount, corpus!.documentFrequency.get(word.key) ?? 1) : 1;
-            const idfNorm = hasCorpus ? Math.log((docCount + 1) / (df + 0.5)) * invLogDocPlus1 : 0;
-            const idfSignal = alpha * (2.2 * idfNorm - 0.9);
-            const tfLog = Math.log2(tf);
+            let memo = termMemo.get(word.key);
+            if (!memo) {
+                const asciiKey = isAsciiString(word.key);
+                const length = asciiKey ? word.key.length : codePointLength(word.key);
+                const tf = extracted.counts.get(word.key)!;
+                const df = hasCorpus ? Math.min(docCount, corpus!.documentFrequency.get(word.key) ?? 1) : 1;
+                const idfNorm = hasCorpus ? Math.log((docCount + 1) / (df + 0.5)) * invLogDocPlus1 : 0;
+                const idfSignal = alpha * (2.2 * idfNorm - 0.9);
+                const tfLog = Math.log2(tf);
 
-            // 表意文字的单字信息量高于字母：韩文按约 2.5 个字母折算；中日文按 1.5 折算，主要由用字常见程度和跨段 IDF 拉开层次。
-            const isIdeographic = !asciiKey && IDEOGRAPHIC.test(word.key);
-            const weight = isIdeographic ? length * 1.5 : (!asciiKey && HANGUL.test(word.key)) ? length * 2.5 : length;
-            let score = Math.log2(2 + Math.min(weight, 12)) + (repeated
-                ? idfSignal - 0.65
-                : idfSignal + Math.max(0, idfSignal) * 0.25 * tfLog + tfLog * 0.25);
+                // 表意文字的单字信息量高于字母：韩文按约 2.5 个字母折算；中日文按 1.5 折算，主要由用字常见程度和跨段 IDF 拉开层次。
+                const isIdeographic = !asciiKey && IDEOGRAPHIC.test(word.key);
+                const weight = isIdeographic ? length * 1.5 : (!asciiKey && HANGUL.test(word.key)) ? length * 2.5 : length;
+                const base = Math.log2(2 + Math.min(weight, 12))
+                    + (isIdeographic ? characterRarity(word.key) * 2.2 : LATIN_WORD.test(word.key) ? englishRarity(word.key) * 1.35 : 0)
+                    + (DIGIT_RE.test(word.key) ? 1.35 : 0);
+                memo = {
+                    firstScore: base + idfSignal + Math.max(0, idfSignal) * 0.25 * tfLog + tfLog * 0.25,
+                    repeatScore: base + idfSignal - 0.65,
+                };
+                termMemo.set(word.key, memo);
+            }
+            let score = repeated ? memo.repeatScore : memo.firstScore;
 
-            if (isIdeographic) score += characterRarity(word.key) * 2.2;
-            else if (LATIN_WORD.test(word.key)) score += englishRarity(word.key) * 1.35;
-
-            if (DIGIT_RE.test(word.key)) score += 1.35;
             if (UPPER_ACRONYM_RE.test(original)) score += 0.75;
             else if (CAMEL_CASE_RE.test(original)) score += 0.55;
             // 句中首字母大写多为专名；句首大写不提供信息。
@@ -293,7 +327,7 @@ export function selectInformationSpans(
     prealigned = false,
 ): InformationHighlightSpan[] {
     const valid = prealigned ? spans : alignInformationWordSpans(text, spans);
-    const budget = Math.max(1, Math.ceil(text.replace(/\s/gu, '').length * ({low: 0.12, medium: 0.22, high: 0.35}[density])));
+    const budget = Math.max(1, Math.ceil(nonWhitespaceLength(text) * ({low: 0.12, medium: 0.22, high: 0.35}[density])));
     const selected: InformationHighlightSpan[] = [];
     let used = 0;
     for (const span of [...valid].sort((a, b) => b.score - a.score || a.start - b.start)) {

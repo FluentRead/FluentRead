@@ -32,7 +32,7 @@ interface CachedParagraph {
     selection?: {key: string; spans: Array<InformationHighlightSpan & {level?: number}>};
 }
 interface PaintedRange {paint: Set<Range>; range: Range; span: InformationHighlightSpan; startContainer: Node; startOffset: number; endContainer: Node; endOffset: number}
-interface PaintedParagraph {paragraph: InformationParagraph; signature: string; spans: number; ranges: PaintedRange[]; indexedElements: Element[]}
+interface PaintedParagraph {paragraph: InformationParagraph; signature: string; epoch: number; quantizedCeiling: number | undefined; spans: number; ranges: PaintedRange[]; indexedElements: Element[]}
 export interface InformationHighlightController {
     getState(): InformationHighlightState;
     setEnabled(enabled: boolean): InformationHighlightState;
@@ -97,10 +97,27 @@ export function installInformationHighlight(document: Document, initial: Informa
     const rangeIsCurrent = ({range, startContainer, startOffset, endContainer, endOffset}: PaintedRange) =>
         range.startContainer === startContainer && range.startOffset === startOffset
         && range.endContainer === endContainer && range.endOffset === endOffset;
-    const hitRect = (range: Range, x: number, y: number, pad: number) =>
-        Array.from(range.getClientRects()).some(rect => rect.width > 0 && rect.height > 0
-            && x >= rect.left - pad && x < rect.right + pad
-            && y >= rect.top - pad && y < rect.bottom + pad);
+    const classifyHitRect = (range: Range, x: number, y: number, pad: number): 0 | 1 | 2 => {
+        // 0 = 未命中，1 = 1.5px 容差命中，2 = 精确命中；单次读取 getClientRects() 消除双遍强制回流。
+        let near = false;
+        for (const rect of range.getClientRects()) {
+            if (rect.width <= 0 || rect.height <= 0) continue;
+            if (x >= rect.left && x < rect.right && y >= rect.top && y < rect.bottom) return 2;
+            if (x >= rect.left - pad && x < rect.right + pad && y >= rect.top - pad && y < rect.bottom + pad) near = true;
+        }
+        return near ? 1 : 0;
+    };
+    const paragraphMayContainPoint = (paragraph: InformationParagraph, x: number, y: number, pad: number): boolean => {
+        const first = paragraph.runs[0]!;
+        const last = paragraph.runs.at(-1)!;
+        const paraRange = document.createRange();
+        paraRange.setStart(first.node, first.offset);
+        paraRange.setEnd(last.node, last.offset + last.end - last.start);
+        const rect = paraRange.getBoundingClientRect();
+        if (rect && rect.bottom > rect.top && (y < rect.top - pad || y >= rect.bottom + pad)) return false;
+        if (rect && rect.right > rect.left && (x < rect.left - pad || x >= rect.right + pad)) return false;
+        return true;
+    };
     const indexOwners = (entry: PaintedParagraph) => {
         const elements = new Set<Element>();
         for (const run of entry.paragraph.runs) {
@@ -150,20 +167,22 @@ export function installInformationHighlight(document: Document, initial: Informa
         // 无高亮后代的元素 O(1) 短路，普通点击不再全页双遍扫描最多 4096 个高亮 Range。
         const scoped = elementOwners.get(target);
         if (!scoped) return;
-        const findHit = (paragraphs: Iterable<PaintedParagraph>, pad: number) => {
+        const findHit = (paragraphs: Iterable<PaintedParagraph>) => {
+            let nearMatch: {paragraph: InformationParagraph; entry: PaintedRange; ranges: PaintedRange[]} | undefined;
             for (const {paragraph, ranges} of paragraphs) {
+                if (ranges.length > 1 && !paragraphMayContainPoint(paragraph, event.clientX, event.clientY, 1.5)) continue;
                 for (const entry of ranges) {
                     if (!target.contains(entry.startContainer) || !rangeIsCurrent(entry)) continue;
-                    if (hitRect(entry.range, event.clientX, event.clientY, pad)) return {paragraph, entry, ranges};
+                    const hit = classifyHitRect(entry.range, event.clientX, event.clientY, 1.5);
+                    if (hit === 2) return {paragraph, entry, ranges};
+                    if (hit === 1 && !nearMatch) nearMatch = {paragraph, entry, ranges};
                 }
             }
-            return undefined;
+            return nearMatch;
         };
         const caretNode = caretNodeAtPoint(document, event.clientX, event.clientY);
         const fast = caretNode?.nodeType === 3 ? runOwners.get(caretNode as Text) : undefined;
-        const match = (fast && (findHit(fast, 0) ?? findHit(fast, 1.5)))
-            ?? findHit(scoped, 0)
-            ?? findHit(scoped, 1.5);
+        const match = (fast && findHit(fast)) ?? findHit(scoped);
         if (!match || !isInformationParagraphCurrent(match.paragraph)) return;
         const fragments = match.ranges.filter(fragment => fragment.span === match.entry.span);
         const first = fragments[0]!, last = fragments.at(-1)!;
@@ -264,7 +283,11 @@ export function installInformationHighlight(document: Document, initial: Informa
     }
     function getCachedParagraph(text: string): CachedParagraph {
         const existing = cache.get(text);
-        if (existing) return existing;
+        if (existing) {
+            cache.delete(text);
+            cache.set(text, existing);
+            return existing;
+        }
         // 缓存只保存纯文本提取结果与最新一份选区；最多 128 段 / 160k 字符，永不持有网页节点和 Range。
         const entry: CachedParagraph = {extracted: extractParagraphTerms(text), epoch: -1};
         cache.set(text, entry); cachedCharacters += text.length;
@@ -272,6 +295,62 @@ export function installInformationHighlight(document: Document, initial: Informa
             const oldest = cache.keys().next().value!; cachedCharacters -= oldest.length; cache.delete(oldest);
         }
         return entry;
+    }
+    async function yieldFrame(): Promise<void> {
+        await new Promise<void>(resolve => {
+            wake = resolve;
+            frame = view.requestAnimationFrame(() => {frame = undefined; wake = undefined; resolve();});
+        });
+    }
+    function repaintLiveParagraphs(): boolean {
+        if (!current() || !supported || painted.size === 0) return false;
+        const liveEntries: PaintedParagraph[] = [];
+        for (const entries of painted.values()) {
+            for (const entry of entries.values()) liveEntries.push(entry);
+        }
+        for (const entry of liveEntries) {
+            if (!isInformationParagraphCurrent(entry.paragraph)) return false;
+        }
+        clearPaint();
+        const stats = corpus.snapshot();
+        const quantizedCeiling = stats.referenceCeiling !== undefined ? Math.round(stats.referenceCeiling * 100) / 100 : undefined;
+        const calibration = quantizedCeiling !== undefined ? {referenceCeiling: quantizedCeiling} : undefined;
+        const heat = preferences.style === 'heatmap';
+        const signature = `${heat ? 'heatmap' : 'flat'}:${preferences.density}`;
+        const selectionKey = heat ? `${signature}:${quantizedCeiling ?? ''}` : signature;
+        let totalSpans = 0;
+        for (const previous of liveEntries) {
+            const paragraph = previous.paragraph;
+            const cached = getCachedParagraph(paragraph.text);
+            const result = cached.result ?? (cached.epoch = stats.epoch, cached.result = scoreExtractedInformationKeywords(paragraph.text, cached.extracted, stats));
+            let spans = cached.selection?.key === selectionKey ? cached.selection.spans : undefined;
+            if (!spans) {
+                spans = heat ? presentInformationHeatmap(paragraph.text, result.spans, preferences.density, calibration, true)
+                    : selectInformationSpans(paragraph.text, result.spans, preferences.density, true);
+                cached.selection = {key: selectionKey, spans};
+            }
+            const ranges = informationRangeFragments(document, paragraph, spans);
+            if (paintedRanges + ranges.length > 4096) {
+                notify({phase: 'error', processedParagraphs: liveEntries.length, queuedParagraphs: 0, highlightedSpans: totalSpans, errorCode: 'INFORMATION_HIGHLIGHT_PAGE_LIMIT'});
+                return true;
+            }
+            const entry: PaintedParagraph = {paragraph, signature, epoch: stats.epoch, quantizedCeiling, spans: spans.length, indexedElements: [],
+                ranges: ranges.map(({span, range}) => {
+                    const paint = bucket(heat ? `${INFORMATION_HIGHLIGHT_NAME}-${span.level}` : INFORMATION_HIGHLIGHT_NAME);
+                    paint.add(range);
+                    return {paint, span, range, startContainer: range.startContainer, startOffset: range.startOffset,
+                        endContainer: range.endContainer, endOffset: range.endOffset};
+                })};
+            indexOwners(entry);
+            paintedRanges += ranges.length; seen.add(entry);
+            const first = paragraph.runs[0]!;
+            let entries = painted.get(first.node);
+            if (!entries) {entries = new Map(); painted.set(first.node, entries);}
+            entries.set(first.offset, entry);
+            totalSpans += spans.length;
+        }
+        notify({phase: 'active', processedParagraphs: liveEntries.length, queuedParagraphs: 0, highlightedSpans: totalSpans, errorCode: undefined});
+        return true;
     }
     async function ensureSeeded(version: number, budgetStarted: number): Promise<number> {
         let count = 0;
@@ -285,10 +364,7 @@ export function installInformationHighlight(document: Document, initial: Informa
             if (++count >= INFORMATION_CORPUS_MAX_PARAGRAPHS) break;
             if (view.performance.now() - startedAt >= 4) {
                 if (!current() || version !== generation) return startedAt;
-                await new Promise<void>(resolve => {
-                    wake = resolve;
-                    frame = view.requestAnimationFrame(() => {frame = undefined; wake = undefined; resolve();});
-                });
+                await yieldFrame();
                 if (!current() || version !== generation) return startedAt;
                 startedAt = view.performance.now();
             }
@@ -305,9 +381,14 @@ export function installInformationHighlight(document: Document, initial: Informa
             budgetStarted = await ensureSeeded(version, budgetStarted);
             if (!current() || version !== generation) return;
         }
-        // 先将本轮收集的所有段落并入文档语料并预计算段落峰值，确保首屏即具备跨段 TF-IDF 与热力上限校准。
+        // 先将本轮收集的所有段落并入文档语料并预计算段落峰值，两轮循环均受 4ms 帧预算协作让出保护。
         for (const paragraph of paragraphs) {
             corpus.ingest(paragraph.text, getCachedParagraph(paragraph.text).extracted.uniqueTerms);
+            if (view.performance.now() - budgetStarted >= 4) {
+                await yieldFrame();
+                if (!current() || version !== generation) return;
+                budgetStarted = view.performance.now();
+            }
         }
         const initialStats = corpus.snapshot();
         for (const paragraph of paragraphs) {
@@ -320,6 +401,11 @@ export function installInformationHighlight(document: Document, initial: Informa
             let peak = 0;
             for (const span of cached.result.spans) if (span.score > peak) peak = span.score;
             corpus.recordParagraphPeak(paragraph.text, peak);
+            if (view.performance.now() - budgetStarted >= 4) {
+                await yieldFrame();
+                if (!current() || version !== generation) return;
+                budgetStarted = view.performance.now();
+            }
         }
         const stats = corpus.snapshot();
         const quantizedCeiling = stats.referenceCeiling !== undefined ? Math.round(stats.referenceCeiling * 100) / 100 : undefined;
@@ -333,7 +419,9 @@ export function installInformationHighlight(document: Document, initial: Informa
             const first = paragraph.runs[0], previous = painted.get(first.node)?.get(first.offset);
             let count: number;
             // Text.data 同值重写也会移动 live Range 端点；正文相同不能单独证明旧绘制仍有效。
-            if (previous && previous.paragraph.text === paragraph.text && previous.signature === signature && previous.paragraph.runs.length === paragraph.runs.length
+            if (previous && previous.paragraph.text === paragraph.text && previous.signature === signature
+                && previous.epoch === stats.epoch && previous.quantizedCeiling === quantizedCeiling
+                && previous.paragraph.runs.length === paragraph.runs.length
                 && paragraph.runs.every((run, index) => {const before = previous.paragraph.runs[index]; return run.node === before.node && run.data === before.data
                     && run.offset === before.offset && run.start === before.start && run.end === before.end;})
                 && previous.ranges.every(rangeIsCurrent)
@@ -362,7 +450,7 @@ export function installInformationHighlight(document: Document, initial: Informa
                     notify({phase: 'error', processedParagraphs: processed, queuedParagraphs: queued, highlightedSpans: totalSpans, errorCode: 'INFORMATION_HIGHLIGHT_PAGE_LIMIT'});
                     return;
                 }
-                const entry: PaintedParagraph = {paragraph, signature, spans: spans.length, indexedElements: [],
+                const entry: PaintedParagraph = {paragraph, signature, epoch: stats.epoch, quantizedCeiling, spans: spans.length, indexedElements: [],
                     ranges: ranges.map(({span, range}) => {
                         const paint = bucket(heat ? `${INFORMATION_HIGHLIGHT_NAME}-${span.level}` : INFORMATION_HIGHLIGHT_NAME);
                         paint.add(range);
@@ -380,10 +468,7 @@ export function installInformationHighlight(document: Document, initial: Informa
             if (view.performance.now() - budgetStarted >= 4) {
                 notify({phase: 'analyzing', processedParagraphs: processed, queuedParagraphs: queued, highlightedSpans: totalSpans});
                 if (!current() || version !== generation) return;
-                await new Promise<void>(resolve => {
-                    wake = resolve;
-                    frame = view.requestAnimationFrame(() => {frame = undefined; wake = undefined; resolve();});
-                });
+                await yieldFrame();
                 budgetStarted = view.performance.now();
             }
         }
@@ -469,7 +554,7 @@ export function installInformationHighlight(document: Document, initial: Informa
             preferences = {...next}; notify({});
             const nextCss = css();
             for (const root of styles.keys()) styleRoot(root, nextCss);
-            if (rescore) schedule(true, 0);
+            if (rescore && !repaintLiveParagraphs()) schedule(true, 0);
         },
         refresh,
         refreshTheme() {

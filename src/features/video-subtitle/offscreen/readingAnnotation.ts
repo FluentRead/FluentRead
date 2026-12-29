@@ -16,7 +16,7 @@ import {isMessageRecord} from '@/src/core/messaging/validation';
 import {READING_ANNOTATION_WORKER_TIMEOUT_MS} from '@/src/core/readingAnnotation';
 import {createLocalModelResidencyCoordinator, localModelIdleMs} from '@/src/shared/onnx/modelResidency';
 
-interface Ports {createWorker(): Worker; timeoutMs?: number; idleMs?: number}
+interface Ports {createWorker(): Worker; timeoutMs?: number; idleMs?: number; playbackIdleMs?: number}
 interface JobBase {
   id: number;
   signal?: AbortSignal;
@@ -38,6 +38,7 @@ interface BatchJob extends JobBase {
 type Job = SingleJob | BatchJob;
 
 const READING_ANNOTATION_RESIDENCY_ID = 'reading-annotation';
+const READING_ANNOTATION_PLAYBACK_IDLE_MS = 5 * 60_000;
 /** 读音标注 Worker 独立常驻协调器，避免与重型 ONNX 模型（Whisper/OCR/TTS/翻译）互相驱逐或阻塞。 */
 export const readingAnnotationResidency = createLocalModelResidencyCoordinator({capacity: 1});
 const aborted = () => Object.assign(new Error('读音标注已取消'), {name: 'AbortError'});
@@ -51,6 +52,7 @@ export function createReadingAnnotationRuntime(ports: Ports) {
   let timeout: ReturnType<typeof setTimeout> | undefined;
   let idle: ReturnType<typeof setTimeout> | undefined;
   let releaseResidency: (() => void) | null = null;
+  let playbackActive = false;
 
   const releaseActiveResidency = () => {
     const release = releaseResidency;
@@ -77,9 +79,16 @@ export function createReadingAnnotationRuntime(ports: Ports) {
     else if (job.kind === 'batch') job.resolve(value as ReadingAnnotationBatchItemOutcome[]);
     else job.resolve(value as VideoReadingAnnotation | null);
   };
+  const resolveIdleMs = () => {
+    const base = ports.idleMs ?? localModelIdleMs();
+    if (!playbackActive) return base;
+    return Math.max(base, ports.playbackIdleMs ?? READING_ANNOTATION_PLAYBACK_IDLE_MS);
+  };
   const scheduleIdle = () => {
+    if (idle !== undefined) clearTimeout(idle);
+    idle = undefined;
     if (!worker || active || queue.length || disposed) return;
-    idle = setTimeout(stopWorker, ports.idleMs ?? localModelIdleMs());
+    idle = setTimeout(stopWorker, resolveIdleMs());
   };
   const finish = (value: unknown, failed = false, error?: unknown) => {
     const job = active;
@@ -172,6 +181,10 @@ export function createReadingAnnotationRuntime(ports: Ports) {
       if (items.length > READING_ANNOTATION_BATCH_MAX_ITEMS) return Promise.reject(new Error('批量读音标注数量超限'));
       const payload = items.map(item => ({text: item.text, language: item.language}));
       return enqueue(signal, (base, resolve, reject) => ({...base, kind: 'batch', items: payload, resolve, reject}));
+    },
+    setPlaybackActive(activePlayback: boolean): void {
+      playbackActive = activePlayback;
+      scheduleIdle();
     },
     dispose(): void {
       disposed = true;

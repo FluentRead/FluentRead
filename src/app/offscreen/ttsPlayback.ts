@@ -1003,6 +1003,7 @@ export class ReadAlongStreamPlayer {
                     speed: this.rate,
                     generation,
                     utteranceId,
+                    immediateFirstChunk: true,
                 },
                 (packet) => {
                     if (this.schedulePcmChunk(sessionId, generation, text, tokens, packet)) scheduledChunks += 1;

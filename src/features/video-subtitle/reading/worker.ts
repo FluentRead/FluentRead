@@ -10,34 +10,83 @@ import {
   type ReadingAnnotationBatchItemOutcome,
   type ReadingAnnotationWorkerBatchResponse,
   type ReadingAnnotationWorkerResponse,
+  type VideoReadingAnnotation,
 } from '@/src/core/messaging/readingAnnotation';
+import {isMessageRecord} from '@/src/core/messaging/validation';
 import {annotateReading} from './engine';
+
+const RESULT_CACHE_MAX_ENTRIES = 512;
+
 interface ReadingWorkerScope {
   location: {href: string};
   addEventListener(type: 'message', listener: (event: MessageEvent<unknown>) => void): void;
   postMessage(message: ReadingAnnotationWorkerResponse | ReadingAnnotationWorkerBatchResponse): void;
 }
+
+function isCancelMessage(value: unknown): value is {type: 'cancel'; id: number} {
+  return isMessageRecord(value)
+    && value.type === 'cancel'
+    && typeof value.id === 'number'
+    && Number.isSafeInteger(value.id)
+    && value.id > 0;
+}
+
 export function startReadingAnnotationWorker(scope: ReadingWorkerScope): void {
+  const resultCache = new Map<string, VideoReadingAnnotation | null>();
+  const cancelledIds = new Set<number>();
+
+  const readAnnotated = async (
+    text: string,
+    language: Parameters<typeof annotateReading>[1],
+    dictionaryUrl: string,
+  ): Promise<VideoReadingAnnotation | null> => {
+    const cacheKey = `${dictionaryUrl}|${language}|${text}`;
+    if (resultCache.has(cacheKey)) {
+      const cached = resultCache.get(cacheKey)!;
+      resultCache.delete(cacheKey);
+      resultCache.set(cacheKey, cached);
+      return cached;
+    }
+    const result = await annotateReading(text, language, dictionaryUrl);
+    if (result !== null) {
+      if (resultCache.size >= RESULT_CACHE_MAX_ENTRIES) {
+        resultCache.delete(resultCache.keys().next().value!);
+      }
+      resultCache.set(cacheKey, result);
+    }
+    return result;
+  };
+
   scope.addEventListener('message', event => {
     const request: unknown = event.data;
+    if (isCancelMessage(request)) {
+      cancelledIds.add(request.id);
+      return;
+    }
     const dictionaryUrl = new URL('./reading-dictionary/ja/', scope.location.href).href;
     if (isReadingAnnotationWorkerBatchRequest(request)) {
       void (async () => {
         const results: ReadingAnnotationBatchItemOutcome[] = [];
-        for (const item of request.items) {
-          try {
-            const result = await annotateReading(item.text, item.language, dictionaryUrl);
-            results.push({ok: true, result});
-          } catch {
-            results.push({ok: false, error: '读音暂不可用'});
+        try {
+          for (const item of request.items) {
+            if (cancelledIds.has(request.id)) return;
+            try {
+              const result = await readAnnotated(item.text, item.language, dictionaryUrl);
+              results.push({ok: true, result});
+            } catch {
+              results.push({ok: false, error: '读音暂不可用'});
+            }
           }
+          if (cancelledIds.has(request.id)) return;
+          scope.postMessage({id: request.id, ok: true, results} satisfies ReadingAnnotationWorkerBatchResponse);
+        } finally {
+          cancelledIds.delete(request.id);
         }
-        scope.postMessage({id: request.id, ok: true, results} satisfies ReadingAnnotationWorkerBatchResponse);
       })();
       return;
     }
     if (!isReadingAnnotationWorkerRequest(request)) return;
-    void annotateReading(request.text, request.language, dictionaryUrl)
+    void readAnnotated(request.text, request.language, dictionaryUrl)
       .then(result => scope.postMessage({id:request.id,ok:true,result} satisfies ReadingAnnotationWorkerResponse),
         () => scope.postMessage({id:request.id,ok:false,error:'读音暂不可用'} satisfies ReadingAnnotationWorkerResponse));
   });

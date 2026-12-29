@@ -103,7 +103,12 @@ function createUnits(tokens: readonly JapaneseReadingToken[]): ReadingUnit[] {
 
 /** 未完の促音は独立した tsu ではない。字を残し、次の字幕との境界を勝手に連結しない。 */
 function renderUnit(unit: ReadingUnit): string {
-    if (unit.kind !== 'japanese') return Kuroshiro.Util.kanaToRomaji(unit.surface, 'hepburn');
+    if (unit.kind !== 'japanese') {
+        if (unit.kind === 'punctuation' && unit.surface.charCodeAt(0) >= 0x80) {
+            return Kuroshiro.Util.kanaToRomaji(unit.surface, 'hepburn');
+        }
+        return unit.surface;
+    }
     const trailingSokuon = /[っッ]$/u.test(unit.kana);
     return Kuroshiro.Util.kanaToRomaji(trailingSokuon ? unit.kana.slice(0, -1) : unit.kana, 'hepburn')
         + (trailingSokuon ? 'っ' : '');

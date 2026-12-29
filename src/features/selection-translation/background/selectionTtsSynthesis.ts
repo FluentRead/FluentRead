@@ -15,13 +15,25 @@ import {
 } from '@/src/core/config/selectionTts';
 import {buildTtsAudioCacheKey, type TtsAudioCache} from '@/src/core/tts/audioCache';
 import {classifyTtsError, type TtsCircuitBreaker, type TtsSourceId} from '@/src/core/tts/backoff';
+import {base64ToBytes} from '@/src/shared/function/base64';
 import {
     LOCAL_TTS_LANGUAGE_UNSUPPORTED_CODE,
     LOCAL_TTS_MODEL_NOT_DOWNLOADED_CODE,
     LocalTtsModelNotDownloadedError,
+    getOffscreenLocalTtsHandle,
     localTtsErrorCode,
+    readOffscreenLocalTtsHandleBase64,
     type LocalTtsAudio,
 } from '@/src/features/local-tts/protocol';
+
+const OFFSCREEN_TTS_HANDLE_SYMBOL = Symbol.for('fluentread.offscreenTtsAudioHandle');
+interface OffscreenTtsAudioHandleRef {
+    readonly handle: string;
+    readonly readBase64: () => Promise<string>;
+}
+function readOffscreenTtsAudioHandle(buffer: ArrayBuffer): OffscreenTtsAudioHandleRef | undefined {
+    return (buffer as ArrayBuffer & {[OFFSCREEN_TTS_HANDLE_SYMBOL]?: OffscreenTtsAudioHandleRef})[OFFSCREEN_TTS_HANDLE_SYMBOL];
+}
 
 export interface SelectionTtsOnlineContext {
     readonly preferredVoices: unknown;
@@ -277,6 +289,29 @@ export function createSelectionTtsSynthesizer(
             (sharedSignal) => synthesizeUncached(text, language, explicitRate, mode, sharedSignal),
             signal,
         );
+        if (!cached && !payload.fallbackFrom && payload.audio.byteLength === 0) {
+            const readHandle = getOffscreenLocalTtsHandle(payload.audio)
+                ? () => readOffscreenLocalTtsHandleBase64(payload.audio)
+                : (() => {
+                    const symHandle = readOffscreenTtsAudioHandle(payload.audio);
+                    return symHandle
+                        ? async () => ({audioBase64: await symHandle.readBase64(), contentType: payload.contentType})
+                        : undefined;
+                })();
+            if (readHandle) {
+                void readHandle()
+                    .then((resolved) => {
+                        const audio = base64ToBytes(resolved.audioBase64).buffer;
+                        if (audio.byteLength <= 0) return undefined;
+                        return cache.getOrSynthesize(key, async () => ({
+                            ...payload,
+                            audio,
+                            contentType: resolved.contentType || payload.contentType,
+                        }));
+                    })
+                    .catch(() => undefined);
+            }
+        }
         return {
             audio: payload.audio,
             contentType: payload.contentType,

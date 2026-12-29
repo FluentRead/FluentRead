@@ -15,6 +15,7 @@ const DECOMPRESSED_CACHE_STORE = 'files';
 
 export interface DecompressedDictionaryCache {
     get(key: string): Promise<ArrayBuffer | null>;
+    getMany?(keys: readonly string[]): Promise<Map<string, ArrayBuffer>>;
     put(key: string, bytes: ArrayBuffer): Promise<void>;
     delete?(key: string): Promise<void>;
     close?(): void;
@@ -127,6 +128,47 @@ export function createIdbDecompressedDictionaryCache(dbName: string = DECOMPRESS
                 finishOp();
             }
         },
+        async getMany(keys: readonly string[]): Promise<Map<string, ArrayBuffer>> {
+            const results = new Map<string, ArrayBuffer>();
+            if (keys.length === 0) return results;
+            pendingOps += 1;
+            try {
+                const db = await openDb();
+                if (!db) return results;
+                return await new Promise<Map<string, ArrayBuffer>>((resolve) => {
+                    try {
+                        const tx = db.transaction(DECOMPRESSED_CACHE_STORE, 'readonly');
+                        const store = tx.objectStore(DECOMPRESSED_CACHE_STORE);
+                        let remaining = keys.length;
+                        let settled = false;
+                        const finish = () => {
+                            if (settled) return;
+                            settled = true;
+                            resolve(results);
+                        };
+                        tx.oncomplete = finish;
+                        tx.onerror = finish;
+                        tx.onabort = finish;
+                        for (const key of keys) {
+                            const req = store.get(key);
+                            req.onsuccess = () => {
+                                if (req.result instanceof ArrayBuffer && req.result.byteLength > 0) {
+                                    results.set(key, req.result);
+                                }
+                                if (--remaining === 0) finish();
+                            };
+                            req.onerror = () => {
+                                if (--remaining === 0) finish();
+                            };
+                        }
+                    } catch {
+                        resolve(results);
+                    }
+                });
+            } finally {
+                finishOp();
+            }
+        },
         async put(key: string, bytes: ArrayBuffer): Promise<void> {
             pendingOps += 1;
             try {
@@ -183,10 +225,35 @@ export function createCachedJapaneseBuilder(
         const runBuild = (bypassCache: boolean) => {
             const usedCachedKeys = new Set<string>();
             let fetchFailed = false;
+            const pendingBatch: Array<{key: string; resolve: (value: ArrayBuffer | null) => void}> = [];
+            let batchScheduled = false;
+            const readCachedEntry = (key: string): Promise<ArrayBuffer | null> => {
+                if (!decompressedCache.getMany) {
+                    return decompressedCache.get(key).catch(() => null);
+                }
+                return new Promise<ArrayBuffer | null>((resolve) => {
+                    pendingBatch.push({key, resolve});
+                    if (batchScheduled) return;
+                    batchScheduled = true;
+                    queueMicrotask(() => {
+                        batchScheduled = false;
+                        const waiters = pendingBatch.splice(0, pendingBatch.length);
+                        const uniqueKeys = [...new Set(waiters.map(waiter => waiter.key))];
+                        void decompressedCache.getMany!(uniqueKeys).then(
+                            (hits) => {
+                                for (const waiter of waiters) waiter.resolve(hits.get(waiter.key) ?? null);
+                            },
+                            () => {
+                                for (const waiter of waiters) waiter.resolve(null);
+                            },
+                        );
+                    });
+                });
+            };
             const loadEntry = async (url: string): Promise<ArrayBuffer> => {
                 const key = normalizeDictionaryKey(url);
                 if (!bypassCache) {
-                    const cached = await decompressedCache.get(key).catch(() => null);
+                    const cached = await readCachedEntry(key);
                     if (cached && cached.byteLength > 0) {
                         usedCachedKeys.add(key);
                         return cached;

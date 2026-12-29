@@ -242,6 +242,11 @@ font-size: 11px !important;
 line-height: 1.35 !important;
 scroll-padding-top: 34px !important;
 }
+@supports (-moz-appearance: none) {
+#${translationMenuId}[data-platform="x"]:not([data-presentation="viewport"]) {
+backdrop-filter: none !important;
+}
+}
 #${translationMenuId}[data-platform="x"][data-layout="wide"]:not([data-presentation="viewport"]) {
 width: min(352px, calc(100% - 12px)) !important;
 }

@@ -1071,7 +1071,11 @@ export function syncTranslationOverlayPosition(container: HTMLElement | null): v
   };
 
   if (viewport) {
-    setStyleIfChanged(layer, 'clip-path', `inset(${viewport.top}px ${viewport.right}px ${viewport.bottom}px ${viewport.left}px)`, 'important');
+    if (viewport.top > 0.5 || viewport.right > 0.5 || viewport.bottom > 0.5 || viewport.left > 0.5) {
+      setStyleIfChanged(layer, 'clip-path', `inset(${viewport.top}px ${viewport.right}px ${viewport.bottom}px ${viewport.left}px)`, 'important');
+    } else {
+      removeStyleIfPresent(layer, 'clip-path');
+    }
   } else {
     if (xPage) setStyleIfChanged(layer, 'clip-path', 'inset(50%)', 'important');
     else removeStyleIfPresent(layer, 'clip-path');

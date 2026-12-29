@@ -42,7 +42,36 @@ describe('videoSubtitleStyles split byte identity', () => {
     expect(css).toContain('#fr-trans-menu');
     expect(css).toContain('--fr-k-fill');
     expect(css.includes('${')).toBe(false);
-    expect(digest).toBe('9263dc278f7eff45b80b48d638b6b0e135c098b52b6c76a17d434f53ec16c35c');
+    expect(digest).toBe('911fa541da4ccca40e8e3583880151f980741f371a91d85a9d53b15e945cc246');
+  });
+
+  it('disables backdrop-filter over live video only under Gecko @supports while retaining skin backdrop-filter elsewhere', () => {
+    const css = buildVideoSubtitleStyleText(SAMPLE_TOKENS);
+    const openBraces = (css.match(/\{/g) || []).length;
+    const closeBraces = (css.match(/\}/g) || []).length;
+    expect(openBraces).toBe(closeBraces);
+
+    // Chromium/Safari default rules keep translucent styling and skin backdrop-filter variable.
+    const panelRule = css.match(/#fr-sub-panel\s*\{[^}]*\}/s)?.[0] ?? '';
+    expect(panelRule).toContain('background: var(--fluent-read-video-subtitle-background, rgba(12, 15, 22, .56)) !important;');
+    expect(panelRule).toContain('border: 1px solid var(--fluent-read-video-subtitle-border, rgba(255, 255, 255, .1)) !important;');
+    expect(panelRule).toContain('box-shadow: var(--fluent-read-video-subtitle-shadow, 0 2px 6px rgba(0, 0, 0, .24)) !important;');
+    expect(panelRule).toContain('backdrop-filter: var(--fluent-read-video-subtitle-backdrop-filter, blur(2px)) !important;');
+
+    const fallbackRule = css.match(/\.fr-fallback-ctrl\s*\{[^}]*\}/s)?.[0] ?? '';
+    expect(fallbackRule).toContain('backdrop-filter: blur(8px) !important;');
+
+    const xMenuRule = css.match(/#fr-trans-menu\[data-platform="x"\]:not\(\[data-presentation="viewport"\]\)\s*\{[^}]*\}/s)?.[0] ?? '';
+    expect(xMenuRule).toContain('backdrop-filter: blur(12px) !important;');
+
+    // Gecko (Firefox / Waterfox WebRender) disables backdrop-filter over live hardware-decoded video.
+    const geckoBlocks = [...css.matchAll(/@supports \(-moz-appearance: none\) \{[\s\S]*?\n\}\n\}/g)].map((m) => m[0]);
+    expect(geckoBlocks).toHaveLength(2);
+    expect(geckoBlocks[0]).toContain('#fr-sub-panel,');
+    expect(geckoBlocks[0]).toContain('.fr-fallback-ctrl');
+    expect(geckoBlocks[0]).toContain('backdrop-filter: none !important;');
+    expect(geckoBlocks[1]).toContain('#fr-trans-menu[data-platform="x"]:not([data-presentation="viewport"])');
+    expect(geckoBlocks[1]).toContain('backdrop-filter: none !important;');
   });
 
   it('uses a balanced 2x2 grid for local ASR model options while keeping 3 columns for downloads', () => {

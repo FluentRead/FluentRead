@@ -31,7 +31,7 @@ export function takeTranslationBatch(
     start: number,
     itemLimit: number,
     characterLimit: number,
-    getSection?: (segment: DocumentSegment) => string,
+    getSection?: (segment: DocumentSegment) => string | number | undefined,
 ): DocumentSegment[] {
     let end = start;
     let characters = 0;
@@ -47,19 +47,23 @@ export function takeTranslationBatch(
     return queue.slice(start, end);
 }
 
+/** 复用阅读器的零基页码映射。没有页码的滚动、章节等锚点只保留位置。 */
+export function readingViewport(priorityKey: unknown) {
+    const key = priorityKey as {pages?: {map?: unknown}; start?: unknown} | undefined;
+    if (typeof key?.start !== 'number' || !Number.isFinite(key.start)) return;
+    const pages = key.pages?.map;
+    return {start: key.start, pages: pages instanceof Map ? pages as ReadonlyMap<number, number> : undefined};
+}
+
 /** 判断当前批次是否命中阅读器当前激活页/视口范围，以赋予交互优先级。 */
 export function isPriorityViewportBatch(
     batch: readonly DocumentSegment[],
     priorityKeyValue: unknown,
 ): boolean {
-    if (!priorityKeyValue || typeof priorityKeyValue !== 'object') return false;
-    const key = priorityKeyValue as {pages?: {map?: unknown} | null; start?: unknown};
-    if (typeof key.start !== 'number' || !Number.isFinite(key.start)) return false;
-    const start = key.start;
-    if (key.pages?.map instanceof Map) {
-        const pageMap = key.pages.map;
-        return batch.some(segment => pageMap.get(segment.id) === start);
-    }
+    const viewport = readingViewport(priorityKeyValue);
+    if (!viewport) return false;
+    const {start, pages} = viewport;
+    if (pages) return batch.some(segment => pages.get(segment.id) === start);
     return batch.some(segment => segment.id >= start && segment.id < start + 16);
 }
 

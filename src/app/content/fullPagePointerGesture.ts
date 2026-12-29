@@ -115,7 +115,8 @@ export function installFullPagePointerGesture(options: FullPagePointerGestureOpt
     }, {signal, capture: true, passive: true});
 
     document.addEventListener('mouseup', cancelLongPress, {signal, capture: true});
-    document.addEventListener('wheel', cancelLongPress, {signal, capture: true, passive: true});
+    // Chromium 会在同节点存在 wheel 监听时抑制 legacy mousewheel，导致 B 站全屏滚轮调音量失效（refs #424/#1252/#1840），因此改为绑定到 window。
+    window.addEventListener('wheel', cancelLongPress, {signal, capture: true, passive: true});
     document.addEventListener('contextmenu', cancelLongPress, {signal, capture: true});
     document.addEventListener('pointercancel', cancelLongPress, {signal, capture: true});
     document.addEventListener('visibilitychange', () => {

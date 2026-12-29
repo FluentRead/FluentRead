@@ -29,12 +29,15 @@ import {normalizeDeadlineTimeoutMs, TranslationProviderDeadlineError} from '../r
 import {prepareGlossaryRequest, prepareLiteralEmojiRetry} from '../glossaryProtection';
 import {runWithApiKeyRotation} from '../apiKeyRotation';
 import {
+    type TranslationRequestLease,
     type TranslationRequestScheduler,
     TranslationRequestSchedulerDeadlineError,
 } from '../requestScheduler';
 import {serializeTranslationError} from '../errors';
 import {preparePrivacyRequest} from '../privacyProtection';
 import {currentConfiguredModel} from '../templates';
+import {isLocalOpenAIService} from '../modelThinking';
+import {normalizeMaxConcurrentTranslations} from '@/src/core/config/scheduling';
 import type {createTranslationIdentityPolicy} from '../requestIdentity';
 import {isCustomOpenAIProviderId, LEGACY_CUSTOM_OPENAI_PROVIDER_ID} from '@/src/core/config/customOpenAI';
 import {getCustomScriptRegistryKey} from '@/src/core/config/customScriptProvider';
@@ -107,9 +110,106 @@ function canReuseCleanBlockPreflight(
         && preflight.sourceLanguageDetectionText === (providerMessage.sourceLanguageDetectionText ?? '');
 }
 
+const DEFAULT_LOCAL_LLM_CONCURRENCY = 4;
+
+export function createLocalConcurrencyGate(
+    now: () => number,
+    maxConcurrency: number | (() => number),
+) {
+    let active = 0;
+    const waiters: Array<() => void> = [];
+    const resolveLimit = () => Math.max(1, typeof maxConcurrency === 'function' ? maxConcurrency() : maxConcurrency);
+
+    const drain = () => {
+        while (active < resolveLimit() && waiters.length > 0) {
+            const wake = waiters.shift()!;
+            wake();
+        }
+    };
+
+    const acquire = (signal?: AbortSignal, deadlineAt?: number): Promise<void> => {
+        if (signal?.aborted) return Promise.reject(requestAbortError());
+        if (deadlineAt !== undefined && now() >= deadlineAt) {
+            return Promise.reject(new TranslationRequestSchedulerDeadlineError());
+        }
+        if (active < resolveLimit()) {
+            active += 1;
+            return Promise.resolve();
+        }
+        return new Promise<void>((resolve, reject) => {
+            let settled = false;
+            let timer: ReturnType<typeof setTimeout> | undefined;
+            const finish = (cb: () => void) => {
+                if (settled) return;
+                settled = true;
+                if (timer !== undefined) clearTimeout(timer);
+                signal?.removeEventListener('abort', onAbort);
+                cb();
+            };
+            const onAbort = () => finish(() => reject(requestAbortError()));
+            const wake = () => finish(() => {
+                active += 1;
+                resolve();
+            });
+            signal?.addEventListener('abort', onAbort, {once: true});
+            if (deadlineAt !== undefined) {
+                timer = setTimeout(
+                    () => finish(() => reject(new TranslationRequestSchedulerDeadlineError())),
+                    Math.max(0, deadlineAt - now()),
+                );
+            }
+            waiters.push(wake);
+        });
+    };
+
+    return {
+        async run<T>(
+            task: (lease: TranslationRequestLease) => Promise<T>,
+            options: {signal?: AbortSignal; deadlineAt?: number},
+        ): Promise<T> {
+            await acquire(options.signal, options.deadlineAt);
+            const holds: Promise<void>[] = [];
+            const lease: TranslationRequestLease = {
+                holdUntil: (settlement) => {
+                    holds.push(Promise.resolve(settlement).then(() => undefined, () => undefined));
+                },
+            };
+            try {
+                return await task(lease);
+            } finally {
+                await Promise.all(holds);
+                active -= 1;
+                drain();
+            }
+        },
+    };
+}
+
 export function createBrokerProviderTransport(options: BrokerProviderTransportOptions) {
     const {deps, now, requestScheduler, identity, quotaDigest, telemetry} = options;
     const {getSelectedModel, getEffectiveRequestModel} = identity;
+    const localGates = new Map<string, ReturnType<typeof createLocalConcurrencyGate>>();
+
+    function getLocalScheduler(service: string): TranslationRequestScheduler {
+        let gate = localGates.get(service);
+        if (!gate) {
+            gate = createLocalConcurrencyGate(
+                now,
+                () => Math.min(
+                    DEFAULT_LOCAL_LLM_CONCURRENCY,
+                    normalizeMaxConcurrentTranslations(
+                        (deps.getConfig() as {maxConcurrentTranslations?: number}).maxConcurrentTranslations,
+                    ),
+                ),
+            );
+            localGates.set(service, gate);
+        }
+        return {
+            schedule: requestScheduler.schedule.bind(requestScheduler),
+            scheduleAttempt: (task, opts) => gate!.run(task, {signal: opts?.signal, deadlineAt: opts?.deadlineAt}),
+            observeResponse: requestScheduler.observeResponse.bind(requestScheduler),
+        };
+    }
 
     function getTranslationService(serviceName: string): TranslationProvider {
         const scriptKey = getCustomScriptRegistryKey(serviceName);
@@ -148,10 +248,15 @@ export function createBrokerProviderTransport(options: BrokerProviderTransportOp
             ));
         const isOnDevice = execution.service === services.chromeTranslator
             || execution.service === services.localTranslation;
-        const hasExplicitLimit = isOnDevice && (
-            Boolean(execution.config.serviceRequestLimits?.[execution.service]?.enabled)
-            || Boolean(model && execution.config.modelRequestLimits?.[execution.service]?.[model]?.enabled)
-        );
+        const hasExplicitServiceOrModelLimit = Boolean(execution.config.serviceRequestLimits?.[execution.service]?.enabled)
+            || Boolean(model && execution.config.modelRequestLimits?.[execution.service]?.[model]?.enabled);
+        const hasExplicitLimit = isOnDevice && hasExplicitServiceOrModelLimit;
+        const useLocalScheduler = isAiSdk
+            && isLocalOpenAIService(execution.config, execution.service)
+            && !hasExplicitServiceOrModelLimit;
+        const effectiveAttemptScheduler = useLocalScheduler
+            ? getLocalScheduler(execution.service)
+            : requestScheduler;
         const identityScope = {
             service: execution.service, model,
             ...(deps.serviceTypes.isAI(execution.service) ? {quotaScope: quotaDigest(execution, model, true)} : {}),
@@ -193,7 +298,7 @@ export function createBrokerProviderTransport(options: BrokerProviderTransportOp
                             abortSignal: controller.signal,
                         }, (observation) => observations.push({...observation})),
                         (observation) => telemetry.collectRouteAttempt(execution.trace, observation),
-                    ), requestScheduler, identityScope, isAiSdk ? undefined : lease, providerDeadline);
+                    ), effectiveAttemptScheduler, identityScope, isAiSdk ? undefined : lease, providerDeadline);
 
                     let timer: ReturnType<typeof setTimeout>;
                     const timeout = new Promise<never>((_resolve, reject) => {

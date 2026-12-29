@@ -591,11 +591,13 @@ export function createTranslationBroker(deps: TranslationBrokerDependencies): Tr
             await cacheStore.waitForCacheClearBarrier(providerDeadline, requestControl?.signal);
         }
         const requestGeneration = cacheStore.getCacheGeneration();
-        // 步骤 2：摘要是 AI 上下文增强，只拿 provider deadline 的一小段预算；文档批量首包不等待冷摘要。
+        // 步骤 2：摘要是 AI 上下文增强，只拿 provider deadline 的一小段预算；文档批量与全文 AI 多段首包不等待冷摘要。
         const summaryBudget = Math.min(10_000, Math.max(1_000, Math.floor(providerBudget / 4)));
         const rawSummaryContext = imageInput || glossaryContext === 'video' ? '' : rawPageContext;
         let sharedPageSummary: {context: string; summarized: boolean};
-        if (message.documentBatch === true && rawSummaryContext.trim().length > 240 && isAIContextEnabled(execution, message.modelOverride)) {
+        const nonBlockingColdSummary = message.documentBatch === true
+            || (message.aiMultiSegment === true && Array.isArray(message.origin));
+        if (nonBlockingColdSummary && rawSummaryContext.trim().length > 240 && isAIContextEnabled(execution, message.modelOverride)) {
             const summaryCacheKey = `${cacheStore.buildPageSummaryCacheKey(execution, rawSummaryContext, message.modelOverride)}:gen:${requestGeneration}:cache:${useCache ? 1 : 0}`;
             const cachedSummary = resolvedDocumentSummaries.get(summaryCacheKey);
             if (cachedSummary) {

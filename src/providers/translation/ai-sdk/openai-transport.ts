@@ -37,6 +37,7 @@ import {buildAiTemplateInput} from '../aiHttp';
 import {normalizeTranslationMaxRetries} from '@/src/core/config/scheduling';
 import type {ModelThinkingPreference} from '@/src/core/config/modelThinking';
 import {normalizeAiRequestTimeoutMs} from '@/src/core/config/aiRequestTimeout';
+import {isLocalOpenAIService} from '@/src/services/translation/modelThinking';
 
 export const AI_SDK_MAX_RETRIES = 2;
 
@@ -270,6 +271,7 @@ async function normalizeSuccessfulTextResponse(
   response: Response,
   onTextDelta?: (delta: string) => void,
   signal?: AbortSignal,
+  readTimeoutMs: number = OPENAI_TEXT_READ_TIMEOUT_MS,
 ): Promise<{response: Response; body?: OpenAICompatibleResponseBody}> {
   if (!response.ok) return {response};
 
@@ -280,11 +282,11 @@ async function normalizeSuccessfulTextResponse(
   let rawText: string;
   try {
     if (response.body) {
-      // 非 SSE 响应保留有界正文等待（4 MiB / 30s），不因 deadline 提前取消尚未 EOF 的物理流。
+      // 非 SSE 响应保留有界正文等待（4 MiB，至少 30s 且随剩余请求预算放宽），不让大模型长生成被 30s 硬截断。
       const readStartedAt = Date.now();
-      const text = await readBoundedStreamText(response.body, MAX_OPENAI_TEXT_RESPONSE_BYTES, OPENAI_TEXT_READ_TIMEOUT_MS);
+      const text = await readBoundedStreamText(response.body, MAX_OPENAI_TEXT_RESPONSE_BYTES, readTimeoutMs);
       if (text === undefined) {
-        const timedOut = Date.now() - readStartedAt >= OPENAI_TEXT_READ_TIMEOUT_MS;
+        const timedOut = Date.now() - readStartedAt >= readTimeoutMs;
         throw new LlmTransportError(
           timedOut ? '翻译服务响应体读取超时，请稍后重试。' : '翻译服务响应体超过大小限制。',
           {
@@ -330,6 +332,7 @@ function compatibilityFetch(
   request: AiSdkTranslationRequest,
   requestedModel: string,
   compactBatch: boolean,
+  requestDeadlineAt: number | undefined,
   onTextDelta?: (delta: string) => void,
 ) {
   return async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
@@ -368,7 +371,10 @@ function compatibilityFetch(
             drained = bounded.drained;
             response = await bounded.result;
           }
-          const normalized = await normalizeSuccessfulTextResponse(response, onTextDelta, callerSignal);
+          const readTimeoutMs = requestDeadlineAt !== undefined
+            ? Math.max(OPENAI_TEXT_READ_TIMEOUT_MS, Math.max(1, requestDeadlineAt - Date.now()))
+            : OPENAI_TEXT_READ_TIMEOUT_MS;
+          const normalized = await normalizeSuccessfulTextResponse(response, onTextDelta, callerSignal, readTimeoutMs);
           return {response, normalized, cooldownError, startedAt: attemptStartedAt};
         })();
         // 给调用方返回有界错误不代表不合作的底层传输已结束；同时持有真实
@@ -550,12 +556,20 @@ async function translateSingle(
     ...payload,
     stream: Boolean(streamObserver),
   }, service);
+  const requestTimeoutMs = normalizedTimeout(request.requestTimeoutMs, current.aiRequestTimeoutMs);
   const abortContext = createRequestAbortContext(
-    normalizedTimeout(request.requestTimeoutMs, current.aiRequestTimeoutMs),
+    requestTimeoutMs,
     request.abortSignal,
   );
 
-  const transportFetch = compatibilityFetch(endpoint, request, payload.model, compactBatch, streamObserver);
+  const transportFetch = compatibilityFetch(
+    endpoint,
+    request,
+    payload.model,
+    compactBatch,
+    isLocalOpenAIService(current, service) ? Date.now() + requestTimeoutMs : undefined,
+    streamObserver,
+  );
 
   try {
     return await runPreparedRequest({

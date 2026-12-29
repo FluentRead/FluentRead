@@ -49,7 +49,7 @@ export function joinPromptBlocks(blocks: readonly PromptBlock[]): string {
 
 /**
  * 按缓存稳定性构造有序提示词块：
- * [页面级静态规则] -> [页面级稳定上下文] -> [每批动态参考上下文] -> [单批动态标记/占位保护规则] -> [当前命中术语] -> [已替换变量的任务正文]。
+ * [页面级静态规则] -> [页面级稳定上下文] -> [批次格式/占位保护静态说明] -> [每批动态参考上下文] -> [当前命中术语] -> [已替换变量的任务正文]。
  */
 export function buildOrderedPromptBlocks(input: OrderedPromptBlocksInput): PromptBlock[] {
     const blocks: PromptBlock[] = [];
@@ -59,11 +59,11 @@ export function buildOrderedPromptBlocks(input: OrderedPromptBlocksInput): Promp
     const pageContextText = joinPromptSections(input.pageContext);
     if (pageContextText) blocks.push({text: pageContextText, cache: true});
 
-    const dynamicContextText = joinPromptSections(input.dynamicContext);
-    if (dynamicContextText) blocks.push({text: dynamicContextText, cache: false});
-
     const dynamicRulesText = joinPromptSections(...(input.dynamicRules ?? []));
     if (dynamicRulesText) blocks.push({text: dynamicRulesText, cache: false});
+
+    const dynamicContextText = joinPromptSections(input.dynamicContext);
+    if (dynamicContextText) blocks.push({text: dynamicContextText, cache: false});
 
     const glossaryText = joinPromptSections(input.glossaryBlock);
     if (glossaryText) blocks.push({text: glossaryText, cache: false});

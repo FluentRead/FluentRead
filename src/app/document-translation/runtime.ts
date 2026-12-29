@@ -48,7 +48,7 @@ import {
     type StreamRecognizePdfOptions,
 } from '@/src/features/document-translation/services/pdfOcrPipeline';
 import {config, configReady} from '@/src/services/config/store';
-import {supportsNativeTranslationBatch} from '@/src/services/translation/capabilities';
+import {supportsNativeTranslationBatch, supportsOnDeviceTranslationBatch} from '@/src/services/translation/capabilities';
 import {hasCompositeTranslationAIContext} from '@/src/core/config/compositeTranslation';
 import {normalizeMaxConcurrentTranslations} from '@/src/core/config/scheduling';
 import {isReadingMemoryEnabled, resolvePersonalCorrectionBatch} from '@/src/services/reading-memory/public';
@@ -81,6 +81,12 @@ export function resolveDocumentBatchProfile(
     if (service === services.google) {
         return {items: 32, characters: 10_000, concurrency: Math.min(2, concurrency)};
     }
+    if (service === services.localTranslation) {
+        return {items: 32, characters: 10_000, concurrency: 1};
+    }
+    if (service === services.chromeTranslator) {
+        return {items: 32, characters: 16_000, concurrency: Math.min(2, concurrency)};
+    }
     if (servicesType.isUseAIContext(service, model)) {
         return {items: 24, characters: 6_000, concurrency};
     }
@@ -99,7 +105,9 @@ export const translateDocumentSegments = createDocumentSegmentTranslator({
     supportsSubtitleContext: (service, model) => servicesType.isUseAIContext(service, model)
         || hasCompositeTranslationAIContext(config, service),
     getRequestTimeout: (service, batch) => getTranslationTimeout(service, undefined, batch),
-    supportsBatch: (service) => service === services.freeTranslation || supportsNativeTranslationBatch(service),
+    supportsBatch: (service) => service === services.freeTranslation
+        || supportsNativeTranslationBatch(service)
+        || supportsOnDeviceTranslationBatch(service),
     supportsAIMultiSegment: (service, model) => servicesType.isUseAIContext(service, model),
     getBatchProfile: (service, model) => resolveDocumentBatchProfile(service, model, config.maxConcurrentTranslations),
     isPersonalCorrectionsEnabled: () => isReadingMemoryEnabled(config),
@@ -442,7 +450,9 @@ export async function translatePdfFigureLabels(
     };
     const effectiveService = options.serviceOverride || config.service;
     const supportsBatch = texts.length > 1 && (
-        effectiveService === services.freeTranslation || supportsNativeTranslationBatch(effectiveService)
+        effectiveService === services.freeTranslation
+        || supportsNativeTranslationBatch(effectiveService)
+        || supportsOnDeviceTranslationBatch(effectiveService)
     );
     if (supportsBatch) {
         const batched: string[] = [];

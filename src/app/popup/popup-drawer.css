@@ -239,7 +239,7 @@
   width: var(--fluent-read-drawer-width) !important;
 }
 
-@media (any-pointer: coarse) {
+@media (pointer: coarse) {
   :root .popup-drawer.popup-quick-drawer button,
   :root .popup-drawer.popup-services-drawer button {
     min-width: 46px;
@@ -282,36 +282,36 @@
   :root[data-interface-skin] .popup-drawer.popup-quick-drawer button.switch.compact i { position: absolute; left: 6px; top: 14px; }
 }
 
-:root[data-fluentread-android-popup] .popup-drawer.popup-quick-drawer button,
-:root[data-fluentread-android-popup] .popup-drawer.popup-services-drawer button {
+:root:is([data-fluentread-android-popup], [data-fluentread-safari-touch-popup]) .popup-drawer.popup-quick-drawer button,
+:root:is([data-fluentread-android-popup], [data-fluentread-safari-touch-popup]) .popup-drawer.popup-services-drawer button {
   min-width: 46px;
   min-height: 46px;
   height: auto;
 }
-:root[data-fluentread-android-popup] .popup-services-drawer .service-picker-search input { min-height: 46px; font-size: 16px; }
-:root[data-fluentread-android-popup] .popup-drawer.popup-services-drawer .popup-service-picker { container: fluentread-popup-services / inline-size; }
-/* 已确认的 Android 容器沿用触屏阅读字号；极矮视口继续使用原有省略规则。 */
-:root[data-fluentread-android-popup] .popup-drawer.popup-services-drawer .popup-service-picker .service-choice-copy strong,
-:root[data-fluentread-android-popup] .popup-drawer.popup-services-drawer .popup-service-picker .service-choice-grid.compact .service-choice-copy strong { font-size: 14px; line-height: 1.4; }
-:root[data-fluentread-android-popup] .popup-drawer.popup-services-drawer .popup-service-picker :is(.service-choice-group-label, .service-choice-copy small, .service-picker-heading > small, .service-picker-more small, .service-picker-warning, .service-picker-empty) { font-size: 12px; line-height: 1.5; }
-:root[data-fluentread-android-popup] .popup-drawer-modal:not([data-fluent-read-popup-short]) .popup-drawer.popup-services-drawer .popup-service-picker .service-choice-copy small,
-:root[data-fluentread-android-popup] .popup-drawer-modal:not([data-fluent-read-popup-short]) .popup-drawer.popup-services-drawer .popup-service-picker .service-choice-grid.compact .service-choice-copy small { white-space: normal; overflow: visible; text-overflow: clip; overflow-wrap: anywhere; }
-:root[data-fluentread-android-popup] .popup-drawer.popup-services-drawer .popup-service-picker .service-picker-heading > strong { font-size: 16px; line-height: 1.4; }
-:root[data-fluentread-android-popup] .popup-drawer.popup-services-drawer .popup-service-picker .service-picker-more { font-size: 14px; line-height: 1.4; }
-:root[data-fluentread-android-popup] .popup-drawer-modal[data-fluent-read-popup-short] .popup-services-drawer .service-choice { padding-block: 2px; }
+:root:is([data-fluentread-android-popup], [data-fluentread-safari-touch-popup]) .popup-services-drawer .service-picker-search input { min-height: 46px; font-size: 16px; }
+:root:is([data-fluentread-android-popup], [data-fluentread-safari-touch-popup]) .popup-drawer.popup-services-drawer .popup-service-picker { container: fluentread-popup-services / inline-size; }
+/* 已确认的 Android 与 Safari 触屏容器沿用触屏阅读字号；极矮视口继续使用原有省略规则。 */
+:root:is([data-fluentread-android-popup], [data-fluentread-safari-touch-popup]) .popup-drawer.popup-services-drawer .popup-service-picker .service-choice-copy strong,
+:root:is([data-fluentread-android-popup], [data-fluentread-safari-touch-popup]) .popup-drawer.popup-services-drawer .popup-service-picker .service-choice-grid.compact .service-choice-copy strong { font-size: 14px; line-height: 1.4; }
+:root:is([data-fluentread-android-popup], [data-fluentread-safari-touch-popup]) .popup-drawer.popup-services-drawer .popup-service-picker :is(.service-choice-group-label, .service-choice-copy small, .service-picker-heading > small, .service-picker-more small, .service-picker-warning, .service-picker-empty) { font-size: 12px; line-height: 1.5; }
+:root:is([data-fluentread-android-popup], [data-fluentread-safari-touch-popup]) .popup-drawer-modal:not([data-fluent-read-popup-short]) .popup-drawer.popup-services-drawer .popup-service-picker .service-choice-copy small,
+:root:is([data-fluentread-android-popup], [data-fluentread-safari-touch-popup]) .popup-drawer-modal:not([data-fluent-read-popup-short]) .popup-drawer.popup-services-drawer .popup-service-picker .service-choice-grid.compact .service-choice-copy small { white-space: normal; overflow: visible; text-overflow: clip; overflow-wrap: anywhere; }
+:root:is([data-fluentread-android-popup], [data-fluentread-safari-touch-popup]) .popup-drawer.popup-services-drawer .popup-service-picker .service-picker-heading > strong { font-size: 16px; line-height: 1.4; }
+:root:is([data-fluentread-android-popup], [data-fluentread-safari-touch-popup]) .popup-drawer.popup-services-drawer .popup-service-picker .service-picker-more { font-size: 14px; line-height: 1.4; }
+:root:is([data-fluentread-android-popup], [data-fluentread-safari-touch-popup]) .popup-drawer-modal[data-fluent-read-popup-short] .popup-services-drawer .service-choice { padding-block: 2px; }
 /* 根据列表自身宽度换列，不把浏览器视口等同于原生 Popup 宿主宽度；极矮口继续使用紧凑双列。 */
 @container fluentread-popup-services (max-width: 300px) {
   :root .popup-drawer-modal:not([data-fluent-read-popup-short]) .popup-services-drawer .service-choice-grid.compact { grid-template-columns: minmax(0, 1fr); }
 }
 /* 点击框独立于 40×24 胶囊，不把开关轨道拉高成方块；仅作用真实 button，不改变图片入口的装饰 span。 */
-:root[data-fluentread-android-popup][data-interface-skin] .popup-drawer.popup-quick-drawer button.switch.compact {
+:root:is([data-fluentread-android-popup], [data-fluentread-safari-touch-popup])[data-interface-skin] .popup-drawer.popup-quick-drawer button.switch.compact {
   width: 46px;
   height: 46px;
   padding: 0;
   background: transparent;
   box-shadow: none;
 }
-:root[data-fluentread-android-popup][data-interface-skin] .popup-drawer.popup-quick-drawer button.switch.compact::before {
+:root:is([data-fluentread-android-popup], [data-fluentread-safari-touch-popup])[data-interface-skin] .popup-drawer.popup-quick-drawer button.switch.compact::before {
   content: "";
   position: absolute;
   width: 40px;
@@ -323,5 +323,5 @@
   transition: background-color var(--fr-duration-fast, 160ms) var(--fr-ease-out, ease);
   pointer-events: none;
 }
-:root[data-fluentread-android-popup][data-interface-skin] .popup-drawer.popup-quick-drawer button.switch.compact[aria-checked="true"]::before { background: var(--brand); }
-:root[data-fluentread-android-popup][data-interface-skin] .popup-drawer.popup-quick-drawer button.switch.compact i { position: absolute; left: 6px; top: 14px; }
+:root:is([data-fluentread-android-popup], [data-fluentread-safari-touch-popup])[data-interface-skin] .popup-drawer.popup-quick-drawer button.switch.compact[aria-checked="true"]::before { background: var(--brand); }
+:root:is([data-fluentread-android-popup], [data-fluentread-safari-touch-popup])[data-interface-skin] .popup-drawer.popup-quick-drawer button.switch.compact i { position: absolute; left: 6px; top: 14px; }

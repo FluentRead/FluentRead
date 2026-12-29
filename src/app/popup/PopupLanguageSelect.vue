@@ -58,8 +58,9 @@ let releaseViewport: (() => void) | undefined;
 watch(context.revision, () => {
   releaseViewport?.();releaseViewport = undefined;touchViewport.value = undefined;
   if (!menuOpen.value || !context.active.value) return;
-  let touch = document.documentElement.hasAttribute('data-fluentread-android-popup');
-  try {touch ||= window.matchMedia('(any-pointer: coarse)').matches;} catch { /* 平台能力不可用时仍保留已确认的 Android 标记。 */ }
+  let touch = document.documentElement.hasAttribute('data-fluentread-android-popup')
+    || document.documentElement.hasAttribute('data-fluentread-safari-touch-popup');
+  try {touch ||= window.matchMedia('(pointer: coarse)').matches;} catch { /* 平台能力不可用时仍保留已确认的触屏宿主标记。 */ }
   if (!touch) return;
   const current = context.capture();
   const update = () => {if (current() && menuOpen.value) touchViewport.value = getVisualViewportRect();};

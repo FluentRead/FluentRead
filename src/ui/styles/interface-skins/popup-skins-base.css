@@ -324,7 +324,7 @@
 :root[data-popup-root][data-interface-skin-kind="craft"][data-interface-skin] .site-rule-actions {
   display: flex;
   flex-wrap: nowrap;
-  align-items: center;
+  align-items: stretch;
 }
 
 :root[data-popup-root][data-interface-skin-kind="craft"][data-interface-skin] .site-rule-button,

@@ -36,14 +36,14 @@
   }
 }
 
-@media (any-pointer: coarse) {
+@media (pointer: coarse) {
   :root .popup-shell .language-onboarding :is(.onboarding-language-option, .onboarding-confirm) {
     min-width: 46px;
     min-height: 46px;
     height: auto;
   }
 }
-:root[data-fluentread-android-popup] .popup-shell .language-onboarding :is(.onboarding-language-option, .onboarding-confirm) {
+:root:is([data-fluentread-android-popup], [data-fluentread-safari-touch-popup]) .popup-shell .language-onboarding :is(.onboarding-language-option, .onboarding-confirm) {
   min-width: 46px;
   min-height: 46px;
   height: auto;

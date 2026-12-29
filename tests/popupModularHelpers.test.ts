@@ -314,7 +314,7 @@ describe('popup.css 设计系统与防溢出布局守卫', () => {
         expect(withoutComments).toMatch(/\.site-rule-row\s*\{[^}]*grid-template-columns:\s*minmax\(0,\s*1fr\)/u);
         expect(withoutComments).toMatch(/\.site-rule-row\s*\{[^}]*overflow:\s*hidden/u);
         // Issue #1672: keep both site switches + 3 right icons strictly single-row with uniform 26px height across ALL skins (incl. Windows 300px inner width)
-        expect(withoutComments).toMatch(/\.site-rule-actions\s*\{[^}]*display:\s*flex;\s*flex-wrap:\s*nowrap;/u);
+        expect(withoutComments).toMatch(/\.site-rule-actions\s*\{[^}]*display:\s*flex;\s*flex-wrap:\s*nowrap;\s*align-items:\s*stretch;/u);
         expect(withoutComments).toMatch(/\.site-rule-button\s*\{[^}]*height:\s*26px;\s*min-height:\s*26px;/u);
         expect(withoutComments).toMatch(/\.site-rule-button\s*>\s*span\s*\{[^}]*overflow:\s*hidden;\s*text-overflow:\s*ellipsis;\s*white-space:\s*nowrap;/u);
         expect(withoutComments).toMatch(/\.translation-meta\s*\{[^}]*display:\s*flex;\s*flex-wrap:\s*nowrap;/u);
@@ -323,6 +323,37 @@ describe('popup.css 设计系统与防溢出布局守卫', () => {
         expect(withoutComments).not.toContain('.default-skin .site-rule-actions { display: grid; grid-template-columns: minmax(0, 9fr) minmax(0, 10fr); }');
         const skinBaseCss = readFileSync(resolve(process.cwd(), 'src/ui/styles/interface-skins/popup-skins-base.css'), 'utf8');
         expect(skinBaseCss).toContain('flex-wrap: nowrap;');
+        expect(skinBaseCss).toMatch(/\.site-rule-actions\s*\{[^}]*align-items:\s*stretch;/u);
+
+        // Issue #1672: Popup stylesheets MUST gate 46px touch layout on (pointer: coarse) + explicit Android/Safari touch host markers,
+        // never on (any-pointer: coarse) which misfires on Windows/Linux/ChromeOS touchscreen laptops with mouse+touch hybrid input.
+        const popupStyles = [
+            'src/app/popup/popup.css',
+            'src/app/popup/popup-drawer.css',
+            'src/app/popup/popup-donation.css',
+            'src/app/popup/popup-onboarding.css',
+        ];
+        for (const relPath of popupStyles) {
+            const raw = readFileSync(resolve(process.cwd(), relPath), 'utf8').replace(/\/\*[\s\S]*?\*\//gu, '');
+            expect(raw, `${relPath} must not use any-pointer: coarse`).not.toMatch(/any-pointer\s*:\s*coarse/u);
+            expect(raw, `${relPath} must wire @media (pointer: coarse)`).toMatch(/@media\s*\(pointer:\s*coarse\)/u);
+            expect(raw, `${relPath} must wire data-fluentread-android-popup`).toContain('data-fluentread-android-popup');
+            expect(raw, `${relPath} must wire data-fluentread-safari-touch-popup`).toContain('data-fluentread-safari-touch-popup');
+        }
+        // Wrapping locales & touch modes stretch sibling site-rule buttons to equal heights
+        expect(withoutComments).toContain(':root:is(:lang(en), :lang(fr), :lang(ru), :lang(es), :lang(ja)) .popup-shell[data-interface-skin] .site-rule-actions {\n  align-items: stretch;\n}');
+        expect(withoutComments).toContain(':root .popup-shell[data-interface-skin] .site-rule-actions { align-items: stretch; }');
+        expect(withoutComments).toContain(':root:is([data-fluentread-android-popup], [data-fluentread-safari-touch-popup]) .popup-shell[data-interface-skin] .site-rule-actions { align-items: stretch; }');
+        // Unconditional @media (max-width: 380px) must not force 46px min-width on desktop header buttons
+        const maxWidth380Block = withoutComments.match(/@media\s*\(max-width:\s*380px\)\s*\{([\s\S]*?)\n\}/u)?.[1] ?? '';
+        expect(maxWidth380Block).not.toMatch(/:root\s+\.popup-shell\[data-interface-skin\]\s+\.header-actions\s*>\s*\.donation-button,\s*:root\s+\.popup-shell\[data-interface-skin\]\s+\.header-actions\s*>\s*\.settings-button\s*\{[^}]*min-width:\s*46px/u);
+        expect(maxWidth380Block).toMatch(/:root:is\(\[data-fluentread-android-popup\],\s*\[data-fluentread-safari-touch-popup\]\)\s+\.popup-shell\[data-interface-skin\]\s+\.header-actions\s*>\s*\.donation-button,[\s\S]*?min-width:\s*46px/u);
+        expect(withoutComments).toMatch(/@media\s*\(pointer:\s*coarse\)\s*and\s*\(max-width:\s*380px\)[\s\S]*?min-width:\s*46px/u);
+        // Popup neutralizes shared UiSelectLite/DiagnosticNotice any-pointer: coarse bloat on hybrid laptops
+        expect(withoutComments).toContain(':root .popup-shell[data-interface-skin] .language-pair .popup-language-select.fr-select-lite__trigger { min-height: var(--fr-control-min-height, 38px); }');
+        expect(withoutComments).toContain(':root .fluentread-popup-language-popper .fr-select-lite__search { font-size: var(--fr-text-base, 13px); }');
+        expect(withoutComments).toContain(':root .fluentread-popup-language-popper .fr-select-lite__option { min-height: 32px; }');
+        expect(withoutComments).toContain(':root .popup-shell[data-interface-skin] .translate-action > .fluentread-diagnostic .diagnostic-trigger { width: 24px; height: 24px; padding: 3px; }');
 
         // Simulated Windows 300px client width (320px popup - 17px classic scrollbar ≈ 303px, using 300px worst case):
         // shell padding 24px + hero-card padding 20px + hero-card border 2px = 46px → 254px inner row budget.

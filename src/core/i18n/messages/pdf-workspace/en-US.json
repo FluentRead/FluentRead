@@ -104,5 +104,15 @@
   "workspace.cta.start": "Translate",
   "workspace.cta.retranslate": "Retranslate",
   "workspace.cta.retranslateWithSettings": "Apply & translate",
-  "workspace.cta.exportShort": "Export"
+  "workspace.cta.exportShort": "Export",
+  "workspace.activity.pill.sourceWarning": "Char check",
+  "workspace.activity.pill.ocrReview": "OCR review",
+  "workspace.activity.pill.largeFile": "Large file",
+  "workspace.activity.pill.legacyOffice": "Legacy file",
+  "workspace.activity.pill.historyNotice": "History",
+  "workspace.activity.pill.importError": "Import failed",
+  "workspace.activity.pill.configError": "Setup needed",
+  "workspace.activity.pill.translationFailed": "Interrupted",
+  "workspace.activity.pill.retrying": "Retrying",
+  "workspace.activity.pill.exportFailed": "Export failed"
 }

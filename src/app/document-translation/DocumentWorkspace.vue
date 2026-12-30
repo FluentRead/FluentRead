@@ -1500,24 +1500,26 @@ const evidenceSummaryText = computed(() => lazyRequestEvidence.value
 const activityItems = computed<ActivityItem[]>(() => {
   const list: ActivityItem[] = [];
   const activeImportError = workspaceImportError.value || props.importError;
-  if (activeImportError) list.push({id: 'import-error', tone: 'error', text: activeImportError, dismissible: Boolean(workspaceImportError.value)});
+  if (activeImportError) list.push({id: 'import-error', tone: 'error', text: activeImportError, pillText: wsText('workspace.activity.pill.importError'), dismissible: Boolean(workspaceImportError.value)});
   if (activeTask.value?.historyReadUnavailable || activeTask.value?.historyConflict) {
     list.push({
       id: 'history-unavailable',
       tone: 'warning',
       text: t(activeTask.value.historyConflict ? 'document.historyConflict' : 'document.historyReadUnavailable'),
+      pillText: wsText('workspace.activity.pill.historyNotice'),
       actionLabel: t('document.historyRetry'),
       actionDisabled: queueBusy.value,
       testId: 'document-history-unavailable',
     });
   }
   if (props.configSaveError || credentialWarning.value) {
-    list.push({id: 'config-error', tone: 'error', text: props.configSaveError || credentialWarning.value!, actionLabel: wsText('workspace.config.configure')});
+    list.push({id: 'config-error', tone: 'error', text: props.configSaveError || credentialWarning.value!, pillText: wsText('workspace.activity.pill.configError'), actionLabel: wsText('workspace.config.configure')});
   } else if (translationFailureVisible.value) {
     list.push({
       id: 'translation-failure',
       tone: 'error',
       text: documentFailureSummary(errorMessage.value),
+      pillText: wsText('workspace.activity.pill.translationFailed'),
       detail: errorMessage.value,
       actionLabel: t('document.translationRecovery.switchService'),
       testId: 'document-translation-recovery',
@@ -1527,6 +1529,7 @@ const activityItems = computed<ActivityItem[]>(() => {
       id: 'retry-notice',
       tone: 'warning',
       text: documentFailureSummary(retryNotice.value),
+      pillText: wsText('workspace.activity.pill.retrying'),
       detail: retryNotice.value,
       actionLabel: translating.value && retryWaiting.value ? t('document.translationRecovery.switchService') : undefined,
     });
@@ -1537,22 +1540,22 @@ const activityItems = computed<ActivityItem[]>(() => {
     list.push({id: 'import-progress', tone: 'info', text: props.importProgress || t('document.pdfReading.downloading'), actionLabel: t('document.pdfReading.cancelImport')});
   }
   if (!downloadOpen.value && !preparingDownload.value && downloadError.value) {
-    list.push({id: 'download-error', tone: 'error', text: `${downloadCopy.value.failedTitle}${getDocumentDownloadErrorCopy(language.value, downloadError.value)}`, actionLabel: downloadCopy.value.retry, testId: 'direct-download-error'});
+    list.push({id: 'download-error', tone: 'error', text: `${downloadCopy.value.failedTitle}${getDocumentDownloadErrorCopy(language.value, downloadError.value)}`, pillText: wsText('workspace.activity.pill.exportFailed'), actionLabel: downloadCopy.value.retry, testId: 'direct-download-error'});
   }
   if (pdfOcrReviewPages.value.length) {
-    list.push({id: 'ocr-review', tone: 'warning', text: t('document.pdfReading.ocrReview', {count: pdfOcrReviewPages.value.length}), actionLabel: t('document.pdfReading.reviewOriginal'), testId: 'document-pdf-ocr-review'});
+    list.push({id: 'ocr-review', tone: 'warning', text: t('document.pdfReading.ocrReview', {count: pdfOcrReviewPages.value.length}), pillText: wsText('workspace.activity.pill.ocrReview'), actionLabel: t('document.pdfReading.reviewOriginal'), testId: 'document-pdf-ocr-review'});
   }
   if (pdfSourceCharacterWarning.value && !dismissedNotices.value.has('pdf-source-warning')) {
-    list.push({id: 'pdf-source-warning', tone: 'warning', text: t('document.pdfReading.sourceCharacterWarning'), dismissible: true, testId: 'document-pdf-source-warning'});
+    list.push({id: 'pdf-source-warning', tone: 'warning', text: t('document.pdfReading.sourceCharacterWarning'), pillText: wsText('workspace.activity.pill.sourceWarning'), dismissible: true, testId: 'document-pdf-source-warning'});
   }
   if (historyPayloadSkippedNotice.value && !dismissedNotices.value.has('history-skip')) {
-    list.push({id: 'history-skip', tone: 'info', text: historyPayloadSkippedNotice.value, dismissible: true, testId: 'document-history-payload-skipped'});
+    list.push({id: 'history-skip', tone: 'info', text: historyPayloadSkippedNotice.value, pillText: wsText('workspace.activity.pill.historyNotice'), dismissible: true, testId: 'document-history-payload-skipped'});
   }
   if (largeFileNoticeMessage.value && !dismissedNotices.value.has('large-file')) {
-    list.push({id: 'large-file', tone: 'info', text: largeFileNoticeMessage.value, dismissible: true, testId: 'document-large-file-notice'});
+    list.push({id: 'large-file', tone: 'info', text: largeFileNoticeMessage.value, pillText: wsText('workspace.activity.pill.largeFile'), dismissible: true, testId: 'document-large-file-notice'});
   }
   if (legacyOfficeExportNotice.value && !dismissedNotices.value.has('legacy-office')) {
-    list.push({id: 'legacy-office', tone: 'info', text: legacyOfficeExportNotice.value, dismissible: true, testId: 'document-legacy-office-notice'});
+    list.push({id: 'legacy-office', tone: 'info', text: legacyOfficeExportNotice.value, pillText: wsText('workspace.activity.pill.legacyOffice'), dismissible: true, testId: 'document-legacy-office-notice'});
   }
   if (pendingGlossaryRetranslation.value && !queueBusy.value) {
     list.push({id: 'glossary-retry', tone: 'info', text: glossaryCopy.value.retry, actionLabel: glossaryCopy.value.retry});

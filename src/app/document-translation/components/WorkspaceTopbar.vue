@@ -922,6 +922,8 @@ onBeforeUnmount(() => {
   flex-shrink: 1;
   min-height: 30px;
   height: 30px;
+  overflow: hidden;
+  box-sizing: border-box;
   display: inline-flex;
   align-items: center;
   gap: 6px;
@@ -959,11 +961,17 @@ onBeforeUnmount(() => {
 
 .fr-doc-preset-service,
 .fr-doc-preset-langs {
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 
+.fr-doc-preset-pill .fr-ui-icon {
+  flex-shrink: 0;
+}
+
 .fr-doc-preset-sep {
+  flex-shrink: 0;
   color: var(--fr-color-muted);
 }
 

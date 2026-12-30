@@ -104,5 +104,15 @@
   "workspace.cta.start": "翻訳開始",
   "workspace.cta.retranslate": "再翻訳",
   "workspace.cta.retranslateWithSettings": "新設定で翻訳",
-  "workspace.cta.exportShort": "エクスポート"
+  "workspace.cta.exportShort": "エクスポート",
+  "workspace.activity.pill.sourceWarning": "文字確認",
+  "workspace.activity.pill.ocrReview": "OCR確認",
+  "workspace.activity.pill.largeFile": "大容量",
+  "workspace.activity.pill.legacyOffice": "旧形式",
+  "workspace.activity.pill.historyNotice": "履歴",
+  "workspace.activity.pill.importError": "読込失敗",
+  "workspace.activity.pill.configError": "設定が必要",
+  "workspace.activity.pill.translationFailed": "翻訳中断",
+  "workspace.activity.pill.retrying": "再試行中",
+  "workspace.activity.pill.exportFailed": "出力失敗"
 }

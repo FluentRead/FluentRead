@@ -11,6 +11,7 @@
       type="button"
       class="fr-doc-activity-pill"
       :class="`is-${primaryTone}`"
+      :title="primaryTooltip"
       :aria-expanded="open"
       aria-haspopup="dialog"
       data-testid="document-activity-pill"
@@ -118,6 +119,7 @@ export interface ActivityItem {
   id: string;
   tone: 'error' | 'warning' | 'info' | 'success';
   text: string;
+  pillText?: string;
   detail?: string;
   testId?: string;
   actionLabel?: string;
@@ -157,7 +159,8 @@ const triggerRef = ref<HTMLButtonElement | null>(null);
 
 const primaryItem = computed(() => props.items[0] ?? null);
 const primaryTone = computed(() => primaryItem.value?.tone ?? 'info');
-const primaryText = computed(() => primaryItem.value?.text ?? props.labels.evidenceTitle);
+const primaryText = computed(() => primaryItem.value?.pillText || primaryItem.value?.text || props.labels.evidenceTitle);
+const primaryTooltip = computed(() => primaryItem.value?.text || props.labels.evidenceTitle);
 const overflowCount = computed(() => Math.max(0, props.items.length - 1 + (primaryItem.value && props.hasRawEvidence ? 1 : 0)));
 
 function close(restoreFocus = false): void {
@@ -205,16 +208,21 @@ onBeforeUnmount(() => {
   position: relative;
   display: inline-flex;
   align-items: center;
+  flex: 0 1 auto;
+  max-width: min(160px, 100%);
   min-width: 0;
 }
 
 .fr-doc-activity-pill {
-  max-width: min(320px, 42vw);
-  min-height: 26px;
+  max-width: 100%;
+  min-width: 0;
+  height: 26px;
+  overflow: hidden;
+  box-sizing: border-box;
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  padding: 0 var(--fr-space-2);
+  gap: 5px;
+  padding: 0 8px;
   border: 1px solid var(--fr-border-subtle);
   border-radius: var(--fr-radius-full);
   background: var(--fr-color-surface-soft);
@@ -257,6 +265,8 @@ onBeforeUnmount(() => {
 }
 
 .fr-doc-activity-text {
+  min-width: 0;
+  flex: 1 1 auto;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -265,10 +275,17 @@ onBeforeUnmount(() => {
 .fr-doc-activity-more {
   flex-shrink: 0;
   padding: 0 5px;
+  line-height: 16px;
   border-radius: var(--fr-radius-full);
   background: var(--fr-neutral-badge-bg);
   color: var(--fr-neutral-badge-ink);
   font-variant-numeric: tabular-nums;
+}
+
+@media (max-width: 1100px) {
+  .fr-doc-activity-wrap {
+    max-width: min(124px, 100%);
+  }
 }
 
 .fr-doc-activity-popover {

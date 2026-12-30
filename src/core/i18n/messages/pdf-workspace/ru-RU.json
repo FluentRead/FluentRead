@@ -104,5 +104,15 @@
   "workspace.cta.start": "Перевести",
   "workspace.cta.retranslate": "Перевести заново",
   "workspace.cta.retranslateWithSettings": "Перевести с новыми настройками",
-  "workspace.cta.exportShort": "Экспорт"
+  "workspace.cta.exportShort": "Экспорт",
+  "workspace.activity.pill.sourceWarning": "Символы",
+  "workspace.activity.pill.ocrReview": "Проверка OCR",
+  "workspace.activity.pill.largeFile": "Большой файл",
+  "workspace.activity.pill.legacyOffice": "Старый формат",
+  "workspace.activity.pill.historyNotice": "История",
+  "workspace.activity.pill.importError": "Ошибка импорта",
+  "workspace.activity.pill.configError": "Нужна настройка",
+  "workspace.activity.pill.translationFailed": "Прервано",
+  "workspace.activity.pill.retrying": "Повтор",
+  "workspace.activity.pill.exportFailed": "Ошибка экспорта"
 }

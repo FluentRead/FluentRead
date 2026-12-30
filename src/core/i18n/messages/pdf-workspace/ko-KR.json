@@ -104,5 +104,15 @@
   "workspace.cta.start": "번역 시작",
   "workspace.cta.retranslate": "다시 번역",
   "workspace.cta.retranslateWithSettings": "새 설정으로 번역",
-  "workspace.cta.exportShort": "내보내기"
+  "workspace.cta.exportShort": "내보내기",
+  "workspace.activity.pill.sourceWarning": "문자 확인",
+  "workspace.activity.pill.ocrReview": "OCR 확인",
+  "workspace.activity.pill.largeFile": "대용량",
+  "workspace.activity.pill.legacyOffice": "구버전",
+  "workspace.activity.pill.historyNotice": "기록",
+  "workspace.activity.pill.importError": "불러오기 실패",
+  "workspace.activity.pill.configError": "설정 필요",
+  "workspace.activity.pill.translationFailed": "번역 중단",
+  "workspace.activity.pill.retrying": "재시도 대기",
+  "workspace.activity.pill.exportFailed": "내보내기 실패"
 }

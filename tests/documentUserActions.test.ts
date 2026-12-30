@@ -280,7 +280,11 @@ describe('document user actions: configuration consumers', () => {
     it('shows configuration readiness failure without enabling translation or losing the imported document', async () => {
         apps.pop()!.unmount(); const ready = deferred<unknown>(undefined); ports.ready = ready.promise; mount();
         await importFiles(file('readiness-failure.txt')); ready.reject(new Error('configuration unavailable')); await flush();
-        expect(textOf(root)).toContain('document.config.loadFailed'); expect(translateButton().props.disabled).toBe(true);
+        const pill = find(node => node.props['data-testid'] === 'document-activity-pill');
+        expect(pill.props.title).toContain('document.config.loadFailed');
+        await fire(pill, 'click');
+        expect(textOf(root)).toContain('document.config.loadFailed');
+        expect(translateButton().props.disabled).toBe(true);
         expect(ports.single).not.toHaveBeenCalled(); expect(ports.batch).not.toHaveBeenCalled();
     });
     it('defaults to batching for each document and retains a local opt-out without saving global settings', async () => {

@@ -399,7 +399,7 @@ describe('DocumentActivityPill.vue', () => {
     };
     const state = reactive({
       items: [
-        {id: 'err', tone: 'error', text: 'Failed', detail: 'stack', testId: 'err-item', actionLabel: 'Retry', dismissible: true},
+        {id: 'err', tone: 'error', text: 'Failed: full detailed message', pillText: 'Error', detail: 'stack', testId: 'err-item', actionLabel: 'Retry', dismissible: true},
         {id: 'info', tone: 'info', text: 'Working'},
       ] as ActivityItem[],
       hasRawEvidence: true,
@@ -432,8 +432,12 @@ describe('DocumentActivityPill.vue', () => {
 
     const pill = fx.find('[data-testid="document-activity-pill"]');
     pill.focus = vi.fn();
+    expect(pill.textContent).toContain('Error');
+    expect(pill.textContent).not.toContain('full detailed message');
+    expect(pill.getAttribute('title')).toBe('Failed: full detailed message');
     expect(pill.textContent).toContain('+2');
     await fx.click(pill);
+    expect(fx.find('[data-testid="document-activity-popover"]').textContent).toContain('Failed: full detailed message');
     await fx.click(fx.find('.fr-doc-activity-action'));
     await fx.click(fx.find('[data-testid="taskbar-toast-dismiss"]'));
 
@@ -469,9 +473,11 @@ describe('DocumentActivityPill.vue', () => {
     await nextTick();
     expect(fx.find('[data-testid="document-activity-pill"]')).toBeNull();
 
-    // Open again and click outside
+    // Open again without pillText (falls back to full text) and click outside
     state.items = [{id: 'ok', tone: 'success', text: 'Done'}];
     await nextTick();
+    expect(fx.find('[data-testid="document-activity-pill"]').textContent).toContain('Done');
+    expect(fx.find('[data-testid="document-activity-pill"]').getAttribute('title')).toBe('Done');
     await fx.click(fx.find('[data-testid="document-activity-pill"]'));
     await fx.pointerdown(fx.win, fx.document.body);
     expect(fx.find('[data-testid="document-activity-popover"]')).toBeNull();

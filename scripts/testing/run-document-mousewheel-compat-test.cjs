@@ -4,7 +4,7 @@
  * 文件职责：在隔离且不抢焦点的真实 Chromium MV3 扩展环境中，验证 Issue #1840 的 legacy mousewheel 兼容性。
  * 主要内容：使用 Node 22 内置 http/WebSocket/fetch 与 headless=new 临时 profile 启动本地测试页并加载生产扩展，
  *   通过 CDP Input.dispatchMouseEvent 派发真实可信滚轮事件（type: 'mouseWheel'），断言：
- *   (a) 加载 FluentRead 后 document 的 mousewheel 监听正常触发且 isTrusted === true；
+ *   (a) 确认全文翻译手势的 wheel 监听已绑定到 window，且 document 的 mousewheel 正常触发、isTrusted === true；
  *   (b) 阴性对照：在同一页面向 document 绑定被动 wheel 监听后，Chromium 确实会抑制 mousewheel 派发（增量 === 0）；
  *   (c) 扩展与页面无运行时异常或控制台错误。
  * 模块边界：仅启动并清理本脚本创建的临时 HTTP 服务、Chromium 进程与 profile；不调用 bringToFront()，不修改仓库源码或宿主窗口焦点。
@@ -112,9 +112,10 @@ class CdpSession {
     });
   }
 
-  async eval(expression, contextId) {
+  async eval(expression, {contextId, includeCommandLineAPI = false} = {}) {
     const params = {
       expression,
+      includeCommandLineAPI,
       awaitPromise: true,
       returnByValue: true,
     };
@@ -353,41 +354,34 @@ async function main() {
 
     await page.send('Page.navigate', {url: fixture.url});
 
-    // Wait for document ready and FluentRead content script isolated world mount on the page
+    // The isolated world exists before async bootstrap registers the full-page gesture.
+    // Probe its shared cancelLongPress callback without relying on a minified function name.
     const mountInfo = await waitForCondition(async () => {
-      const domState = await page.eval(`(() => ({
-        readyState: document.readyState,
-        hasSample: Boolean(document.getElementById('sample-paragraph')),
-        frNodes: [...document.querySelectorAll('[id^="fluent-read-"], [id^="fluentread-"], [data-fluent-read-ui], [data-fr-ui]')].map((el) => el.id || el.tagName),
-      }))()`).catch(() => null);
-      if (!domState || domState.readyState !== 'complete' || !domState.hasSample) return null;
-      if (extensionContexts.length === 0 && domState.frNodes.length === 0) return null;
-      return {
-        extensionContextCount: extensionContexts.length,
-        frNodes: domState.frNodes,
-      };
-    }, Math.min(args.timeout, 15000), 'Timed out waiting for FluentRead content script to mount on fixture page');
-
-    // Allow async content script bootstrap (storage read + hotkey/gesture listener registration) to settle
-    await waitFrames(page, 6);
-    await new Promise((r) => setTimeout(r, 400));
-
-    // Also probe whether FluentRead injected any DOM marker after settle
-    const postSettle = await page.eval(`(() => {
-      const p = document.getElementById('sample-paragraph');
-      const rect = p.getBoundingClientRect();
-      return {
-        x: Math.round(rect.left + rect.width / 2),
-        y: Math.round(rect.top + rect.height / 2),
-        frNodes: [...document.querySelectorAll('[id^="fluent-read-"], [id^="fluentread-"], [data-fluent-read-ui], [data-fr-ui]')].map((el) => el.id || el.tagName),
-      };
-    })()`);
+      const context = extensionContexts.at(-1);
+      if (!context) return null;
+      return page.eval(`(() => {
+        const p = document.getElementById('sample-paragraph');
+        if (!p || document.readyState !== 'complete') return null;
+        const doc = getEventListeners(document);
+        const cancelsLongPress = ({listener}) => doc.pointercancel?.some(entry => entry.listener === listener);
+        // Also accept the regressed binding here so the trusted input still exercises it.
+        const wheelTarget = doc.wheel?.some(cancelsLongPress) ? 'document'
+          : getEventListeners(window).wheel?.some(cancelsLongPress) ? 'window' : null;
+        if (!wheelTarget) return null;
+        const rect = p.getBoundingClientRect();
+        return {
+          x: Math.round(rect.left + rect.width / 2),
+          y: Math.round(rect.top + rect.height / 2),
+          wheelTarget,
+        };
+      })()`, {contextId: context.id, includeCommandLineAPI: true});
+    }, Math.min(args.timeout, 15000), 'Timed out waiting for the FluentRead full-page wheel gesture on the fixture');
 
     // (a) Dispatch a REAL trusted wheel event via CDP with FluentRead content script loaded
     await page.send('Input.dispatchMouseEvent', {
       type: 'mouseWheel',
-      x: postSettle.x,
-      y: postSettle.y,
+      x: mountInfo.x,
+      y: mountInfo.y,
       deltaX: 0,
       deltaY: -120,
     });
@@ -405,8 +399,8 @@ async function main() {
     })()`);
     await page.send('Input.dispatchMouseEvent', {
       type: 'mouseWheel',
-      x: postSettle.x,
-      y: postSettle.y,
+      x: mountInfo.x,
+      y: mountInfo.y,
       deltaX: 0,
       deltaY: -120,
     });
@@ -420,9 +414,9 @@ async function main() {
 
     const checks = [
       {
-        name: 'content-script-mounted',
-        ok: mountInfo.extensionContextCount >= 1 || postSettle.frNodes.length >= 1,
-        detail: `isolatedContexts=${mountInfo.extensionContextCount}, frNodes=${JSON.stringify(postSettle.frNodes)}`,
+        name: 'full-page-wheel-bound-to-window',
+        ok: mountInfo.wheelTarget === 'window',
+        detail: `isolatedContexts=${extensionContexts.length}, fullPageWheelTarget=${mountInfo.wheelTarget}`,
       },
       {
         name: 'document-mousewheel-fires-with-fluentread',

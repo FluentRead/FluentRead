@@ -43,14 +43,22 @@
       :show-close="!busy"
       @closed="clearRestoreSource"
     >
-      <div class="restore-file-choice">
+      <FrFileDropzone
+        class="restore-file-choice"
+        data-testid="restore-file-dropzone"
+        accept="application/json,.json"
+        :disabled="busy"
+        :busy="busy"
+        @files="onDropRestoreFiles"
+        @reject="onDropRestoreReject"
+      >
         <UiIcon name="history" :size="28" />
         <div>
           <strong>选择备份文件</strong>
           <small>{{ t('settings.backup.restoreHint') }}</small>
         </div>
         <el-button type="primary" :disabled="busy" @click="restoreSourceActions.chooseFile">选择文件</el-button>
-      </div>
+      </FrFileDropzone>
       <details class="legacy-paste fr-dialog-disclosure">
         <summary>粘贴旧版配置 JSON</summary>
         <p>如果你以前使用“导出配置”复制了 JSON，可以直接粘贴在这里</p>
@@ -151,6 +159,7 @@
 
 <script setup lang="ts">
 import {downloadTextFile as downloadFile} from '@/src/shared/dom/downloadTextFile';
+import FrFileDropzone from '@/src/ui/components/FrFileDropzone.vue'
 import UiIcon from '@/src/ui/components/UiIcon.vue'
 import {computed, inject, nextTick, ref, shallowRef, useTemplateRef} from 'vue';
 import {confirmExport} from '@/src/ui/confirmExport';
@@ -215,7 +224,7 @@ const restoreSourceActions = computed(() => {
     inputKey: Symbol(),
     setVisible(value: boolean) {if (ownsSource()) restoreSourceVisible.value = value;},
     updateJson(value: string) {if (ownsSource()) pastedJson.value = value;},
-    chooseFile(event?: MouseEvent) {if (ownsSource()) chooseImport(event);},
+    chooseFile(event?: MouseEvent) {event?.stopPropagation?.(); if (ownsSource()) chooseImport(event);},
     readFile(event: Event) {if (ownsSource()) return readImportFile(event);},
     preview(event?: MouseEvent) {if (ownsSource()) return previewPastedImport(event);},
   };
@@ -383,6 +392,17 @@ function showImportPreview(target: LocalDataImport, name: string, size: number):
   restoreSourceVisible.value = false;
 }
 
+function onDropRestoreFiles(files: File[]): void {
+  const file = files[0];
+  if (!file || busy.value || !localDataContext.active.value || !restoreSourceVisible.value || importPreviewVisible.value) return;
+  void processImportFile(file, null);
+}
+
+function onDropRestoreReject(): void {
+  if (!localDataContext.active.value || !restoreSourceVisible.value || importPreviewVisible.value) return;
+  showMessage('error', t('uiCraft.dropzone.unsupportedType'));
+}
+
 async function readImportFile(event: Event): Promise<void> {
   const input = event.target as HTMLInputElement;
   const file = input.files?.[0];
@@ -390,6 +410,10 @@ async function readImportFile(event: Event): Promise<void> {
   if (!file || busy.value || !localDataContext.active.value || !restoreSourceVisible.value) return;
   const trigger = restoreActionTrigger;
   restoreActionTrigger = null;
+  await processImportFile(file, trigger);
+}
+
+async function processImportFile(file: File, trigger: HTMLElement | null): Promise<void> {
   const isCurrent = localDataContext.capture();
   busy.value = true;
   try {
@@ -547,7 +571,7 @@ function formatFileSize(size: number): string {
 .transfer-row { display: flex; align-items: center; justify-content: space-between; gap: 20px; padding: 15px 16px; }
 .featured-transfer { background: var(--surface); }
 .transfer-identity { display: flex; min-width: 0; align-items: center; gap: 12px; }
-.transfer-icon { display: grid; flex: none; width: 36px; height: 36px; place-items: center; border-radius: 11px; color: var(--brand-strong); background: var(--brand-soft); font-size: 16px; font-weight: 800; }
+.transfer-icon { display: grid; flex: none; width: 36px; height: 36px; place-items: center; border-radius: 11px; color: var(--brand-strong); background: var(--brand-soft); font-size: 16px; font-weight: 700; }
 .transfer-copy { display: flex; min-width: 0; flex-direction: column; gap: 4px; }
 .transfer-copy strong { color: var(--ink); font-size: var(--fr-text-sm, 12px); }
 .transfer-copy small { color: var(--muted); font-size: var(--fr-text-xs, 11px); line-height: 1.55; }
@@ -556,8 +580,9 @@ function formatFileSize(size: number): string {
 .transfer-actions :deep(.el-button) { margin-left: 0; }
 .transfer-actions :deep(svg) { width: 14px; margin-right: 5px; }
 .restore-file-choice { display: flex; align-items: center; flex-direction: column; gap: 14px; padding: 24px 18px; border: 1px dashed var(--line); border-radius: 12px; background: var(--surface-soft); text-align: center; }
+.restore-file-choice :deep(.fr-ui-icon),
 .restore-file-choice > .fr-ui-icon { color: var(--brand); }
-.restore-file-choice > div { display: flex; min-width: 0; flex-direction: column; gap: 4px; }
+.restore-file-choice div { display: flex; min-width: 0; flex-direction: column; gap: 4px; }
 .restore-file-choice strong { color: var(--ink); font-size: 14px; font-weight: 600; }
 .restore-file-choice small, .legacy-paste p { color: var(--muted); font-size: 12px; line-height: 1.7; }
 .legacy-paste { margin-top: 12px; border: 1px solid var(--line); border-radius: 13px; background: var(--surface); }
@@ -584,7 +609,7 @@ function formatFileSize(size: number): string {
 .config-change-list { display: grid; gap: 11px; max-height: 34vh; margin-top: 12px; padding-right: 3px; overflow-y: auto; }
 .config-change-group { overflow: hidden; border: 1px solid var(--line); border-radius: 11px; background: var(--surface); }
 .config-change-group h4 { display: flex; align-items: center; gap: 6px; margin: 0; padding: 11px 12px; border-bottom: 1px solid var(--line); color: var(--ink); font-size: 13px; }
-.config-change-group h4 span { display: grid; min-width: 18px; height: 18px; place-items: center; border-radius: 999px; color: var(--brand-strong); background: var(--brand-soft); font-size: var(--fr-text-xs, 11px); }
+.config-change-group h4 span { display: grid; min-width: 18px; height: 18px; place-items: center; border-radius: var(--fr-radius-full, 9999px); color: var(--brand-strong); background: var(--brand-soft); font-size: var(--fr-text-xs, 11px); }
 .config-change-group article { display: grid; grid-template-columns: minmax(110px, .65fr) repeat(2, minmax(0, 1fr)); gap: 10px; padding: 9px 10px; border-bottom: 1px solid var(--line); }
 .config-change-group article:last-child { border-bottom: 0; }
 .config-change-group article > strong { align-self: center; color: var(--ink); font-size: 12px; }

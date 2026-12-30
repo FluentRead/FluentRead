@@ -272,6 +272,29 @@
   line-gap-override: 0%;
 }
 
+/* MagicUI 动效物理、毛玻璃表面与镜面高光语义 Token（增量扩展，兼容默认主题与全部皮肤）。 */
+:root {
+  --fr-ease-spring: cubic-bezier(0.22, 1, 0.36, 1);
+  --fr-ease-bounce: cubic-bezier(0.34, 1.36, 0.64, 1);
+  --fr-stagger-step: 28ms;
+  --fr-glass-bg: rgba(255, 255, 255, 0.82);
+  --fr-glass-border: rgba(15, 23, 42, 0.08);
+  --fr-spot-color: rgba(239, 71, 118, 0.11);
+  --fr-spot-border: rgba(239, 71, 118, 0.28);
+  --fr-shimmer-sheen: rgba(255, 255, 255, 0.34);
+  --fr-beam-from: var(--fr-color-brand);
+  --fr-beam-to: #ff9ec0;
+}
+:root.dark {
+  --fr-glass-bg: rgba(28, 32, 40, 0.82);
+  --fr-glass-border: rgba(255, 255, 255, 0.10);
+  --fr-spot-color: rgba(244, 101, 144, 0.16);
+  --fr-spot-border: rgba(244, 101, 144, 0.34);
+  --fr-shimmer-sheen: rgba(255, 255, 255, 0.26);
+  --fr-beam-from: var(--fr-color-brand);
+  --fr-beam-to: #ff85ab;
+}
+
 /* 全局双重减少动效守卫：同时响应系统偏好与 FluentRead 应用内动画关闭开关（由 applyInterfaceReducedMotion 写入根属性）。 */
 @media (prefers-reduced-motion: reduce) {
   :root {

@@ -59,7 +59,8 @@
             </div>
           </template>
           <label
-            class="cloud-provider-card"
+            :ref="el => bindCardSpotlight(item.id, el)"
+            class="cloud-provider-card fr-magic-card"
             :class="{'is-selected': selected === item.id, 'is-disabled': busy}"
             :data-provider="item.id"
             @pointerdown="suppressProviderTooltip(item.id)"
@@ -174,7 +175,9 @@
 </template>
 
 <script setup lang="ts">
-import {computed, defineAsyncComponent, onMounted, onUnmounted, reactive, ref, watch, type Component} from 'vue';
+import '@/src/ui/styles/magic-craft.css';
+import {computed, defineAsyncComponent, onMounted, onUnmounted, reactive, ref, watch, type Component, type ComponentPublicInstance} from 'vue';
+import {createMagicSpotlightController, type MagicSpotlightController} from '@/src/ui/motion';
 import browser from 'webextension-polyfill';
 import {ElAlert, ElTooltip} from 'element-plus';
 import 'element-plus/es/components/alert/style/css';
@@ -415,6 +418,18 @@ function providerCaption(providerId: CloudHubProviderId): {label: string; toneCl
   return {label: t('settings.cloudHub.provider.statusReady'), toneClass: ''};
 }
 
+const spotlightControllers = new Map<string, MagicSpotlightController>();
+function bindCardSpotlight(providerId: CloudHubProviderId, target: Element | ComponentPublicInstance | null) {
+  const prev = spotlightControllers.get(providerId);
+  if (prev) {
+    prev.dispose();
+    spotlightControllers.delete(providerId);
+  }
+  if (target instanceof HTMLElement) {
+    spotlightControllers.set(providerId, createMagicSpotlightController(target));
+  }
+}
+
 let alive = true;
 onMounted(() => {
   if (!hasExtensionBackground) return;
@@ -450,6 +465,8 @@ onMounted(() => {
 });
 onUnmounted(() => {
   alive = false;
+  for (const controller of spotlightControllers.values()) controller.dispose();
+  spotlightControllers.clear();
 });
 </script>
 
@@ -575,8 +592,7 @@ onUnmounted(() => {
   box-shadow: var(--fr-shadow-xs);
   cursor: pointer;
   transition: border-color var(--fr-duration-instant, 120ms) var(--fr-ease-out, ease-out),
-    background-color var(--fr-duration-instant, 120ms) var(--fr-ease-out, ease-out),
-    box-shadow var(--fr-duration-instant, 120ms) var(--fr-ease-out, ease-out);
+    background-color var(--fr-duration-instant, 120ms) var(--fr-ease-out, ease-out);
 }
 .cloud-provider-card:hover:not(.is-disabled) {
   border-color: var(--fr-color-line-strong, var(--el-border-color-darker));
@@ -742,6 +758,10 @@ onUnmounted(() => {
   .cloud-provider-icon {
     transition: none;
   }
+}
+:root[data-reduced-motion="true"] .cloud-provider-card,
+:root[data-reduced-motion="true"] .cloud-provider-icon {
+  transition: none;
 }
 @media (forced-colors: active) {
   .cloud-provider-card.is-selected {

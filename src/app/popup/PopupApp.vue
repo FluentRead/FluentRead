@@ -12,6 +12,7 @@
 <!-- Popup 页面归 app 层所有；WXT 入口只负责调用挂载函数。 -->
 <template>
   <main
+    ref="popupShellRef"
     class="popup-shell"
     :class="{ 'config-loading': !hydrated, 'language-onboarding-shell': showLanguageOnboarding, 'default-skin': activeInterfaceSkin === 'default' }"
     :aria-busy="!hydrated"
@@ -142,6 +143,7 @@
           <template #content><span class="translation-tool-tooltip-copy" data-testid="language-swap-tooltip">{{ languageSwapButton.label }}</span></template>
           <button
             class="language-swap-button arrow"
+            :class="{ 'is-swapping': isSwapping }"
             type="button"
             data-testid="popup-language-swap"
             data-i18n-ignore
@@ -166,7 +168,7 @@
           :persistent="false" :show-arrow="false" :enterable="false" :disabled="!popupContext.active.value || drawerVisible || donationVisible"
           placement="top" effect="light" popper-class="translation-tool-tooltip">
           <template #content><span class="translation-tool-tooltip-copy popup-label-tooltip-copy" data-i18n-ignore>{{ providerSummaryTitle }}</span></template>
-          <button class="provider-summary" type="button" data-testid="popup-feature-services" data-i18n-ignore
+          <button class="provider-summary fr-magic-card" type="button" data-testid="popup-feature-services" data-i18n-ignore
             :aria-label="providerSummaryLabel" :aria-description="providerSummaryHelp" aria-haspopup="dialog"
             :aria-expanded="drawerVisible && activeDrawer === 'services'"
             @pointerenter="prewarmServicesDrawer" @focusin="prewarmServicesDrawer"
@@ -227,10 +229,11 @@
           :class="{'has-section-translation': !isThunderbird && !currentPdfSource, 'is-translated': pageTranslated, 'is-plugin-disabled': !config.on}"
           :tabindex="!config.on ? 0 : undefined"
         >
-          <button class="translate-button" :class="{ translated: pageTranslated }" type="button"
+          <button class="translate-button" :class="{ translated: pageTranslated, 'fr-shimmer-cta': !pageTranslated }" type="button"
             data-testid="page-translation" :aria-pressed="pageTranslated" :aria-busy="translationInProgress"
             :aria-label="pageTranslationLabel" :title="pageTranslationTitle"
             :disabled="!config.on || currentSiteExtensionDisabled || translating || pageState.savingRule || (!pageTranslated && !currentPdfSource && safariFreePool && (freePoolLoading || freePoolBusy))" :onClick="pageButtons.toggle">
+            <FrBorderBeam :active="translationInProgress" radius="inherit" />
             <span v-if="translationInProgress" class="spinner" aria-hidden="true" />
             <span class="translate-label">{{ pageTranslationButtonLabel }}</span>
           </button>
@@ -388,7 +391,7 @@
         <button
           v-for="feature in visiblePopupQuickFeatures"
           :key="feature.id"
-          class="feature-card"
+          class="feature-card fr-magic-card"
           :class="feature.className"
           :data-feature="feature.dataFeature"
           :data-popup-quick-feature="feature.id"
@@ -527,6 +530,8 @@
 
 <script lang="ts" setup>
 import UiTooltip, {type UiTooltipInstance} from '@/src/ui/components/UiTooltip.vue';
+import FrBorderBeam from '@/src/ui/components/FrBorderBeam.vue';
+import {isReducedMotionActive} from '@/src/ui/motion';
 import PopupLanguageSelect from './PopupLanguageSelect.vue';
 import {diagnoseFailure, normalizeDiagnostic, type Diagnostic, type DiagnosticAction} from '@/src/services/diagnostics';
 import {normalizeTranslationToolbarStatus, type TranslationToolbarStatus} from '@/src/features/full-page-translation/toolbarStatus';
@@ -1224,6 +1229,82 @@ async function enablePluginNow() {
 const lastAlternateTarget = ref('');
 const languageSwapContext = useSettingsActionContext(() => popupContext.active.value && config.value.on,
   () => [config.value, config.value.from, config.value.to, language.value]);
+const popupShellRef = shallowRef<HTMLElement | null>(null);
+const isSwapping = ref(false);
+let swapTimer: ReturnType<typeof setTimeout> | undefined;
+let spotlightFrameId: number | null = null;
+let spotlightTarget: HTMLElement | null = null;
+let spotlightPendingX = 0;
+let spotlightPendingY = 0;
+
+function clearSwapTimer(): void {
+  if (swapTimer !== undefined) {
+    clearTimeout(swapTimer);
+    swapTimer = undefined;
+  }
+}
+
+function triggerSwapAnimation(): void {
+  clearSwapTimer();
+  if (config.value.animations === false || isReducedMotionActive(popupShellRef.value)) {
+    isSwapping.value = false;
+    return;
+  }
+  isSwapping.value = true;
+  swapTimer = setTimeout(() => {
+    swapTimer = undefined;
+    isSwapping.value = false;
+  }, 220);
+}
+
+function clearSpotlight(): void {
+  if (spotlightFrameId !== null && typeof cancelAnimationFrame === 'function') {
+    cancelAnimationFrame(spotlightFrameId);
+    spotlightFrameId = null;
+  }
+  spotlightTarget?.removeAttribute('data-spot-active');
+  spotlightTarget = null;
+}
+
+function flushSpotlight(): void {
+  spotlightFrameId = null;
+  const el = spotlightTarget;
+  if (!el) return;
+  const rect = el.getBoundingClientRect();
+  el.style.setProperty('--fr-spot-x', `${Math.round(spotlightPendingX - rect.left)}px`);
+  el.style.setProperty('--fr-spot-y', `${Math.round(spotlightPendingY - rect.top)}px`);
+  el.setAttribute('data-spot-active', 'true');
+}
+
+function isCoarsePointerDevice(): boolean {
+  return typeof window !== 'undefined'
+    && typeof window.matchMedia === 'function'
+    && window.matchMedia('(any-pointer: coarse)')?.matches === true;
+}
+
+function handleShellPointerMove(event: PointerEvent): void {
+  if (isCoarsePointerDevice()) return;
+  const target = event.target as Element | null;
+  const card = target?.closest?.('.fr-magic-card') as HTMLElement | null;
+  if (!card || config.value.animations === false || isReducedMotionActive(card)) {
+    clearSpotlight();
+    return;
+  }
+  if (spotlightTarget && spotlightTarget !== card) {
+    spotlightTarget.removeAttribute('data-spot-active');
+  }
+  spotlightTarget = card;
+  spotlightPendingX = event.clientX;
+  spotlightPendingY = event.clientY;
+  if (typeof requestAnimationFrame !== 'function') {
+    flushSpotlight();
+    return;
+  }
+  if (spotlightFrameId === null) {
+    spotlightFrameId = requestAnimationFrame(flushSpotlight);
+  }
+}
+
 const languageSwapButton = computed(() => {
   const current = languageSwapContext.capture();
   const decision = resolveLanguageSwapDecision({
@@ -1239,6 +1320,7 @@ const languageSwapButton = computed(() => {
         if (!current()) return;
         config.value.from = decision.nextFrom;
         config.value.to = decision.nextTo;
+        triggerSwapAnimation();
       },
     };
   }
@@ -1250,6 +1332,7 @@ const languageSwapButton = computed(() => {
       if (!current()) return;
       lastAlternateTarget.value = decision.nextAlternateTarget;
       config.value.to = decision.nextTarget;
+      triggerSwapAnimation();
     },
   };
 });
@@ -1609,6 +1692,8 @@ function cancelBrandIconsPrefetch(): void {
   brandIconsIdleHandle = undefined;
 }
 onMounted(() => {
+  popupShellRef.value?.addEventListener('pointermove', handleShellPointerMove, {passive: true});
+  popupShellRef.value?.addEventListener('pointerleave', clearSpotlight, {passive: true});
   browser.runtime.onMessage.addListener(handlePageResultMessage);
   document.addEventListener('keydown', handlePopupKeydown);
   browser.tabs.onUpdated.addListener(handleTabUpdated);
@@ -1633,6 +1718,11 @@ onMounted(() => {
   }
 });
 onUnmounted(() => {
+  popupShellRef.value?.removeEventListener('pointermove', handleShellPointerMove);
+  popupShellRef.value?.removeEventListener('pointerleave', clearSpotlight);
+  clearSpotlight();
+  clearSwapTimer();
+  isSwapping.value = false;
   cancelBrandIconsPrefetch();
   releaseDrawerViewport?.();
   releaseDrawerViewport = undefined;
@@ -1893,5 +1983,11 @@ function setAreaEnabled(enabled: boolean) {
     transition: none;
     animation: none;
   }
+}
+:root[data-reduced-motion="true"] .donation-fade-enter-active,
+:root[data-reduced-motion="true"] .donation-fade-leave-active,
+:root[data-reduced-motion="true"] .spinner {
+  transition: none;
+  animation: none;
 }
 </style>

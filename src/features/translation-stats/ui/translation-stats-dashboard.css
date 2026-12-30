@@ -4,6 +4,22 @@
  * 主要内容：定义展开全部按钮间距、服务表现行内提示容器以及请求明细中来源与状态徽标的紧凑堆叠排布，保持亮色、暗色和窄屏一致性。
  * 模块边界：仅作用于 TranslationStatsDashboard 及其子组件，不重复声明共享统计卡片、按钮、图表或弹窗基础样式。
  */
+.stats-overview-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.55fr) minmax(260px, 1fr);
+  align-items: stretch;
+  gap: var(--fr-space-4);
+}
+
+.stats-share-card {
+  display: flex;
+  flex-direction: column;
+}
+
+.stats-share-card .fr-stats-donut {
+  flex: 1 1 auto;
+}
+
 .stats-show-all {
   margin-top: var(--fr-space-3);
 }
@@ -26,6 +42,12 @@
   display: inline-flex;
   align-items: center;
   gap: 6px;
+}
+
+@media (max-width: 960px) {
+  .stats-overview-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 
 @media (max-width: 640px) {

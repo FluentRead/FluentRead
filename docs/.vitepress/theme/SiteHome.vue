@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { onBeforeUnmount, onMounted, ref } from 'vue'
 import { withBase } from 'vitepress'
 import FeatureDemo from './FeatureDemo.vue'
 import HeroOrbit from './HeroOrbit.vue'
@@ -8,6 +9,81 @@ import brandTaglines from '../../../src/core/i18n/messages/brand-taglines.json'
 const props = defineProps<{ en?: boolean }>()
 const t = (zh: string, english: string) => (props.en ? english : zh)
 const link = (path: string) => withBase((props.en ? '/en' : '') + path)
+
+const homeRoot = ref<HTMLElement | null>(null)
+let spotFrame: number | null = null
+let activeSpotCard: HTMLElement | null = null
+let pendingSpotCard: HTMLElement | null = null
+let pendingSpotX = 0
+let pendingSpotY = 0
+let disposeSpotlight: (() => void) | null = null
+
+function clearSpotlight() {
+  if (spotFrame !== null) {
+    cancelAnimationFrame(spotFrame)
+    spotFrame = null
+  }
+  if (activeSpotCard) {
+    activeSpotCard.removeAttribute('data-spot-active')
+    activeSpotCard = null
+  }
+  pendingSpotCard = null
+}
+
+function flushSpotlight() {
+  spotFrame = null
+  const card = pendingSpotCard
+  if (!card) return
+  if (activeSpotCard && activeSpotCard !== card) {
+    activeSpotCard.removeAttribute('data-spot-active')
+  }
+  const rect = card.getBoundingClientRect()
+  card.style.setProperty('--bv-spot-x', `${Math.round(pendingSpotX - rect.left)}px`)
+  card.style.setProperty('--bv-spot-y', `${Math.round(pendingSpotY - rect.top)}px`)
+  card.setAttribute('data-spot-active', 'true')
+  activeSpotCard = card
+}
+
+onMounted(() => {
+  const root = homeRoot.value
+  if (!root || typeof window === 'undefined') return
+  const coarse = window.matchMedia?.('(any-pointer: coarse)').matches
+  if (coarse) return
+  const reducedQuery = window.matchMedia?.('(prefers-reduced-motion: reduce)')
+
+  const handlePointerMove = (event: PointerEvent) => {
+    if (reducedQuery?.matches) {
+      clearSpotlight()
+      return
+    }
+    const target = event.target instanceof Element
+      ? event.target.closest<HTMLElement>('.feature-card')
+      : null
+    if (!target || !root.contains(target)) {
+      clearSpotlight()
+      return
+    }
+    pendingSpotCard = target
+    pendingSpotX = event.clientX
+    pendingSpotY = event.clientY
+    if (spotFrame === null) {
+      spotFrame = requestAnimationFrame(flushSpotlight)
+    }
+  }
+
+  root.addEventListener('pointermove', handlePointerMove, { passive: true })
+  root.addEventListener('pointerleave', clearSpotlight, { passive: true })
+  disposeSpotlight = () => {
+    clearSpotlight()
+    root.removeEventListener('pointermove', handlePointerMove)
+    root.removeEventListener('pointerleave', clearSpotlight)
+  }
+})
+
+onBeforeUnmount(() => {
+  disposeSpotlight?.()
+  disposeSpotlight = null
+})
 const sponsors = [
   {
     name: t('哔哩哔哩', 'bilibili'),
@@ -104,17 +180,20 @@ const faqs = [
 ]
 </script>
 <template>
-  <div class="bv-site product-home">
+  <div ref="homeRoot" class="bv-site product-home">
     <section class="bv-hero" :class="{ 'bv-hero-en': en }" aria-labelledby="fr-title">
       <HeroOrbit :en="en" />
       <div class="bv-hero-copy">
-        <img
-          class="bv-hero-icon"
-          :src="withBase('/brand-icon.webp')"
-          width="64"
-          height="64"
-          alt=""
-        />
+        <div class="bv-hero-icon-stage">
+          <span class="bv-border-beam" aria-hidden="true"></span>
+          <img
+            class="bv-hero-icon"
+            :src="withBase('/brand-icon.webp')"
+            width="64"
+            height="64"
+            alt=""
+          />
+        </div>
         <h1 id="fr-title" class="bv-hero-slogan product-tagline" :lang="en ? 'en' : 'zh-CN'">
           <span class="bv-slogan-line"
             ><span>{{ t('让语言更近', 'Closer languages') }}</span
@@ -159,7 +238,10 @@ const faqs = [
     <section class="bv-section bv-promo" aria-labelledby="bv-promo-title">
       <span class="bv-section-number">{{ t('56 秒介绍', 'A 56-SECOND TOUR') }}</span>
       <h2 id="bv-promo-title">{{ t('先看一遍，再往下读', 'Watch first, then read on') }}</h2>
-      <PromoVideo :en="en" />
+      <div class="bv-promo-stage">
+        <span class="bv-border-beam" aria-hidden="true"></span>
+        <PromoVideo :en="en" />
+      </div>
       <p class="bv-promo-more">
         {{ t('想了解更多，可以', 'For more details,') }}
         <a
@@ -206,7 +288,9 @@ const faqs = [
           >{{ t('使用指南', 'Read the guide') }} <span aria-hidden="true">→</span></a
         >
       </div>
-      <FeatureDemo :kind="feature.kind" :en="en" />
+      <div class="bv-feature-stage feature-card">
+        <FeatureDemo :kind="feature.kind" :en="en" />
+      </div>
     </section>
     <section id="sponsors" class="bv-section bv-sponsors" aria-labelledby="bv-sponsors-title">
       <div>

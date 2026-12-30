@@ -1,7 +1,7 @@
 <!--
  @file src/features/model-usage/ui/ModelTokenComposition.vue
- 文件职责：在模型用量面板右侧展示简洁的 Token 构成比例条、明细清单与单行平均每次调用摘要，取代旧版嵌套三格卡片。
- 主要内容：按常规输入、缓存读取与模型输出三大直观分类呈现占比条（仅在存在非零项时展示未知缓存输入或其他差额），配合 StatsInfoHint 说明缓存与输入的包含关系，并在底部给出每次调用的平均输入输出摘要。
+ 文件职责：在模型用量面板右侧展示交互式环形占比图、简洁的 Token 构成比例条、明细清单与单行平均每次调用摘要。
+ 主要内容：在保留既有 .usage-composition-strip 与 .usage-composition-row 明细契约的前提下嵌入 StatsDonutChart（双向同步悬停高亮），按常规输入、缓存读取与模型输出三大直观分类呈现占比，并在底部给出每次调用的平均输入输出摘要。
  模块边界：纯展示型业务子组件，消费 ModelUsageSummary 与 buildUsageComposition 结果，不发起后台消息也不直接修改筛选条件。
 -->
 <template>
@@ -23,27 +23,52 @@
     </header>
 
     <template v-if="composition.compositionTokens > 0">
-      <div class="usage-composition-strip" aria-hidden="true">
-        <span
-          v-for="segment in visibleSegments"
-          :key="segment.key"
-          :class="segmentToneClass(segment.key)"
-          :style="{width: `${segment.share * 100}%`}"
-        ></span>
-      </div>
+      <div class="usage-composition-body">
+        <StatsDonutChart
+          :slices="donutSlices"
+          :show-legend="false"
+          :size="128"
+          :stroke-width="16"
+          :active-key="activeSegmentKey"
+          :total-label="t('uiCraft.stats.donutTotal')"
+          :aria-label="t('modelUsage.composition.title')"
+          :format-value="formatToken"
+          :format-share="formatRate"
+          @update:active-key="activeSegmentKey = $event"
+        />
 
-      <dl class="usage-composition-list">
-        <div v-for="segment in visibleSegments" :key="segment.key" class="usage-composition-row" :data-segment="segment.key">
-          <dt>
-            <i :class="segmentToneClass(segment.key)" aria-hidden="true"></i>
-            <span>{{ segmentLabel(segment.key) }}</span>
-          </dt>
-          <dd>
-            <strong :title="tokenExactTitle(segment.tokens)">{{ formatToken(segment.tokens) }}</strong>
-            <small>{{ formatRate(segment.share) }}</small>
-          </dd>
+        <div class="usage-composition-details">
+          <div class="usage-composition-strip" aria-hidden="true">
+            <span
+              v-for="segment in visibleSegments"
+              :key="segment.key"
+              :class="segmentToneClass(segment.key)"
+              :style="{width: `${segment.share * 100}%`}"
+            ></span>
+          </div>
+
+          <dl class="usage-composition-list">
+            <div
+              v-for="segment in visibleSegments"
+              :key="segment.key"
+              class="usage-composition-row"
+              :class="{'is-active': activeSegmentKey === segment.key}"
+              :data-segment="segment.key"
+              @mouseenter="activeSegmentKey = segment.key"
+              @mouseleave="activeSegmentKey = ''"
+            >
+              <dt>
+                <i :class="segmentToneClass(segment.key)" aria-hidden="true"></i>
+                <span>{{ segmentLabel(segment.key) }}</span>
+              </dt>
+              <dd>
+                <strong :title="tokenExactTitle(segment.tokens)">{{ formatToken(segment.tokens) }}</strong>
+                <small>{{ formatRate(segment.share) }}</small>
+              </dd>
+            </div>
+          </dl>
         </div>
-      </dl>
+      </div>
     </template>
 
     <p v-else class="fr-stats-section-hint">
@@ -62,9 +87,14 @@
 </template>
 
 <script setup lang="ts">
-import {computed} from 'vue'
+import {computed, ref} from 'vue'
 import UiIcon from '@/src/ui/components/UiIcon.vue'
-import {StatsInfoHint} from '@/src/ui/components/stats'
+import {
+  StatsDonutChart,
+  StatsInfoHint,
+  type StatsChartTone,
+  type StatsDonutSlice,
+} from '@/src/ui/components/stats'
 import {useUiI18n} from '@/src/ui/i18n'
 import type {ModelUsageSummary} from '@/src/core/stats/modelUsageTypes'
 import type {UsageComposition, UsageCompositionKey} from '../model/insights'
@@ -79,20 +109,33 @@ const props = defineProps<{
 }>()
 
 const {t} = useUiI18n()
+const activeSegmentKey = ref('')
 
 const visibleSegments = computed(() => props.composition.segments.filter((segment) => segment.tokens > 0))
 const hasFooter = computed(() => props.summary.averageInputTokensPerReportedRequest !== null
   || props.summary.averageOutputTokensPerReportedRequest !== null)
 
-function segmentToneClass(key: UsageCompositionKey): string {
+function segmentTone(key: UsageCompositionKey): StatsChartTone {
   switch (key) {
-  case 'regular-input': return 'fr-stats-seg-indigo'
-  case 'cached-input': return 'fr-stats-seg-teal'
-  case 'output': return 'fr-stats-seg-brand'
-  case 'other': return 'fr-stats-seg-amber'
-  default: return 'fr-stats-seg-neutral'
+  case 'regular-input': return 'indigo'
+  case 'cached-input': return 'teal'
+  case 'output': return 'brand'
+  case 'other': return 'amber'
+  default: return 'neutral'
   }
 }
+
+function segmentToneClass(key: UsageCompositionKey): string {
+  return `fr-stats-seg-${segmentTone(key)}`
+}
+
+const donutSlices = computed<StatsDonutSlice[]>(() => visibleSegments.value.map((segment) => ({
+  key: segment.key,
+  label: segmentLabel(segment.key),
+  value: segment.tokens,
+  formattedValue: props.formatToken(segment.tokens),
+  tone: segmentTone(segment.key),
+})))
 
 function segmentLabel(key: UsageCompositionKey): string {
   switch (key) {

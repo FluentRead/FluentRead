@@ -82,6 +82,11 @@ export interface CommandPaletteKeyOptions {
     readonly queryEmpty?: boolean;
 }
 
+export interface HighlightMatchSegment {
+    readonly text: string;
+    readonly matched: boolean;
+}
+
 export interface CommandCatalogContext {
     readonly translate: (key: string) => string;
     readonly fullPageActive: boolean;
@@ -261,6 +266,80 @@ function scoreEntryTokens(item: SearchableEntry, tokens: readonly ParsedQueryTok
  */
 export function scoreCommandMatch(item: CommandPaletteItem, query: string): number {
     return scoreEntryTokens(item, parseQueryTokens(query));
+}
+
+/**
+ * 将标题文本按查询词切分为有序高亮片段（cmdk 风格）。
+ * 支持多词大小写不敏感子串命中与顺序子序列模糊回退，合并重叠与相邻区间且不产生空片段。
+ */
+export function highlightMatchSegments(
+    text: string,
+    query: string,
+): readonly HighlightMatchSegment[] {
+    if (!text) return [];
+    const tokens = parseQueryTokens(query);
+    if (tokens.length === 0) return [{text, matched: false}];
+
+    const lowerText = text.toLowerCase();
+    const ranges: Array<[number, number]> = [];
+
+    for (let t = 0; t < tokens.length; t += 1) {
+        const token = tokens[t]!.token;
+        let foundSubstring = false;
+        let searchFrom = 0;
+        while (searchFrom <= lowerText.length - token.length) {
+            const matchIndex = lowerText.indexOf(token, searchFrom);
+            if (matchIndex === -1) break;
+            foundSubstring = true;
+            ranges.push([matchIndex, matchIndex + token.length]);
+            searchFrom = matchIndex + token.length;
+        }
+        if (!foundSubstring) {
+            const fuzzyPositions: number[] = [];
+            let cursor = 0;
+            for (let i = 0; i < lowerText.length && cursor < token.length; i += 1) {
+                if (lowerText.charCodeAt(i) === token.charCodeAt(cursor)) {
+                    fuzzyPositions.push(i);
+                    cursor += 1;
+                }
+            }
+            if (cursor === token.length) {
+                for (let p = 0; p < fuzzyPositions.length; p += 1) {
+                    const pos = fuzzyPositions[p]!;
+                    ranges.push([pos, pos + 1]);
+                }
+            }
+        }
+    }
+
+    if (ranges.length === 0) return [{text, matched: false}];
+
+    ranges.sort((left, right) => left[0] - right[0] || left[1] - right[1]);
+    const merged: Array<[number, number]> = [ranges[0]!];
+    for (let i = 1; i < ranges.length; i += 1) {
+        const current = merged[merged.length - 1]!;
+        const [start, end] = ranges[i]!;
+        if (start <= current[1]) {
+            if (end > current[1]) current[1] = end;
+        } else {
+            merged.push([start, end]);
+        }
+    }
+
+    const segments: HighlightMatchSegment[] = [];
+    let offset = 0;
+    for (let i = 0; i < merged.length; i += 1) {
+        const [start, end] = merged[i]!;
+        if (start > offset) {
+            segments.push({text: text.slice(offset, start), matched: false});
+        }
+        segments.push({text: text.slice(start, end), matched: true});
+        offset = end;
+    }
+    if (offset < text.length) {
+        segments.push({text: text.slice(offset), matched: false});
+    }
+    return segments;
 }
 
 /** 按与主面板一致的多词模糊规则过滤子选择器选项；空查询时保持预设优先顺序。 */

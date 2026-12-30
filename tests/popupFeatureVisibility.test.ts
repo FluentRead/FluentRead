@@ -109,7 +109,7 @@ describe('popup feature visibility', () => {
         ]) expect(runInNewContext(displayDisabled, blocked)).toBe(true);
 
         const featureCard = elements.find(node => node.tag === 'button'
-            && node.props.some(prop => prop.type === 6 && prop.name === 'class' && prop.value?.content === 'feature-card'))!;
+            && node.props.some(prop => prop.type === 6 && prop.name === 'class' && (prop.value?.content ?? '').split(/\s+/u).includes('feature-card')))!;
         const featureTitle = directive(featureCard, 'bind', 'title')!;
         expect(runInNewContext(featureTitle, {config: {on: false}, feature: {label: 'A', summary: 'B'}, translateLegacy: (s: string) => s, pluginDisabledHint: 'OFF'})).toBe('OFF');
         expect(runInNewContext(featureTitle, {config: {on: true}, feature: {label: 'A', summary: 'B'}, translateLegacy: (s: string) => s, pluginDisabledHint: 'OFF'})).toBe('A · B');

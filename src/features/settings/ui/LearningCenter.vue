@@ -10,9 +10,16 @@
       <div
         ref="tabListElement"
         class="fr-learning-tabs"
+        :class="{'has-tab-indicator': tabIndicatorVisible}"
         role="radiogroup"
         :aria-label="lc['shell.navLabel']"
       >
+        <span
+          class="fr-learning-tab-indicator"
+          :class="{'is-visible': tabIndicatorVisible}"
+          :style="tabIndicatorStyle"
+          aria-hidden="true"
+        />
         <component
           :is="tooltipComponent"
           v-for="(tab, index) in tabs"
@@ -74,7 +81,7 @@
 </template>
 
 <script setup lang="ts">
-import {computed, defineAsyncComponent, h, onActivated, onBeforeUnmount, onDeactivated, onMounted, ref, watch, type FunctionalComponent} from 'vue'
+import {computed, defineAsyncComponent, h, nextTick, onActivated, onBeforeUnmount, onDeactivated, onMounted, ref, watch, type FunctionalComponent} from 'vue'
 import {ElTooltip} from 'element-plus'
 import * as vocabularyUi from '@/src/features/vocabulary/ui/public'
 import {useUiI18n} from '@/src/ui/i18n'
@@ -114,6 +121,25 @@ function resolveTab(tab?: string): string | undefined {
   return tab && ['saved', 'materials', 'history', 'memory'].includes(tab) ? tab : undefined
 }
 const activeTab = ref(resolveTab(props.initialTab) ?? 'saved')
+const tabIndicatorX = ref(0)
+const tabIndicatorWidth = ref(0)
+const tabIndicatorVisible = computed(() => tabIndicatorWidth.value > 0)
+const tabIndicatorStyle = computed<string>(() =>
+  `transform: translate3d(${tabIndicatorX.value}px, 0, 0) scaleX(${tabIndicatorWidth.value / 100})`,
+)
+
+function updateTabIndicator(): void {
+  const list = tabListElement.value
+  const activeButton = list?.querySelector<HTMLElement>(`button[data-learning-tab="${activeTab.value}"]`) ?? null
+  if (!list || !activeButton || activeButton.offsetWidth <= 0) {
+    tabIndicatorWidth.value = 0
+    return
+  }
+  const host = activeButton.parentElement
+  tabIndicatorX.value = host && host !== list ? host.offsetLeft + activeButton.offsetLeft : activeButton.offsetLeft
+  tabIndicatorWidth.value = activeButton.offsetWidth
+}
+
 watch(() => props.initialTab, tab => {
   const nextTab = resolveTab(tab)
   if (nextTab) activeTab.value = nextTab
@@ -152,6 +178,7 @@ void configReady.then(() => {if (mounted) memoryEnabled.value = config.harness.m
 onMounted(() => {
   const root = tabListElement.value!.getRootNode() as {host?: unknown}
   tooltipTeleported.value = useFloatingTooltip && !root.host
+  void nextTick(updateTabIndicator)
 })
 onBeforeUnmount(() => {
   mounted = false
@@ -165,6 +192,10 @@ const tabs = computed(() => [
   {value: 'history', icon: 'history', label: lc.value['tabs.history'], tooltip: lc.value['tabs.historyTip']},
   {value: 'memory', icon: 'pen', label: lc.value['tabs.memory'], tooltip: lc.value['tabs.memoryTip']},
 ])
+
+watch([activeTab, tabs], () => {
+  void nextTick(updateTabIndicator)
+})
 
 function selectTab(value: string): void {
   cancelPendingTabFocus()
@@ -212,12 +243,34 @@ function handleTabKeydown(event: KeyboardEvent, currentIndex: number): void {
 }
 
 .fr-learning-tabs {
+  position: relative;
   display: flex;
   align-items: center;
   gap: var(--fr-space-5, 20px);
   min-width: 0;
   overflow-x: auto;
   scrollbar-width: none;
+}
+
+.fr-learning-tab-indicator {
+  position: absolute;
+  bottom: 0;
+  left: 0;
+  width: 100px;
+  height: 2px;
+  border-radius: var(--fr-radius-full, 9999px);
+  background-color: var(--fr-color-brand, var(--brand));
+  pointer-events: none;
+  opacity: 0;
+  transform-origin: left center;
+  transform: translate3d(0, 0, 0) scaleX(0);
+  transition:
+    transform var(--fr-duration-normal, 220ms) var(--fr-ease-spring, cubic-bezier(0.22, 1, 0.36, 1)),
+    opacity var(--fr-duration-fast, 160ms) var(--fr-ease-out, ease);
+}
+
+.fr-learning-tab-indicator.is-visible {
+  opacity: 1;
 }
 
 .fr-learning-tabs::-webkit-scrollbar {
@@ -259,6 +312,10 @@ function handleTabKeydown(event: KeyboardEvent, currentIndex: number): void {
   color: var(--brand-strong);
   border-bottom-color: var(--brand);
   font-weight: 500;
+}
+
+.fr-learning-tabs.has-tab-indicator .fr-learning-tab.active {
+  border-bottom-color: transparent;
 }
 
 .fr-learning-tab:focus-visible {
@@ -331,13 +388,14 @@ function handleTabKeydown(event: KeyboardEvent, currentIndex: number): void {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .fr-learning-tab-host {
-  display: inline-flex;
-  flex: none;
-}
-
-.fr-learning-tab {
+  .fr-learning-tab,
+  .fr-learning-tab-indicator {
     transition: none;
   }
+}
+
+:root[data-reduced-motion="true"] .fr-learning-tab,
+:root[data-reduced-motion="true"] .fr-learning-tab-indicator {
+  transition: none;
 }
 </style>

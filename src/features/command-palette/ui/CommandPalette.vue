@@ -28,6 +28,7 @@
       @keypress.stop
       @click.stop
     >
+      <FrBorderBeam :active="opened" radius="var(--fr-radius-xl, 16px)" :duration-ms="4200" />
       <header class="fr-palette-header">
         <span id="fr-command-palette-title" class="fr-palette-sr-only">{{ activeSubmenu ? activeSubmenu.title : t('commandPalette.title') }}</span>
         <button
@@ -97,7 +98,12 @@
               @click="selectChoice(choice)"
             >
               <span class="fr-palette-option-main">
-                <span class="fr-palette-option-title">{{ choice.title }}</span>
+                <span class="fr-palette-option-title">
+                  <template v-for="(seg, segIdx) in highlightMatchSegments(choice.title, query)" :key="segIdx">
+                    <mark v-if="seg.matched" class="fr-palette-match">{{ seg.text }}</mark>
+                    <template v-else>{{ seg.text }}</template>
+                  </template>
+                </span>
                 <span v-if="choice.description" class="fr-palette-option-desc">{{ choice.description }}</span>
               </span>
               <span class="fr-palette-option-meta">
@@ -126,8 +132,37 @@
               @mouseenter="setActiveById(item.id)"
               @click="executeItem(item)"
             >
+              <span
+                class="fr-palette-option-icon"
+                :data-category="group.category === 'recent' ? 'recent' : item.category"
+                aria-hidden="true"
+              >
+                <svg v-if="group.category === 'recent'" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                  <circle cx="12" cy="12" r="8.5" />
+                  <path d="M12 7.5v4.8l3.2 1.8" />
+                </svg>
+                <svg v-else-if="item.category === 'translate'" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="m5 8 6 6m-7 0 6-6 2-3M2 5h12M7 2h1" />
+                  <path d="m14 20 3.5-8 3.5 8m-5.8-2.5h4.6" />
+                </svg>
+                <svg v-else-if="item.category === 'workspace'" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                  <rect x="3.5" y="4.5" width="7" height="7" rx="1.6" />
+                  <rect x="13.5" y="4.5" width="7" height="7" rx="1.6" />
+                  <rect x="3.5" y="14.5" width="7" height="5" rx="1.6" />
+                  <rect x="13.5" y="14.5" width="7" height="5" rx="1.6" />
+                </svg>
+                <svg v-else viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                  <rect x="2.5" y="7" width="19" height="10" rx="5" />
+                  <circle cx="16.5" cy="12" r="2.5" />
+                </svg>
+              </span>
               <span class="fr-palette-option-main">
-                <span class="fr-palette-option-title">{{ item.title }}</span>
+                <span class="fr-palette-option-title">
+                  <template v-for="(seg, segIdx) in highlightMatchSegments(item.title, query)" :key="segIdx">
+                    <mark v-if="seg.matched" class="fr-palette-match">{{ seg.text }}</mark>
+                    <template v-else>{{ seg.text }}</template>
+                  </template>
+                </span>
               </span>
               <span class="fr-palette-option-meta">
                 <span v-if="item.badge" class="fr-palette-badge">{{ item.badge }}</span>
@@ -142,8 +177,28 @@
         </p>
       </div>
 
-      <footer class="fr-palette-footer">
-        <span>{{ activeSubmenu ? t('commandPalette.submenu.footerHint') : t('commandPalette.footerHint') }}</span>
+      <footer class="fr-palette-footer" data-testid="command-palette-footer">
+        <div
+          class="fr-palette-legend"
+          :aria-label="activeSubmenu ? t('commandPalette.submenu.footerHint') : t('commandPalette.footerHint')"
+        >
+          <span class="fr-palette-legend-item">
+            <kbd class="fr-palette-kbd">↑↓</kbd>
+            <span>{{ t('uiCraft.optionsPalette.footerNavigate') }}</span>
+          </span>
+          <span class="fr-palette-legend-item">
+            <kbd class="fr-palette-kbd">↵</kbd>
+            <span>{{ t('uiCraft.optionsPalette.footerSelect') }}</span>
+          </span>
+          <span v-if="activeSubmenu" class="fr-palette-legend-item">
+            <kbd class="fr-palette-kbd">⌫</kbd>
+            <span>{{ t('uiCraft.optionsPalette.footerBack') }}</span>
+          </span>
+          <span class="fr-palette-legend-item">
+            <kbd class="fr-palette-kbd">Esc</kbd>
+            <span>{{ activeSubmenu ? t('uiCraft.optionsPalette.footerBack') : t('uiCraft.optionsPalette.footerClose') }}</span>
+          </span>
+        </div>
       </footer>
     </div>
   </div>
@@ -154,9 +209,11 @@
 import {computed, nextTick, onBeforeUnmount, onMounted, ref, watch} from 'vue';
 import {deepActiveElement} from '@/src/shared/dom/editingTarget';
 import {useUiI18n} from '@/src/ui/i18n';
+import FrBorderBeam from '@/src/ui/components/FrBorderBeam.vue';
 import {
     filterAndGroupCommands,
     filterPaletteChoices,
+    highlightMatchSegments,
     resolvePaletteKeyAction,
     type CommandPaletteActionId,
     type CommandPaletteChoiceItem,
@@ -409,14 +466,17 @@ defineExpose({
 }
 
 .fr-palette-dialog {
+  position: relative;
   width: min(560px, 100%);
   max-height: min(72vh, 540px);
   display: flex;
   flex-direction: column;
   overflow: hidden;
-  border-radius: 14px;
-  border: 1px solid var(--fr-color-line);
-  background: var(--fr-color-surface);
+  border-radius: var(--fr-radius-xl, 16px);
+  border: 1px solid var(--fr-glass-border, var(--fr-color-line));
+  background: color-mix(in srgb, var(--fr-color-surface) 94%, transparent);
+  backdrop-filter: blur(16px) saturate(140%);
+  -webkit-backdrop-filter: blur(16px) saturate(140%);
   color: var(--fr-color-ink);
   box-shadow: var(--fr-shadow-lg);
 }
@@ -427,7 +487,9 @@ defineExpose({
 }
 
 .fr-palette-enter-active .fr-palette-dialog {
-  transition: opacity var(--fr-duration-fast, 160ms) var(--fr-ease-out, cubic-bezier(0.23, 1, 0.32, 1)), transform var(--fr-duration-fast, 160ms) var(--fr-ease-out, cubic-bezier(0.23, 1, 0.32, 1));
+  transition:
+    opacity var(--fr-duration-fast, 160ms) var(--fr-ease-out, cubic-bezier(0.23, 1, 0.32, 1)),
+    transform var(--fr-duration-normal, 220ms) var(--fr-ease-spring, cubic-bezier(0.22, 1, 0.36, 1));
 }
 
 .fr-palette-leave-active {
@@ -455,7 +517,7 @@ defineExpose({
   align-items: center;
   gap: 10px;
   padding: 12px 14px;
-  border-bottom: 1px solid var(--fr-color-line);
+  border-bottom: 1px solid var(--fr-border-subtle, var(--fr-color-line));
 }
 
 .fr-palette-search-icon {
@@ -545,19 +607,38 @@ defineExpose({
 }
 
 .fr-palette-option {
+  position: relative;
   width: 100%;
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  padding: 8px 10px;
+  gap: 10px;
+  padding: 8px 10px 8px 12px;
   border: 1px solid transparent;
   border-radius: 9px;
   background: transparent;
   color: inherit;
   text-align: left;
   cursor: pointer;
-  transition: background-color var(--fr-duration-instant, 120ms) var(--fr-ease-out, cubic-bezier(0.23, 1, 0.32, 1)), border-color var(--fr-duration-instant, 120ms) var(--fr-ease-out, cubic-bezier(0.23, 1, 0.32, 1));
+  transition:
+    background-color var(--fr-duration-instant, 120ms) var(--fr-ease-out, cubic-bezier(0.23, 1, 0.32, 1)),
+    border-color var(--fr-duration-instant, 120ms) var(--fr-ease-out, cubic-bezier(0.23, 1, 0.32, 1));
+}
+
+.fr-palette-option::before {
+  content: "";
+  position: absolute;
+  left: 3px;
+  top: 7px;
+  bottom: 7px;
+  width: 2.5px;
+  border-radius: var(--fr-radius-full, 9999px);
+  background: var(--fr-color-brand-strong);
+  opacity: 0;
+  transform: scaleY(0.4);
+  transform-origin: center;
+  transition:
+    opacity var(--fr-duration-instant, 120ms) var(--fr-ease-out, cubic-bezier(0.23, 1, 0.32, 1)),
+    transform var(--fr-duration-fast, 160ms) var(--fr-ease-spring, cubic-bezier(0.22, 1, 0.36, 1));
 }
 
 .fr-palette-option.is-active {
@@ -565,7 +646,41 @@ defineExpose({
   border-color: var(--fr-color-brand-border);
 }
 
+.fr-palette-option.is-active::before {
+  opacity: 1;
+  transform: scaleY(1);
+}
+
+.fr-palette-option-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  flex-shrink: 0;
+  border-radius: var(--fr-radius-xs, 6px);
+  border: 1px solid var(--fr-border-subtle, var(--fr-color-line));
+  background: var(--fr-color-surface-soft);
+  color: var(--fr-color-muted);
+  transition:
+    color var(--fr-duration-instant, 120ms) var(--fr-ease-out, cubic-bezier(0.23, 1, 0.32, 1)),
+    border-color var(--fr-duration-instant, 120ms) var(--fr-ease-out, cubic-bezier(0.23, 1, 0.32, 1)),
+    background-color var(--fr-duration-instant, 120ms) var(--fr-ease-out, cubic-bezier(0.23, 1, 0.32, 1));
+}
+
+.fr-palette-option-icon svg {
+  width: 14px;
+  height: 14px;
+}
+
+.fr-palette-option.is-active .fr-palette-option-icon {
+  color: var(--fr-color-brand-strong);
+  border-color: var(--fr-color-brand-border);
+  background: var(--fr-color-surface);
+}
+
 .fr-palette-option-main {
+  flex: 1;
   display: flex;
   flex-direction: column;
   gap: 2px;
@@ -576,6 +691,14 @@ defineExpose({
   font-size: 13px;
   font-weight: 600;
   color: var(--fr-color-ink);
+}
+
+.fr-palette-match {
+  padding: 0 1px;
+  border-radius: 3px;
+  background: var(--fr-color-brand-soft);
+  color: var(--fr-color-brand-strong);
+  font-weight: 700;
 }
 
 .fr-palette-option-desc {
@@ -633,9 +756,24 @@ defineExpose({
 
 .fr-palette-footer {
   padding: 8px 14px;
-  border-top: 1px solid var(--fr-color-line);
+  border-top: 1px solid var(--fr-border-subtle, var(--fr-color-line));
+  background: color-mix(in srgb, var(--fr-color-surface-soft) 92%, transparent);
   color: var(--fr-color-muted);
   font-size: 11px;
+}
+
+.fr-palette-legend {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 14px;
+}
+
+.fr-palette-legend-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  line-height: 1.4;
 }
 
 .fr-palette-sr-only {
@@ -651,13 +789,13 @@ defineExpose({
 }
 
 .fr-palette-backdrop.fr-palette-dark .fr-palette-dialog {
-  background: var(--fr-color-surface);
-  border-color: var(--fr-color-line);
+  background: color-mix(in srgb, var(--fr-color-surface) 94%, transparent);
+  border-color: var(--fr-glass-border, var(--fr-color-line));
   color: var(--fr-color-ink);
 }
 .fr-palette-backdrop.fr-palette-dark .fr-palette-header,
 .fr-palette-backdrop.fr-palette-dark .fr-palette-footer {
-  border-color: var(--fr-color-line);
+  border-color: var(--fr-border-subtle, var(--fr-color-line));
 }
 .fr-palette-backdrop.fr-palette-dark .fr-palette-back {
   background: var(--fr-color-surface-soft);
@@ -710,6 +848,25 @@ defineExpose({
     min-height: 40px;
     padding-inline: 10px;
   }
+  .fr-palette-option {
+    min-height: 44px;
+  }
+}
+
+@media (forced-colors: active) {
+  .fr-palette-dialog {
+    background: Canvas;
+    border-color: CanvasText;
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+  }
+  .fr-palette-option.is-active {
+    border-color: Highlight;
+  }
+  .fr-palette-match {
+    background: Highlight;
+    color: HighlightText;
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -719,8 +876,35 @@ defineExpose({
   .fr-palette-leave-active .fr-palette-dialog,
   .fr-palette-back,
   .fr-palette-close,
-  .fr-palette-option {
+  .fr-palette-option,
+  .fr-palette-option::before,
+  .fr-palette-option-icon {
     transition: none;
   }
+}
+
+:root[data-reduced-motion="true"] :is(
+  .fr-palette-enter-active,
+  .fr-palette-leave-active,
+  .fr-palette-enter-active .fr-palette-dialog,
+  .fr-palette-leave-active .fr-palette-dialog,
+  .fr-palette-back,
+  .fr-palette-close,
+  .fr-palette-option,
+  .fr-palette-option::before,
+  .fr-palette-option-icon
+),
+:host([data-reduced-motion="true"]) :is(
+  .fr-palette-enter-active,
+  .fr-palette-leave-active,
+  .fr-palette-enter-active .fr-palette-dialog,
+  .fr-palette-leave-active .fr-palette-dialog,
+  .fr-palette-back,
+  .fr-palette-close,
+  .fr-palette-option,
+  .fr-palette-option::before,
+  .fr-palette-option-icon
+) {
+  transition: none;
 }
 </style>

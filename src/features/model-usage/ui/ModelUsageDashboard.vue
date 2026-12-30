@@ -96,6 +96,8 @@
         <StatsKpiCard
           :label="t('modelUsage.card.tokens')"
           :value="tokenValue(summary, 'totalTokens')"
+          :numeric-value="summary.requestCount > 0 && summary.reportedRequestCount === 0 ? null : summary.totalTokens"
+          :format-value="formatToken"
           icon="sparkles"
           tone="brand"
           :hint-icon="health.unreportedRequests > 0 ? 'alert-triangle' : 'help-circle'"
@@ -122,6 +124,8 @@
         <StatsKpiCard
           :label="t('modelUsage.card.requests')"
           :value="formatNumber(summary.requestCount)"
+          :numeric-value="summary.requestCount"
+          :format-value="formatNumber"
           icon="activity"
           tone="indigo"
           :meter="health.successRate"
@@ -146,6 +150,8 @@
         <StatsKpiCard
           :label="t('modelUsage.card.cache')"
           :value="formatUsageRate(summary.cacheTokenHitRate)"
+          :numeric-value="summary.cacheTokenHitRate"
+          :format-value="formatUsageRate"
           icon="zap"
           tone="teal"
           :hint="t('modelUsage.card.cacheHint')"
@@ -159,6 +165,8 @@
         <StatsKpiCard
           :label="t('modelUsage.card.speed')"
           :value="formatSpeed(summary.outputTokensPerSecond)"
+          :numeric-value="summary.outputTokensPerSecond"
+          :format-value="formatSpeed"
           :unit="summary.outputTokensPerSecond !== null ? t('modelUsage.card.speedUnit') : ''"
           icon="clock"
           tone="amber"

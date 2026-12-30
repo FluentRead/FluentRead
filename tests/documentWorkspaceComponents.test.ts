@@ -70,6 +70,14 @@ const TOPBAR_LABELS: WorkspaceTopbarLabels = {
   progressAria: 'Progress',
 };
 
+vi.mock('@/src/services/config/store', () => ({
+  config: {theme: 'auto', interfaceFont: 'system', animations: true},
+  configReady: Promise.resolve(),
+  getConfigRevision: () => 0,
+  subscribeConfig: () => () => {},
+  requestConfigPatch: async () => undefined,
+}));
+
 vi.mock('@/src/ui/components/UiSelectLite.vue', () => ({
   default: {
     name: 'UiSelectLite',

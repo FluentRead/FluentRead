@@ -4,7 +4,9 @@
  * 主要内容：消费 tokens.css 的 --fr-* 语义令牌，覆盖恢复态、通用按钮与通知、侧栏队列与目录、富文本/ePub/DOCX/CSV-TSV/JSON/字幕/兜底阅读器、分段校订器、术语审核与下载弹窗、听读底座及无障碍媒体查询。
  * 模块边界：已迁入 DocumentLanding.vue、DocumentWorkspace.vue 与 components/*.vue scoped 样式的页面壳层规则及 Wave 3 删除的旧首页/五排工具栏/Element Plus 选择器样式不再重复存放于此。
  */
-@import "../../ui/styles/feedback.css";:root{font-family:var(--interface-font-family, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif);color:var(--ink);background:var(--fr-color-canvas);font-synthesis:none;text-rendering:optimizeLegibility;text-autospace:normal;font-optical-sizing:auto;}
+@import "../../ui/styles/feedback.css";
+@import "../../ui/styles/magic-craft.css";
+:root{font-family:var(--interface-font-family, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif);color:var(--ink);background:var(--fr-color-canvas);font-synthesis:none;text-rendering:optimizeLegibility;text-autospace:normal;font-optical-sizing:auto;}
 *{box-sizing:border-box;}
 html, body, #app{min-height:100%;margin:0;}
 body{min-width:320px;background:var(--fr-color-canvas);}

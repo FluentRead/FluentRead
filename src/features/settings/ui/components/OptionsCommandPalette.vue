@@ -1,0 +1,675 @@
+<!--
+ * @file src/features/settings/ui/components/OptionsCommandPalette.vue
+ * 文件职责：实现 Options 设置中心的 cmdk 风格全局命令面板，提供毛玻璃浮层、光束边框、分组实时检索、匹配高亮与全键盘导航。
+ * 主要内容：复用 useModalFocusTrap 管理焦点陷阱、背景 inert 隔离与 Escape 关闭归还焦点；集成 FrBorderBeam、.fr-glass-surface 与 highlightPaletteSegments 高亮片段渲染；支持最近使用、快捷操作与设置项三组展示及 ArrowUp/ArrowDown/Home/End/Enter 键盘闭环，使用结构化 kbd 快捷键底栏与完整四维无障碍样式（焦点环、降动效、高对比、粗指针）。
+ * 模块边界：仅负责命令面板的展示、过滤交互与键盘导航，不直接修改配置存储或路由状态；选项执行与最近记录持久化由宿主组件通过 select 事件完成。
+ -->
+<template>
+  <div
+    v-if="modelValue"
+    class="fr-options-palette-backdrop"
+    data-testid="options-command-palette-backdrop"
+    @click.self="close"
+  >
+    <div
+      ref="dialogRef"
+      class="fr-options-palette-panel fr-glass-surface"
+      role="dialog"
+      aria-modal="true"
+      :aria-label="t('uiCraft.optionsPalette.title')"
+      data-testid="options-command-palette"
+      @keydown="handleDialogKeydown"
+    >
+      <FrBorderBeam :active="modelValue" tone="brand" />
+
+      <div class="fr-options-palette-header">
+        <UiIcon name="search" :size="16" class="fr-options-palette-search-icon" />
+        <input
+          ref="inputRef"
+          v-model="searchQuery"
+          type="search"
+          class="fr-options-palette-input"
+          role="combobox"
+          aria-autocomplete="list"
+          aria-expanded="true"
+          :aria-controls="listboxId"
+          :aria-activedescendant="activeOptionDomId"
+          :placeholder="t('uiCraft.optionsPalette.placeholder')"
+          :aria-label="t('uiCraft.optionsPalette.placeholder')"
+          data-testid="options-command-palette-input"
+          @keydown="handleInputKeydown"
+        />
+        <button
+          type="button"
+          class="fr-options-palette-close"
+          :aria-label="t('uiCraft.optionsPalette.footerClose')"
+          data-testid="options-command-palette-close"
+          @click="close"
+        >
+          <kbd>Esc</kbd>
+        </button>
+      </div>
+
+      <div
+        v-if="flatOptions.length > 0"
+        :id="listboxId"
+        ref="listboxRef"
+        class="fr-options-palette-list"
+        role="listbox"
+        :aria-label="t('uiCraft.optionsPalette.title')"
+      >
+        <section
+          v-for="group in groups"
+          :key="group.id"
+          class="fr-options-palette-group"
+          role="group"
+          :aria-labelledby="groupHeadingId(group.id)"
+        >
+          <h3 :id="groupHeadingId(group.id)" class="fr-options-palette-group-title">
+            {{ groupLabel(group.id) }}
+          </h3>
+          <button
+            v-for="entry in group.entries"
+            :id="entry.domId"
+            :key="entry.domId"
+            type="button"
+            role="option"
+            tabindex="-1"
+            class="fr-options-palette-option"
+            :class="{ 'is-active': entry.flatIndex === activeIndex }"
+            :aria-selected="entry.flatIndex === activeIndex"
+            :data-option-id="entry.item.id"
+            :data-group="group.id"
+            @mouseenter="activeIndex = entry.flatIndex"
+            @click="selectItem(entry.item)"
+          >
+            <span class="fr-options-palette-option-copy">
+              <strong class="fr-options-palette-option-label">
+                <template
+                  v-for="(seg, idx) in highlightPaletteSegments(entry.item.label, searchQuery)"
+                  :key="idx"
+                >
+                  <mark v-if="seg.matched" class="fr-options-palette-mark">{{ seg.text }}</mark>
+                  <span v-else>{{ seg.text }}</span>
+                </template>
+              </strong>
+              <small
+                v-if="entry.item.description"
+                class="fr-options-palette-option-desc"
+              >
+                <template
+                  v-for="(seg, idx) in highlightPaletteSegments(entry.item.description, searchQuery)"
+                  :key="idx"
+                >
+                  <mark v-if="seg.matched" class="fr-options-palette-mark">{{ seg.text }}</mark>
+                  <span v-else>{{ seg.text }}</span>
+                </template>
+              </small>
+            </span>
+            <span class="fr-options-palette-option-meta">
+              <span v-if="entry.item.badge" class="fr-options-palette-badge">{{ entry.item.badge }}</span>
+              <kbd v-if="entry.item.shortcut" class="fr-options-palette-kbd">{{ entry.item.shortcut }}</kbd>
+              <UiIcon name="arrow-right" :size="14" class="fr-options-palette-arrow" />
+            </span>
+          </button>
+        </section>
+      </div>
+
+      <div
+        v-else
+        class="fr-options-palette-empty"
+        role="status"
+        data-testid="options-command-palette-empty"
+      >
+        {{ t('uiCraft.optionsPalette.empty') }}
+      </div>
+
+      <footer class="fr-options-palette-footer" aria-hidden="true">
+        <span class="fr-options-palette-hint">
+          <kbd>↑</kbd><kbd>↓</kbd>
+          <span>{{ t('uiCraft.optionsPalette.footerNavigate') }}</span>
+        </span>
+        <span class="fr-options-palette-hint">
+          <kbd>↵</kbd>
+          <span>{{ t('uiCraft.optionsPalette.footerSelect') }}</span>
+        </span>
+        <span class="fr-options-palette-hint">
+          <kbd>Esc</kbd>
+          <span>{{ t('uiCraft.optionsPalette.footerClose') }}</span>
+        </span>
+      </footer>
+    </div>
+  </div>
+</template>
+
+<script setup lang="ts">
+import { computed, nextTick, ref, watch } from 'vue';
+import {
+  buildOptionsPaletteGroups,
+  highlightPaletteSegments,
+  type OptionsPaletteGroupId,
+  type OptionsPaletteItem,
+} from '@/src/features/settings/model/optionsCommandPalette';
+import FrBorderBeam from '@/src/ui/components/FrBorderBeam.vue';
+import UiIcon from '@/src/ui/components/UiIcon.vue';
+import { useUiI18n } from '@/src/ui/i18n/useUiI18n';
+import { useModalFocusTrap } from '@/src/ui/useModalFocusTrap';
+
+let instanceCounter = 0;
+
+interface IndexedPaletteEntry {
+  readonly domId: string;
+  readonly flatIndex: number;
+  readonly item: OptionsPaletteItem;
+}
+
+interface IndexedPaletteGroup {
+  readonly id: OptionsPaletteGroupId;
+  readonly entries: IndexedPaletteEntry[];
+}
+
+const props = withDefaults(defineProps<{
+  modelValue: boolean;
+  items: readonly OptionsPaletteItem[];
+  recentIds?: readonly string[];
+}>(), {
+  recentIds: () => [],
+});
+
+const emit = defineEmits<{
+  'update:modelValue': [open: boolean];
+  select: [item: OptionsPaletteItem];
+}>();
+
+const { t } = useUiI18n();
+const instanceId = ++instanceCounter;
+const listboxId = `fr-options-palette-list-${instanceId}`;
+const dialogRef = ref<HTMLElement | null>(null);
+const inputRef = ref<HTMLInputElement | null>(null);
+const listboxRef = ref<HTMLElement | null>(null);
+const searchQuery = ref('');
+const activeIndex = ref(0);
+
+const close = () => {
+  emit('update:modelValue', false);
+};
+
+const { onKeydown: handleDialogKeydown } = useModalFocusTrap({
+  isOpen: () => props.modelValue,
+  dialogRef,
+  initialFocus: () => inputRef.value,
+  onEscape: close,
+  preventScroll: true,
+});
+
+const rawGroups = computed(() =>
+  buildOptionsPaletteGroups(props.items, searchQuery.value, props.recentIds),
+);
+
+const indexedData = computed(() => {
+  const groups: IndexedPaletteGroup[] = [];
+  const flatOptions: IndexedPaletteEntry[] = [];
+  let flatIndex = 0;
+  for (const group of rawGroups.value) {
+    const entries: IndexedPaletteEntry[] = [];
+    for (const item of group.items) {
+      const safeId = item.id.replace(/[^a-zA-Z0-9_-]/gu, '-');
+      const entry: IndexedPaletteEntry = {
+        domId: `fr-options-palette-opt-${instanceId}-${group.id}-${safeId}-${flatIndex}`,
+        flatIndex,
+        item,
+      };
+      entries.push(entry);
+      flatOptions.push(entry);
+      flatIndex += 1;
+    }
+    groups.push({ id: group.id, entries });
+  }
+  return { groups, flatOptions };
+});
+
+const groups = computed(() => indexedData.value.groups);
+const flatOptions = computed(() => indexedData.value.flatOptions);
+
+const activeOptionDomId = computed(() => flatOptions.value[activeIndex.value]?.domId);
+
+const groupHeadingId = (id: OptionsPaletteGroupId) =>
+  `fr-options-palette-group-${instanceId}-${id}`;
+
+const groupLabel = (id: OptionsPaletteGroupId): string => {
+  if (id === 'recent') return t('uiCraft.optionsPalette.groupRecent');
+  if (id === 'quick-actions') return t('uiCraft.optionsPalette.groupQuickActions');
+  return t('uiCraft.optionsPalette.groupSettings');
+};
+
+watch(() => props.modelValue, (open) => {
+  if (open) {
+    searchQuery.value = '';
+    activeIndex.value = 0;
+  }
+});
+
+watch(searchQuery, () => {
+  activeIndex.value = 0;
+});
+
+watch(flatOptions, (list) => {
+  if (activeIndex.value >= list.length) {
+    activeIndex.value = Math.max(0, list.length - 1);
+  }
+});
+
+const scrollActiveIntoView = () => {
+  void nextTick(() => {
+    const domId = activeOptionDomId.value;
+    if (!domId || !listboxRef.value) return;
+    const option = listboxRef.value.querySelector<HTMLElement>(`#${domId}`);
+    option?.scrollIntoView?.({ block: 'nearest' });
+  });
+};
+
+const selectItem = (item: OptionsPaletteItem) => {
+  emit('select', item);
+  emit('update:modelValue', false);
+};
+
+const handleInputKeydown = (event: KeyboardEvent) => {
+  if (event.isComposing) return;
+  const count = flatOptions.value.length;
+  if (event.key === 'ArrowDown') {
+    if (count === 0) return;
+    event.preventDefault();
+    activeIndex.value = (activeIndex.value + 1) % count;
+    scrollActiveIntoView();
+    return;
+  }
+  if (event.key === 'ArrowUp') {
+    if (count === 0) return;
+    event.preventDefault();
+    activeIndex.value = (activeIndex.value - 1 + count) % count;
+    scrollActiveIntoView();
+    return;
+  }
+  if (event.key === 'Home') {
+    if (count === 0) return;
+    event.preventDefault();
+    activeIndex.value = 0;
+    scrollActiveIntoView();
+    return;
+  }
+  if (event.key === 'End') {
+    if (count === 0) return;
+    event.preventDefault();
+    activeIndex.value = count - 1;
+    scrollActiveIntoView();
+    return;
+  }
+  if (event.key === 'Enter') {
+    const current = flatOptions.value[activeIndex.value];
+    if (!current) return;
+    event.preventDefault();
+    selectItem(current.item);
+  }
+};
+</script>
+
+<style scoped>
+.fr-options-palette-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 2100;
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  padding: min(14vh, 112px) 16px 24px;
+  background-color: color-mix(in srgb, var(--fr-color-ink) 32%, transparent);
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
+  animation: fr-palette-fade var(--fr-duration-fast, 160ms) var(--fr-ease-out, cubic-bezier(0.23, 1, 0.32, 1));
+}
+
+.fr-options-palette-panel {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  width: min(620px, 100%);
+  max-height: min(560px, calc(100dvh - 140px));
+  overflow: hidden;
+  border-radius: var(--fr-radius-xl, 16px);
+  border: 1px solid var(--fr-glass-border, var(--fr-color-line));
+  background-color: color-mix(in srgb, var(--fr-color-surface) 95%, transparent);
+  backdrop-filter: blur(18px) saturate(1.4);
+  -webkit-backdrop-filter: blur(18px) saturate(1.4);
+  box-shadow: var(--fr-shadow-lg);
+  color: var(--fr-color-ink);
+  animation: fr-palette-enter var(--fr-duration-normal, 220ms) var(--fr-ease-spring, cubic-bezier(0.22, 1, 0.36, 1));
+}
+
+.fr-options-palette-header {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 14px;
+  border-bottom: 1px solid var(--fr-border-subtle, var(--fr-color-line));
+  transition: border-color var(--fr-duration-instant, 120ms) var(--fr-ease-out, ease);
+}
+
+.fr-options-palette-header:focus-within {
+  border-bottom-color: color-mix(in srgb, var(--fr-color-brand) 55%, var(--fr-border-subtle, var(--fr-color-line)));
+}
+
+.fr-options-palette-search-icon {
+  flex: none;
+  color: var(--fr-color-muted);
+}
+
+.fr-options-palette-input {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 32px;
+  border: 0;
+  outline: 0;
+  background: transparent;
+  color: var(--fr-color-ink);
+  font: inherit;
+  font-size: var(--fr-text-md, 14px);
+  line-height: var(--fr-leading-ui, 1.45);
+}
+
+.fr-options-palette-input::placeholder {
+  color: var(--fr-color-muted);
+}
+
+.fr-options-palette-input:focus-visible {
+  outline: 0;
+}
+
+.fr-options-palette-close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  min-width: 36px;
+  min-height: 26px;
+  padding: 2px 7px;
+  border: 1px solid var(--fr-border-subtle, var(--fr-color-line));
+  border-radius: var(--fr-radius-xs, 6px);
+  background-color: var(--fr-color-surface-soft);
+  color: var(--fr-color-muted);
+  font: inherit;
+  font-size: var(--fr-text-xs, 11px);
+  font-weight: 500;
+  cursor: pointer;
+  transition:
+    background-color var(--fr-duration-instant, 120ms) var(--fr-ease-out, ease),
+    border-color var(--fr-duration-instant, 120ms) var(--fr-ease-out, ease),
+    color var(--fr-duration-instant, 120ms) var(--fr-ease-out, ease);
+}
+
+.fr-options-palette-close:hover {
+  background-color: var(--fr-color-surface-hover);
+  border-color: var(--fr-color-line-strong);
+  color: var(--fr-color-ink);
+}
+
+.fr-options-palette-close:focus-visible {
+  outline: var(--fr-focus-width, 2px) solid var(--fr-focus-color, var(--fr-color-brand-strong));
+  outline-offset: 2px;
+}
+
+.fr-options-palette-close kbd,
+.fr-options-palette-kbd,
+.fr-options-palette-hint kbd {
+  font-family: var(--fr-font-mono, ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace);
+  font-size: var(--fr-text-xs, 11px);
+  font-weight: 500;
+  line-height: 1.2;
+}
+
+.fr-options-palette-list {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 6px;
+  overscroll-behavior: contain;
+}
+
+.fr-options-palette-group + .fr-options-palette-group {
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--fr-border-subtle, var(--fr-color-line));
+}
+
+.fr-options-palette-group-title {
+  margin: 0 0 4px;
+  padding: 2px 10px;
+  color: var(--fr-color-muted);
+  font-size: var(--fr-text-xs, 11px);
+  font-weight: 600;
+  line-height: var(--fr-leading-ui, 1.45);
+  letter-spacing: var(--fr-tracking-label, 0.04em);
+}
+
+.fr-options-palette-option {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  width: 100%;
+  min-height: 42px;
+  padding: 8px 10px;
+  border: 0;
+  border-radius: var(--fr-radius-sm, 8px);
+  background-color: transparent;
+  color: var(--fr-color-ink);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition:
+    background-color var(--fr-duration-micro, 90ms) var(--fr-ease-out, ease),
+    color var(--fr-duration-micro, 90ms) var(--fr-ease-out, ease);
+}
+
+.fr-options-palette-option.is-active,
+.fr-options-palette-option:hover {
+  background-color: var(--fr-color-brand-soft);
+  color: var(--fr-color-brand-strong);
+}
+
+.fr-options-palette-option:focus-visible {
+  outline: var(--fr-focus-width, 2px) solid var(--fr-focus-color, var(--fr-color-brand-strong));
+  outline-offset: -2px;
+}
+
+.fr-options-palette-option-copy {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  gap: 2px;
+}
+
+.fr-options-palette-option-label {
+  font-size: var(--fr-text-base, 13px);
+  font-weight: 500;
+  line-height: var(--fr-leading-ui, 1.45);
+  overflow-wrap: anywhere;
+}
+
+.fr-options-palette-option-desc {
+  color: var(--fr-color-muted);
+  font-size: var(--fr-text-xs, 11px);
+  line-height: var(--fr-leading-ui, 1.4);
+  overflow-wrap: anywhere;
+}
+
+.fr-options-palette-option.is-active .fr-options-palette-option-desc {
+  color: var(--fr-color-brand-on-soft, var(--fr-color-brand-strong));
+}
+
+.fr-options-palette-mark {
+  padding: 0 1px;
+  border-radius: 3px;
+  background-color: color-mix(in srgb, var(--fr-color-brand) 18%, transparent);
+  color: var(--fr-color-brand-strong);
+}
+
+.fr-options-palette-option-meta {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  gap: 6px;
+}
+
+.fr-options-palette-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border-radius: var(--fr-radius-full, 9999px);
+  background-color: var(--fr-color-surface-soft);
+  color: var(--fr-color-muted);
+  font-size: var(--fr-text-xs, 11px);
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+
+.fr-options-palette-kbd {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 6px;
+  border: 1px solid var(--fr-border-subtle, var(--fr-color-line));
+  border-radius: var(--fr-radius-xs, 6px);
+  background-color: var(--fr-color-surface-soft);
+  color: var(--fr-color-muted);
+}
+
+.fr-options-palette-arrow {
+  color: var(--fr-color-muted);
+  opacity: 0.72;
+}
+
+.fr-options-palette-option.is-active .fr-options-palette-arrow {
+  color: var(--fr-color-brand-strong);
+  opacity: 1;
+}
+
+.fr-options-palette-empty {
+  padding: 36px 20px;
+  text-align: center;
+  color: var(--fr-color-muted);
+  font-size: var(--fr-text-base, 13px);
+  line-height: var(--fr-leading-body, 1.6);
+}
+
+.fr-options-palette-footer {
+  display: flex;
+  flex: none;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 14px;
+  padding: 9px 14px;
+  border-top: 1px solid var(--fr-border-subtle, var(--fr-color-line));
+  background-color: color-mix(in srgb, var(--fr-color-surface-soft) 96%, transparent);
+  color: var(--fr-color-muted);
+  font-size: var(--fr-text-xs, 11px);
+}
+
+.fr-options-palette-hint {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.fr-options-palette-hint kbd {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 4px;
+  border: 1px solid var(--fr-border-subtle, var(--fr-color-line));
+  border-radius: 4px;
+  background-color: var(--fr-color-surface);
+  color: var(--fr-color-ink);
+}
+
+@keyframes fr-palette-fade {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes fr-palette-enter {
+  from {
+    opacity: 0;
+    transform: translate3d(0, -6px, 0) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@media (any-pointer: coarse) {
+  .fr-options-palette-close {
+    min-width: 44px;
+    min-height: 44px;
+  }
+  .fr-options-palette-option {
+    min-height: 48px;
+    padding-block: 10px;
+  }
+  .fr-options-palette-input {
+    font-size: 16px;
+  }
+}
+
+@media (forced-colors: active) {
+  .fr-options-palette-panel {
+    background-color: Canvas;
+    border-color: CanvasText;
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+  }
+  .fr-options-palette-option.is-active,
+  .fr-options-palette-option:hover {
+    background-color: Highlight;
+    color: HighlightText;
+  }
+  .fr-options-palette-mark {
+    background-color: Highlight;
+    color: HighlightText;
+  }
+  .fr-options-palette-close {
+    border-color: ButtonText;
+    background-color: ButtonFace;
+    color: ButtonText;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .fr-options-palette-backdrop,
+  .fr-options-palette-panel {
+    animation: none;
+  }
+  .fr-options-palette-header,
+  .fr-options-palette-close,
+  .fr-options-palette-option {
+    transition: none;
+  }
+}
+
+:root[data-reduced-motion="true"] .fr-options-palette-backdrop,
+:root[data-reduced-motion="true"] .fr-options-palette-panel {
+  animation: none;
+}
+
+:root[data-reduced-motion="true"] .fr-options-palette-header,
+:root[data-reduced-motion="true"] .fr-options-palette-close,
+:root[data-reduced-motion="true"] .fr-options-palette-option {
+  transition: none;
+}
+</style>

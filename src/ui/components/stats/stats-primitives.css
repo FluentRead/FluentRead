@@ -180,7 +180,6 @@
   color: var(--brand-strong);
   background: var(--surface);
   box-shadow: var(--fr-shadow-xs);
-  font-weight: 700;
 }
 
 .fr-stats-actions {
@@ -793,7 +792,337 @@ figure.fr-stats-card {
   color: var(--brand-strong);
   background: var(--surface);
   box-shadow: var(--fr-shadow-xs);
+}
+
+.fr-stats-chart-controls {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--fr-space-2);
+}
+
+.fr-stats-chart-stage {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.fr-stats-chart-crosshair {
+  position: absolute;
+  top: 0;
+  bottom: 24px;
+  width: 1px;
+  pointer-events: none;
+  z-index: 2;
+  background-color: color-mix(in srgb, var(--brand) 38%, transparent);
+}
+
+.fr-stats-chart-tooltip {
+  position: absolute;
+  top: 4px;
+  transform: translateX(-50%);
+  z-index: 4;
+  display: grid;
+  gap: 2px;
+  max-width: 220px;
+  padding: 6px 10px;
+  border-radius: var(--fr-radius-sm);
+  color: var(--ink);
+  font-size: var(--fr-text-xs);
+  line-height: 1.4;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+.fr-stats-chart-tooltip strong {
+  color: var(--ink);
   font-weight: 700;
+}
+
+.fr-stats-chart-tooltip span {
+  color: var(--muted);
+}
+
+.fr-stats-chart-bar.is-dimmed .fr-stats-chart-fill {
+  opacity: .44;
+}
+
+@keyframes fr-stats-bar-rise {
+  from {
+    transform: scaleY(0);
+    opacity: .3;
+  }
+  to {
+    transform: scaleY(1);
+    opacity: 1;
+  }
+}
+
+.fr-stats-area-wrap {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-height: 184px;
+}
+
+.fr-stats-area-canvas {
+  position: relative;
+  flex: 1 1 auto;
+  min-height: 160px;
+}
+
+.fr-stats-area-svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+
+.fr-stats-area-gridline {
+  stroke: var(--line);
+  stroke-width: 1;
+}
+
+.fr-stats-area-fill,
+.fr-stats-area-line {
+  animation: fr-stats-area-reveal var(--fr-duration-normal, 220ms) var(--fr-ease-out, cubic-bezier(0.23, 1, 0.32, 1)) both;
+}
+
+@keyframes fr-stats-area-reveal {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+.fr-stats-area-dot {
+  position: absolute;
+  width: 9px;
+  height: 9px;
+  border: 2px solid var(--brand);
+  border-radius: var(--fr-radius-full, 9999px);
+  background: var(--surface);
+  transform: translate(-50%, -50%);
+  pointer-events: none;
+  z-index: 3;
+}
+
+.fr-stats-area-hits {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  z-index: 2;
+}
+
+.fr-stats-area-hits li {
+  min-width: 0;
+}
+
+.fr-stats-area-hit {
+  width: 100%;
+  height: 100%;
+  border-radius: 0;
+  background: transparent;
+}
+
+.fr-stats-area-hit:hover,
+.fr-stats-area-hit.selected {
+  background: transparent;
+  box-shadow: none;
+}
+
+.fr-stats-area-labels {
+  position: relative;
+  display: grid;
+  height: 24px;
+}
+
+.fr-stats-area-labels .fr-stats-chart-label {
+  position: relative;
+  bottom: auto;
+  left: auto;
+  width: auto;
+  transform: none;
+  text-align: center;
+}
+
+.fr-stats-area-labels.fr-stats-chart-plot--dense .fr-stats-chart-label:first-child {
+  text-align: left;
+}
+
+.fr-stats-area-labels.fr-stats-chart-plot--dense .fr-stats-chart-label:last-child {
+  text-align: right;
+}
+
+/* 交互式环形占比图 */
+.fr-stats-donut {
+  display: flex;
+  align-items: center;
+  gap: var(--fr-space-5);
+  min-width: 0;
+}
+
+.fr-stats-donut--inline {
+  justify-content: center;
+}
+
+.fr-stats-donut-stage {
+  position: relative;
+  flex: none;
+  display: grid;
+  place-items: center;
+}
+
+.fr-stats-donut-svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.fr-stats-donut-track {
+  stroke: var(--surface-soft);
+}
+
+.fr-stats-donut-arc {
+  cursor: pointer;
+  outline: none;
+  transition: opacity var(--fr-duration-fast, 160ms) var(--fr-ease-out, cubic-bezier(0.23, 1, 0.32, 1));
+  animation: fr-stats-donut-enter var(--fr-duration-normal, 220ms) var(--fr-ease-spring, cubic-bezier(0.22, 1, 0.36, 1)) both;
+}
+
+@keyframes fr-stats-donut-enter {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+.fr-stats-donut-arc.is-dimmed {
+  opacity: .38;
+}
+
+.fr-stats-donut-arc:focus-visible {
+  outline: var(--fr-focus-width) solid var(--fr-focus-color);
+  outline-offset: 2px;
+}
+
+.fr-stats-donut-center {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  padding: 0 24px;
+  text-align: center;
+  pointer-events: none;
+}
+
+.fr-stats-donut-center-value {
+  color: var(--ink);
+  font-size: var(--fr-text-lg, 18px);
+  font-weight: 700;
+  line-height: 1.2;
+  font-variant-numeric: tabular-nums;
+}
+
+.fr-stats-donut-center-label {
+  max-width: 100%;
+  overflow: hidden;
+  color: var(--muted);
+  font-size: var(--fr-text-xs);
+  line-height: 1.3;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.fr-stats-donut-legend {
+  display: grid;
+  flex: 1 1 auto;
+  gap: 4px;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.fr-stats-donut-legend-btn {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--fr-space-2);
+  width: 100%;
+  min-height: 32px;
+  padding: 4px 8px;
+  border: 1px solid transparent;
+  border-radius: var(--fr-radius-sm);
+  background: transparent;
+  color: var(--ink);
+  font-size: var(--fr-text-sm);
+  text-align: left;
+  cursor: pointer;
+  transition:
+    opacity var(--fr-duration-fast, 160ms) var(--fr-ease-out, cubic-bezier(0.23, 1, 0.32, 1)),
+    background-color var(--fr-duration-fast, 160ms) var(--fr-ease-out, cubic-bezier(0.23, 1, 0.32, 1)),
+    border-color var(--fr-duration-fast, 160ms) var(--fr-ease-out, cubic-bezier(0.23, 1, 0.32, 1));
+}
+
+.fr-stats-donut-legend-btn:hover,
+.fr-stats-donut-legend-btn.is-active {
+  background: var(--surface-soft);
+  border-color: var(--line);
+}
+
+.fr-stats-donut-legend-btn.is-dimmed {
+  opacity: .52;
+}
+
+.fr-stats-donut-dot {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 2px;
+}
+
+.fr-stats-donut-legend-label {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--ink);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.fr-stats-donut-legend-meta {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 8px;
+  flex: none;
+  font-variant-numeric: tabular-nums;
+}
+
+.fr-stats-donut-legend-meta strong {
+  color: var(--ink);
+  font-size: var(--fr-text-sm);
+  font-weight: 600;
+}
+
+.fr-stats-donut-legend-meta small {
+  min-width: 42px;
+  color: var(--muted);
+  font-size: var(--fr-text-xs);
+  text-align: right;
 }
 
 .fr-stats-chart-scale {
@@ -873,6 +1202,7 @@ figure.fr-stats-card {
   overflow: hidden;
   border-radius: 6px 6px 0 0;
   transform-origin: bottom center;
+  animation: fr-stats-bar-rise var(--fr-duration-normal, 220ms) var(--fr-ease-out, cubic-bezier(0.23, 1, 0.32, 1)) both;
   transition: transform var(--fr-duration-normal) var(--fr-ease-out), opacity var(--fr-duration-normal) var(--fr-ease-out);
 }
 
@@ -1600,15 +1930,99 @@ figure.fr-stats-card {
   }
 }
 
+@media (max-width: 640px) {
+  .fr-stats-donut {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .fr-stats-donut-stage {
+    align-self: center;
+  }
+}
+
+@media (forced-colors: active) {
+  .fr-stats-chart-tooltip {
+    background: Canvas;
+    border-color: CanvasText;
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+  }
+
+  .fr-stats-chart-crosshair {
+    background: CanvasText;
+  }
+
+  .fr-stats-donut-legend-btn.is-active {
+    border-color: Highlight;
+  }
+}
+
+@media (any-pointer: coarse) {
+  .fr-stats-donut-legend-btn {
+    min-height: 36px;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .fr-stats-spin,
-  .fr-stats-loader {
+  .fr-stats-loader,
+  .fr-stats-chart-fill,
+  .fr-stats-area-fill,
+  .fr-stats-area-line,
+  .fr-stats-donut-arc {
     animation: none;
   }
 
   .fr-stats-kpi-meter > span,
   .fr-stats-chart-fill,
-  .fr-stats-disclosure-chevron {
+  .fr-stats-disclosure-chevron,
+  .fr-stats-donut-arc,
+  .fr-stats-donut-legend-btn,
+  .fr-stats-select-shell,
+  .fr-stats-range button,
+  .fr-stats-btn,
+  .fr-stats-toggle button,
+  .fr-stats-chart-bar,
+  .fr-stats-hint-trigger,
+  .fr-stats-table--clickable tbody tr,
+  .fr-stats-disclosure-trigger {
     transition: none;
   }
+}
+
+:root[data-reduced-motion="true"] .fr-stats-spin,
+:root[data-reduced-motion="true"] .fr-stats-loader,
+:root[data-reduced-motion="true"] .fr-stats-chart-fill,
+:root[data-reduced-motion="true"] .fr-stats-area-fill,
+:root[data-reduced-motion="true"] .fr-stats-area-line,
+:root[data-reduced-motion="true"] .fr-stats-donut-arc,
+:host([data-reduced-motion="true"]) .fr-stats-spin,
+:host([data-reduced-motion="true"]) .fr-stats-loader,
+:host([data-reduced-motion="true"]) .fr-stats-chart-fill,
+:host([data-reduced-motion="true"]) .fr-stats-area-fill,
+:host([data-reduced-motion="true"]) .fr-stats-area-line,
+:host([data-reduced-motion="true"]) .fr-stats-donut-arc {
+  animation: none;
+}
+
+:root[data-reduced-motion="true"] .fr-stats-kpi-meter > span,
+:root[data-reduced-motion="true"] .fr-stats-chart-fill,
+:root[data-reduced-motion="true"] .fr-stats-disclosure-chevron,
+:root[data-reduced-motion="true"] .fr-stats-donut-arc,
+:root[data-reduced-motion="true"] .fr-stats-donut-legend-btn,
+:root[data-reduced-motion="true"] .fr-stats-select-shell,
+:root[data-reduced-motion="true"] .fr-stats-range button,
+:root[data-reduced-motion="true"] .fr-stats-btn,
+:root[data-reduced-motion="true"] .fr-stats-toggle button,
+:root[data-reduced-motion="true"] .fr-stats-chart-bar,
+:root[data-reduced-motion="true"] .fr-stats-hint-trigger,
+:root[data-reduced-motion="true"] .fr-stats-table--clickable tbody tr,
+:root[data-reduced-motion="true"] .fr-stats-disclosure-trigger,
+:host([data-reduced-motion="true"]) .fr-stats-kpi-meter > span,
+:host([data-reduced-motion="true"]) .fr-stats-chart-fill,
+:host([data-reduced-motion="true"]) .fr-stats-disclosure-chevron,
+:host([data-reduced-motion="true"]) .fr-stats-donut-arc,
+:host([data-reduced-motion="true"]) .fr-stats-donut-legend-btn {
+  transition: none;
 }

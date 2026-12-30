@@ -513,4 +513,41 @@ describe('LearningCenter saved visibility forwarding without an outer getter',()
     expect(h.host.querySelector('.material-display-port')).not.toBeNull();
     expect(h.warnings).toEqual([]);expect(h.clientErrors).toEqual([]);
   })
+  it('positions and hides the sliding GPU tab indicator from active button geometry', async () => {
+    const h = await mountLearning('saved')
+    const tabList = h.host.querySelector<HTMLElement>('.fr-learning-tabs')!
+    const savedBtn = h.host.querySelector<HTMLButtonElement>('button[data-learning-tab="saved"]')!
+    const materialsBtn = h.host.querySelector<HTMLButtonElement>('button[data-learning-tab="materials"]')!
+    const materialsHost = materialsBtn.parentElement!
+    Object.defineProperties(savedBtn, {offsetWidth: {configurable: true, value: 84}, offsetLeft: {configurable: true, value: 4}})
+    Object.defineProperties(savedBtn.parentElement!, {offsetLeft: {configurable: true, value: 20}})
+    Object.defineProperties(materialsBtn, {offsetWidth: {configurable: true, value: 96}, offsetLeft: {configurable: true, value: 120}})
+    Object.defineProperties(materialsHost, {offsetLeft: {configurable: true, value: 30}})
+
+    materialsBtn.click()
+    await h.settle()
+    const indicator = h.host.querySelector<HTMLElement>('.fr-learning-tab-indicator')!
+    expect(tabList.classList.contains('has-tab-indicator')).toBe(true)
+    expect(indicator.getAttribute('style')).toContain('translate3d(150px, 0, 0) scaleX(0.96)')
+
+    // Direct-child button fallback (host === list)
+    tabList.appendChild(savedBtn)
+    await h.choose('saved')
+    await h.settle()
+    expect(indicator.getAttribute('style')).toContain('translate3d(4px, 0, 0) scaleX(0.84)')
+
+    // Zero-width button hides indicator cleanly
+    Object.defineProperty(materialsBtn, 'offsetWidth', {configurable: true, value: 0})
+    materialsBtn.click()
+    await h.settle()
+    expect(tabList.classList.contains('has-tab-indicator')).toBe(false)
+
+    // Missing button branch (?? null) also hides indicator cleanly
+    const origQuery = tabList.querySelector.bind(tabList)
+    tabList.querySelector = () => null
+    await h.choose('saved')
+    await h.settle()
+    expect(tabList.classList.contains('has-tab-indicator')).toBe(false)
+    tabList.querySelector = origQuery
+  })
 })

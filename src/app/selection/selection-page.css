@@ -24,7 +24,7 @@ html, body, #app { box-sizing: border-box; width: 100%; height: 100%; min-width:
 .native-pdf-selection-source p::selection { background: transparent; color: transparent; }
 .native-pdf-selection-card { position: relative; flex: 1; min-height: 0; margin: 0 8px 8px; }
 .native-pdf-selection-card .fr-selection-translator-root { position: absolute !important; inset: 0 !important; width: 100% !important; height: 100% !important; }
-.native-pdf-selection-card .fr-translation-tooltip { position: absolute !important; inset: 0 !important; width: 100% !important; height: 100% !important; max-width: none !important; max-height: none !important; transform: none !important; }
+.native-pdf-selection-card .fr-translation-tooltip { position: absolute !important; inset: 0 !important; width: 100% !important; height: 100% !important; max-width: none !important; max-height: none !important; transform: none !important; background: var(--fr-card-bg); -webkit-backdrop-filter: none; backdrop-filter: none; }
 .native-pdf-selection-page--sidepanel .native-pdf-selection-source { padding: 8px 12px; border-bottom: 1px solid var(--line); }
 .native-pdf-selection-page--sidepanel .native-pdf-selection-card { margin: 0; }
 .native-pdf-selection-page--sidepanel .native-pdf-selection-card .fr-translation-tooltip { border: 0; border-radius: 0; box-shadow: none; }

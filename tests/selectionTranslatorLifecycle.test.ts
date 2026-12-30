@@ -6474,6 +6474,43 @@ describe('Safari WebKit selection positioning, gesture recovery and CSS contract
         expect(css).toMatch(/\.fr-error-state \.fr-recovery-primary\s*\{[^}]*background-color:\s*var\(--fr-color-brand-action\);\s*background-image:\s*var\(--fr-color-brand-action-gradient\)/u);
     });
 
+    it('keeps selection translation panel surfaces high-opacity with reduced-transparency, forced-colors, and native PDF opaque fallbacks', async () => {
+        const {resolve} = await import('node:path');
+        const css = readFileSync(resolve(__dirname, '../src/features/selection-translation/ui/selection-translator.css'), 'utf8');
+        const pdfPageCss = readFileSync(resolve(__dirname, '../src/app/selection/selection-page.css'), 'utf8');
+
+        const glassBgDeclarations = [...css.matchAll(/--fr-card-glass-bg\s*:\s*([^;]+);/gu)].map(match => match[1].trim());
+        expect(glassBgDeclarations.length).toBe(2);
+        for (const declaration of glassBgDeclarations) {
+            expect(declaration).not.toContain('--fr-glass-bg');
+            if (declaration !== 'var(--fr-card-bg)') {
+                const percentMatch = declaration.match(/color-mix\(in srgb,\s*var\(--fr-color-surface\)\s+(\d+)%,\s*transparent\)/u);
+                expect(percentMatch, `unexpected --fr-card-glass-bg: ${declaration}`).not.toBeNull();
+                expect(Number.parseInt(percentMatch![1], 10)).toBeGreaterThanOrEqual(95);
+            }
+        }
+
+        const chromeSelectors = [
+            '.fr-study-navigation',
+            '.fr-card-footer',
+            '.fr-selection-target-search-wrap',
+            '.fr-playing-status',
+        ];
+        for (const selector of chromeSelectors) {
+            const escaped = selector.replace(/\./gu, '\\.');
+            const rule = css.match(new RegExp(`${escaped}\\s*\\{[^}]*\\}`, 'u'))?.[0];
+            expect(rule, `missing rule for ${selector}`).toBeTruthy();
+            expect(rule).not.toContain('82%');
+        }
+
+        expect(css).toMatch(/\.fr-translation-tooltip\s*\{[^}]*-webkit-backdrop-filter:\s*blur\(12px\)\s+saturate\(120%\);\s*backdrop-filter:\s*blur\(12px\)\s+saturate\(120%\);/u);
+        expect(css).toMatch(/\.fr-selection-target-menu\s*\{[^}]*-webkit-backdrop-filter:\s*blur\(12px\)\s+saturate\(120%\);\s*backdrop-filter:\s*blur\(12px\)\s+saturate\(120%\);/u);
+        expect(css).toMatch(/@media\s*\(prefers-reduced-transparency:\s*reduce\)\s*\{[\s\S]*?\.fr-translation-tooltip,\s*\.fr-selection-target-menu\s*\{[^}]*background:\s*var\(--fr-card-bg\);[^}]*-webkit-backdrop-filter:\s*none;\s*backdrop-filter:\s*none;/u);
+        expect(css).toMatch(/@media\s*\(prefers-reduced-transparency:\s*reduce\)\s*\{[\s\S]*?\.fr-study-navigation,\s*\.fr-card-footer,\s*\.fr-selection-target-search-wrap,\s*\.fr-playing-status\s*\{[^}]*background:\s*var\(--fr-card-toolbar\);/u);
+        expect(css).toMatch(/@media\s*\(forced-colors:\s*active\)\s*\{[\s\S]*?\.fr-translation-tooltip,\s*\.fr-selection-target-menu\s*\{[^}]*background:\s*Canvas;[^}]*border-color:\s*CanvasText;[^}]*-webkit-backdrop-filter:\s*none;\s*backdrop-filter:\s*none;/u);
+        expect(pdfPageCss).toMatch(/\.native-pdf-selection-card \.fr-translation-tooltip\s*\{[^}]*background:\s*var\(--fr-card-bg\);[^}]*-webkit-backdrop-filter:\s*none;\s*backdrop-filter:\s*none;/u);
+    });
+
     it('defers ReadingPanel, DictionaryCardTools, safe-area DOM probes, target menu filtering, and idle speech tokenization on cold start', async () => {
         const {resolve} = await import('node:path');
         const source = readFileSync(resolve(__dirname, '../src/features/selection-translation/ui/SelectionTranslator.vue'), 'utf8');

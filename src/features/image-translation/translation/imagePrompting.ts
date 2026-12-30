@@ -28,6 +28,7 @@ export interface ImagePromptPageContext {
     readonly surroundingContext?: string;
     readonly manga?: boolean;
     readonly splitFragments?: boolean;
+    readonly articleProse?: boolean;
 }
 
 export interface TranslationTermPair {
@@ -44,6 +45,9 @@ export interface ImageContextPromptOptions {
 
 export const SPLIT_OCR_FRAGMENT_INSTRUCTION =
     'Some consecutive regions may be split lines or fragments of the same sentence produced by OCR. Use neighboring regions to infer the complete sentence meaning and produce coherent target-language wording across fragments, while keeping each fragment\'s translation aligned to its own slot without merging, reordering, or dropping regions.';
+
+export const ARTICLE_PROSE_COHERENCE_INSTRUCTION =
+    'This image contains multi-paragraph article/post prose. Keep domain terminology consistent across all paragraphs (translating product and component terms naturally in context). Translate relative time expressions accurately (e.g. "2d ago" = 2 days ago, never years; "3h ago" = 3 hours ago). Preserve natural article register, paragraph clarity, and trailing punctuation.';
 
 const EXTRA_RESERVED_TAG_PATTERN = /<\/?(?:image_context|discourse_evidence|subtitle_context)\b[^<>]*>/giu;
 const CONTROL_AND_SPACE_PATTERN = /[\u0000-\u001F\u007F\u3000\s]+/gu;
@@ -85,10 +89,11 @@ export function buildEntityPreservationInstruction(
 ): string {
     const target = sanitizeBoundedText(targetLanguage, 64) || 'the target language';
     const sharedRule = `Keep only code, URLs, inline placeholders, and proper nouns, product names, or brands that have no established ${target} form unchanged inline; translate ordinary words and proper nouns that do have an established ${target} form.`;
+    const technicalRule = 'Preserve filesystem paths (e.g. /path/to/file), subreddit/user handles (r/..., u/..., @...), model/build/feedback IDs (e.g. A3064, 9B47, FB26056705), and URLs verbatim without inserting spaces.';
     if (mode === 'batch') {
-        return `Translate every indexed region in full into ${target}. ${sharedRule} Return only the requested indexed translations with unchanged indices and no explanations or notes.`;
+        return `Translate every indexed region in full into ${target}. ${sharedRule} ${technicalRule} Return only the requested indexed translations with unchanged indices and no explanations or notes.`;
     }
-    return `Translate the region text in full into ${target}. ${sharedRule} Return only the translation with no explanations or notes.`;
+    return `Translate the region text in full into ${target}. ${sharedRule} ${technicalRule} Return only the translation with no explanations or notes.`;
 }
 
 /** 安全清洗并按预算拼接页面标题、图片替代文本、图注与周围正文，与字幕参考一样返回纯结构化文本。 */
@@ -234,6 +239,9 @@ export function buildImageContextPrompt(options: ImageContextPromptOptions = {})
     ];
     if (pageContext?.splitFragments !== false) {
         sections.push(SPLIT_OCR_FRAGMENT_INSTRUCTION);
+    }
+    if (pageContext?.articleProse && !pageContext.manga) {
+        sections.push(ARTICLE_PROSE_COHERENCE_INSTRUCTION);
     }
     const metadata = buildImagePageMetadataBlock(pageContext);
     if (metadata) sections.push(metadata);

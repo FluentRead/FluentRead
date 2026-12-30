@@ -1,9 +1,10 @@
 /**
  * @file src/features/image-translation/ocr/wideLineSplit.ts
  * 文件职责：在识别前将超过 20 倍宽高比或 H=48 后宽于 960px 的超宽文本行按墨迹谷底切分，并提供安全的重叠拼接与增强型伪空格抑制。
- * 主要内容：实现 `splitWideRecognitionLine` 对超宽裁图估算边框主背景色、计算列墨迹投影、优先在零墨或最宽低墨词间谷底切分并附加受上限约束的重叠边距，保证每段缩放后满足 `W <= 960, T <= 120`；实现 `stitchSplitLineTexts` 合并整词与词内字符重叠边界；实现 `pruneEnhancedSpuriousSpaces` 收敛大写单字母拆分（如 `N VIDIA`）与长数字编号拆分（如 `A 0178104K`），同时保留合法英文短语。
+ * 主要内容：实现 `splitWideRecognitionLine` 对超宽裁图估算边框主背景色、计算列墨迹投影、优先在零墨或最宽低墨词间谷底切分并附加受上限约束的重叠边距，保证每段缩放后满足 `W <= 960, T <= 120`；实现 `stitchSplitLineTexts` 合并整词、词内字符与路径/标识符边界处的近似单错重叠；实现 `pruneEnhancedSpuriousSpaces` 收敛大写单字母拆分（如 `N VIDIA`）、长数字编号拆分（如 `A 0178104K`）以及技术标记伪空格，同时保留合法英文短语。
  * 模块边界：纯像素数组与字符串工具，不访问 Canvas、模型、DOM 或 `services/` 模块；仅在超宽行时扫描裁图列墨投影，正常宽度行零扫描直接原框返回。
  */
+import {normalizeTechnicalTokenWhitespace} from '../core/technicalTokens';
 
 export const WIDE_LINE_TARGET_HEIGHT = 48;
 export const WIDE_LINE_MAX_SCALED_WIDTH = 960;
@@ -189,6 +190,25 @@ export function splitWideRecognitionLine(
     return segments;
 }
 
+function isTechnicalJoinToken(token: string): boolean {
+    return token.includes('/') || token.includes('_') || /^[a-z0-9]{8,}$/u.test(token);
+}
+
+function shouldJoinWithoutSpace(left: string, right: string): boolean {
+    const leftTail = left.slice(left.lastIndexOf(' ') + 1);
+    const rightSpaceIndex = right.indexOf(' ');
+    const rightHead = rightSpaceIndex >= 0 ? right.slice(0, rightSpaceIndex) : right;
+    if ((leftTail.endsWith('/') || leftTail.endsWith('_')) && /^[A-Za-z0-9._@+-]/u.test(rightHead)) {
+        return true;
+    }
+    if ((rightHead.startsWith('/') || rightHead.startsWith('_')) && /[A-Za-z0-9._@+-]$/u.test(leftTail)) {
+        return true;
+    }
+    return /^\/[A-Za-z0-9._@+-]+(?:\/[A-Za-z0-9._@+-]+)+$/u.test(leftTail)
+        && /^[a-z][A-Za-z0-9._@+-]*\/[A-Za-z0-9._@+-]/u.test(rightHead)
+        && rightHead.length >= 8;
+}
+
 function mergeOverlappingPair(left: string, right: string): string {
     const leftWords = left.split(/\s+/u);
     const rightWords = right.split(/\s+/u);
@@ -213,10 +233,35 @@ function mergeOverlappingPair(left: string, right: string): string {
             return `${left}${right.slice(len)}`;
         }
     }
+    const leftTail = left.slice(left.lastIndexOf(' ') + 1);
+    const rightSpaceIndex = right.indexOf(' ');
+    const rightHead = rightSpaceIndex >= 0 ? right.slice(0, rightSpaceIndex) : right;
+    if (isTechnicalJoinToken(leftTail) || isTechnicalJoinToken(rightHead)) {
+        const maxFuzzyOverlap = Math.min(leftTail.length, rightHead.length, 48);
+        for (let len = maxFuzzyOverlap; len >= 5; len--) {
+            let mismatches = 0;
+            let mismatchIndex = -1;
+            for (let i = 0; i < len; i++) {
+                if (left[left.length - len + i] !== right[i]) {
+                    mismatches++;
+                    mismatchIndex = i;
+                    if (mismatches > 1) break;
+                }
+            }
+            if (mismatches === 1) {
+                return mismatchIndex >= len / 2
+                    ? `${left.slice(0, -len)}${right}`
+                    : `${left}${right.slice(len)}`;
+            }
+        }
+    }
+    if (shouldJoinWithoutSpace(left, right)) {
+        return `${left}${right}`;
+    }
     return `${left} ${right}`;
 }
 
-/** 按整词重叠与至少 3 字符的词内前缀重叠安全拼接切分后的识别文本。 */
+/** 按整词重叠、词内精确/近似重叠与技术边界安全拼接切分后的识别文本。 */
 export function stitchSplitLineTexts(parts: readonly string[]): string {
     let result = '';
     for (const part of parts) {
@@ -231,11 +276,13 @@ const SPLIT_UPPER_PREFIX_PATTERN = /(?<![A-Za-z0-9])([B-HJ-Z]) ([A-Z]{2,})(?![A-
 const SPLIT_CODE_PREFIX_PATTERN = /(?<![A-Za-z0-9])([A-Z]) (\d{5,}[A-Z0-9]*|\d{3,}[A-Z][A-Z0-9]*)(?![A-Za-z0-9])/gu;
 const SPLIT_CODE_SUFFIX_PATTERN = /(?<![A-Za-z0-9])([A-Z]\d{4,}) ([A-Z])(?![A-Za-z0-9])/gu;
 
-/** 收敛大写单字母拆分（如 `N VIDIA`）与长字母数字编号拆分（如 `A 0178104K`），保留 `AI Model` / `I am` 等合法短语。 */
+/** 收敛大写单字母拆分（如 `N VIDIA`）、长字母数字编号拆分（如 `A 0178104K`）与路径/句柄伪空格，保留 `AI Model` / `I am` 等合法短语。 */
 export function pruneEnhancedSpuriousSpaces(text: string): string {
     if (text.length < 4 || !text.includes(' ')) return text;
-    return text
-        .replace(SPLIT_UPPER_PREFIX_PATTERN, '$1$2')
-        .replace(SPLIT_CODE_PREFIX_PATTERN, '$1$2')
-        .replace(SPLIT_CODE_SUFFIX_PATTERN, '$1$2');
+    return normalizeTechnicalTokenWhitespace(
+        text
+            .replace(SPLIT_UPPER_PREFIX_PATTERN, '$1$2')
+            .replace(SPLIT_CODE_PREFIX_PATTERN, '$1$2')
+            .replace(SPLIT_CODE_SUFFIX_PATTERN, '$1$2'),
+    );
 }

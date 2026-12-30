@@ -7,6 +7,7 @@
 import type {OcrLine} from '@/src/shared/image/types';
 import {numericInformation, numericProtection} from '../core/mangaNumeric';
 import {normalizeMangaSourceText, type MangaOcrItem} from '../core/mangaRegions';
+import {normalizeTechnicalTokenWhitespace} from '../core/technicalTokens';
 
 export type DocumentOcrLayout = 'auto' | 'sparse';
 
@@ -65,7 +66,7 @@ export function normalizeDocumentOcrText(raw: string, language: string): string 
     if (numericInformation(collapsed)) return collapsed;
     // 统一项目符号前缀（●/▪/‣/◦/○ -> • + 单空格），与扫描 PDF 列表解析保持一致且不丢弃符号。
     const bulletNormalized = collapsed.replace(/^([•●▪‣◦○])\s*(.+)$/u, '• $2');
-    return normalizeMangaSourceText(bulletNormalized, language);
+    return normalizeTechnicalTokenWhitespace(normalizeMangaSourceText(bulletNormalized, language));
 }
 
 /**

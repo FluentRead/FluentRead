@@ -1,0 +1,169 @@
+/**
+ * @file src/ui/styles/magic-craft.css
+ * 文件职责：提供 FluentRead 跨页面可选消费的 MagicUI 工艺辅助样式类，统一指针镜面聚光卡片、主操作微光扫过、毛玻璃浮层表面与 GPU 合成层错峰入场效果。
+ * 主要内容：定义 .fr-magic-card 径向高光与边框响应、.fr-shimmer-cta 合成器位移动效扫光、.fr-glass-surface 磨砂透明表面与 .fr-stagger-item 错峰入场关键帧；全量消费 --fr-* 设计令牌且零裸色值，并内置粗指针、强制高对比与系统/应用内双重减少动效守卫。
+ * 模块边界：仅包含按需引入的纯样式工具类与无障碍降级规则，不包含业务选择器、运行时脚本或全局重置规则；Shadow DOM 与扩展页面均可安全导入。
+ */
+
+/* 指针镜面聚光卡片：由 src/ui/motion.ts 的 createMagicSpotlightController 写入 --fr-spot-x / --fr-spot-y 与 data-spot-active。 */
+.fr-magic-card {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  transition:
+    border-color var(--fr-duration-fast, 160ms) var(--fr-ease-out, cubic-bezier(0.23, 1, 0.32, 1)),
+    background-color var(--fr-duration-fast, 160ms) var(--fr-ease-out, cubic-bezier(0.23, 1, 0.32, 1));
+}
+
+.fr-magic-card::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  z-index: 0;
+  opacity: 0;
+  background: radial-gradient(
+    260px circle at var(--fr-spot-x, 50%) var(--fr-spot-y, 50%),
+    var(--fr-spot-color, color-mix(in srgb, var(--fr-color-brand) 12%, transparent)),
+    transparent 65%
+  );
+  transition: opacity var(--fr-duration-normal, 220ms) var(--fr-ease-out, cubic-bezier(0.23, 1, 0.32, 1));
+}
+
+.fr-magic-card > * {
+  position: relative;
+  z-index: 1;
+}
+
+.fr-magic-card[data-spot-active="true"] {
+  border-color: var(--fr-spot-border, color-mix(in srgb, var(--fr-color-brand) 30%, transparent));
+}
+
+.fr-magic-card[data-spot-active="true"]::before {
+  opacity: 1;
+}
+
+/* 主操作微光扫过 CTA：仅通过 GPU transform 与 opacity 驱动高光，不触发布局重排或 box-shadow 过渡。 */
+.fr-shimmer-cta {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+}
+
+.fr-shimmer-cta::after {
+  content: "";
+  position: absolute;
+  inset: -40% auto -40% 0;
+  width: 48%;
+  pointer-events: none;
+  opacity: 0;
+  transform: translate3d(-140%, 0, 0) skewX(-20deg);
+  background: linear-gradient(
+    90deg,
+    transparent,
+    var(--fr-shimmer-sheen, color-mix(in srgb, var(--fr-on-brand) 30%, transparent)),
+    transparent
+  );
+}
+
+.fr-shimmer-cta:hover:not(:disabled)::after,
+.fr-shimmer-cta:focus-visible:not(:disabled)::after {
+  opacity: 1;
+  animation: fr-shimmer-sweep 920ms var(--fr-ease-spring, cubic-bezier(0.22, 1, 0.36, 1)) 1;
+}
+
+@keyframes fr-shimmer-sweep {
+  from {
+    transform: translate3d(-140%, 0, 0) skewX(-20deg);
+  }
+  to {
+    transform: translate3d(340%, 0, 0) skewX(-20deg);
+  }
+}
+
+/* 毛玻璃半透明表面：配合 --fr-glass-bg 与 --fr-glass-border 在亮暗模式下保持清晰轮廓。 */
+.fr-glass-surface {
+  background-color: var(--fr-glass-bg, color-mix(in srgb, var(--fr-color-surface) 82%, transparent));
+  border: 1px solid var(--fr-glass-border, var(--fr-border-subtle));
+  backdrop-filter: blur(14px) saturate(1.4);
+  -webkit-backdrop-filter: blur(14px) saturate(1.4);
+}
+
+/* GPU 合成层错峰入场：消费 --fr-stagger-index * --fr-stagger-step 计算入场延迟。 */
+.fr-stagger-item {
+  animation: fr-stagger-enter var(--fr-duration-normal, 220ms) var(--fr-ease-spring, cubic-bezier(0.22, 1, 0.36, 1)) both;
+  animation-delay: calc(var(--fr-stagger-index, 0) * var(--fr-stagger-step, 28ms));
+}
+
+@keyframes fr-stagger-enter {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 8px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@media (any-pointer: coarse) {
+  .fr-magic-card::before {
+    display: none;
+  }
+  .fr-magic-card[data-spot-active="true"] {
+    border-color: inherit;
+  }
+}
+
+@media (forced-colors: active) {
+  .fr-magic-card::before,
+  .fr-shimmer-cta::after {
+    display: none;
+  }
+  .fr-glass-surface {
+    background-color: Canvas;
+    border-color: CanvasText;
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .fr-magic-card,
+  .fr-magic-card::before {
+    transition: none;
+  }
+  .fr-magic-card::before,
+  .fr-shimmer-cta::after {
+    display: none;
+    animation: none;
+  }
+  .fr-stagger-item {
+    animation: none;
+    opacity: 1;
+    transform: none;
+  }
+}
+
+:root[data-reduced-motion="true"] .fr-magic-card,
+:root[data-reduced-motion="true"] .fr-magic-card::before,
+:host([data-reduced-motion="true"]) .fr-magic-card,
+:host([data-reduced-motion="true"]) .fr-magic-card::before {
+  transition: none;
+}
+
+:root[data-reduced-motion="true"] .fr-magic-card::before,
+:root[data-reduced-motion="true"] .fr-shimmer-cta::after,
+:host([data-reduced-motion="true"]) .fr-magic-card::before,
+:host([data-reduced-motion="true"]) .fr-shimmer-cta::after {
+  display: none;
+  animation: none;
+}
+
+:root[data-reduced-motion="true"] .fr-stagger-item,
+:host([data-reduced-motion="true"]) .fr-stagger-item {
+  animation: none;
+  opacity: 1;
+  transform: none;
+}

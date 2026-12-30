@@ -1697,6 +1697,13 @@ export default defineConfig({
                 'src/features/selection-translation/content/chinesePinyinClient.ts',
                 'src/features/selection-translation/domain/chinesePinyin.ts',
                 'src/features/selection-translation/ui/ChinesePinyinRow.vue',
+                'src/core/i18n/messages/uiCraftV2.ts',
+                'src/ui/components/FrBorderBeam.vue',
+                'src/ui/components/FrFileDropzone.vue',
+                'src/ui/components/FrNumberTicker.vue',
+                'src/ui/components/FrThemeToggle.vue',
+                'src/ui/fileDropzone.ts',
+                'src/ui/motion.ts',
             ],
             exclude: ['**/*.d.ts'],
             thresholds: {

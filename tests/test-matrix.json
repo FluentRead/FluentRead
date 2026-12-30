@@ -814,7 +814,12 @@
       "tests/videoSubtitlePlaybackSettings.test.ts",
       "tests/sameOriginIframeTranslation.test.ts",
       "tests/selectionChinesePinyin.test.ts",
-      "tests/localModelBrokerPerf.test.ts"
+      "tests/localModelBrokerPerf.test.ts",
+      "tests/frFileDropzone.test.ts",
+      "tests/frNumberTickerAndBeam.test.ts",
+      "tests/frThemeToggle.test.ts",
+      "tests/uiCraftV2I18n.test.ts",
+      "tests/uiMotionAndCraft.test.ts"
     ],
     "functional": [
       "tests/affectedTests.test.ts",

@@ -208,6 +208,47 @@
   }
 }
 
+/* MagicUI 动效物理、毛玻璃表面与镜面高光语义 Token（Shadow DOM 宿主隔离版本，与 tokens.css 1:1 对齐）。 */
+:host,
+.fr-shadow-tokens {
+  --fr-ease-spring: cubic-bezier(0.22, 1, 0.36, 1);
+  --fr-ease-bounce: cubic-bezier(0.34, 1.36, 0.64, 1);
+  --fr-stagger-step: 28ms;
+  --fr-glass-bg: rgba(255, 255, 255, 0.82);
+  --fr-glass-border: rgba(15, 23, 42, 0.08);
+  --fr-spot-color: rgba(239, 71, 118, 0.11);
+  --fr-spot-border: rgba(239, 71, 118, 0.28);
+  --fr-shimmer-sheen: rgba(255, 255, 255, 0.34);
+  --fr-beam-from: var(--fr-color-brand);
+  --fr-beam-to: #ff9ec0;
+}
+
+:host([data-theme="dark"]),
+:host(.fr-dark-theme),
+.fr-shadow-tokens[data-theme="dark"],
+.fr-shadow-tokens.fr-dark-theme {
+  --fr-glass-bg: rgba(28, 32, 40, 0.82);
+  --fr-glass-border: rgba(255, 255, 255, 0.10);
+  --fr-spot-color: rgba(244, 101, 144, 0.16);
+  --fr-spot-border: rgba(244, 101, 144, 0.34);
+  --fr-shimmer-sheen: rgba(255, 255, 255, 0.26);
+  --fr-beam-from: var(--fr-color-brand);
+  --fr-beam-to: #ff85ab;
+}
+
+@media (prefers-color-scheme: dark) {
+  :host([data-theme="auto"]),
+  .fr-shadow-tokens[data-theme="auto"] {
+    --fr-glass-bg: rgba(28, 32, 40, 0.82);
+    --fr-glass-border: rgba(255, 255, 255, 0.10);
+    --fr-spot-color: rgba(244, 101, 144, 0.16);
+    --fr-spot-border: rgba(244, 101, 144, 0.34);
+    --fr-shimmer-sheen: rgba(255, 255, 255, 0.26);
+    --fr-beam-from: var(--fr-color-brand);
+    --fr-beam-to: #ff85ab;
+  }
+}
+
 /* 全局双重减少动效守卫（Shadow DOM 宿主隔离版本） */
 @media (prefers-reduced-motion: reduce) {
   :host,

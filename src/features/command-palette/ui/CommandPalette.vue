@@ -474,7 +474,7 @@ defineExpose({
   overflow: hidden;
   border-radius: var(--fr-radius-xl, 16px);
   border: 1px solid var(--fr-glass-border, var(--fr-color-line));
-  background: var(--fr-glass-bg, var(--fr-color-surface));
+  background: color-mix(in srgb, var(--fr-color-surface) 94%, transparent);
   backdrop-filter: blur(16px) saturate(140%);
   -webkit-backdrop-filter: blur(16px) saturate(140%);
   color: var(--fr-color-ink);
@@ -757,7 +757,7 @@ defineExpose({
 .fr-palette-footer {
   padding: 8px 14px;
   border-top: 1px solid var(--fr-border-subtle, var(--fr-color-line));
-  background: color-mix(in srgb, var(--fr-color-surface-soft) 72%, transparent);
+  background: color-mix(in srgb, var(--fr-color-surface-soft) 92%, transparent);
   color: var(--fr-color-muted);
   font-size: 11px;
 }
@@ -789,7 +789,7 @@ defineExpose({
 }
 
 .fr-palette-backdrop.fr-palette-dark .fr-palette-dialog {
-  background: var(--fr-glass-bg, var(--fr-color-surface));
+  background: color-mix(in srgb, var(--fr-color-surface) 94%, transparent);
   border-color: var(--fr-glass-border, var(--fr-color-line));
   color: var(--fr-color-ink);
 }

@@ -337,9 +337,9 @@ const handleInputKeydown = (event: KeyboardEvent) => {
   overflow: hidden;
   border-radius: var(--fr-radius-xl, 16px);
   border: 1px solid var(--fr-glass-border, var(--fr-color-line));
-  background-color: var(--fr-glass-bg, color-mix(in srgb, var(--fr-color-surface) 88%, transparent));
-  backdrop-filter: blur(16px) saturate(1.4);
-  -webkit-backdrop-filter: blur(16px) saturate(1.4);
+  background-color: color-mix(in srgb, var(--fr-color-surface) 95%, transparent);
+  backdrop-filter: blur(18px) saturate(1.4);
+  -webkit-backdrop-filter: blur(18px) saturate(1.4);
   box-shadow: var(--fr-shadow-lg);
   color: var(--fr-color-ink);
   animation: fr-palette-enter var(--fr-duration-normal, 220ms) var(--fr-ease-spring, cubic-bezier(0.22, 1, 0.36, 1));
@@ -347,10 +347,16 @@ const handleInputKeydown = (event: KeyboardEvent) => {
 
 .fr-options-palette-header {
   display: flex;
+  flex: none;
   align-items: center;
   gap: 10px;
   padding: 12px 14px;
   border-bottom: 1px solid var(--fr-border-subtle, var(--fr-color-line));
+  transition: border-color var(--fr-duration-instant, 120ms) var(--fr-ease-out, ease);
+}
+
+.fr-options-palette-header:focus-within {
+  border-bottom-color: color-mix(in srgb, var(--fr-color-brand) 55%, var(--fr-border-subtle, var(--fr-color-line)));
 }
 
 .fr-options-palette-search-icon {
@@ -376,9 +382,7 @@ const handleInputKeydown = (event: KeyboardEvent) => {
 }
 
 .fr-options-palette-input:focus-visible {
-  outline: var(--fr-focus-width, 2px) solid var(--fr-focus-color, var(--fr-color-brand-strong));
-  outline-offset: 2px;
-  border-radius: var(--fr-radius-xs, 6px);
+  outline: 0;
 }
 
 .fr-options-palette-close {
@@ -559,12 +563,13 @@ const handleInputKeydown = (event: KeyboardEvent) => {
 
 .fr-options-palette-footer {
   display: flex;
+  flex: none;
   align-items: center;
   flex-wrap: wrap;
   gap: 14px;
   padding: 9px 14px;
   border-top: 1px solid var(--fr-border-subtle, var(--fr-color-line));
-  background-color: color-mix(in srgb, var(--fr-color-surface-soft) 72%, transparent);
+  background-color: color-mix(in srgb, var(--fr-color-surface-soft) 96%, transparent);
   color: var(--fr-color-muted);
   font-size: var(--fr-text-xs, 11px);
 }
@@ -650,6 +655,7 @@ const handleInputKeydown = (event: KeyboardEvent) => {
   .fr-options-palette-panel {
     animation: none;
   }
+  .fr-options-palette-header,
   .fr-options-palette-close,
   .fr-options-palette-option {
     transition: none;
@@ -661,6 +667,7 @@ const handleInputKeydown = (event: KeyboardEvent) => {
   animation: none;
 }
 
+:root[data-reduced-motion="true"] .fr-options-palette-header,
 :root[data-reduced-motion="true"] .fr-options-palette-close,
 :root[data-reduced-motion="true"] .fr-options-palette-option {
   transition: none;

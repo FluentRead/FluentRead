@@ -90,6 +90,8 @@
         <StatsKpiCard
           :label="t('translationStats.card.requests')"
           :value="formatNumber(totals.requestCount)"
+          :numeric-value="totals.requestCount"
+          :format-value="formatNumber"
           icon="activity"
           tone="brand"
           :meter="totals.successRate"
@@ -129,6 +131,8 @@
         <StatsKpiCard
           :label="t('translationStats.card.volume')"
           :value="formatCompact(totals.sourceChars)"
+          :numeric-value="totals.sourceChars"
+          :format-value="formatCompact"
           :unit="t('translationStats.unit.chars')"
           icon="file-text"
           tone="indigo"
@@ -146,6 +150,8 @@
         <StatsKpiCard
           :label="t('translationStats.card.latency')"
           :value="formatDuration(totals.averageDurationMs)"
+          :numeric-value="totals.averageDurationMs"
+          :format-value="formatDuration"
           icon="clock"
           tone="amber"
           :hint="t('translationStats.card.latencyHint')"
@@ -159,6 +165,8 @@
         <StatsKpiCard
           :label="t('translationStats.card.reuse')"
           :value="formatPercent(totals.reuseRate)"
+          :numeric-value="totals.reuseRate"
+          :format-value="formatPercent"
           icon="zap"
           tone="teal"
         >
@@ -185,31 +193,51 @@
       </div>
 
       <div v-else class="fr-stats-section-stack">
-        <StatsTrendChart
-          :title="t('translationStats.trend.title')"
-          :granularity-label="trendScaleLabel"
-          :metrics="trendMetricOptions"
-          :metric="trendMetric"
-          :metric-toggle-aria-label="t('translationStats.aria.trendMetric')"
-          :maximum-label="trendMaximumLabel"
-          :empty-label="t('translationStats.trend.empty')"
-          :bar-tone="trendBarTone"
-          :bars="chartBars"
-          :active-key="inspectedBar?.key || ''"
-          :legend="chartLegend"
-          @update:metric="trendMetric = $event as TranslationStatsTrendMetric"
-          @select="selectedBarKey = $event"
-        >
-          <template v-if="inspectedBar" #readout>
-            <strong>{{ inspectedBar.label }}</strong>
-            <span>{{ t('translationStats.trend.requests', {count: formatNumber(inspectedBar.totals.requestCount)}) }}</span>
-            <span v-if="inspectedBar.totals.failed > 0" class="fr-stats-kpi-alert">
-              {{ t('translationStats.trend.failed', {count: formatNumber(inspectedBar.totals.failed)}) }}
-            </span>
-            <span>{{ t('translationStats.trend.latency', {value: formatDuration(inspectedBar.totals.averageDurationMs)}) }}</span>
-            <span>{{ t('translationStats.charsValue', {value: formatNumber(inspectedBar.totals.sourceChars)}) }}</span>
-          </template>
-        </StatsTrendChart>
+        <div class="stats-overview-grid">
+          <StatsTrendChart
+            :title="t('translationStats.trend.title')"
+            :granularity-label="trendScaleLabel"
+            :metrics="trendMetricOptions"
+            :metric="trendMetric"
+            :metric-toggle-aria-label="t('translationStats.aria.trendMetric')"
+            :maximum-label="trendMaximumLabel"
+            :empty-label="t('translationStats.trend.empty')"
+            :bar-tone="trendBarTone"
+            :bars="chartBars"
+            :active-key="inspectedBar?.key || ''"
+            :legend="chartLegend"
+            @update:metric="trendMetric = $event as TranslationStatsTrendMetric"
+            @select="selectedBarKey = $event"
+          >
+            <template v-if="inspectedBar" #readout>
+              <strong>{{ inspectedBar.label }}</strong>
+              <span>{{ t('translationStats.trend.requests', {count: formatNumber(inspectedBar.totals.requestCount)}) }}</span>
+              <span v-if="inspectedBar.totals.failed > 0" class="fr-stats-kpi-alert">
+                {{ t('translationStats.trend.failed', {count: formatNumber(inspectedBar.totals.failed)}) }}
+              </span>
+              <span>{{ t('translationStats.trend.latency', {value: formatDuration(inspectedBar.totals.averageDurationMs)}) }}</span>
+              <span>{{ t('translationStats.charsValue', {value: formatNumber(inspectedBar.totals.sourceChars)}) }}</span>
+            </template>
+          </StatsTrendChart>
+
+          <section class="fr-stats-card stats-share-card" :aria-label="t('uiCraft.stats.serviceShareAria')">
+            <header class="fr-stats-section-header">
+              <div class="fr-stats-section-heading">
+                <UiIcon name="pie-chart" :size="16" />
+                <strong>{{ t('uiCraft.stats.serviceShareTitle') }}</strong>
+              </div>
+            </header>
+            <StatsDonutChart
+              :slices="serviceShareSlices"
+              :aria-label="t('uiCraft.stats.serviceShareAria')"
+              :total-label="t('uiCraft.stats.donutTotal')"
+              :active-key="selectedService"
+              :format-value="formatNumber"
+              :format-share="formatPercent"
+              @select="selectServiceShareSlice"
+            />
+          </section>
+        </div>
 
         <TranslationServiceTable
           :services="snapshot.services"
@@ -287,11 +315,14 @@ import ServiceIcon from '@/src/ui/components/ServiceIcon.vue'
 import {
   createStatsBackgroundInertController,
   StatsDisclosureCard,
+  StatsDonutChart,
   StatsInfoHint,
   StatsKpiCard,
   StatsResetDialog,
   StatsToolbar,
   StatsTrendChart,
+  type StatsChartTone,
+  type StatsDonutSlice,
   type StatsRangeOption,
   type StatsTrendBarItem,
   type StatsTrendLegendItem,
@@ -439,6 +470,34 @@ const chartLegend = computed<StatsTrendLegendItem[]>(() => {
   if (totals.value.cancelled > 0) items.push({key: 'cancelled', label: t('translationStats.trend.segment.cancelled'), tone: 'neutral'})
   return items.length > 1 ? items : []
 })
+
+const shareTones: readonly StatsChartTone[] = ['brand', 'indigo', 'teal', 'amber', 'neutral']
+const serviceShareSlices = computed<StatsDonutSlice[]>(() => {
+  const counts = new Map<string, number>()
+  for (const row of snapshot.value?.services ?? []) {
+    if (row.requestCount <= 0) continue
+    counts.set(row.serviceId, (counts.get(row.serviceId) ?? 0) + row.requestCount)
+  }
+  const sorted = [...counts.entries()].sort((left, right) => right[1] - left[1])
+  return sorted.slice(0, 5).map(([serviceId, count], index) => ({
+    key: serviceId,
+    label: serviceLabel(serviceId),
+    value: count,
+    formattedValue: formatNumber(count),
+    tone: shareTones[index % shareTones.length],
+  }))
+})
+
+function selectServiceShareSlice(serviceId: string): void {
+  if (!serviceId) return
+  if (selectedService.value === serviceId) {
+    selectedService.value = ''
+    selectedModel.value = ALL_MODELS
+  } else {
+    selectedService.value = serviceId
+    selectedModel.value = ALL_MODELS
+  }
+}
 
 const errorRows = computed(() => buildErrorKindRows(totals.value.errorKinds))
 const failureReasonsAriaLabel = computed(() => {

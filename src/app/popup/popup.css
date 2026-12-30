@@ -9,6 +9,7 @@
  * 顶部入口：侧边栏使用紧凑图标及悬停提示，赞助位于设置左侧并展示图标与短文案，侧边栏不再占用翻译卡片的独立行，触屏仍保留命中面积。
  */
 @import "../../ui/styles/feedback.css";
+@import "../../ui/styles/magic-craft.css";
 /* Popup 页面样式消费 tokens.css 共享语义变量，避免跨页面色板和暗色画布漂移。 */
 :root {
   font-family: var(--interface-font-family, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif);
@@ -143,7 +144,14 @@ h2 { margin-bottom: 0; font-size: var(--fr-text-lg, 15px); line-height: var(--fr
   background: transparent; color: var(--muted); cursor: pointer;
   transition: color var(--fr-duration-instant, 120ms) var(--fr-ease-out, ease), background-color var(--fr-duration-instant, 120ms) var(--fr-ease-out, ease), border-color var(--fr-duration-instant, 120ms) var(--fr-ease-out, ease), transform var(--fr-duration-instant, 120ms) var(--fr-ease-out, ease);
 }
-.language-swap-button svg { width: 15px; height: 15px; display: block; }
+.language-swap-button svg { width: 15px; height: 15px; display: block; transition: transform var(--fr-duration-normal, 220ms) var(--fr-ease-spring, cubic-bezier(0.22, 1, 0.36, 1)); }
+.language-swap-button.is-swapping svg { transform: rotate(180deg); }
+@media (prefers-reduced-motion: reduce) {
+  .language-swap-button svg { transition: none; }
+  .language-swap-button.is-swapping svg { transform: none; }
+}
+:root[data-reduced-motion="true"] .language-swap-button svg { transition: none; }
+:root[data-reduced-motion="true"] .language-swap-button.is-swapping svg { transform: none; }
 .language-swap-button:hover:not(:disabled) {
   color: var(--brand-strong);
   border-color: color-mix(in srgb, var(--brand) 34%, var(--line));
@@ -153,6 +161,7 @@ h2 { margin-bottom: 0; font-size: var(--fr-text-lg, 15px); line-height: var(--fr
 .language-swap-button:disabled { opacity: .45; cursor: not-allowed; }
 
 .translate-button {
+  position: relative;
   display: flex; flex: 1 1 auto; align-items: center; justify-content: center; gap: 6px; min-width: 0; min-height: 40px; height: auto; padding: 6px 10px;
   overflow: hidden; -webkit-appearance: none; appearance: none; border: 1px solid transparent; border-radius: var(--fr-control-radius, 8px); color: var(--fr-on-brand, white);
   background-color: var(--fr-color-brand-action, var(--brand-strong));
@@ -198,6 +207,26 @@ h2 { margin-bottom: 0; font-size: var(--fr-text-lg, 15px); line-height: var(--fr
 .site-rule-button.global-enabled { border-color: color-mix(in srgb, var(--brand) 42%, var(--line)); color: var(--brand-strong); background: var(--brand-soft); }
 .site-rule-button.enabled > i,
 .site-rule-button.global-enabled > i { background: var(--brand-strong); box-shadow: none; }
+.site-rule-button:is(.enabled, .global-enabled) > i:not(.site-rule-saving):not(.site-rule-paused) { position: relative; }
+.site-rule-button:is(.enabled, .global-enabled) > i:not(.site-rule-saving):not(.site-rule-paused)::after {
+  content: "";
+  position: absolute;
+  inset: -2px;
+  border-radius: var(--fr-radius-full, 9999px);
+  border: 1.5px solid var(--fr-success-indicator, currentColor);
+  opacity: 0;
+  transform: scale(0.75);
+  pointer-events: none;
+  animation: fr-site-dot-pulse 2400ms var(--fr-ease-out, cubic-bezier(0.23, 1, 0.32, 1)) infinite;
+}
+@keyframes fr-site-dot-pulse {
+  0% { opacity: 0.55; transform: scale(0.75); }
+  70%, 100% { opacity: 0; transform: scale(1.55); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .site-rule-button:is(.enabled, .global-enabled) > i:not(.site-rule-saving):not(.site-rule-paused)::after { animation: none; display: none; }
+}
+:root[data-reduced-motion="true"] .site-rule-button:is(.enabled, .global-enabled) > i:not(.site-rule-saving):not(.site-rule-paused)::after { animation: none; display: none; }
 .site-rule-button.is-paused {
   border-style: dashed; border-color: var(--fr-color-line-strong, var(--line)); color: var(--muted); background: var(--surface-soft);
 }
@@ -639,8 +668,12 @@ footer > button { justify-self: end; }
 /* 同排操作保持紧凑高度；短标题合并快捷键，完整用途和长组合由按钮提示呈现。 */
 :root .popup-shell[data-interface-skin] .translate-action { --diagnostic-space: 36px; --diagnostic-color: var(--skin-action-text, var(--fr-on-brand, white)); position: relative; display: flex; flex-wrap: nowrap; align-items: stretch; gap: 6px; margin-top: 8px; }
 :root[data-popup-root] .popup-shell[data-interface-skin] .translate-action.is-translated { --diagnostic-color: var(--skin-action-translated-text, var(--brand-strong)); }
+:root[data-popup-root][data-interface-skin-kind="craft"] .popup-shell .fr-magic-card {
+  --fr-spot-color: color-mix(in srgb, var(--skin-brand, var(--fr-color-brand)) 12%, transparent);
+  --fr-spot-border: color-mix(in srgb, var(--skin-brand, var(--fr-color-brand)) 30%, transparent);
+}
 :root .popup-shell[data-interface-skin] .translate-action > .translate-button {
-  display: flex; flex: 1 1 0; flex-wrap: nowrap; align-items: center; min-width: 0; min-height: var(--skin-action-height, 42px); height: auto; padding: 6px var(--diagnostic-space); overflow: visible;
+  position: relative; display: flex; flex: 1 1 0; flex-wrap: nowrap; align-items: center; min-width: 0; min-height: var(--skin-action-height, 42px); height: auto; padding: 6px var(--diagnostic-space); overflow: hidden;
 }
 :root .popup-shell[data-interface-skin] .translate-action .translate-label {
   flex: 0 1 auto; min-width: 0; overflow: visible; text-overflow: clip; white-space: nowrap; line-height: 1.35;

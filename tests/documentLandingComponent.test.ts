@@ -394,7 +394,7 @@ describe('document-translation index lazy loaders and DocumentLanding component'
         drop.props.onDrop({preventDefault() {}, dataTransfer: {files: [droppedFile]}});
         drop.props.onDrop({preventDefault() {}});
 
-        find(root, n => n.props.class === 'doc-landing-cta')!.props.onClick({stopPropagation() {}});
+        find(root, n => String(n.props.class ?? '').split(/\s+/).includes('doc-landing-cta'))!.props.onClick({stopPropagation() {}});
 
         // Samples wrapper stopPropagation + open -> pick -> close
         find(root, n => n.props.class === 'doc-landing-samples')!.props.onClick({stopPropagation() {}});

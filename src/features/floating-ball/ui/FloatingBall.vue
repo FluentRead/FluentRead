@@ -977,7 +977,7 @@ watch(() => presentation.value.toolsDisplay, () => {
   user-select: none;
   pointer-events: none;
   transform: translate3d(var(--fr-drag-x, var(--fr-ball-x)), var(--fr-drag-y, var(--fr-ball-y)), 0);
-  transition: transform 180ms var(--fr-ease-out, cubic-bezier(0.23, 1, 0.32, 1));
+  transition: transform 200ms var(--fr-ease-spring, cubic-bezier(0.22, 1, 0.36, 1));
 }
 
 .fr-floating-ball[data-theme="dark"] {
@@ -1030,7 +1030,10 @@ watch(() => presentation.value.toolsDisplay, () => {
 .fr-floating-ball .floating-ball-hide-panel {
   box-sizing: border-box;
   background-color: var(--fr-surface);
-  box-shadow: inset 0 0 0 1px var(--fr-border), var(--fr-shadow);
+  box-shadow:
+    inset 0 0 0 1px var(--fr-border),
+    inset 0 0.5px 0 var(--fr-shimmer-sheen, rgba(255, 255, 255, 0.24)),
+    var(--fr-shadow);
 }
 
 .fr-floating-ball :is(.floating-ball-main, .floating-ball-manga) {
@@ -1041,7 +1044,13 @@ watch(() => presentation.value.toolsDisplay, () => {
   isolation: isolate;
   opacity: var(--fr-ball-collapsed-opacity);
   pointer-events: auto;
-  transition: opacity var(--fr-duration-instant, 120ms) var(--fr-ease-out, cubic-bezier(0.23, 1, 0.32, 1));
+  transition:
+    opacity var(--fr-duration-instant, 120ms) var(--fr-ease-out, cubic-bezier(0.23, 1, 0.32, 1)),
+    transform var(--fr-duration-instant, 120ms) var(--fr-ease-bounce, cubic-bezier(0.34, 1.36, 0.64, 1));
+}
+
+.fr-floating-ball :is(.floating-ball-main, .floating-ball-manga, .floating-ball-tool):active:not(:disabled) {
+  transform: scale(0.94);
 }
 
 .floating-ball-main {
@@ -1062,7 +1071,10 @@ watch(() => presentation.value.toolsDisplay, () => {
   inset: var(--fr-face-inset);
   border-radius: 11px;
   background: var(--fr-surface);
-  box-shadow: inset 0 0 0 1px var(--fr-border), var(--fr-shadow);
+  box-shadow:
+    inset 0 0 0 1px var(--fr-border),
+    inset 0 0.5px 0 var(--fr-shimmer-sheen, rgba(255, 255, 255, 0.28)),
+    var(--fr-shadow);
   opacity: 0;
   pointer-events: none;
   transition: opacity var(--fr-duration-instant, 120ms) var(--fr-ease-out, cubic-bezier(0.23, 1, 0.32, 1));
@@ -1152,7 +1164,7 @@ watch(() => presentation.value.toolsDisplay, () => {
   gap: var(--fr-tool-gap);
   opacity: 0;
   visibility: hidden;
-  transition: opacity var(--fr-duration-fast, 160ms) var(--fr-ease-out, cubic-bezier(0.23, 1, 0.32, 1)), visibility 0s linear var(--fr-duration-fast, 160ms);
+  transition: opacity var(--fr-duration-fast, 160ms) var(--fr-ease-spring, cubic-bezier(0.22, 1, 0.36, 1)), visibility 0s linear var(--fr-duration-fast, 160ms);
 }
 
 .floating-ball-tools.is-scrollable {
@@ -1181,6 +1193,7 @@ watch(() => presentation.value.toolsDisplay, () => {
   width: var(--fr-tool-size);
   height: var(--fr-tool-size);
   border-radius: 10px;
+  transition: transform var(--fr-duration-instant, 120ms) var(--fr-ease-bounce, cubic-bezier(0.34, 1.36, 0.64, 1));
 }
 
 .floating-ball-tool:disabled {
@@ -1344,6 +1357,27 @@ watch(() => presentation.value.toolsDisplay, () => {
 
 @media (prefers-reduced-motion: reduce) {
   .fr-floating-ball, .fr-floating-ball *, .fr-floating-ball button::before { transition: none !important; }
+  .fr-floating-ball :is(.floating-ball-main, .floating-ball-manga, .floating-ball-tool):active:not(:disabled) { transform: none; }
   .manga-progress { animation: none; border-style: dotted; }
+}
+
+:root[data-reduced-motion="true"] .fr-floating-ball,
+:root[data-reduced-motion="true"] .fr-floating-ball *,
+:root[data-reduced-motion="true"] .fr-floating-ball button::before,
+:host([data-reduced-motion="true"]) .fr-floating-ball,
+:host([data-reduced-motion="true"]) .fr-floating-ball *,
+:host([data-reduced-motion="true"]) .fr-floating-ball button::before {
+  transition: none !important;
+}
+
+:root[data-reduced-motion="true"] .fr-floating-ball :is(.floating-ball-main, .floating-ball-manga, .floating-ball-tool):active:not(:disabled),
+:host([data-reduced-motion="true"]) .fr-floating-ball :is(.floating-ball-main, .floating-ball-manga, .floating-ball-tool):active:not(:disabled) {
+  transform: none;
+}
+
+:root[data-reduced-motion="true"] .manga-progress,
+:host([data-reduced-motion="true"]) .manga-progress {
+  animation: none;
+  border-style: dotted;
 }
 </style>

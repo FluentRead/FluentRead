@@ -26,6 +26,16 @@
           @keydown.esc="query = ''"
           @keydown.down="focusSearchResult"
         />
+        <button
+          type="button"
+          class="search-cmdk-trigger"
+          data-testid="options-cmdk-trigger"
+          :aria-label="t('uiCraft.optionsPalette.triggerHint')"
+          :title="t('uiCraft.optionsPalette.triggerHint')"
+          @click.stop.prevent="openCommandPalette"
+        >
+          <kbd>{{ commandPaletteShortcutLabel }}</kbd>
+        </button>
       </label>
 
       <nav ref="navigationElement" :aria-label="t('options.navLabel')">
@@ -63,6 +73,13 @@
           <span>{{ t('settingsUx.modified.button') }}</span>
           <span class="modified-summary-badge" data-testid="modified-settings-badge">{{ modifiedSettingsCount }}</span>
         </button>
+        <FrThemeToggle
+          :mode="themeMode"
+          :is-dark="isDarkTheme"
+          size="sm"
+          data-testid="options-theme-toggle"
+          @toggle="updateThemeMode"
+        />
       </div>
       <select class="mobile-settings-navigation" :value="activeSection" :aria-label="t('options.navLabel')" @change="selectSection(($event.target as HTMLSelectElement).value)">
         <optgroup v-for="group in localizedNavigationGroups" :key="group.label" :label="group.label">
@@ -132,7 +149,7 @@
             </div>
           </header>
           <div class="about-grid" :class="{ 'about-grid-single': !sponsorEnabled }">
-            <section class="about-panel about-links-panel" :aria-label="t('options.aboutLearnMore')">
+            <section ref="aboutLinksPanelEl" class="about-panel about-links-panel fr-magic-card" :aria-label="t('options.aboutLearnMore')">
               <h3>{{ t('options.aboutLearnMore') }}</h3>
               <p class="about-panel-description">{{ t('options.aboutLinksDescription') }}</p>
               <div class="about-links">
@@ -155,7 +172,7 @@
                 </button>
               </div>
             </section>
-            <article v-if="sponsorEnabled" class="about-panel about-support-panel">
+            <article v-if="sponsorEnabled" ref="aboutSupportPanelEl" class="about-panel about-support-panel fr-magic-card">
               <h3>{{ t('popup.donationTitle') }}</h3>
               <p class="about-panel-description">{{ t('options.aboutThanks') }}</p>
               <div class="about-support-options">
@@ -218,6 +235,12 @@
       :config-snapshot="configSnapshot"
       @navigate="navigateFromModifiedSummary"
     />
+    <OptionsCommandPalette
+      v-model="commandPaletteOpen"
+      :items="commandPaletteItems"
+      :recent-ids="recentPaletteIds"
+      @select="onSelectPaletteItem"
+    />
   </div>
 </template>
 
@@ -227,8 +250,18 @@ ensureAppUiPortsRegistered()
 </script>
 
 <script setup lang="ts">
+import '@/src/ui/styles/magic-craft.css'
 import '@/src/features/settings/ui/components/settings-navigation.css'
+import FrThemeToggle, {type ThemeToggleMode} from '@/src/ui/components/FrThemeToggle.vue'
+import OptionsCommandPalette from '@/src/features/settings/ui/components/OptionsCommandPalette.vue'
 import UiIcon from '@/src/ui/components/UiIcon.vue'
+import {useMagicSpotlight} from '@/src/ui/motion'
+import {
+  readRecentPaletteIds,
+  recordRecentPaletteId,
+  shouldIgnorePaletteShortcut,
+  type OptionsPaletteItem,
+} from '@/src/features/settings/model/optionsCommandPalette'
 import {getSupportImageUrl, getContactImageUrl} from './aboutImages'
 import {
   SETTINGS_TABBED_SECTION_IDS,
@@ -254,6 +287,7 @@ import {useUiI18n} from '@/src/ui/i18n'
 import {
   config as runtimeConfig,
   configReady,
+  requestConfigPatch,
   subscribeConfig,
 } from '@/src/services/config/store'
 import {applyInterfaceFont, applyInterfaceReducedMotion, applyInterfaceTheme, registerInterfaceAppearanceRoot} from '@/src/ui/interfaceAppearance'
@@ -419,11 +453,13 @@ const hasSectionAnchors = ref(false)
 const sectionNavigationElement = ref<{cancelPendingAnchor: () => void; highlightAnchor: (id: string) => void} | null>(null)
 const mobileNavigationMedia = window.matchMedia('(max-width: 700px)')
 const systemThemeMedia = window.matchMedia('(prefers-color-scheme: dark)')
+const systemThemeMatches = ref(Boolean(systemThemeMedia.matches))
 function syncInterfaceTheme(theme: string | undefined): void {
   if (disposed) return
   applyInterfaceTheme(theme === 'dark' || ((!theme || theme === 'auto') && systemThemeMedia.matches), props.appearanceRoot)
 }
 function handleSystemThemeChange(): void {
+  systemThemeMatches.value = Boolean(systemThemeMedia.matches)
   syncInterfaceTheme(runtimeConfig.theme)
 }
 let searchRevealGeneration = 0
@@ -453,6 +489,64 @@ function applySearchTargetHighlight(target: HTMLElement): void {
 }
 
 const configSnapshot = shallowRef<unknown>({...runtimeConfig})
+const aboutLinksPanelEl = ref<HTMLElement | null>(null)
+const aboutSupportPanelEl = ref<HTMLElement | null>(null)
+useMagicSpotlight(aboutLinksPanelEl)
+useMagicSpotlight(aboutSupportPanelEl)
+
+const themeMode = computed<ThemeToggleMode>(() => {
+  const current = (configSnapshot.value as {theme?: string} | null)?.theme
+  if (current === 'dark' || current === 'light') return current
+  return 'auto'
+})
+const isDarkTheme = computed(() =>
+  themeMode.value === 'dark' || (themeMode.value === 'auto' && systemThemeMatches.value),
+)
+async function updateThemeMode(nextMode: ThemeToggleMode): Promise<void> {
+  if (disposed) return
+  configSnapshot.value = {...((configSnapshot.value as Record<string, unknown> | null) ?? {}), theme: nextMode}
+  syncInterfaceTheme(nextMode)
+  try {
+    const {default: browser} = await import('webextension-polyfill')
+    if (typeof browser?.runtime?.sendMessage === 'function') {
+      await requestConfigPatch({theme: nextMode}, browser.runtime.sendMessage.bind(browser.runtime))
+    }
+  } catch {
+    // Keep immediate UI appearance update when persistence bridge is unavailable.
+  }
+}
+
+async function openDocumentTranslator(): Promise<void> {
+  if (isUserscript) return
+  try {
+    const {default: browser} = await import('webextension-polyfill')
+    const url = browser.runtime.getURL('document.html')
+    if (typeof browser.tabs?.create === 'function') {
+      await browser.tabs.create({url})
+    } else {
+      window.open(url, '_blank', 'noopener,noreferrer')
+    }
+  } catch {
+    // Ignore when extension runtime is unavailable.
+  }
+}
+
+const commandPaletteOpen = ref(false)
+const recentPaletteIds = ref<string[]>(readRecentPaletteIds())
+const isApplePlatform = typeof navigator !== 'undefined' && /mac|iphone|ipad|ipod/iu.test(navigator.platform || navigator.userAgent || '')
+const commandPaletteShortcutLabel = isApplePlatform ? '⌘K' : 'Ctrl K'
+
+function openCommandPalette(): void {
+  if (disposed) return
+  commandPaletteOpen.value = true
+}
+
+function handleGlobalPaletteShortcut(event: KeyboardEvent): void {
+  if (disposed || shouldIgnorePaletteShortcut(event)) return
+  event.preventDefault()
+  commandPaletteOpen.value = !commandPaletteOpen.value
+}
+
 const modifiedSummaryRequested = ref(false)
 const modifiedSummaryVisible = ref(false)
 const modifiedSettingsCount = computed(() => countModifiedSettings(configSnapshot.value))
@@ -529,6 +623,104 @@ const localizedSearchTargets = computed(() => settingsSearchTargets.filter(isAva
 })))
 const activeItem = computed(() => localizedNavigationItems.value.find((item) => item.id === resolveNavigationItem(activeSection.value).id)
   || localizedNavigationItems.value[0])
+
+const commandPaletteItems = computed<OptionsPaletteItem[]>(() => {
+  const quickActions: OptionsPaletteItem[] = [
+    {
+      id: 'action:toggle-theme',
+      group: 'quick-actions',
+      actionId: 'toggle-theme',
+      label: t('uiCraft.optionsPalette.actionToggleTheme'),
+      description: isDarkTheme.value ? t('uiCraft.theme.switchToLight') : t('uiCraft.theme.switchToDark'),
+      keywords: 'theme dark light appearance 主题 深色 浅色 外观',
+    },
+    {
+      id: 'action:modified-settings',
+      group: 'quick-actions',
+      actionId: 'modified-settings',
+      label: t('uiCraft.optionsPalette.actionModifiedSettings'),
+      description: t('settingsUx.modified.button'),
+      badge: String(modifiedSettingsCount.value),
+      keywords: 'modified changed reset diff 已修改 重置',
+    },
+  ]
+  if (!isUserscript) {
+    quickActions.push({
+      id: 'action:open-document',
+      group: 'quick-actions',
+      actionId: 'open-document',
+      label: t('uiCraft.optionsPalette.actionOpenDocument'),
+      keywords: 'document pdf epub translate 文档 翻译',
+    })
+  }
+  const navLabelById = new Map<string, string>(localizedNavigationItems.value.map(item => [item.id, item.label]))
+  const settingItems: OptionsPaletteItem[] = []
+  const seen = new Set<string>()
+  const pushUnique = (item: OptionsPaletteItem) => {
+    const dest = `${item.sectionId ?? ''}:${item.targetId ?? ''}:${item.panelId ?? ''}`
+    if (seen.has(dest)) return
+    seen.add(dest)
+    settingItems.push(item)
+  }
+  for (const item of localizedNavigationItems.value) {
+    pushUnique({
+      id: `section:${item.id}`,
+      group: 'settings',
+      sectionId: item.id,
+      label: item.label,
+      description: item.description,
+      keywords: item.searchDescription,
+    })
+  }
+  for (const [sectionId, panels] of Object.entries(settingsPagePanels)) {
+    if (isUserscript && userscriptUnavailableSections.has(sectionId)) continue
+    for (const panel of panels) {
+      if (!isAvailableSettingsEntry(panel)) continue
+      pushUnique({
+        id: `panel:${sectionId}/${panel.id}`,
+        group: 'settings',
+        sectionId,
+        panelId: panel.id,
+        label: t(panel.labelKey),
+        description: navLabelById.get(sectionId) ?? '',
+        keywords: panel.searchTerms,
+      })
+    }
+  }
+  for (const target of localizedSearchTargets.value) {
+    pushUnique({
+      id: `target:${target.id}`,
+      group: 'settings',
+      sectionId: target.sectionId,
+      panelId: target.panelId,
+      targetId: target.targetId,
+      label: target.label,
+      description: target.description,
+      keywords: target.searchTerms,
+    })
+  }
+  return [...quickActions, ...settingItems]
+})
+
+function onSelectPaletteItem(item: OptionsPaletteItem): void {
+  if (disposed) return
+  recentPaletteIds.value = recordRecentPaletteId(item.id)
+  if (item.actionId === 'toggle-theme') {
+    void updateThemeMode(isDarkTheme.value ? 'light' : 'dark')
+    return
+  }
+  if (item.actionId === 'modified-settings') {
+    openModifiedSettingsSummary()
+    return
+  }
+  if (item.actionId === 'open-document') {
+    void openDocumentTranslator()
+    return
+  }
+  if (item.sectionId) {
+    selectSection(item.sectionId, item.targetId || item.panelId)
+  }
+}
 const unsubscribeInterfaceConfig = subscribeConfig((nextConfig) => {
   if (disposed) return
   configSnapshot.value = {...nextConfig}
@@ -759,6 +951,7 @@ onMounted(() => {
     syncSectionFromHash()
     window.addEventListener('hashchange', syncSectionFromHash)
   }
+  window.addEventListener('keydown', handleGlobalPaletteShortcut)
   mobileNavigationMedia.addEventListener('change', handleMobileNavigationChange)
   systemThemeMedia.addEventListener('change', handleSystemThemeChange)
   void revealActiveNavigation()
@@ -772,6 +965,7 @@ onBeforeUnmount(() => {
   clearSearchTargetHighlight()
   unsubscribeInterfaceConfig()
   window.removeEventListener('hashchange', syncSectionFromHash)
+  window.removeEventListener('keydown', handleGlobalPaletteShortcut)
   mobileNavigationMedia.removeEventListener('change', handleMobileNavigationChange)
   systemThemeMedia.removeEventListener('change', handleSystemThemeChange)
 })

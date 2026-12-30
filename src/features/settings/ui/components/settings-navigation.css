@@ -5,6 +5,7 @@
  * 模块边界：仅定义 settings-subnavigation 展示原语，不决定导航位置、路由、滚动目标或配置状态。
  */
 .settings-subnavigation {
+  position: relative;
   display: flex;
   flex: none;
   flex-wrap: nowrap;
@@ -20,7 +21,28 @@
   scrollbar-width: thin;
   overscroll-behavior-x: contain;
 }
+.settings-nav-indicator {
+  position: absolute;
+  top: 3px;
+  bottom: 3px;
+  left: 0;
+  width: 100px;
+  border-radius: var(--fr-radius-xs, 6px);
+  background: var(--fr-color-brand-soft, var(--brand-soft));
+  pointer-events: none;
+  opacity: 0;
+  transform-origin: left center;
+  transform: translate3d(0, 0, 0) scaleX(0);
+  transition:
+    transform var(--fr-duration-normal, 220ms) var(--fr-ease-spring, cubic-bezier(0.22, 1, 0.36, 1)),
+    opacity var(--fr-duration-fast, 160ms) var(--fr-ease-out, ease);
+}
+.settings-nav-indicator.is-visible {
+  opacity: 1;
+}
 .settings-subnavigation > button {
+  position: relative;
+  z-index: 1;
   flex: none;
   padding: 6px 12px;
   border: 0;
@@ -55,6 +77,9 @@
   box-shadow: none;
   font-weight: 500;
 }
+.settings-subnavigation.has-sliding-indicator > button[aria-current] {
+  background: transparent;
+}
 .settings-subnavigation > button:focus-visible {
   outline: var(--fr-focus-width, 2px) solid var(--fr-focus-color, var(--brand-strong));
   outline-offset: -2px;
@@ -63,10 +88,12 @@
 }
 .settings-subnavigation > button:disabled { cursor: default; opacity: .6; }
 @media (prefers-reduced-motion: reduce) {
-  .settings-subnavigation > button { transition: none; }
+  .settings-subnavigation > button,
+  .settings-nav-indicator { transition: none; }
   .settings-subnavigation > button:active:not(:disabled) { transform: none; }
 }
-:root[data-reduced-motion="true"] .settings-subnavigation > button { transition: none; }
+:root[data-reduced-motion="true"] .settings-subnavigation > button,
+:root[data-reduced-motion="true"] .settings-nav-indicator { transition: none; }
 :root[data-reduced-motion="true"] .settings-subnavigation > button:active:not(:disabled) { transform: none; }
 
 @media (max-width: 700px) {
@@ -79,6 +106,8 @@
 
 @media (forced-colors: active) {
   .settings-subnavigation { border: 1px solid CanvasText; -webkit-mask-image: none; mask-image: none; }
+  .settings-nav-indicator { display: none; }
+  .settings-subnavigation.has-sliding-indicator > button[aria-current],
   .settings-subnavigation > button[aria-current] {
     background: Highlight;
     color: HighlightText;

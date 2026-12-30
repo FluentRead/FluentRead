@@ -819,7 +819,10 @@
       "tests/frNumberTickerAndBeam.test.ts",
       "tests/frThemeToggle.test.ts",
       "tests/uiCraftV2I18n.test.ts",
-      "tests/uiMotionAndCraft.test.ts"
+      "tests/uiMotionAndCraft.test.ts",
+      "tests/optionsCommandPalette.test.ts",
+      "tests/popupDocSidepanelCraft.test.ts",
+      "tests/statsChartGeometryAndDonut.test.ts"
     ],
     "functional": [
       "tests/affectedTests.test.ts",

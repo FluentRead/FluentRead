@@ -113,6 +113,40 @@ h1 { margin-bottom: 6px; font-size: var(--fr-text-2xl, 24px); line-height: var(-
 .search-box > span { color: var(--muted); font-size: 16px; }
 .search-box input { width: 100%; border: 0; outline: 0; color: var(--ink); background: transparent; font-size: var(--fr-text-sm, 12px); }
 .search-box input::placeholder { color: var(--muted); opacity: .82; }
+.search-cmdk-trigger {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  min-height: 22px;
+  padding: 0 5px;
+  border: 1px solid var(--fr-border-subtle, var(--line));
+  border-radius: var(--fr-radius-xs, 6px);
+  background-color: var(--fr-color-surface, var(--surface));
+  color: var(--fr-color-muted, var(--muted));
+  font: inherit;
+  cursor: pointer;
+  white-space: nowrap;
+  transition:
+    border-color var(--fr-duration-instant, 120ms) var(--fr-ease-out, ease),
+    background-color var(--fr-duration-instant, 120ms) var(--fr-ease-out, ease),
+    color var(--fr-duration-instant, 120ms) var(--fr-ease-out, ease);
+}
+.search-cmdk-trigger kbd {
+  font-family: var(--fr-font-mono, ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace);
+  font-size: var(--fr-text-xs, 11px);
+  font-weight: 500;
+  line-height: 1;
+}
+.search-cmdk-trigger:hover {
+  border-color: var(--fr-color-line-strong, var(--line));
+  background-color: var(--fr-color-surface-hover, var(--surface-soft));
+  color: var(--fr-color-ink, var(--ink));
+}
+.search-cmdk-trigger:focus-visible {
+  outline: var(--fr-focus-width, 2px) solid var(--fr-focus-color, var(--brand-strong));
+  outline-offset: 1px;
+}
 .userscript-settings-topbar-actions {
   display: inline-flex; flex: none; align-items: center; gap: 8px; margin-left: auto;
 }
@@ -678,9 +712,12 @@ h1 { margin-bottom: 6px; font-size: var(--fr-text-2xl, 24px); line-height: var(-
   .settings-app .sidebar .mobile-settings-navigation { font-size: 16px; }
 }
 
-/* 侧栏底部「已修改项」低调辅助入口与搜索落地焦点高亮提示 */
+/* 侧栏底部「已修改项」低调辅助入口与主题切换、搜索落地焦点高亮提示 */
 .settings-app .sidebar .sidebar-footer {
   position: relative;
+  display: flex;
+  align-items: center;
+  gap: 6px;
   flex: none;
   margin-top: 8px;
   padding-top: 8px;
@@ -703,8 +740,8 @@ h1 { margin-bottom: 6px; font-size: var(--fr-text-2xl, 24px); line-height: var(-
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  flex: none;
-  width: 100%;
+  flex: 1 1 auto;
+  min-width: 0;
   min-height: 32px;
   padding: 5px 8px;
   border: 1px solid transparent;
@@ -781,6 +818,26 @@ h1 { margin-bottom: 6px; font-size: var(--fr-text-2xl, 24px); line-height: var(-
     min-height: 46px;
     padding-block: 8px;
   }
+  .settings-app .sidebar .search-cmdk-trigger {
+    min-width: 44px;
+    min-height: 44px;
+    padding-inline: 8px;
+  }
+}
+@media (forced-colors: active) {
+  .settings-app .sidebar .search-cmdk-trigger {
+    border-color: ButtonText;
+    color: ButtonText;
+    background-color: ButtonFace;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .search-cmdk-trigger {
+    transition: none;
+  }
+}
+:root[data-reduced-motion="true"] .search-cmdk-trigger {
+  transition: none;
 }
 
 .fr-search-target-highlight {

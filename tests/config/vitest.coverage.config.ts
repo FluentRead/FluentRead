@@ -1704,6 +1704,10 @@ export default defineConfig({
                 'src/ui/components/FrThemeToggle.vue',
                 'src/ui/fileDropzone.ts',
                 'src/ui/motion.ts',
+                'src/features/settings/model/optionsCommandPalette.ts',
+                'src/features/settings/ui/components/OptionsCommandPalette.vue',
+                'src/ui/components/stats/StatsDonutChart.vue',
+                'src/ui/components/stats/chartGeometry.ts',
             ],
             exclude: ['**/*.d.ts'],
             thresholds: {

@@ -56,11 +56,24 @@
   margin: auto;
 }
 /* 品牌图标在各屏宽下都独立居中，显式尺寸避免载入时推动口号。 */
+.bv-hero-icon-stage {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 6px;
+  margin: 0 auto 22px;
+  border-radius: 20px;
+  border: 1px solid var(--fr-docs-line);
+  background: color-mix(in srgb, var(--fr-docs-surface) 84%, transparent);
+  box-shadow: var(--fr-docs-shadow-md);
+}
 .bv-hero-icon {
   display: block;
   width: 64px;
   height: 64px;
-  margin: 0 auto 24px;
+  margin: 0;
+  border-radius: 14px;
 }
 /* 两行口号以字面宽度居中，行末标点悬挂以校正视觉偏移。 */
 .bv-site .bv-hero-slogan {
@@ -1228,4 +1241,161 @@
 
 .dark .bv-hero-name::before {
   background: rgba(244, 101, 144, 0.24);
+}
+
+/* MagicUI Craft: 官网交互舞台光束边框、Bento 指针聚光与主安装按钮扫光（纯 GPU 合成层）。 */
+.bv-promo-stage {
+  position: relative;
+  max-width: 1040px;
+  margin: 12px auto 0;
+  border-radius: 20px;
+  padding: 1px;
+}
+.bv-promo-stage .bv-promo-video {
+  margin-top: 0;
+}
+
+.bv-border-beam {
+  position: absolute;
+  inset: 0;
+  padding: 1.5px;
+  border-radius: inherit;
+  pointer-events: none;
+  overflow: hidden;
+  z-index: 3;
+  -webkit-mask:
+    linear-gradient(rgb(0 0 0) 0 0) content-box,
+    linear-gradient(rgb(0 0 0) 0 0);
+  -webkit-mask-composite: xor;
+  mask:
+    linear-gradient(rgb(0 0 0) 0 0) content-box,
+    linear-gradient(rgb(0 0 0) 0 0);
+  mask-composite: exclude;
+}
+.bv-border-beam::before {
+  content: '';
+  position: absolute;
+  inset: -65%;
+  background: conic-gradient(
+    from 0deg,
+    transparent 0deg 255deg,
+    var(--fr-docs-brand) 310deg,
+    var(--fr-docs-brand-strong) 345deg,
+    transparent 360deg
+  );
+  transform: rotate(0deg);
+  animation: bv-border-beam-spin 4200ms linear infinite;
+  will-change: transform;
+}
+@keyframes bv-border-beam-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.feature-card {
+  position: relative;
+  isolation: isolate;
+  border-radius: 12px;
+  overflow: hidden;
+}
+.feature-card::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  z-index: 2;
+  opacity: 0;
+  background: radial-gradient(
+    360px circle at var(--bv-spot-x, 50%) var(--bv-spot-y, 50%),
+    color-mix(in srgb, var(--fr-docs-brand) 10%, transparent),
+    transparent 65%
+  );
+  transition: opacity 220ms var(--fr-docs-ease-out, cubic-bezier(0.23, 1, 0.32, 1));
+}
+.dark .feature-card::after {
+  background: radial-gradient(
+    360px circle at var(--bv-spot-x, 50%) var(--bv-spot-y, 50%),
+    color-mix(in srgb, var(--fr-docs-brand) 16%, transparent),
+    transparent 65%
+  );
+}
+.feature-card[data-spot-active='true']::after {
+  opacity: 1;
+}
+.feature-card > .fd {
+  position: relative;
+  z-index: 1;
+  transition: border-color 160ms var(--fr-docs-ease-out, cubic-bezier(0.23, 1, 0.32, 1));
+}
+.feature-card[data-spot-active='true'] > .fd {
+  border-color: var(--fr-docs-brand-border);
+}
+
+.bv-hero .bv-install-actions .bv-primary {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+}
+.bv-hero .bv-install-actions .bv-primary::after {
+  content: '';
+  position: absolute;
+  inset: -40% auto -40% 0;
+  width: 48%;
+  pointer-events: none;
+  opacity: 0;
+  transform: translate3d(-140%, 0, 0) skewX(-20deg);
+  background: linear-gradient(
+    90deg,
+    transparent,
+    rgba(255, 255, 255, 0.34),
+    transparent
+  );
+}
+.bv-hero .bv-install-actions .bv-primary:hover::after,
+.bv-hero .bv-install-actions .bv-primary:focus-visible::after {
+  opacity: 1;
+  animation: bv-cta-shimmer 920ms cubic-bezier(0.22, 1, 0.36, 1) 1;
+}
+@keyframes bv-cta-shimmer {
+  from {
+    transform: translate3d(-140%, 0, 0) skewX(-20deg);
+  }
+  to {
+    transform: translate3d(340%, 0, 0) skewX(-20deg);
+  }
+}
+
+@media (max-width: 760px) {
+  .bv-promo-stage {
+    border-radius: 14px;
+  }
+}
+
+@media (any-pointer: coarse) {
+  .feature-card::after {
+    display: none;
+  }
+}
+
+@media (forced-colors: active) {
+  .bv-border-beam,
+  .feature-card::after,
+  .bv-hero .bv-install-actions .bv-primary::after {
+    display: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .bv-border-beam,
+  .bv-border-beam::before,
+  .feature-card::after,
+  .bv-hero .bv-install-actions .bv-primary::after {
+    display: none;
+    animation: none;
+  }
+  .feature-card > .fd {
+    transition: none;
+  }
 }

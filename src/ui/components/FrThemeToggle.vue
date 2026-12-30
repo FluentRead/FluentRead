@@ -41,14 +41,14 @@
         :mask="`url(#${maskId})`"
       />
       <g class="fr-theme-rays" stroke="currentColor" stroke-width="1.9" stroke-linecap="round">
-        <line x1="12" y1="2.2" x2="12" y2="4.4" />
-        <line x1="12" y1="19.6" x2="12" y2="21.8" />
-        <line x1="2.2" y1="12" x2="4.4" y2="12" />
-        <line x1="19.6" y1="12" x2="21.8" y2="12" />
-        <line x1="5.07" y1="5.07" x2="6.63" y2="6.63" />
-        <line x1="17.37" y1="17.37" x2="18.93" y2="18.93" />
-        <line x1="5.07" y1="18.93" x2="6.63" y2="17.37" />
-        <line x1="17.37" y1="6.63" x2="18.93" y2="5.07" />
+        <line
+          v-for="(ray, index) in THEME_SUN_RAYS"
+          :key="index"
+          :x1="ray.x1"
+          :y1="ray.y1"
+          :x2="ray.x2"
+          :y2="ray.y2"
+        />
       </g>
     </svg>
     <span
@@ -66,6 +66,17 @@ import { useUiI18n } from '@/src/ui/i18n/useUiI18n';
 
 export type ThemeToggleMode = 'auto' | 'light' | 'dark';
 export type ThemeToggleSize = 'sm' | 'md';
+
+const THEME_SUN_RAYS = [
+  { x1: '12', y1: '2.2', x2: '12', y2: '4.4' },
+  { x1: '12', y1: '19.6', x2: '12', y2: '21.8' },
+  { x1: '2.2', y1: '12', x2: '4.4', y2: '12' },
+  { x1: '19.6', y1: '12', x2: '21.8', y2: '12' },
+  { x1: '5.07', y1: '5.07', x2: '6.63', y2: '6.63' },
+  { x1: '17.37', y1: '17.37', x2: '18.93', y2: '18.93' },
+  { x1: '5.07', y1: '18.93', x2: '6.63', y2: '17.37' },
+  { x1: '17.37', y1: '6.63', x2: '18.93', y2: '5.07' },
+] as const;
 
 let maskCounter = 0;
 

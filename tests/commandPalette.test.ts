@@ -38,6 +38,7 @@ import {
     buildTargetLanguageChoices,
     filterAndGroupCommands,
     filterPaletteChoices,
+    highlightMatchSegments,
     MAX_RECENT_COMMANDS,
     recordRecentCommand,
     resolvePaletteKeyAction,
@@ -519,6 +520,53 @@ describe('commandPalette 纯领域搜索、分组、最近记录与键盘导航'
         expect(resolvePaletteKeyAction('Enter', -1, 3)).toEqual({type: 'noop'});
         expect(resolvePaletteKeyAction('Tab', 0, 3)).toEqual({type: 'noop'});
     });
+
+    it('highlightMatchSegments 覆盖空输入、子串多命中、区间合并、模糊子序列回退与无命中边界', () => {
+        expect(highlightMatchSegments('', 'abc')).toEqual([]);
+        expect(highlightMatchSegments('翻译当前网页', '')).toEqual([{text: '翻译当前网页', matched: false}]);
+        expect(highlightMatchSegments('翻译当前网页', '   ')).toEqual([{text: '翻译当前网页', matched: false}]);
+        expect(highlightMatchSegments('Translate Page', 'page')).toEqual([
+            {text: 'Translate ', matched: false},
+            {text: 'Page', matched: true},
+        ]);
+        expect(highlightMatchSegments('bar foo bar', 'bar')).toEqual([
+            {text: 'bar', matched: true},
+            {text: ' foo ', matched: false},
+            {text: 'bar', matched: true},
+        ]);
+        // 多词重叠与相邻区间合并且无空片段
+        expect(highlightMatchSegments('foobar', 'foob obar')).toEqual([{text: 'foobar', matched: true}]);
+        expect(highlightMatchSegments('foobar', 'foo bar')).toEqual([{text: 'foobar', matched: true}]);
+        // 嵌套与同起点区间合并（覆盖 sort 次级比较与 end <= current[1] 分支）
+        expect(highlightMatchSegments('abcdef', 'abcde b')).toEqual([
+            {text: 'abcde', matched: true},
+            {text: 'f', matched: false},
+        ]);
+        expect(highlightMatchSegments('abcdef', 'ab abcd')).toEqual([
+            {text: 'abcd', matched: true},
+            {text: 'ef', matched: false},
+        ]);
+        // 顺序子序列模糊回退（含未全部命中的丢弃分支）
+        expect(highlightMatchSegments('Alt+A', 'alta')).toEqual([
+            {text: 'Alt', matched: true},
+            {text: '+', matched: false},
+            {text: 'A', matched: true},
+        ]);
+        expect(highlightMatchSegments('Document Translation', 'dt')).toEqual([
+            {text: 'D', matched: true},
+            {text: 'ocumen', matched: false},
+            {text: 't', matched: true},
+            {text: ' Translation', matched: false},
+        ]);
+        expect(highlightMatchSegments('Translate Page', 'zzz')).toEqual([
+            {text: 'Translate Page', matched: false},
+        ]);
+        // 多词混合（子串命中 + 模糊回退）并验证拼接恒等式
+        const mixed = highlightMatchSegments('Open Settings Page', 'open sp');
+        expect(mixed.map((seg) => seg.text).join('')).toBe('Open Settings Page');
+        expect(mixed.filter((seg) => seg.matched).map((seg) => seg.text)).toEqual(['Open', 'S', 'P']);
+        expect(mixed.every((seg) => seg.text.length > 0)).toBe(true);
+    });
 });
 
 describe('commandPaletteNavigation 后台消息路由', () => {
@@ -664,6 +712,7 @@ describe('CommandPalette.vue 真实组件、runtime 与 commandPaletteFeature �
 
         const exposed = await mountPaletteComponent();
         expect(exposed.isOpen()).toBe(false);
+        expect(document.querySelector('.fr-border-beam')).toBeNull();
         // 关闭态调用 close 是空操作
         exposed.close();
 
@@ -682,13 +731,20 @@ describe('CommandPalette.vue 真实组件、runtime 与 commandPaletteFeature �
         });
         const onExecute = vi.fn();
 
-        // 打开后聚焦输入框
+        // 打开后聚焦输入框，并渲染边框光束、分类图标徽标与结构化键盘图例页脚
         exposed.open({commands, recentIds: ['open-settings'], shortcutHint: 'Alt+K', onExecute});
         await settle();
         expect(exposed.isOpen()).toBe(true);
         const dialog = document.querySelector('[data-testid="command-palette-dialog"]')!;
         const input = document.querySelector('[data-testid="command-palette-input"]') as HTMLInputElement;
         expect(focused).toBe(input);
+        expect(document.querySelector('.fr-border-beam')).not.toBeNull();
+        expect(document.querySelector('.fr-palette-option-icon[data-category="recent"] svg')).not.toBeNull();
+        expect(document.querySelector('.fr-palette-option-icon[data-category="translate"] svg')).not.toBeNull();
+        expect(document.querySelector('.fr-palette-option-icon[data-category="workspace"] svg')).not.toBeNull();
+        expect(document.querySelector('.fr-palette-option-icon[data-category="toggle"] svg')).not.toBeNull();
+        const footerKbds = [...document.querySelectorAll('[data-testid="command-palette-footer"] kbd')].map((el) => el.textContent);
+        expect(footerKbds).toEqual(['↑↓', '↵', 'Esc']);
 
         // 重复打开（已打开状态）不会覆盖 previousFocused，且传空命令列表将 activeIndex 置 -1；空描述项不输出空 title
         exposed.open({commands: [{id: 'open-settings', category: 'workspace', title: 'Minimal', description: '', keywords: []}], recentIds: [], shortcutHint: '', onExecute});
@@ -800,13 +856,18 @@ describe('CommandPalette.vue 真实组件、runtime 与 commandPaletteFeature �
         expect(onExecute).not.toHaveBeenCalled();
         focusCalls.length = 0;
 
-        // 样式令牌对齐 shadow-tokens.css（无未定义变量无回退，具备 :focus-visible 焦点环）
+        // 样式令牌对齐 shadow-tokens.css（无未定义变量无回退，具备 :focus-visible 焦点环、玻璃表面与双重减少动效）
         const paletteSource = readFileSync(resolve(process.cwd(), 'src/features/command-palette/ui/CommandPalette.vue'), 'utf8');
         expect(paletteSource).toContain('<Transition name="fr-palette">');
         expect(paletteSource).toContain('.fr-palette-close:focus-visible');
         expect(paletteSource).toContain('width: 28px;');
         expect(paletteSource).toContain('prefers-reduced-motion: reduce');
+        expect(paletteSource).toContain(':root[data-reduced-motion="true"]');
+        expect(paletteSource).toContain(':host([data-reduced-motion="true"])');
+        expect(paletteSource).toContain('forced-colors: active');
+        expect(paletteSource).toContain('backdrop-filter: blur(16px) saturate(140%)');
         expect(paletteSource).toContain('var(--fr-color-surface-hover');
+        expect(paletteSource).not.toContain('transition: all');
         expect(paletteSource).not.toContain('var(--fr-surface-soft)');
         expect(paletteSource).not.toContain('var(--fr-text-primary)');
 
@@ -837,6 +898,8 @@ describe('CommandPalette.vue 真实组件、runtime 与 commandPaletteFeature �
         await settle();
         const docBtn = document.querySelector('[data-command-id="open-document-translation"]')!;
         expect(docBtn).not.toBeNull();
+        const docMarks = [...docBtn.querySelectorAll('mark.fr-palette-match')].map((el) => el.textContent);
+        expect(docMarks).toEqual(['文档']);
 
         // 鼠标悬停高亮 + Enter 执行 + 归还焦点
         events.get(docBtn)!.onMouseenter();
@@ -1021,6 +1084,15 @@ describe('CommandPalette.vue 真实组件、runtime 与 commandPaletteFeature �
         const keydown = events.get(dialog)!.onKeydown;
         expect(backBtn).not.toBeNull();
         expect(focused).toBe(input);
+        const submenuFooterKbds = [...document.querySelectorAll('[data-testid="command-palette-footer"] kbd')].map((el) => el.textContent);
+        expect(submenuFooterKbds).toEqual(['↑↓', '↵', '⌫', 'Esc']);
+        input.value = 'Deep';
+        input.dispatchEvent(new win.Event('input', {bubbles: true}));
+        await settle();
+        expect([...document.querySelectorAll('[data-choice-id="deepseek"] mark.fr-palette-match')].map((el) => el.textContent)).toEqual(['Deep']);
+        input.value = '';
+        input.dispatchEvent(new win.Event('input', {bubbles: true}));
+        await settle();
 
         // Tab / Shift+Tab 在 backBtn <-> input <-> closeBtn 间闭环（含当前焦点不在列表时的回退）
         focused = document.body;

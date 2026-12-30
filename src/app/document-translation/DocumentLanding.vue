@@ -17,6 +17,14 @@
               <small>{{ t('document.landing.brandSub') }}</small>
             </span>
           </div>
+          <div class="doc-landing-header-actions">
+            <FrThemeToggle
+              :mode="themeMode"
+              :is-dark="isDarkTheme"
+              size="sm"
+              @toggle="handleThemeToggle"
+            />
+          </div>
         </header>
 
         <div class="doc-landing-primary">
@@ -52,7 +60,12 @@
           <div class="doc-landing-hero">
             <h1 class="doc-landing-headline">{{ t('document.landing.title') }}</h1>
             <ul class="doc-landing-chips" :aria-label="t('document.landing.formatsLabel')">
-              <li v-for="chip in formatChips" :key="chip" class="doc-landing-chip">{{ chip }}</li>
+              <li
+                v-for="chip in formatChips"
+                :key="chip"
+                class="doc-landing-chip"
+                :class="{ 'is-highlighted': isChipHighlighted(chip) }"
+              >{{ chip }}</li>
             </ul>
           </div>
 
@@ -125,10 +138,11 @@
             </DocumentConfigPopover>
           </div>
 
-          <div class="doc-landing-studio" :class="{ 'is-dragging': isDragging }">
+          <div class="doc-landing-studio" :class="{ 'is-dragging': isDragging, 'is-reject': dropState === 'drag-reject' }">
             <div
               class="doc-landing-drop"
-              :class="{ 'is-dragging': isDragging, 'is-busy': isBusyImporting }"
+              :class="{ 'is-dragging': isDragging, 'is-reject': dropState === 'drag-reject', 'is-busy': isBusyImporting }"
+              :data-drop-state="dropState"
               role="button"
               tabindex="0"
               :aria-busy="openingFile"
@@ -136,10 +150,12 @@
               @click="handleDropClick"
               @keydown.enter="handleDropKeydown"
               @keydown.space="handleDropKeydown"
-              @dragover.prevent="isDragging = true"
+              @dragenter.prevent="handleDragEnter"
+              @dragover.prevent="handleDragOver"
               @dragleave.prevent="handleDragLeave"
               @drop.prevent="handleDrop"
             >
+              <FrBorderBeam :active="dropState === 'drag-accept'" radius="var(--fr-radius-xl, 16px)" />
               <div class="doc-landing-drop-icon" aria-hidden="true">
                 <svg viewBox="0 0 24 24" fill="none">
                   <path d="M14 3.5H7.5A2.5 2.5 0 0 0 5 6v12a2.5 2.5 0 0 0 2.5 2.5h9A2.5 2.5 0 0 0 19 18V8.5l-5-5Z" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" />
@@ -147,18 +163,18 @@
                 </svg>
               </div>
               <h2 class="doc-landing-drop-title">
-                {{ isBusyImporting ? t('document.landing.parsingTitle') : t('document.landing.dropHint') }}
+                {{ dropTitle }}
               </h2>
               <p class="doc-landing-drop-caption">
-                <span>{{ isBusyImporting ? (importProgress || t('document.landing.parsingHint')) : t('document.landing.pasteAria') }}</span>
-                <kbd v-if="!isBusyImporting" class="doc-landing-kbd" :aria-label="t('document.landing.pasteAria')">{{ pasteShortcut }}</kbd>
+                <span>{{ dropCaption }}</span>
+                <kbd v-if="!isBusyImporting && dropState !== 'drag-reject'" class="doc-landing-kbd" :aria-label="t('document.landing.pasteAria')">{{ pasteShortcut }}</kbd>
               </p>
 
               <template v-if="!isBusyImporting">
                 <div class="doc-landing-actions">
                   <button
                     type="button"
-                    class="doc-landing-cta"
+                    class="doc-landing-cta fr-shimmer-cta"
                     :disabled="queueBusy"
                     @click.stop="emit('open-file-picker')"
                   >
@@ -247,8 +263,8 @@
             {{ pasteNotice }}
           </p>
 
-          <p v-if="importError || errorMessage" class="doc-landing-error" role="alert">
-            {{ importError || errorMessage }}
+          <p v-if="importError || errorMessage || rejectNotice" class="doc-landing-error" role="alert">
+            {{ importError || errorMessage || rejectNotice }}
           </p>
         </div>
 
@@ -393,11 +409,19 @@
 </template>
 
 <script setup lang="ts">
-import {computed, defineAsyncComponent, ref, shallowRef} from 'vue';
+import {computed, defineAsyncComponent, onBeforeUnmount, onMounted, ref, shallowRef, watch} from 'vue';
+import browser from 'webextension-polyfill';
+import FrBorderBeam from '@/src/ui/components/FrBorderBeam.vue';
+import FrThemeToggle, {type ThemeToggleMode} from '@/src/ui/components/FrThemeToggle.vue';
+import {createDropzoneController, type DropzoneState} from '@/src/ui/fileDropzone';
 import {
   DOCUMENT_QUICK_SAMPLES,
+  getDocumentAcceptAttribute,
   getPdfWorkspaceMessage,
   GlossaryLibrarySelect,
+  requestConfigPatch,
+  runtimeConfig,
+  subscribeConfig,
   UiIcon,
   useUiI18n,
   type Config,
@@ -499,7 +523,38 @@ const configPopoverLabels = computed(() => ({
   imagesLabel: t('document.pdfFigures.settingLabel'),
   imagesHint: t('document.pdfFigures.settingHint'),
 }));
-const isDragging = ref(false);
+const DOCUMENT_DROP_MIME_TYPES = [
+  'application/pdf',
+  'application/epub+zip',
+  'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+  'application/msword',
+  'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+  'application/vnd.ms-powerpoint',
+  'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  'application/vnd.ms-excel',
+  'text/html',
+  'text/plain',
+  'text/markdown',
+  'text/x-markdown',
+  'text/csv',
+  'text/tab-separated-values',
+  'text/vtt',
+  'text/x-tex',
+  'application/x-tex',
+  'application/x-subrip',
+  'application/json',
+  'application/vnd.fluentread.bilingual-archive+json',
+].join(',');
+
+const dropzone = createDropzoneController({
+  accept: `${getDocumentAcceptAttribute()},${DOCUMENT_DROP_MIME_TYPES}`,
+  multiple: true,
+  busy: props.openingFile || props.downloadingPdf,
+});
+const dropState = ref<DropzoneState>(dropzone.getState());
+const draggedMimes = ref<string[]>([]);
+const rejectNotice = ref('');
+const isDragging = computed(() => dropState.value === 'drag-accept');
 const samplesOpen = ref(false);
 const configOpen = ref(false);
 const configPopoverMounted = ref(false);
@@ -509,6 +564,80 @@ const pasteShortcut = /Mac|iPhone|iPad|iPod/iu.test(globalThis.navigator?.userAg
 
 const isBusyImporting = computed(() => props.openingFile || props.downloadingPdf);
 
+watch(isBusyImporting, (busy) => {
+  dropzone.setBusy(busy);
+  dropState.value = dropzone.getState();
+}, {immediate: true});
+
+const dropTitle = computed(() => {
+  if (isBusyImporting.value) return t('document.landing.parsingTitle');
+  if (dropState.value === 'drag-reject') return t('uiCraft.dropzone.dragReject');
+  if (dropState.value === 'drag-accept') return t('uiCraft.dropzone.dragAccept');
+  return t('document.landing.dropHint');
+});
+
+const dropCaption = computed(() => {
+  if (isBusyImporting.value) return props.importProgress || t('document.landing.parsingHint');
+  if (dropState.value === 'drag-reject') return t('uiCraft.dropzone.unsupportedType');
+  return t('document.landing.pasteAria');
+});
+
+function normalizeThemeMode(value: unknown): ThemeToggleMode {
+  return value === 'dark' || value === 'light' || value === 'auto' ? value : 'auto';
+}
+
+const darkMedia = typeof window !== 'undefined' && typeof window.matchMedia === 'function'
+  ? window.matchMedia('(prefers-color-scheme: dark)')
+  : null;
+const systemDark = ref(Boolean(darkMedia?.matches));
+const themeMode = ref<ThemeToggleMode>(normalizeThemeMode(props.config.theme || runtimeConfig.theme));
+const isDarkTheme = computed(() => themeMode.value === 'dark' || (themeMode.value === 'auto' && systemDark.value));
+let unsubscribeThemeConfig: (() => void) | undefined;
+
+function handleSystemThemeChange(): void {
+  systemDark.value = Boolean(darkMedia?.matches);
+}
+
+function syncThemeFromConfig(): void {
+  themeMode.value = normalizeThemeMode(runtimeConfig.theme ?? props.config.theme);
+}
+
+async function handleThemeToggle(nextMode: ThemeToggleMode): Promise<void> {
+  themeMode.value = nextMode;
+  props.config.theme = nextMode;
+  runtimeConfig.theme = nextMode;
+  if (typeof document !== 'undefined') {
+    const dark = nextMode === 'dark' || (nextMode === 'auto' && systemDark.value);
+    document.documentElement.classList.toggle('dark', dark);
+  }
+  try {
+    await requestConfigPatch({theme: nextMode}, browser.runtime.sendMessage.bind(browser.runtime));
+  } catch {
+    // Keep optimistic theme applied locally if persistence bridge is unavailable.
+  }
+}
+
+watch(() => props.config.theme, (theme) => {
+  if (theme) themeMode.value = normalizeThemeMode(theme);
+});
+
+onMounted(() => {
+  if (typeof subscribeConfig === 'function') {
+    unsubscribeThemeConfig = subscribeConfig(syncThemeFromConfig);
+  }
+  if (darkMedia && typeof darkMedia.addEventListener === 'function') {
+    darkMedia.addEventListener('change', handleSystemThemeChange);
+  }
+});
+
+onBeforeUnmount(() => {
+  unsubscribeThemeConfig?.();
+  unsubscribeThemeConfig = undefined;
+  if (darkMedia && typeof darkMedia.removeEventListener === 'function') {
+    darkMedia.removeEventListener('change', handleSystemThemeChange);
+  }
+});
+
 const formatChips = computed(() => [
   'PDF',
   'EPUB',
@@ -517,6 +646,35 @@ const formatChips = computed(() => [
   t('document.landing.chipSubtitles'),
   t('document.landing.chipSnapshot'),
 ]);
+
+function collectDraggedMimes(event: DragEvent): string[] {
+  const items = event.dataTransfer?.items;
+  if (!items || items.length === 0) return [];
+  const mimes: string[] = [];
+  for (let i = 0; i < items.length; i += 1) {
+    const item = items[i];
+    if (item.kind === 'file' && item.type) mimes.push(item.type.toLowerCase());
+  }
+  return mimes;
+}
+
+function isChipHighlighted(chip: string): boolean {
+  if (dropState.value !== 'drag-accept') return false;
+  if (draggedMimes.value.length === 0) return true;
+  if (chip === 'PDF') return draggedMimes.value.some(m => m === 'application/pdf');
+  if (chip === 'EPUB') return draggedMimes.value.some(m => m === 'application/epub+zip');
+  if (chip === 'Office') {
+    return draggedMimes.value.some(m =>
+      /(?:wordprocessingml|msword|presentationml|ms-powerpoint|spreadsheetml|ms-excel)/u.test(m),
+    );
+  }
+  if (chip === 'Markdown') return draggedMimes.value.some(m => m.includes('markdown') || m === 'text/plain');
+  if (chip === t('document.landing.chipSubtitles')) {
+    return draggedMimes.value.some(m => m === 'text/vtt' || m.includes('subrip') || m.includes('subtitle'));
+  }
+  if (chip === t('document.landing.chipSnapshot')) return draggedMimes.value.some(m => m === 'application/json');
+  return false;
+}
 
 const filterOptions = computed(() => [
   {id: 'all' as const, label: t('document.landing.filterAll')},
@@ -577,17 +735,48 @@ function handleDropKeydown(event: KeyboardEvent): void {
   emit('open-file-picker');
 }
 
+function handleDragEnter(event: DragEvent): void {
+  rejectNotice.value = '';
+  draggedMimes.value = collectDraggedMimes(event);
+  const next = dropzone.handleDragEnter(event);
+  if (event.dataTransfer) {
+    dropState.value = next;
+  } else if (!isBusyImporting.value) {
+    dropState.value = 'drag-accept';
+  }
+}
+
+function handleDragOver(event: DragEvent): void {
+  draggedMimes.value = collectDraggedMimes(event);
+  const next = dropzone.handleDragOver(event);
+  if (event.dataTransfer) {
+    dropState.value = next;
+  } else if (!isBusyImporting.value) {
+    dropState.value = 'drag-accept';
+  }
+}
+
 function handleDragLeave(event: DragEvent): void {
   const currentTarget = event.currentTarget as HTMLElement | null;
   const relatedTarget = event.relatedTarget as Node | null;
-  if (currentTarget && relatedTarget && typeof currentTarget.contains === 'function' && currentTarget.contains(relatedTarget)) {
-    return;
-  }
-  isDragging.value = false;
+  const stayedInside = Boolean(
+    currentTarget && relatedTarget && typeof currentTarget.contains === 'function' && currentTarget.contains(relatedTarget),
+  );
+  const next = dropzone.handleDragLeave();
+  if (stayedInside) return;
+  draggedMimes.value = [];
+  dropState.value = next;
 }
 
 function handleDrop(event: DragEvent): void {
-  isDragging.value = false;
+  const {state, result} = dropzone.handleDrop(event);
+  draggedMimes.value = [];
+  dropState.value = state;
+  if (result.accepted.length === 0 && result.rejected.length > 0) {
+    rejectNotice.value = t('uiCraft.dropzone.unsupportedType');
+  } else {
+    rejectNotice.value = '';
+  }
   emit('drop-files', Array.from(event.dataTransfer?.files || []));
 }
 
@@ -610,6 +799,7 @@ function formatRelativeTime(timestamp: number): string {
 .doc-landing-sheet{flex:1;display:flex;flex-direction:column;min-width:0;min-height:0;overflow-y:auto;background:var(--fr-color-surface)}
 .doc-landing-header,.doc-landing-alert,.doc-landing-library-header,.doc-landing-library-error{display:flex;align-items:center;justify-content:space-between;gap:var(--fr-space-3)}
 .doc-landing-header{flex:none;height:58px;padding:0 var(--fr-space-6);gap:var(--fr-space-4)}
+.doc-landing-header-actions{display:inline-flex;align-items:center;gap:var(--fr-space-2);flex:none}
 .doc-landing-brand{display:inline-flex;align-items:center;gap:10px;min-width:0}
 .doc-landing-brand img{width:24px;height:24px;border-radius:var(--fr-radius-xs);flex:none}
 .doc-landing-brand span{display:inline-flex;align-items:baseline;gap:7px;min-width:0}
@@ -627,7 +817,8 @@ function formatRelativeTime(timestamp: number): string {
 .doc-landing-headline{margin:0;font-size:27px;font-weight:600;line-height:var(--fr-leading-tight);color:var(--fr-color-ink);letter-spacing:var(--fr-tracking-display);text-wrap:balance}
 .doc-landing-chips{list-style:none;margin:0;padding:0;display:flex;flex-wrap:wrap;align-items:center;gap:6px}
 .doc-landing-chip,.doc-landing-library-count,.doc-landing-history-badge,.doc-landing-history-status{display:inline-flex;align-items:center;justify-content:center;font-size:var(--fr-text-xs);font-weight:500}
-.doc-landing-chip{min-height:22px;padding:0 9px;border-radius:var(--fr-radius-full);border:1px solid var(--fr-border-subtle);background:var(--fr-color-surface-soft);color:var(--fr-color-muted);letter-spacing:.01em}
+.doc-landing-chip{min-height:22px;padding:0 9px;border-radius:var(--fr-radius-full);border:1px solid var(--fr-border-subtle);background:var(--fr-color-surface-soft);color:var(--fr-color-muted);letter-spacing:.01em;transition:background-color var(--fr-duration-fast) var(--fr-ease-out),border-color var(--fr-duration-fast) var(--fr-ease-out),color var(--fr-duration-fast) var(--fr-ease-out)}
+.doc-landing-chip.is-highlighted{border-color:var(--fr-color-brand-border);background:var(--fr-color-brand-soft);color:var(--fr-color-brand-strong)}
 .doc-landing-engine-wrap{position:relative;width:100%}
 .doc-landing-preset-pill{width:100%;display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:4px;padding:4px;border-radius:var(--fr-radius-lg);border:1px solid var(--fr-border-subtle);background:var(--fr-color-surface-soft);box-shadow:var(--fr-shadow-ring);color:var(--fr-color-ink);font-size:var(--fr-text-sm);font-weight:500;text-align:left;cursor:pointer}
 .doc-landing-preset-pill.is-warning{border-color:color-mix(in srgb,var(--fr-warning) 36%,var(--fr-border-subtle))}
@@ -643,9 +834,11 @@ function formatRelativeTime(timestamp: number): string {
 .doc-landing-preset-langs{color:var(--fr-color-muted)}
 .doc-landing-preset-chevron{color:var(--fr-color-muted);flex:none}
 .doc-landing-studio{width:100%}
-.doc-landing-drop{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;min-height:248px;padding:40px 28px 34px;border-radius:var(--fr-radius-xl);border:1.5px dashed var(--fr-color-line);background:var(--fr-color-surface-soft);text-align:center;cursor:pointer}
+.doc-landing-drop{position:relative;isolation:isolate;overflow:hidden;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;min-height:248px;padding:40px 28px 34px;border-radius:var(--fr-radius-xl);border:1.5px dashed var(--fr-color-line);background:var(--fr-color-surface-soft);text-align:center;cursor:pointer}
 .doc-landing-drop:focus-visible{outline-offset:-3px}
 .doc-landing-drop:hover,.doc-landing-drop.is-dragging{border-color:var(--fr-color-brand);background:var(--fr-color-brand-soft)}
+.doc-landing-drop.is-reject{border-color:var(--fr-danger);background:var(--fr-danger-soft)}
+.doc-landing-drop.is-reject .doc-landing-drop-icon{background:var(--fr-color-surface);color:var(--fr-danger)}
 .doc-landing-drop.is-busy{cursor:default;border-style:solid;border-color:var(--fr-border-subtle);background:var(--fr-color-surface-soft)}
 .doc-landing-drop-icon{display:inline-flex;align-items:center;justify-content:center;width:48px;height:48px;border-radius:var(--fr-radius-lg);background:var(--fr-color-brand-soft);color:var(--fr-color-brand);margin-bottom:var(--fr-space-1);transition:background-color var(--fr-duration-fast) var(--fr-ease-out)}
 .doc-landing-drop:hover .doc-landing-drop-icon,.doc-landing-drop.is-dragging .doc-landing-drop-icon{background:var(--fr-color-surface);box-shadow:var(--fr-shadow-ring)}
@@ -726,7 +919,9 @@ function formatRelativeTime(timestamp: number): string {
 @media (hover:hover){.doc-landing-history-item:hover .doc-landing-history-time,.doc-landing-history-item:focus-within .doc-landing-history-time{opacity:0}}
 @media (max-width:960px){.doc-landing{display:flex;flex-direction:column;height:auto;min-height:100dvh;overflow:visible}.doc-landing-stage{height:auto;border-right:0;border-bottom:1px solid var(--fr-border-subtle)}.doc-landing-sheet,.doc-landing-history-list{overflow:visible}.doc-landing-header{padding:0 var(--fr-space-4)}.doc-landing-primary{padding:var(--fr-space-5) var(--fr-space-4) var(--fr-space-4)}.doc-landing-headline{font-size:24px}.doc-landing-drop{min-height:210px;padding:32px 20px 26px}.doc-landing-library{height:auto;padding:var(--fr-space-5) var(--fr-space-4) var(--fr-space-6)}.doc-landing-history-list{-webkit-mask-image:none;mask-image:none}}
 @media (max-width:520px){.doc-landing-preset-pill{grid-template-columns:minmax(0,1fr)}.doc-landing-preset-segment.is-langs{justify-content:flex-start}}
-@media (prefers-reduced-motion:reduce){.doc-landing-progress.is-indeterminate .doc-landing-progress-bar{animation:none;transform:scaleX(.5)}}
+@media (prefers-reduced-motion:reduce){.doc-landing-progress.is-indeterminate .doc-landing-progress-bar{animation:none;transform:scaleX(.5)}.doc-landing-chip{transition:none}}
+:root[data-reduced-motion="true"] .doc-landing-progress.is-indeterminate .doc-landing-progress-bar{animation:none;transform:scaleX(.5)}
+:root[data-reduced-motion="true"] .doc-landing-chip{transition:none}
 @media (forced-colors:active){.doc-landing-drop:focus-visible,.doc-landing-url-bar:focus-within,.doc-landing-library-search:focus-within,.doc-landing-preset-pill:focus-visible{outline:2px solid Highlight;outline-offset:2px}.doc-landing-filter-pill[aria-pressed="true"]{outline:1px solid Highlight}}
 @media (any-pointer:coarse){.doc-landing-history-top{padding-right:30px}.doc-landing-history-remove{opacity:1;pointer-events:auto;min-width:32px;min-height:32px;top:6px;right:6px}.doc-landing-sample-link,.doc-landing-sample-btn,.doc-landing-filter-pill{min-height:36px}}
 </style>

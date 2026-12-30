@@ -5,22 +5,37 @@
  模块边界：只读取父级传入的内容容器和导航元数据，不改变路由、不隐藏表单、不读写配置；组件卸载或切换页面时清理观察器、事件和动画帧。
 -->
 <template>
-  <nav v-if="anchors.length > 1" ref="navigation" class="settings-page-tabs settings-section-navigation settings-subnavigation" :aria-label="t('options.categories')">
+  <nav
+    v-if="anchors.length > 1"
+    ref="navigation"
+    class="settings-page-tabs settings-section-navigation settings-subnavigation"
+    :class="{'has-sliding-indicator': indicatorVisible}"
+    :aria-label="t('options.categories')"
+    @keydown="handleNavigationKeydown"
+  >
+    <span
+      class="settings-nav-indicator"
+      :class="{'is-visible': indicatorVisible}"
+      :style="indicatorStyle"
+      aria-hidden="true"
+    />
     <button
-      v-for="anchor in anchors"
+      v-for="(anchor, index) in anchors"
       :key="anchor.id"
       type="button"
       :data-settings-anchor-link="anchor.id"
       :aria-current="activeAnchor === anchor.id ? 'location' : undefined"
+      :tabindex="activeAnchor === anchor.id || (!activeAnchor && index === 0) ? 0 : -1"
       @click="scrollToAnchor(anchor)"
     >{{ anchor.labelKey ? t(anchor.labelKey) : translateLegacy(anchor.label) }}</button>
   </nav>
 </template>
 <script setup lang="ts">
 import './settings-navigation.css'
-import {computed, nextTick, onBeforeUnmount, ref, shallowRef, watch} from 'vue'
+import {computed, nextTick, onBeforeUnmount, ref, shallowRef, watch, type CSSProperties} from 'vue'
 import type {SettingsPagePanel} from '@/src/features/settings/model/navigation'
 import {useUiI18n} from '@/src/ui/i18n'
+import {resolveRovingIndex} from '@/src/ui/useModalFocusTrap'
 
 type Anchor = {id: string; label: string; labelKey?: string; element: HTMLElement}
 const props = defineProps<{container: HTMLElement | null; sectionId: string; panels: readonly SettingsPagePanel[]}>()
@@ -33,6 +48,35 @@ const panelById = computed(() => new Map(props.panels.map(panel => [panel.id, pa
 const anchors = shallowRef<Anchor[]>([])
 const activeAnchor = ref('')
 const navigation = ref<HTMLElement | null>(null)
+const indicatorX = ref(0)
+const indicatorWidth = ref(0)
+const indicatorVisible = computed(() => indicatorWidth.value > 0 && anchors.value.length > 1)
+const indicatorStyle = computed<CSSProperties>(() => ({
+  transform: `translate3d(${indicatorX.value}px, 0, 0) scaleX(${indicatorWidth.value / 100})`,
+}))
+
+function updateIndicator(nav: HTMLElement | null, button: HTMLElement | null): void {
+  if (!nav || !button || button.offsetWidth <= 0) {
+    indicatorWidth.value = 0
+    return
+  }
+  indicatorX.value = button.offsetLeft
+  indicatorWidth.value = button.offsetWidth
+}
+
+function handleNavigationKeydown(event: KeyboardEvent): void {
+  const buttons = Array.from(navigation.value?.querySelectorAll<HTMLButtonElement>('button[data-settings-anchor-link]') ?? [])
+  if (!buttons.length) return
+  const currentIndex = buttons.indexOf(event.target as HTMLButtonElement)
+  if (currentIndex < 0) return
+  const nextIndex = resolveRovingIndex(event.key, currentIndex, buttons.length)
+  if (nextIndex === null) return
+  event.preventDefault()
+  const nextButton = buttons[nextIndex]
+  nextButton?.focus()
+  const nextAnchor = anchors.value[nextIndex]
+  if (nextAnchor) void scrollToAnchor(nextAnchor)
+}
 let cleanup: (() => void) | undefined
 let pendingAnchor: Anchor | undefined
 let highlightedDestination = ''
@@ -108,7 +152,8 @@ async function scrollToAnchor(anchor: Anchor): Promise<void> {
 watch([activeAnchor, anchors], async () => {
   await nextTick()
   const nav = navigation.value
-  const button = nav?.querySelector<HTMLElement>('[aria-current]')
+  const button = nav?.querySelector<HTMLElement>('[aria-current]') ?? null
+  updateIndicator(nav, button)
   if (!nav || !button) return
   const navRect = nav.getBoundingClientRect()
   const buttonRect = button.getBoundingClientRect()

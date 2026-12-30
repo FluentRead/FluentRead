@@ -124,6 +124,7 @@
         :class="{ 'is-open': openMenu === 'translate' }"
         data-testid="translate-split-button"
       >
+        <FrBorderBeam :active="ctaState === 'running'" radius="var(--fr-radius-sm, 8px)" />
         <button
           v-if="ctaState === 'running'"
           type="button"
@@ -350,6 +351,13 @@
 
       <slot name="appearance" />
 
+      <FrThemeToggle
+        :mode="themeMode"
+        :is-dark="isDarkTheme"
+        size="sm"
+        @toggle="handleThemeToggle"
+      />
+
       <button
         type="button"
         class="fr-doc-topbar-icon-btn"
@@ -471,8 +479,11 @@
 </template>
 
 <script setup lang="ts">
-import {computed, nextTick, onBeforeUnmount, ref, watch} from 'vue';
+import {computed, nextTick, onBeforeUnmount, onMounted, ref, watch} from 'vue';
+import FrBorderBeam from '@/src/ui/components/FrBorderBeam.vue';
+import FrThemeToggle, {type ThemeToggleMode} from '@/src/ui/components/FrThemeToggle.vue';
 import UiIcon from '@/src/ui/components/UiIcon.vue';
+import {config as runtimeConfig, requestConfigPatch, subscribeConfig} from '@/src/services/config/store';
 import DocumentExportMenu, {type DocumentExportMenuLabels} from './DocumentExportMenu.vue';
 
 export interface WorkspaceTopbarLabels {
@@ -606,6 +617,49 @@ const moreWrapRef = ref<HTMLElement | null>(null);
 const moreTriggerRef = ref<HTMLButtonElement | null>(null);
 const openMenu = ref<'translate' | 'export' | 'more' | null>(null);
 
+function normalizeThemeMode(value: unknown): ThemeToggleMode {
+  return value === 'dark' || value === 'light' || value === 'auto' ? value : 'auto';
+}
+
+const darkMedia = typeof window !== 'undefined' && typeof window.matchMedia === 'function'
+  ? window.matchMedia('(prefers-color-scheme: dark)')
+  : null;
+const systemDark = ref(Boolean(darkMedia?.matches));
+const themeMode = ref<ThemeToggleMode>(normalizeThemeMode(runtimeConfig.theme));
+const isDarkTheme = computed(() => themeMode.value === 'dark' || (themeMode.value === 'auto' && systemDark.value));
+let unsubscribeThemeConfig: (() => void) | undefined;
+
+function handleSystemThemeChange(): void {
+  systemDark.value = Boolean(darkMedia?.matches);
+}
+
+function syncThemeFromConfig(): void {
+  themeMode.value = normalizeThemeMode(runtimeConfig.theme);
+}
+
+async function handleThemeToggle(nextMode: ThemeToggleMode): Promise<void> {
+  themeMode.value = nextMode;
+  runtimeConfig.theme = nextMode;
+  if (typeof document !== 'undefined') {
+    const dark = nextMode === 'dark' || (nextMode === 'auto' && systemDark.value);
+    document.documentElement.classList.toggle('dark', dark);
+  }
+  try {
+    await requestConfigPatch({theme: nextMode});
+  } catch {
+    // Keep optimistic theme locally when config bridge is unavailable.
+  }
+}
+
+onMounted(() => {
+  if (typeof subscribeConfig === 'function') {
+    unsubscribeThemeConfig = subscribeConfig(syncThemeFromConfig);
+  }
+  if (darkMedia && typeof darkMedia.addEventListener === 'function') {
+    darkMedia.addEventListener('change', handleSystemThemeChange);
+  }
+});
+
 const translateEmphasis = computed<'primary' | 'running' | 'secondary'>(() =>
   props.ctaState === 'running' ? 'running' : props.ctaState === 'complete' ? 'secondary' : 'primary',
 );
@@ -663,6 +717,11 @@ watch(openMenu, (menu) => {
 });
 
 onBeforeUnmount(() => {
+  unsubscribeThemeConfig?.();
+  unsubscribeThemeConfig = undefined;
+  if (darkMedia && typeof darkMedia.removeEventListener === 'function') {
+    darkMedia.removeEventListener('change', handleSystemThemeChange);
+  }
   window.removeEventListener('pointerdown', handleOutsidePointerDown, true);
 });
 </script>
@@ -1181,4 +1240,5 @@ onBeforeUnmount(() => {
   }
 }
 @media (prefers-reduced-motion:reduce){.fr-doc-cta-menu,.fr-doc-topbar-progress i,.fr-doc-cta-spinner{transition:none!important;animation:none!important}}
+:root[data-reduced-motion="true"] :is(.fr-doc-cta-menu,.fr-doc-topbar-progress i,.fr-doc-cta-spinner){transition:none!important;animation:none!important}
 </style>

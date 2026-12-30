@@ -81,11 +81,11 @@ vi.mock('@/src/services/config/store', () => ({
 vi.mock('@/src/ui/components/UiSelectLite.vue', () => ({
   default: {
     name: 'UiSelectLite',
-    props: ['modelValue', 'options', 'disabled'],
+    props: ['modelValue', 'options', 'disabled', 'title'],
     emits: ['update:modelValue'],
-    setup(props: {modelValue: string; options: Array<{value: string; label: string}>}, {emit}: {emit: (e: string, v: string) => void}) {
+    setup(props: {modelValue: string; options: Array<{value: string; label: string}>; title?: string}, {emit, slots}: {emit: (e: string, v: string) => void; slots: {label?: () => any}}) {
       return () => h('div', {class: 'fr-select-lite'}, [
-        h('button', {class: 'fr-select-lite__trigger', type: 'button'}),
+        h('button', {class: 'fr-select-lite__trigger', type: 'button', title: props.title}, slots.label?.()),
         ...(props.options || []).map(opt => h('button', {
           class: 'fr-select-lite__option',
           type: 'button',
@@ -528,7 +528,7 @@ describe('DocumentConfigPopover.vue', () => {
         ...state,
         serviceOptions: [{value: 'openai', label: 'OpenAI'}],
         sourceOptions: [{value: 'auto', label: 'Auto'}, {value: 'en', label: 'English'}],
-        targetOptions: [{value: 'zh-CN', label: 'Chinese'}, {value: 'ja', label: 'Japanese'}],
+        targetOptions: [{value: 'zh-CN', label: '简体中文 / Simplified Chinese'}, {value: 'ja', label: '日本語 / Japanese / 日语'}],
         followDefaultLabel: 'Follow default',
         unavailableServiceLabel: 'Legacy (unavailable)',
         modelSelection: '',
@@ -568,6 +568,14 @@ describe('DocumentConfigPopover.vue', () => {
 
     // Update all selects via UiSelectLite triggers/options
     const selectWraps = fx.findAll('.fr-select-lite');
+    const targetTriggerBtn = selectWraps[1].querySelector('.fr-select-lite__trigger');
+    expect(targetTriggerBtn.textContent).toBe('简体中文');
+    expect(targetTriggerBtn.getAttribute('title')).toBe('简体中文 / Simplified Chinese');
+    state.config.from = 'xx';
+    await nextTick();
+    expect(selectWraps[0].querySelector('.fr-select-lite__trigger').textContent).toBe('xx');
+    state.config.from = 'auto';
+    await nextTick();
     for (const [idx, optVal] of [[0, 'en'], [1, 'ja'], [2, 'openai'], [3, 'gpt-4o-mini']] as const) {
       await fx.click(selectWraps[idx].querySelector(`.fr-select-lite__option[data-value="${optVal}"]`));
     }

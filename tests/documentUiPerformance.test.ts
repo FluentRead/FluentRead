@@ -21,6 +21,7 @@ import * as featureModels from '@/src/core/config/featureModels';
 import * as featureServices from '@/src/core/config/featureServices';
 import * as serviceAvailability from '@/src/core/config/serviceAvailability';
 import * as glossary from '@/src/core/glossary';
+import * as languageCodes from '@/src/core/language/codes';
 import * as pdfFigureImages from '@/src/features/document-translation/core/pdfFigureImages';
 import {createPdfFigureImageWorkflow} from '@/src/features/document-translation/services/pdfFigureImageTranslate';
 import {getPdfWorkspaceMessage} from '@/src/core/i18n/messages/pdfWorkspace';
@@ -544,6 +545,7 @@ describe('DocumentApp large-file notices, >100 MiB history skip, legacy Office r
             if (id === './downloadCopy') return downloadCopy;
             if (id === './glossaryCopy') return glossaryCopy;
             if (id === './materialResume' || id === '../materialResume') return materialResume;
+            if (id === '@/src/core/language/codes') return languageCodes;
             if (id === 'webextension-polyfill') return {runtime: {sendMessage: vi.fn()}, extension: {inIncognitoContext: false}};
             if (id.startsWith('element-plus') || id.endsWith('.css') || id.endsWith('.vue')) return {};
             if (id.startsWith('./') || id.startsWith('../')) {

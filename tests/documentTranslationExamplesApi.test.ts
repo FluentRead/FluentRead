@@ -152,7 +152,9 @@ describe('document translation examples API regression', () => {
         expect(resolveDocumentBatchProfile('openai', 'gpt-4o-mini', undefined)).toEqual({items: 24, characters: 6_000, concurrency: 10});
         expect(resolveDocumentBatchProfile('chromeTranslator', undefined, 6)).toEqual({items: 32, characters: 16_000, concurrency: 2});
         expect(resolveDocumentBatchProfile('localTranslation', undefined, 6)).toEqual({items: 32, characters: 10_000, concurrency: 1});
-        expect(resolveDocumentBatchProfile('microsoft', undefined, 0)).toEqual({concurrency: 10});
+        expect(resolveDocumentBatchProfile('microsoft', undefined, 0)).toEqual({items: 16, characters: 3_500, concurrency: 2});
+        expect(resolveDocumentBatchProfile('microsoft', undefined, 1)).toEqual({items: 16, characters: 3_500, concurrency: 1});
+        expect(resolveDocumentBatchProfile('youdao', undefined, 0)).toEqual({concurrency: 10});
     });
 
     it.each([

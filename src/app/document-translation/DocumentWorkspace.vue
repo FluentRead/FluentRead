@@ -894,7 +894,6 @@
 
 <script setup lang="ts">
 import {computed, defineAsyncComponent, defineComponent, h, markRaw, nextTick, onMounted, onUnmounted, ref, shallowRef, toRaw, watch, type PropType} from 'vue';
-import {getReadableTargetLanguageLabel} from '@/src/core/config/catalog/targetLanguageLabels';
 import {normalizeLanguageCode} from '@/src/core/language/codes';
 import {
   buildDelimitedGrid,
@@ -1308,7 +1307,7 @@ function mapLanguageOptions(items: readonly {value: string; label: string}[], ke
     value: item.value,
     label: keepAutoLegacy && item.value === 'auto'
       ? translateLegacy(item.label)
-      : getReadableTargetLanguageLabel(item.value, language.value),
+      : getMultilingualTargetLanguageLabel(item.value, item.label, language.value),
   }));
 }
 const localizedDialogSourceOptions = computed(() => mapLanguageOptions(options.from, true));
@@ -1344,7 +1343,7 @@ function formatCompactLanguageTag(raw: string, uiLang: string): string {
   if (!trimmed || trimmed.toLowerCase() === 'auto') return '';
   const normalized = normalizeLanguageCode(trimmed) || trimmed;
   const lower = normalized.toLowerCase();
-  const base = lower.split('-')[0] || lower;
+  const base = lower.split('-')[0];
   if (uiLang.toLowerCase().startsWith('zh')) {
     const table = /^zh-(?:tw|hk|hant)/iu.test(uiLang) ? COMPACT_LANG_ZH_TW : COMPACT_LANG_ZH_CN;
     return table[lower] || table[base] || base.toUpperCase();

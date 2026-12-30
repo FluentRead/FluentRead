@@ -43,9 +43,12 @@
                 :show-search-icon="false"
                 :wrap-label="false"
                 :ignore-i18n="true"
+                :title="sourceTrigger.title"
                 :aria-label="resolvedLabels.sourceLanguage"
                 @update:model-value="emit('update:from', $event)"
-              />
+              >
+                <template #label>{{ sourceTrigger.label }}</template>
+              </UiSelectLite>
             </div>
             <span class="fr-doc-config-lang-arrow" aria-hidden="true">
               <UiIcon name="arrow-right" :size="14" />
@@ -60,9 +63,12 @@
                 :show-search-icon="false"
                 :wrap-label="false"
                 :ignore-i18n="true"
+                :title="targetTrigger.title"
                 :aria-label="resolvedLabels.targetLanguage"
                 @update:model-value="emit('update:to', $event)"
-              />
+              >
+                <template #label>{{ targetTrigger.label }}</template>
+              </UiSelectLite>
             </div>
           </div>
 
@@ -471,6 +477,13 @@ const resolvedLabels = computed<DocumentConfigPopoverLabels>(() => ({
   ...DEFAULT_LABELS,
   ...(props.labels ?? {}),
 }));
+
+function resolveLanguageTrigger(options: readonly UiSelectLiteOption[], value: string): {label: string; title: string} {
+  const full = options.find((item) => item.value === value)?.label ?? value;
+  return {label: full.split(' / ')[0], title: full};
+}
+const sourceTrigger = computed(() => resolveLanguageTrigger(props.sourceOptions, props.config.from));
+const targetTrigger = computed(() => resolveLanguageTrigger(props.targetOptions, props.config.to));
 
 const mergedServiceOptions = computed<UiSelectLiteOption[]>(() => {
   const list: UiSelectLiteOption[] = [{value: '', label: props.followDefaultLabel}];

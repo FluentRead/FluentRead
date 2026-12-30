@@ -201,6 +201,7 @@ async function open(value: ShareCardExcerpt): Promise<void> {
 function syncPreferences(): void {
     preferences.value = normalizeShareCardPreferences({...config.shareCard,
         ...Object.fromEntries(Array.from(pendingPreferences, ([key, entry]) => [key, entry.value]))});
+    if (preferences.value.theme !== 'linen') flexokiActive.value = false;
 }
 function setPreference(key: keyof ShareCardPreferences, value: unknown): void {
     const entry = {value}; pendingPreferences.set(key, entry);

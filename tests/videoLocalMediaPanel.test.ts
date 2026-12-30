@@ -168,6 +168,8 @@ describe('LocalMediaTranscriptionPanel 真实组件生命周期', () => {
 
         // 不可操作状态拖拽直接忽略
         const dropzone = document.querySelector<HTMLElement>('[data-local-media-dropzone]')!;
+        dropzone.dispatchEvent(new window.Event('dragenter', {bubbles: true, cancelable: true}));
+        dropzone.dispatchEvent(new window.Event('dragover', {bubbles: true, cancelable: true}));
         dropzone.dispatchEvent(Object.assign(new window.Event('drop', {bubbles: true, cancelable: true}), {
             dataTransfer: {files: [makeFakeFile('clip.mp4', 'video/mp4', 1024)]},
         }));
@@ -213,11 +215,35 @@ describe('LocalMediaTranscriptionPanel 真实组件生命周期', () => {
         expect(revokedUrls).toEqual(['blob:local-media/1']);
         expect(activeDoc.querySelector('[data-local-media-dropzone]')).not.toBeNull();
 
-        // 拖拽悬停、离开、空拖拽与成功导入音频文件
+        // 拖拽悬停、嵌套子元素离开防闪烁、拒绝/接收 MIME 切换、离开、空拖拽与成功导入音频文件
         const activeDropzone = activeDoc.querySelector<HTMLElement>('[data-local-media-dropzone]')!;
+        activeDropzone.dispatchEvent(new activeWin.Event('dragenter', {bubbles: true, cancelable: true}));
+        await flush();
+        expect(activeDropzone.getAttribute('class')).toContain('is-dragging');
+        const dropChild = activeDropzone.querySelector('.fr-local-media-drop-title')!;
+        activeDropzone.dispatchEvent(Object.assign(new activeWin.Event('dragleave', {bubbles: true, cancelable: true}), {
+            relatedTarget: dropChild,
+        }));
+        await flush();
+        expect(activeDropzone.getAttribute('data-drop-state')).toBe('drag-accept');
+        activeDropzone.dispatchEvent(Object.assign(new activeWin.Event('dragenter', {bubbles: true, cancelable: true}), {
+            dataTransfer: {items: [{kind: 'file', type: 'image/png'}], files: [], dropEffect: 'none'},
+        }));
+        await flush();
+        expect(activeDropzone.getAttribute('data-drop-state')).toBe('drag-reject');
+        expect(activeDropzone.querySelector('.fr-local-media-drop-title')?.textContent).toBe('不支持该文件类型');
+        activeDropzone.dispatchEvent(Object.assign(new activeWin.Event('dragover', {bubbles: true, cancelable: true}), {
+            dataTransfer: {items: [{kind: 'file', type: 'audio/mpeg'}], files: [], dropEffect: 'none'},
+        }));
+        await flush();
+        expect(activeDropzone.getAttribute('data-drop-state')).toBe('drag-accept');
         activeDropzone.dispatchEvent(new activeWin.Event('dragover', {bubbles: true, cancelable: true}));
         await flush();
         expect(activeDropzone.getAttribute('class')).toContain('is-dragging');
+        activeDropzone.dispatchEvent(Object.assign(new activeWin.Event('dragleave', {bubbles: true, cancelable: true}), {
+            relatedTarget: activeDoc.body,
+        }));
+        await flush();
         activeDropzone.dispatchEvent(new activeWin.Event('dragleave', {bubbles: true, cancelable: true}));
         await flush();
         activeDropzone.dispatchEvent(Object.assign(new activeWin.Event('drop', {bubbles: true, cancelable: true}), {

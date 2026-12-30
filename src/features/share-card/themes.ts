@@ -102,6 +102,142 @@ export const CARD_THEMES = {
 
 export const CARD_SECONDARY_FONT = SANS;
 
+/** Flexoki Warm-Ink reading preset palette (data-only artwork tokens, kept out of SFC CSS). */
+export const FLEXOKI_CARD_THEME = {
+    background: '#fffcf0',
+    ink: '#100f0f',
+    secondary: '#575653',
+    accent: '#da702c',
+    muted: '#6f6e69',
+    divider: 'rgba(218, 112, 44, 0.34)',
+    footerLine: 'rgba(16, 15, 15, 0.08)',
+    font: `500 {size}px ${SERIF}`,
+    inset: 50,
+} as const;
+
+export type ShareCardPreviewThemeId = ShareCardTheme | 'flexoki';
+
+export const CARD_PREVIEW_STYLES: Readonly<Record<ShareCardPreviewThemeId, Readonly<Record<string, string>>>> = {
+    coral: {
+        '--ed-outer': 'linear-gradient(135deg, #fffbfc, #fff0f4)',
+        '--ed-border': 'rgba(239, 71, 118, .18)',
+        '--ed-ink': '#172033',
+        '--ed-sub': '#4d576b',
+        '--ed-muted': '#7d8699',
+        '--ed-rule': 'rgba(239, 71, 118, .30)',
+        '--ed-footer-line': 'rgba(23, 32, 51, .08)',
+        '--ed-accent': 'linear-gradient(90deg, #f45686, #e53268)',
+        '--ed-font': SERIF,
+    },
+    sky: {
+        '--ed-outer': 'linear-gradient(145deg, #f4f9ff, #e5f1ff 55%, #d3e7fd)',
+        '--ed-border': 'rgba(59, 130, 196, .18)',
+        '--ed-ink': '#142d4c',
+        '--ed-sub': '#3d5c7e',
+        '--ed-muted': '#617f9e',
+        '--ed-rule': 'rgba(59, 130, 196, .34)',
+        '--ed-footer-line': 'rgba(20, 45, 76, .09)',
+        '--ed-font': SANS,
+    },
+    prism: {
+        '--ed-outer': 'radial-gradient(circle at 18% 12%, rgba(79, 108, 240, .24), transparent 55%), radial-gradient(circle at 86% 90%, rgba(232, 77, 133, .20), transparent 55%), linear-gradient(135deg, #10141e, #161b29)',
+        '--ed-border': 'rgba(255, 255, 255, .10)',
+        '--ed-ink': '#f3f5fa',
+        '--ed-sub': '#b6c1d6',
+        '--ed-muted': '#8692a8',
+        '--ed-rule': 'rgba(244, 101, 144, .55)',
+        '--ed-footer-line': 'rgba(255, 255, 255, .10)',
+        '--ed-accent': 'linear-gradient(90deg, #77b7ff, #b09cff, #f46590)',
+        '--ed-font': SANS,
+    },
+    pearl: {
+        '--ed-outer': '#ffffff',
+        '--ed-border': '#e2e6ef',
+        '--ed-ink': '#172033',
+        '--ed-sub': '#525c70',
+        '--ed-muted': '#7e889b',
+        '--ed-rule': '#e2e6ef',
+        '--ed-footer-line': 'rgba(23, 32, 51, .08)',
+        '--ed-font': SANS,
+    },
+    moss: {
+        '--ed-outer': 'linear-gradient(#f4f7f0, #e9f0e2)',
+        '--ed-border': 'rgba(86, 122, 88, .20)',
+        '--ed-ink': '#1f3528',
+        '--ed-sub': '#4c6254',
+        '--ed-muted': '#718677',
+        '--ed-rule': 'rgba(86, 122, 88, .34)',
+        '--ed-footer-line': 'rgba(31, 53, 40, .09)',
+        '--ed-rail': '#6b8f6d',
+        '--ed-font': SERIF,
+    },
+    linen: {
+        '--ed-outer': 'linear-gradient(#fbf8f1, #f4ecdc)',
+        '--ed-border': 'rgba(166, 114, 71, .22)',
+        '--ed-ink': '#2d241c',
+        '--ed-sub': '#655647',
+        '--ed-muted': '#8a7a69',
+        '--ed-rule': 'rgba(166, 114, 71, .36)',
+        '--ed-footer-line': 'rgba(45, 36, 28, .09)',
+        '--ed-accent': '#a67247',
+        '--ed-font': SERIF,
+    },
+    sunset: {
+        '--ed-outer': 'linear-gradient(145deg, #fff8f1, #fce7db 55%, #f6d2c7)',
+        '--ed-border': 'rgba(212, 106, 89, .20)',
+        '--ed-ink': '#3d2222',
+        '--ed-sub': '#6e4945',
+        '--ed-muted': '#8f6862',
+        '--ed-rule': 'rgba(212, 106, 89, .36)',
+        '--ed-footer-line': 'rgba(61, 34, 34, .09)',
+        '--ed-font': SANS,
+    },
+    blueprint: {
+        '--ed-outer': 'repeating-linear-gradient(0deg, transparent 0 13px, rgba(165, 208, 238, .06) 13px 14px), repeating-linear-gradient(90deg, transparent 0 13px, rgba(165, 208, 238, .06) 13px 14px), linear-gradient(135deg, #102136, #152c47)',
+        '--ed-border': 'rgba(148, 198, 232, .24)',
+        '--ed-ink': '#eff7ff',
+        '--ed-sub': '#b8d3e8',
+        '--ed-muted': '#89aec9',
+        '--ed-rule': 'rgba(148, 198, 232, .28)',
+        '--ed-footer-line': 'rgba(148, 198, 232, .16)',
+        '--ed-font': SANS,
+    },
+    flexoki: {
+        '--ed-outer': 'linear-gradient(145deg, #fffcf0, #f2f0e5)',
+        '--ed-border': 'rgba(218, 112, 44, .24)',
+        '--ed-ink': '#100f0f',
+        '--ed-sub': '#575653',
+        '--ed-muted': '#6f6e69',
+        '--ed-rule': 'rgba(218, 112, 44, .36)',
+        '--ed-footer-line': 'rgba(16, 15, 15, .08)',
+        '--ed-accent': '#da702c',
+        '--ed-font': SERIF,
+    },
+};
+
+export const CARD_SWATCH_STYLES: Readonly<Record<ShareCardPreviewThemeId, Readonly<Record<string, string>>>> = {
+    coral: {background: 'linear-gradient(135deg, #ffffff 48%, #f45686 48%)'},
+    sky: {background: 'linear-gradient(135deg, #f4f9ff, #9ec8f5)'},
+    prism: {background: 'linear-gradient(135deg, #121622 52%, #b09cff 82%, #f46590)'},
+    pearl: {background: 'linear-gradient(90deg, #ffffff 50%, #e4e7f0 50%)'},
+    moss: {background: 'linear-gradient(135deg, #edf3e6 42%, #6b8f6d)'},
+    linen: {background: 'linear-gradient(135deg, #fbf7ee 45%, #d6be9c)'},
+    sunset: {background: 'linear-gradient(135deg, #fff5eb, #efa79c)'},
+    blueprint: {background: 'linear-gradient(135deg, #102136 55%, #4a83b5)'},
+    flexoki: {background: 'linear-gradient(135deg, #fffcf0 48%, #da702c 48%)'},
+};
+
+export function paintFlexokiBackground(context: CanvasRenderingContext2D, width: number, height: number): void {
+    const bg = context.createLinearGradient(0, 0, width, height);
+    bg.addColorStop(0, '#fffcf0');
+    bg.addColorStop(1, '#f2f0e5');
+    context.fillStyle = bg;
+    context.fillRect(0, 0, width, height);
+    context.fillStyle = FLEXOKI_CARD_THEME.accent;
+    drawRoundedRect(context, 50, 30, 24, 2.5, 2);
+    context.fill();
+}
+
 function drawRoundedRect(context: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, radius: number): void {
     context.beginPath();
     if (typeof context.roundRect === 'function') context.roundRect(x, y, w, h, radius);

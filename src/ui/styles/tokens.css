@@ -284,6 +284,8 @@
   --fr-shimmer-sheen: rgba(255, 255, 255, 0.34);
   --fr-beam-from: var(--fr-color-brand);
   --fr-beam-to: #ff9ec0;
+  --fr-pattern-dot-color: rgba(15, 23, 42, 0.055);
+  --fr-pattern-grid-color: rgba(15, 23, 42, 0.04);
 }
 :root.dark {
   --fr-glass-bg: rgba(28, 32, 40, 0.82);
@@ -293,6 +295,8 @@
   --fr-shimmer-sheen: rgba(255, 255, 255, 0.26);
   --fr-beam-from: var(--fr-color-brand);
   --fr-beam-to: #ff85ab;
+  --fr-pattern-dot-color: rgba(241, 243, 247, 0.065);
+  --fr-pattern-grid-color: rgba(241, 243, 247, 0.05);
 }
 
 /* 全局双重减少动效守卫：同时响应系统偏好与 FluentRead 应用内动画关闭开关（由 applyInterfaceReducedMotion 写入根属性）。 */

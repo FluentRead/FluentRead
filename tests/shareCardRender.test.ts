@@ -1,6 +1,7 @@
 import {afterEach, beforeEach, describe, expect, it, vi, type Mock} from 'vitest';
 import {normalizeShareCardPreferences, SHARE_CARD_THEMES} from '@/src/core/config/shareCard';
 import {renderShareCard} from '@/src/features/share-card/render';
+import {FLEXOKI_CARD_THEME, paintFlexokiBackground} from '@/src/features/share-card/themes';
 let canvas: {width: number; height: number; getContext: Mock; toBlob: Mock};
 let painted: Array<{text: string; x: number; y: number}>;
 beforeEach(() => {
@@ -23,6 +24,13 @@ describe('卡片排版边界', () => {
         for (const expected of ['A sentence worth keeping.', '一句值得珍藏的话。', 'example.com']) expect(text).toContain(expected);
         expect(text).not.toContain('流畅阅读'); expect(text).not.toContain('FluentRead');
         expect(painted.every(item => item.y >= 0 && item.y < result.height / 2 - 20)).toBe(true);
+    });
+    it('paintFlexokiBackground draws warm Flexoki gradient and accent bar', () => {
+        const ctx = canvas.getContext();
+        paintFlexokiBackground(ctx as unknown as CanvasRenderingContext2D, 640, 320);
+        expect(ctx.fillRect).toHaveBeenCalledWith(0, 0, 640, 320);
+        expect(ctx.roundRect).toHaveBeenCalledWith(50, 30, 24, 2.5, 2);
+        expect(ctx.fillStyle).toBe(FLEXOKI_CARD_THEME.accent);
     });
     it('没有 roundRect 的浏览器仍能生成月白图片', async () => {
         canvas.getContext().roundRect = undefined;

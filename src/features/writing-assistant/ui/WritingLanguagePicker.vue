@@ -253,7 +253,7 @@ onBeforeUnmount(() => {
   font-size: 12.5px;
   line-height: 1.4;
   outline: none;
-  transition: border-color 0.12s ease, box-shadow 0.12s ease;
+  transition: border-color 0.12s ease;
 }
 .writing-language-search-wrap input::placeholder {
   color: var(--w-muted);
@@ -297,7 +297,6 @@ onBeforeUnmount(() => {
 .writing-language-options button[aria-selected='true'] {
   color: var(--w-brand-accent, var(--w-brand));
   background: var(--w-brand-soft);
-  font-weight: 600;
 }
 .writing-language-options button[aria-selected='true'][data-active='true'] {
   box-shadow: inset 0 0 0 1.5px var(--w-brand-accent, var(--w-brand));
@@ -337,5 +336,9 @@ onBeforeUnmount(() => {
   .writing-language-options button {
     transition: none;
   }
+}
+:root[data-reduced-motion="true"] :is(.writing-language-search-wrap input, .writing-language-options button),
+:host([data-reduced-motion="true"]) :is(.writing-language-search-wrap input, .writing-language-options button) {
+  transition: none;
 }
 </style>

@@ -27,5 +27,6 @@
   "uiCraft.stats.chartModeToggleAria": "Switch trend chart view mode",
   "uiCraft.stats.donutTotal": "Total",
   "uiCraft.stats.serviceShareTitle": "Service share",
-  "uiCraft.stats.serviceShareAria": "Usage share by translation service"
+  "uiCraft.stats.serviceShareAria": "Usage share by translation service",
+  "uiCraft.shareCard.themeFlexoki": "Flexoki Ink"
 }

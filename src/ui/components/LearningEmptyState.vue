@@ -5,7 +5,7 @@
  * 模块边界：纯声明式展示组件，不持有业务状态、不读取存储或触发导航，具体操作按钮由调用方通过默认插槽传入。
  -->
 <template>
-  <section class="fr-learning-empty" :class="{'is-compact': compact}">
+  <section class="fr-learning-empty fr-pattern-dots" :class="{'is-compact': compact}">
     <span class="fr-learning-empty-badge" aria-hidden="true">
       <slot name="icon">
         <UiIcon :name="icon" :size="iconSize" />
@@ -20,6 +20,7 @@
 </template>
 
 <script setup lang="ts">
+import '@/src/ui/styles/magic-craft.css'
 import UiIcon from './UiIcon.vue'
 
 withDefaults(defineProps<{
@@ -92,5 +93,10 @@ withDefaults(defineProps<{
   justify-content: center;
   gap: var(--fr-space-2, 8px);
   margin-top: var(--fr-space-2, 8px);
+}
+@media (forced-colors: active) {
+  .fr-learning-empty {
+    background-image: none;
+  }
 }
 </style>

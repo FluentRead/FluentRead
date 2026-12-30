@@ -568,6 +568,7 @@ describe('进度面板组件实时订阅与显隐', () => {
       if (id.endsWith('/site-rules/domain')) return siteDomainApi;
       if (id.endsWith('/store')) return storeModule;
       if (id.endsWith('/useThemeMode')) return themeExports;
+      if (id === '@/src/ui/components/FrBorderBeam.vue') return {__esModule: true, default: {name: 'FrBorderBeam', props: ['active', 'radius', 'durationMs'], render: () => null}};
       if (id.endsWith('/i18n')) return {useUiI18n: () => ({t: (key: string) => key})};
       throw new Error(`Unexpected import: ${id}`);
     }, exports);
@@ -856,6 +857,7 @@ describe('进度面板稳定 key 的完整 DOM 与真实 i18n 生命周期', () 
         if (id === '@/src/services/config/store') return store;
         if (id === '@/src/core/site-rules/domain') return siteDomainApi;
         if (id === '@/src/ui/useThemeMode') return themeExports;
+        if (id === '@/src/ui/components/FrBorderBeam.vue') return {__esModule: true, default: {name: 'FrBorderBeam', props: ['active', 'radius', 'durationMs'], render: () => null}};
         if (id === '@/src/ui/i18n') return i18n;
         throw new Error(`Unexpected full progress template dependency ${id}`);
       }, module.exports, module);

@@ -162,7 +162,7 @@ describe('SecretInput', () => {
         expect(toggle.getAttribute('aria-label')).toBe('settings.services.keys.showValue');
         expect(toggle.hasAttribute('aria-pressed')).toBe(false);
         expect(toggle.querySelector('svg circle')).not.toBeNull();
-        expect(toggle.querySelector('svg line')).toBeNull();
+        expect(toggle.querySelector('svg')?.getAttribute('data-active')).toBe('false');
 
         const mouseDownEvent = new Event('mousedown', {bubbles: true, cancelable: true});
         toggle.dispatchEvent(mouseDownEvent);
@@ -173,7 +173,7 @@ describe('SecretInput', () => {
         expect(wrapper.classList.contains('is-masked')).toBe(false);
         expect(input.getAttribute('data-secret-masked')).toBe('false');
         expect(toggle.getAttribute('aria-label')).toBe('settings.services.keys.hideValue');
-        expect(toggle.querySelector('svg line')).not.toBeNull();
+        expect(toggle.querySelector('svg')?.getAttribute('data-active')).toBe('true');
 
         input.value = 'sk-synthetic-updated';
         input.dispatchEvent(new Event('input', {bubbles: true}));

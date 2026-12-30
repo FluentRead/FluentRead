@@ -621,7 +621,6 @@ onBeforeUnmount(() => {
   color: var(--fr-color-brand-on-soft, var(--brand-strong));
   background: var(--brand-soft);
   border-color: var(--fr-color-brand-border, transparent);
-  font-weight: 600;
 }
 
 .harness-count-pill {

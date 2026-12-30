@@ -450,7 +450,6 @@ function handleKeydown(event: KeyboardEvent): void {
   transition:
     background-color var(--fr-duration-instant) var(--fr-ease-out),
     border-color var(--fr-duration-instant) var(--fr-ease-out),
-    box-shadow var(--fr-duration-instant) var(--fr-ease-out),
     transform var(--fr-duration-instant) var(--fr-ease-out);
 }
 
@@ -576,5 +575,13 @@ function handleKeydown(event: KeyboardEvent): void {
   .fr-precheck-ai-btn:active {
     transform: none;
   }
+}
+:root[data-reduced-motion="true"] :is(.fr-precheck-card, .fr-precheck-icon-btn, .fr-precheck-accept-btn, .fr-precheck-ghost-btn, .fr-precheck-ai-btn),
+:host([data-reduced-motion="true"]) :is(.fr-precheck-card, .fr-precheck-icon-btn, .fr-precheck-accept-btn, .fr-precheck-ghost-btn, .fr-precheck-ai-btn) {
+  transition: none;
+}
+:root[data-reduced-motion="true"] :is(.fr-precheck-accept-btn, .fr-precheck-ai-btn):active,
+:host([data-reduced-motion="true"]) :is(.fr-precheck-accept-btn, .fr-precheck-ai-btn):active {
+  transform: none;
 }
 </style>

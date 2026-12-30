@@ -35,6 +35,7 @@ const REQUIRED_KEYS = [
   'uiCraft.stats.donutTotal',
   'uiCraft.stats.serviceShareTitle',
   'uiCraft.stats.serviceShareAria',
+  'uiCraft.shareCard.themeFlexoki',
 ] as const;
 
 describe('src/core/i18n/messages/uiCraftV2', () => {

@@ -27,5 +27,6 @@
   "uiCraft.stats.chartModeToggleAria": "Cambiar modo de visualización del gráfico",
   "uiCraft.stats.donutTotal": "Suma",
   "uiCraft.stats.serviceShareTitle": "Cuota por servicio",
-  "uiCraft.stats.serviceShareAria": "Distribución de uso por servicio de traducción"
+  "uiCraft.stats.serviceShareAria": "Distribución de uso por servicio de traducción",
+  "uiCraft.shareCard.themeFlexoki": "Tinta Flexoki"
 }

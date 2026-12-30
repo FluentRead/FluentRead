@@ -6,6 +6,7 @@ import ts from 'typescript';
 import {afterEach, describe, expect, it, vi} from 'vitest';
 import * as preferences from '@/src/core/config/shareCard';
 import * as core from '@/src/features/share-card/core';
+import * as themes from '@/src/features/share-card/themes';
 
 const Vue = createRequire(import.meta.url)('vue') as typeof import('vue');
 let app: import('vue').App | undefined;
@@ -34,6 +35,7 @@ function fixture() {
         '@/src/core/config/shareCard': preferences,
         '@/src/ui/i18n': {useUiI18n: () => ({t: (key: string) => key, language: Vue.ref('zh-CN')})},
         '../core': core,
+        '../themes': themes,
         '../render': {renderShareCard: render, ShareCardRenderError: class extends Error {}},
         '../export': {canCopyCardImage: () => true, copyCardImage: copy, shareCardFilename: () => 'card.png'},
     };

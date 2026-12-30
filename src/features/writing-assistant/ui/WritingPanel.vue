@@ -214,8 +214,7 @@
                 :title="copied ? t('inputWriting.writing.copied') : t('inputWriting.writing.copy')"
                 @click="copy()"
               >
-                <Check v-if="copied" class="is-success" />
-                <CopyDocument v-else />
+                <FrMorphIcon name="copy" :active="copied" :size="15" :class="{ 'is-success': copied }" />
               </button>
               <button
                 v-if="hasDraft && !busy"
@@ -406,13 +405,13 @@ import {
   ArrowRight,
   Check,
   Close,
-  CopyDocument,
   EditPen,
   Promotion,
   RefreshRight,
   Setting,
   VideoPause,
 } from '@element-plus/icons-vue';
+import FrMorphIcon from '@/src/ui/components/FrMorphIcon.vue';
 import {ReadingAnswer} from '@/src/features/reading-assistant/ui/answer/public';
 import {buildWritingReferenceRequest, createWritingReference, type WritingReferenceState} from '../reference';
 import {useWritingMenuNav} from './composables/useWritingMenuNav';

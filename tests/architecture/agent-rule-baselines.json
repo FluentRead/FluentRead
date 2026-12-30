@@ -14,10 +14,6 @@
   "legacySub11pxMaxByFile": {},
   "legacyRawHexMaxByFile": {
     "src/features/floating-ball/ui/FloatingBall.vue": 3,
-    "src/features/full-page-translation/ui/TranslationProgressPanel.vue": 3,
-    "src/features/reading-assistant/ui/ReadingEvidence.vue": 4,
-    "src/features/reading-assistant/ui/ReadingPanel.vue": 16,
-    "src/features/reading-assistant/ui/SentenceAnalysis.vue": 19,
     "src/features/settings/ui/CommandPaletteSettings.vue": 3,
     "src/features/settings/ui/InformationHighlightPreferences.vue": 19,
     "src/features/settings/ui/InformationHighlightPreview.vue": 14,
@@ -53,8 +49,6 @@
     "src/features/settings/ui/services/service-configuration.css": 14,
     "src/features/settings/ui/settings-page.css": 11,
     "src/features/settings/ui/settings-sections.css": 5,
-    "src/features/share-card/ui/ShareCardStudio.vue": 42,
-    "src/features/translation-center/ui/TranslationCenter.vue": 2,
     "src/ui/components/DownloadProgress.vue": 3,
     "src/ui/components/FeatureEnableCard.vue": 12,
     "src/ui/components/PopupBrandIcon.vue": 1,
@@ -94,11 +88,7 @@
     "src/core/i18n/messages/videoSubtitleShortcut.ts"
   ],
   "legacyNonStandardFontWeightFiles": [
-    "src/features/full-page-translation/ui/TranslationProgressPanel.vue",
-    "src/features/glossary/ui/glossary-settings.css",
     "src/features/model-usage/ui/model-usage-dashboard.css",
-    "src/features/reading-assistant/ui/ReadingAnswer.vue",
-    "src/features/reading-assistant/ui/SentenceAnalysis.vue",
     "src/features/settings/ui/DictionaryWorkspaceSettings.vue",
     "src/features/settings/ui/FloatingBallSettings.vue",
     "src/features/settings/ui/InputTranslationSettings.vue",

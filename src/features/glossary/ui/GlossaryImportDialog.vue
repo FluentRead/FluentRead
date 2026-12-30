@@ -36,23 +36,29 @@
 
       <div
         v-if="importMethod === 'file'"
-        class="glossary-import-file"
-        :class="{'has-file': importFileName && !readingImportFile}"
+        class="glossary-import-file fr-pattern-dots"
+        :class="{'has-file': importFileName && !readingImportFile, 'is-drag-accept': dropState === 'drag-accept', 'is-drag-reject': dropState === 'drag-reject'}"
+        :data-drop-state="dropState"
         :aria-busy="readingImportFile"
+        @dragenter.prevent="onDropzoneEnter"
+        @dragover.prevent="onDropzoneOver"
+        @dragleave.prevent="onDropzoneLeave"
+        @drop.prevent="onDropzoneDrop"
       >
+        <FrBorderBeam :active="dropState === 'drag-accept'" radius="inherit" />
         <input
           ref="importFileInput"
           class="glossary-visually-hidden"
           type="file"
           tabindex="-1"
           :aria-label="t('glossary.file')"
-          accept=".csv,.tsv,.json,.tbx,.xml,text/csv,text/tab-separated-values,application/json,application/x-tbx+xml,application/xml,text/xml"
+          :accept="GLOSSARY_ACCEPT"
           @change="$emit('read-file', $event)"
         />
         <UiIcon name="file-text" :size="26" />
         <strong v-if="importFileName">{{ importFileName }}</strong>
-        <span v-else>{{ ws('importDropHint') }}</span>
-        <button type="button" :disabled="busy || readingImportFile" @click="importFileInput?.click()">
+        <span v-else>{{ dropState === 'drag-reject' ? t('uiCraft.dropzone.dragReject') : dropState === 'drag-accept' ? t('uiCraft.dropzone.dragAccept') : ws('importDropHint') }}</span>
+        <button type="button" :disabled="busy || readingImportFile" @click.stop="importFileInput?.click()">
           {{ t(readingImportFile ? 'glossary.importReading' : importFileName ? 'glossary.importReplace' : 'glossary.importChoose') }}
         </button>
       </div>
@@ -161,17 +167,19 @@
 </template>
 
 <script setup lang="ts">
-import {ref} from 'vue';
+import {ref, watch} from 'vue';
 import {ElOption} from 'element-plus';
 import 'element-plus/es/components/select/style/css';
 import ElSelect from '@/src/ui/components/UiSelect.vue';
 import UiIcon from '@/src/ui/components/UiIcon.vue';
+import FrBorderBeam from '@/src/ui/components/FrBorderBeam.vue';
+import {createDropzoneController, type DropzoneState} from '@/src/ui/fileDropzone';
 import type {GlossaryEntry, GlossaryImportFormat} from '@/src/core/glossary';
 import type {GlossaryImportPreview} from '@/src/core/glossary/transfer';
 import {getGlossaryWorkspaceMessage, type GlossaryWorkspaceMessageKey} from '@/src/core/i18n/messages/glossaryWorkspace';
 import {useUiI18n} from '@/src/ui/i18n';
 
-defineProps<{
+const props = defineProps<{
   open: boolean;
   busy: boolean;
   importMethod: 'file' | 'text';
@@ -188,7 +196,7 @@ defineProps<{
   canImport: boolean;
 }>();
 
-defineEmits<{
+const emit = defineEmits<{
   'update:open': [open: boolean];
   'update:importText': [text: string];
   'update:importFormat': [format: GlossaryImportFormat];
@@ -199,10 +207,61 @@ defineEmits<{
   confirm: [];
 }>();
 
+const GLOSSARY_ACCEPT = '.csv,.tsv,.json,.tbx,.xml,text/csv,text/tab-separated-values,application/json,application/x-tbx+xml,application/xml,text/xml';
 const {t, language} = useUiI18n();
 const ws = (key: GlossaryWorkspaceMessageKey, values?: Readonly<Record<string, string | number>>) =>
   getGlossaryWorkspaceMessage(language.value, key, values);
 
 const importFileInput = ref<HTMLInputElement>();
 const fullPreviewOpen = ref(false);
+const dropzone = createDropzoneController({
+  accept: GLOSSARY_ACCEPT,
+  multiple: false,
+  busy: props.busy || props.readingImportFile,
+});
+const dropState = ref<DropzoneState>(dropzone.getState());
+
+watch(() => props.busy || props.readingImportFile, (busy) => {
+  dropzone.setBusy(busy);
+  dropState.value = dropzone.getState();
+});
+
+function onDropzoneEnter(event: DragEvent): void {
+  const next = dropzone.handleDragEnter(event);
+  dropState.value = event.dataTransfer ? next : 'drag-accept';
+}
+
+function onDropzoneOver(event: DragEvent): void {
+  const next = dropzone.handleDragOver(event);
+  dropState.value = event.dataTransfer ? next : 'drag-accept';
+}
+
+function onDropzoneLeave(): void {
+  dropState.value = dropzone.handleDragLeave();
+}
+
+function onDropzoneDrop(event: DragEvent): void {
+  const {state, result} = dropzone.handleDrop(event);
+  dropState.value = state;
+  const file = result.accepted[0] ?? event.dataTransfer?.files?.[0];
+  if (file && !props.busy && !props.readingImportFile) {
+    emit('read-file', {target: {files: [file], value: ''}} as unknown as Event);
+  }
+}
 </script>
+
+<style scoped>
+.glossary-import-file {
+  position: relative;
+  overflow: hidden;
+}
+.glossary-import-file.is-drag-accept {
+  border-color: var(--fr-color-brand);
+  background-color: var(--fr-color-brand-soft);
+}
+.glossary-import-file.is-drag-reject {
+  border-color: var(--fr-danger);
+  background-color: var(--fr-danger-soft);
+  color: var(--fr-danger);
+}
+</style>

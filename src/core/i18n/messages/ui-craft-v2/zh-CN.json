@@ -27,5 +27,6 @@
   "uiCraft.stats.chartModeToggleAria": "切换趋势图显示模式",
   "uiCraft.stats.donutTotal": "总计",
   "uiCraft.stats.serviceShareTitle": "服务占比",
-  "uiCraft.stats.serviceShareAria": "各翻译服务使用占比"
+  "uiCraft.stats.serviceShareAria": "各翻译服务使用占比",
+  "uiCraft.shareCard.themeFlexoki": "Flexoki 墨纸"
 }

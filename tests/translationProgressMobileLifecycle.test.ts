@@ -68,6 +68,7 @@ function mountPanel() {
     if (id === '@/src/core/site-rules/domain') return domain;
     if (id === '@/src/services/config/store') return storeModule;
     if (id === '@/src/ui/useThemeMode') return themeExports;
+    if (id === '@/src/ui/components/FrBorderBeam.vue') return {__esModule: true, default: {name: 'FrBorderBeam', props: ['active', 'radius', 'durationMs'], render: () => null}};
     if (id === '@/src/ui/i18n') return {useUiI18n: () => ({t: (key: string) => key})};
     throw new Error(`Unexpected progress component import: ${id}`);
   }, exports);

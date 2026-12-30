@@ -114,8 +114,7 @@ const overflowTitle = computed(() => hiddenTopics.value.join(' · '));
   cursor: pointer;
   transition:
     background-color var(--fr-duration-instant, 120ms) var(--fr-ease-out, ease),
-    border-color var(--fr-duration-instant, 120ms) var(--fr-ease-out, ease),
-    box-shadow var(--fr-duration-instant, 120ms) var(--fr-ease-out, ease);
+    border-color var(--fr-duration-instant, 120ms) var(--fr-ease-out, ease);
 }
 
 .fr-material-card:hover:not(:disabled) {
@@ -274,5 +273,9 @@ const overflowTitle = computed(() => hiddenTopics.value.join(' · '));
 
 @media (prefers-reduced-motion: reduce) {
   .fr-material-card { transition: none; }
+}
+
+:root[data-reduced-motion="true"] .fr-material-card {
+  transition: none;
 }
 </style>

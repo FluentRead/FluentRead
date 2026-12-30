@@ -152,7 +152,7 @@
             </button>
             <button
               v-else
-              class="translate-primary-button"
+              class="translate-primary-button fr-shimmer-cta"
               type="button"
               :disabled="!canTranslate"
               @click="runTranslation"
@@ -229,7 +229,7 @@
                 :disabled="!successfulCards.length"
                 @click="copyAllResults"
               >
-                <UiIcon :name="copiedService === 'all' ? 'check' : 'copy'" :size="15" />
+                <FrMorphIcon name="copy" :active="copiedService === 'all'" :size="15" />
               </button>
             </div>
 
@@ -343,7 +343,7 @@
           </button>
         </div>
 
-        <div class="translation-result-list" :class="{'is-grid': surface !== 'sidebar' && resultLayout === 'grid'}">
+        <div class="translation-result-list" :class="{'is-grid': surface !== 'sidebar' && resultLayout === 'grid', 'is-empty-pattern fr-pattern-dots': allCardsIdle}">
           <article
             v-for="{card, warning, stale, overLimit, limit, status, label, model} in visibleCardViews"
             :key="card.service"
@@ -409,7 +409,7 @@
                   :title="ct(copiedService === card.service ? 'copied' : 'copy')"
                   @click="copyResult(card)"
                 >
-                  <UiIcon :name="copiedService === card.service ? 'check' : 'copy'" :size="14" />
+                  <FrMorphIcon name="copy" :active="copiedService === card.service" :size="14" />
                 </button>
                 <button
                   v-if="surface !== 'sidebar' && card.status === 'success' && !warning"
@@ -519,6 +519,7 @@
 import {computed, nextTick, onMounted, onUnmounted, reactive, ref, watch} from 'vue';
 import browser from 'webextension-polyfill';
 import UiIcon from '@/src/ui/components/UiIcon.vue';
+import FrMorphIcon from '@/src/ui/components/FrMorphIcon.vue';
 import UiSelectLite from '@/src/ui/components/UiSelectLite.vue';
 import ServiceIcon from '@/src/ui/components/ServiceIcon.vue';
 import {useUiI18n} from '@/src/ui/i18n';
@@ -670,6 +671,7 @@ const canTranslate = computed(() =>
   && !sameLanguage.value,
 );
 const successfulCards = computed(() => cards.value.filter(card => card.status === 'success' && !isStale(card)));
+const allCardsIdle = computed(() => visibleCards.value.every(card => card.status === 'idle'));
 const staleCount = computed(() => cards.value.filter(card => card.input && isStale(card)).length);
 const incompleteCards = computed(() => readyCards.value.filter(card =>
   !isOverLimit(card.service) && (card.status === 'error' || card.status === 'cancelled'),
@@ -1560,6 +1562,9 @@ onUnmounted(() => {
   padding: 0 2px 10px;
   flex: 1;
 }
+.translation-result-list.is-empty-pattern {
+  border-radius: var(--fr-radius-md, 10px);
+}
 .translation-result-list.is-grid {
   grid-template-columns: repeat(2, minmax(0, 1fr));
 }
@@ -1950,11 +1955,16 @@ onUnmounted(() => {
   .fr-popover-fade-enter-active,
   .fr-popover-fade-leave-active { transition: none; }
 }
+:root[data-reduced-motion="true"] .loading-bars i { animation: none; }
+:root[data-reduced-motion="true"] :is(.translation-result-card, .icon-button, .fr-popover-fade-enter-active, .fr-popover-fade-leave-active) { transition: none; }
 @media (max-width: 1200px) {
   .translation-center { padding: 12px; }
   .translation-center-layout { grid-template-columns: minmax(250px, .82fr) minmax(0, 1.18fr); gap: 10px; }
   .translation-input-panel { padding: 10px 12px; }
-  .translation-result-list.is-grid { grid-template-columns: minmax(0, 1fr); }
+  .translation-result-list.is-empty-pattern {
+  border-radius: var(--fr-radius-md, 10px);
+}
+.translation-result-list.is-grid { grid-template-columns: minmax(0, 1fr); }
 }
 @media (max-width: 900px) {
   .translation-center { overflow-y: auto; }
@@ -1965,13 +1975,19 @@ onUnmounted(() => {
   .translation-results-panel { min-height: 260px; }
   .translation-result-list { overflow: visible; flex: none; }
   .translation-result-card-header { position: static; }
-  .translation-result-list.is-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .translation-result-list.is-empty-pattern {
+  border-radius: var(--fr-radius-md, 10px);
+}
+.translation-result-list.is-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 @media (max-width: 600px) {
   .translation-center { padding: 10px; gap: 8px; }
   .translation-input-panel,
   .translation-results-panel { padding: 10px; border-radius: 10px; }
-  .translation-result-list.is-grid { grid-template-columns: minmax(0, 1fr); }
+  .translation-result-list.is-empty-pattern {
+  border-radius: var(--fr-radius-md, 10px);
+}
+.translation-result-list.is-grid { grid-template-columns: minmax(0, 1fr); }
   .results-heading { flex-wrap: wrap; gap: 6px; }
   .results-heading h3 { font-size: var(--fr-text-md, 14px); }
   .service-picker-popover { width: 320px; max-width: calc(100vw - 40px); max-height: 460px; }

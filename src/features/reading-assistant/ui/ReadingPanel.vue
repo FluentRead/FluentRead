@@ -87,7 +87,10 @@
         <ReadingAnswer :text="answer" :source-text="activeText" :evidence-sources="evidenceSources" :locate-evidence="evidenceLocator" :evidence-state="evidenceState" />
       </div>
     <footer v-if="answer && !busy" class="fr-reading-footer">
-      <button type="button" @click="copyAnswer">{{ copied ? '已复制' : '复制' }}</button>
+      <button type="button" @click="copyAnswer">
+        <FrMorphIcon name="copy" :active="copied" :size="13" />
+        <span>{{ copied ? '已复制' : '复制' }}</span>
+      </button>
       <button v-if="canSaveWord" type="button" :disabled="saving || saved" :title="t('reading.saveSourceTitle')" @click="saveWord">{{ saved ? '已收藏原文' : '收藏原文' }}</button>
       <button v-if="saved" type="button" data-i18n-ignore @click="openLearningCollection">{{ t('reading.viewSaved') }}</button>
       <button v-if="!privateContext && !stopped && !error" type="button" data-i18n-ignore :disabled="remembering || remembered" :title="t('reading.saveNoteTitle')" @click="rememberLearning">{{ t(remembered ? 'reading.noteSavedButton' : 'reading.saveNote') }}</button>
@@ -102,6 +105,7 @@
 </template>
 
 <script setup lang="ts">
+import FrMorphIcon from '@/src/ui/components/FrMorphIcon.vue';
 import {hasDistinctTranslation} from '@/src/core/translation/result';
 import {useUiI18n} from "@/src/ui/i18n";
 import {useRenderDateFormatter} from '@/src/ui/dateFormat';
@@ -815,15 +819,18 @@ onBeforeUnmount(() => { closeTools(); recordsGeneration += 1; restoreEpoch += 1;
 .fr-reading-static { animation: none; }
 .fr-reading-hint, .fr-reading-feedback { font-size: 12px; color: var(--fr-reading-muted); line-height: 1.55; }
 .fr-reading-feedback { flex-shrink: 0; margin: 6px 0 0; max-height: 44px; overflow: auto; }
-.fr-reading-error { font-size: 12px; color: #b42348; background: #fff0f3; border: 1px solid rgba(180, 35, 72, .18); padding: 9px 11px; border-radius: 9px; line-height: 1.6; }
+.fr-reading-error { font-size: 12px; color: var(--fr-danger); background: var(--fr-danger-soft); border: 1px solid color-mix(in srgb, var(--fr-danger) 20%, transparent); padding: 9px 11px; border-radius: 9px; line-height: 1.6; }
 .fr-reading-error p { margin: 0 0 6px; }
 .fr-reading-error > div { display: flex; gap: 6px; flex-wrap: wrap; }
-.fr-reading-error button { padding: 4px 10px; border: 1px solid rgba(180, 35, 72, .25); border-radius: 6px; background: #ffffff; color: #b42348; font-size: 11.5px; font-weight: 600; }
+.fr-reading-error button { padding: 4px 10px; border: 1px solid color-mix(in srgb, var(--fr-danger) 26%, transparent); border-radius: 6px; background: var(--fr-color-surface); color: var(--fr-danger); font-size: 11.5px; font-weight: 600; }
 .fr-reading-question { margin: 0 0 10px; padding: 8px 11px; border: 1px solid var(--fr-reading-active-border); border-radius: 9px; background: var(--fr-reading-active-bg); color: var(--fr-reading-ink); user-select: text; overflow-wrap: anywhere; }
 .fr-reading-question p { margin: 0; font-size: 12.5px; line-height: 1.55; white-space: pre-wrap; }
 .fr-reading-answer { user-select: text; overflow-wrap: anywhere; }
 .fr-reading-footer { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin: 12px 0 2px; padding-top: 10px; border-top: 1px solid var(--fr-reading-line); font-size: 11.5px; }
 .fr-reading-footer button {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
   min-height: 26px;
   padding: 0 9px;
   border: 1px solid var(--fr-reading-line);
@@ -866,12 +873,12 @@ onBeforeUnmount(() => { closeTools(); recordsGeneration += 1; restoreEpoch += 1;
   height: 28px;
   padding: 0;
   border-radius: 7px;
-  background: linear-gradient(135deg, #d4235a, #be1c50);
-  color: #ffffff;
+  background: var(--fr-color-brand-action-gradient);
+  color: var(--fr-on-brand);
   font-weight: 700;
   line-height: 1;
 }
-.fr-reading-followup button:hover:not(:disabled) { background: linear-gradient(135deg, #c41e52, #ad1948); }
+.fr-reading-followup button:hover:not(:disabled) { background: var(--fr-color-brand-action-gradient-hover); }
 .fr-reading-followup button:active:not(:disabled) { transform: scale(.95); }
 .fr-reading-more { margin-top: 4px; width: 100%; min-height: 32px; border: 1px solid var(--fr-reading-line) !important; background: var(--fr-reading-soft) !important; color: var(--fr-reading-ink) !important; font-size: 12px; font-weight: 500; }
 .fr-reading-more:hover:not(:disabled) { background: var(--fr-reading-hover) !important; }
@@ -888,12 +895,12 @@ onBeforeUnmount(() => { closeTools(); recordsGeneration += 1; restoreEpoch += 1;
   --fr-reading-soft: #232833;
   --fr-reading-hover: #2b313e;
   --fr-reading-menu: #1c2028;
-  color: #f1f3f7;
+  color: var(--fr-reading-ink);
 }
 .fr-dark-theme .fr-reading-tools :deep(.fr-reading-tool-list) { box-shadow: 0 14px 36px rgba(0, 0, 0, .52), 0 2px 8px rgba(0, 0, 0, .28); }
-.fr-dark-theme .fr-reading-followup button { background: linear-gradient(135deg, #d4235a, #be1c50); }
-.fr-dark-theme .fr-reading-error { background: #3b2029; border-color: rgba(245, 163, 184, .24); color: #f5a3b8; }
-.fr-dark-theme .fr-reading-error button { background: #232833; border-color: rgba(245, 163, 184, .30); color: #f5a3b8; }
+.fr-dark-theme .fr-reading-followup button { background: var(--fr-color-brand-action-gradient); }
+.fr-dark-theme .fr-reading-error { background: var(--fr-danger-soft); border-color: color-mix(in srgb, var(--fr-danger) 24%, transparent); color: var(--fr-danger); }
+.fr-dark-theme .fr-reading-error button { background: var(--fr-color-surface-soft); border-color: color-mix(in srgb, var(--fr-danger) 30%, transparent); color: var(--fr-danger); }
 @media (max-height: 420px) { .fr-reading-toolbar { padding-bottom: 4px; } .fr-reading-followup { margin-top: 4px; } }
 /* 避免 Safari 聚焦小字号追问框时自动放大、滚动宿主页并收起卡片。 */
 @media (any-pointer: coarse) {
@@ -909,5 +916,13 @@ onBeforeUnmount(() => { closeTools(); recordsGeneration += 1; restoreEpoch += 1;
 @media (prefers-reduced-motion: reduce) {
   .fr-reading-pulse { animation: none; }
   .fr-reading button, .fr-reading-controls > button, .fr-reading-tools :deep(button), .fr-reading-tools :deep(summary), .fr-reading-followup, .fr-reading-turn-chevron, .fr-reading-session-detail > summary::before { transition: none; }
+}
+:root[data-reduced-motion="true"] .fr-reading-pulse,
+:host([data-reduced-motion="true"]) .fr-reading-pulse {
+  animation: none;
+}
+:root[data-reduced-motion="true"] :is(.fr-reading button, .fr-reading-controls > button, .fr-reading-tools :deep(button), .fr-reading-tools :deep(summary), .fr-reading-followup, .fr-reading-turn-chevron, .fr-reading-session-detail > summary::before),
+:host([data-reduced-motion="true"]) :is(.fr-reading button, .fr-reading-controls > button, .fr-reading-tools :deep(button), .fr-reading-tools :deep(summary), .fr-reading-followup, .fr-reading-turn-chevron, .fr-reading-session-detail > summary::before) {
+  transition: none;
 }
 </style>

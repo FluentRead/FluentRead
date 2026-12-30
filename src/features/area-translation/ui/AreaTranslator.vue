@@ -982,7 +982,7 @@ onBeforeUnmount(() => {
   border-radius: var(--fr-radius-sm);
   background: transparent;
   color: var(--fr-area-muted);
-  transition: background-color var(--fr-duration-instant) var(--fr-area-ease), color var(--fr-duration-instant) var(--fr-area-ease), box-shadow var(--fr-duration-instant) var(--fr-area-ease), transform var(--fr-duration-instant) var(--fr-area-ease);
+  transition: background-color var(--fr-duration-instant) var(--fr-area-ease), color var(--fr-duration-instant) var(--fr-area-ease), transform var(--fr-duration-instant) var(--fr-area-ease);
 }
 
 .fr-area-icon-btn {

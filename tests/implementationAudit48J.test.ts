@@ -219,6 +219,9 @@ describe('audit48 J actual ShareCardStudio client template and public runtime',(
   expect(ctx.doc.querySelector('[data-theme="moss"]')?.getAttribute('aria-pressed')).toBe('true');
   // The controlled store sends its first authoritative reply; the second queued patch must read that latest snapshot.
   gate.resolve();await settle();await ctx.paint();expect(ports.patch.mock.calls.at(-1)![0].shareCard).toMatchObject({theme:'moss',showBrand:false,translationFirst:true});
+  ctx.event('[data-theme="flexoki"]');await settle();
+  expect(ctx.doc.querySelector('[data-theme="flexoki"]')?.getAttribute('aria-pressed')).toBe('true');
+  expect(ctx.doc.querySelector('.fr-card-live--flexoki')).not.toBeNull();
   ports.config.shareCard=normalizeShareCardPreferences({theme:'blueprint',fontSize:'small',showSource:false});notifyConfig();await ctx.paint();expect(ctx.doc.querySelector('[data-theme="blueprint"]')?.getAttribute('aria-pressed')).toBe('true');expect(ctx.doc.querySelector('.fr-card-source')).toBeNull();
  });
  it('syncs dark theme from subscribeConfig and system matchMedia changes and cleans listeners on unmount',async()=>{

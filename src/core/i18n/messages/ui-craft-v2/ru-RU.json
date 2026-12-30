@@ -27,5 +27,6 @@
   "uiCraft.stats.chartModeToggleAria": "Переключить режим отображения графика",
   "uiCraft.stats.donutTotal": "Всего",
   "uiCraft.stats.serviceShareTitle": "Доля сервисов",
-  "uiCraft.stats.serviceShareAria": "Распределение использования по сервисам перевода"
+  "uiCraft.stats.serviceShareAria": "Распределение использования по сервисам перевода",
+  "uiCraft.shareCard.themeFlexoki": "Чернила Flexoki"
 }

@@ -111,11 +111,11 @@ watch(() => [props.source, props.annotations.length] as const, ([source, length]
   text-align: start;
   white-space: normal;
   overflow-wrap: anywhere;
-  transition: background-color 120ms cubic-bezier(.23, 1, .32, 1), border-color 120ms cubic-bezier(.23, 1, .32, 1), box-shadow 120ms cubic-bezier(.23, 1, .32, 1), transform 120ms cubic-bezier(.23, 1, .32, 1);
+  transition: background-color 120ms cubic-bezier(.23, 1, .32, 1), border-color 120ms cubic-bezier(.23, 1, .32, 1), transform 120ms cubic-bezier(.23, 1, .32, 1);
 }
 .fr-sentence-token-text { max-width: 100%; font-size: 12.5px; font-weight: 500; line-height: 1.4; }
-.fr-sentence-token-meta { max-width: 100%; font-size: 11px; line-height: 1.35; color: var(--fr-reading-muted, var(--el-text-color-secondary, #5d6678)); white-space: normal; overflow-wrap: anywhere; user-select: none; }
-.fr-dark-theme .fr-sentence-token-meta { color: #a5aebf; }
+.fr-sentence-token-meta { max-width: 100%; font-size: 11px; line-height: 1.35; color: var(--fr-reading-muted, var(--el-text-color-secondary, var(--fr-color-muted))); white-space: normal; overflow-wrap: anywhere; user-select: none; }
+.fr-dark-theme .fr-sentence-token-meta { color: var(--fr-color-muted); }
 .fr-sentence-tokens button[data-pos=noun], .fr-sentence-tokens button[data-pos=pronoun] { --pos-color: #2563a6; }
 .fr-sentence-tokens button[data-pos=verb], .fr-sentence-tokens button[data-pos=auxiliary] { --pos-color: #d4235a; }
 .fr-sentence-tokens button[data-pos=adjective], .fr-sentence-tokens button[data-pos=adverb] { --pos-color: #147e5c; }
@@ -137,26 +137,30 @@ watch(() => [props.source, props.annotations.length] as const, ([source, length]
 }
 .fr-sentence-tokens button:hover { background: color-mix(in srgb, var(--pos-color) 11%, transparent); }
 .fr-sentence-tokens button:active { transform: scale(.98); }
-.fr-sentence-tokens button:focus-visible, .fr-sentence-reference summary:focus-visible { outline: 2px solid var(--fr-reading-button, #d4235a); outline-offset: 2px; }
-.fr-sentence-detail { margin: 10px 0 0; padding: 10px 12px; border: 1px solid var(--fr-reading-line, #e7eaf1); border-radius: 9px; background: var(--fr-reading-soft, #f7f8fb); }
+.fr-sentence-tokens button:focus-visible, .fr-sentence-reference summary:focus-visible { outline: 2px solid var(--fr-reading-button, var(--fr-color-brand-strong)); outline-offset: 2px; }
+.fr-sentence-detail { margin: 10px 0 0; padding: 10px 12px; border: 1px solid var(--fr-reading-line, var(--fr-color-line)); border-radius: 9px; background: var(--fr-reading-soft, var(--fr-color-surface-soft)); }
 .fr-sentence-detail-heading { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 8px; }
-.fr-sentence-detail-heading strong { font-size: 13.5px; font-weight: 650; line-height: 1.4; overflow-wrap: anywhere; }
-.fr-sentence-detail-heading > span { padding: 1px 6px; border: 1px solid var(--fr-reading-line, #e7eaf1); border-radius: 5px; background: var(--fr-reading-bg, #ffffff); color: var(--fr-reading-button, #d4235a); font-size: 11px; font-weight: 600; }
+.fr-sentence-detail-heading strong { font-size: 13.5px; font-weight: 600; line-height: 1.4; overflow-wrap: anywhere; }
+.fr-sentence-detail-heading > span { padding: 1px 6px; border: 1px solid var(--fr-reading-line, var(--fr-color-line)); border-radius: 5px; background: var(--fr-reading-bg, var(--fr-color-surface)); color: var(--fr-reading-button, var(--fr-color-brand-strong)); font-size: 11px; font-weight: 600; }
 .fr-sentence-detail p { margin: 5px 0 0; overflow-wrap: anywhere; }
 .fr-sentence-meaning { font-size: 13px; line-height: 1.65; }
-.fr-sentence-role { font-size: 12px; color: var(--fr-reading-muted, #5d6678); }
+.fr-sentence-role { font-size: 12px; color: var(--fr-reading-muted, var(--fr-color-muted)); }
 .fr-sentence-role > span { margin-inline-end: 6px; font-weight: 600; }
-.fr-sentence-reference { margin-top: 8px; padding-top: 7px; border-top: 1px solid var(--fr-reading-line, #e7eaf1); font-size: 11px; color: var(--fr-reading-muted, var(--el-text-color-secondary, #5d6678)); }
+.fr-sentence-reference { margin-top: 8px; padding-top: 7px; border-top: 1px solid var(--fr-reading-line, var(--fr-color-line)); font-size: 11px; color: var(--fr-reading-muted, var(--el-text-color-secondary, var(--fr-color-muted))); }
 .fr-sentence-reference summary { display: inline-flex; align-items: center; gap: 5px; list-style: none; cursor: pointer; width: fit-content; font-weight: 500; }
 .fr-sentence-reference summary::-webkit-details-marker { display: none; }
 .fr-sentence-reference summary::before { content: ''; width: 5px; height: 5px; flex: none; border: solid currentColor; border-width: 0 1.4px 1.4px 0; transform: rotate(-45deg); transition: transform 140ms cubic-bezier(.23, 1, .32, 1); }
 .fr-sentence-reference[open] summary::before { transform: rotate(45deg); }
 .fr-sentence-reference p { line-height: 1.6; }
-.fr-dark-theme .fr-sentence-detail { background: #232833; border-color: #2f3542; color: #f1f3f7; }
-.fr-dark-theme .fr-sentence-detail-heading > span { background: #1c2028; border-color: #2f3542; color: #ff85ab; }
-.fr-dark-theme .fr-sentence-reference { border-top-color: #2f3542; }
-.fr-dark-theme .fr-sentence-reference, .fr-dark-theme .fr-sentence-role { color: #a5aebf; }
+.fr-dark-theme .fr-sentence-detail { background: var(--fr-color-surface-soft); border-color: var(--fr-color-line); color: var(--fr-color-ink); }
+.fr-dark-theme .fr-sentence-detail-heading > span { background: var(--fr-color-surface); border-color: var(--fr-color-line); color: var(--fr-color-brand-strong); }
+.fr-dark-theme .fr-sentence-reference { border-top-color: var(--fr-color-line); }
+.fr-dark-theme .fr-sentence-reference, .fr-dark-theme .fr-sentence-role { color: var(--fr-color-muted); }
 @media (prefers-reduced-motion: reduce) {
   .fr-sentence-tokens button, .fr-sentence-reference summary::before { transition: none; }
+}
+:root[data-reduced-motion="true"] :is(.fr-sentence-tokens button, .fr-sentence-reference summary::before),
+:host([data-reduced-motion="true"]) :is(.fr-sentence-tokens button, .fr-sentence-reference summary::before) {
+  transition: none;
 }
 </style>

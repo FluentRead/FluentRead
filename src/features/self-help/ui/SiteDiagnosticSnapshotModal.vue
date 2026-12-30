@@ -941,7 +941,6 @@ onBeforeUnmount(() => {
   border-color: var(--fr-color-line);
   background: var(--fr-color-surface);
   color: var(--fr-color-brand-strong);
-  font-weight: 600;
   box-shadow: var(--fr-shadow-xs);
 }
 
@@ -990,7 +989,6 @@ onBeforeUnmount(() => {
   border-color: var(--fr-color-brand-border);
   background: var(--fr-color-brand-soft);
   color: var(--fr-color-brand-strong);
-  font-weight: 600;
 }
 
 /* 区块 D：代码预览壳（释放垂直空间，默认可见 6–8 行完整脱敏 DOM 代码） */
@@ -1034,7 +1032,6 @@ onBeforeUnmount(() => {
 .fr-snapshot-tab.is-active {
   border-bottom-color: var(--fr-color-brand);
   color: var(--fr-color-brand-strong);
-  font-weight: 600;
 }
 
 .fr-snapshot-preview-content {

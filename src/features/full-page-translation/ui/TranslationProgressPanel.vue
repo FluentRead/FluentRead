@@ -25,6 +25,7 @@
       :data-failure-reason="progress.failureReason || undefined"
       :data-fallback-service="progress.fallbackService?.id || undefined"
     >
+      <FrBorderBeam :active="progress.running > 0 && !isCompact && animationsEnabled" radius="inherit" :duration-ms="3200" />
       <span
         v-if="isCompact"
         class="fr-progress-compact-check"
@@ -111,6 +112,7 @@ import {config} from '@/src/services/config/store';
 import {isFloatingBallDisabledOnSite} from '@/src/core/site-rules/domain';
 import {useUiI18n} from '@/src/ui/i18n';
 import {useThemeMode} from '@/src/ui/useThemeMode';
+import FrBorderBeam from '@/src/ui/components/FrBorderBeam.vue';
 import {createProgressPanelVisibility, type ProgressPanelDisplayMode} from './progressPanelVisibility';
 import {getSafeVisualViewportRect, observeVisualViewport} from '@/src/platform/dom/visualViewport';
 
@@ -287,12 +289,12 @@ onBeforeUnmount(() => {
 }
 
 .fr-progress-compact-check circle {
-  fill: #15803d;
+  fill: var(--fr-success);
 }
 
 .fr-progress-compact-check path {
   fill: none;
-  stroke: #ffffff;
+  stroke: var(--fr-on-brand);
   stroke-linecap: round;
   stroke-linejoin: round;
   stroke-width: 1.8;
@@ -302,7 +304,7 @@ onBeforeUnmount(() => {
   display: block;
   width: 3px;
   height: 8px;
-  border-radius: 999px;
+  border-radius: var(--fr-radius-full, 9999px);
   background: currentColor;
   animation: fr-progress-pulse 0.72s ease-in-out infinite alternate;
 }
@@ -343,7 +345,7 @@ onBeforeUnmount(() => {
 .fr-progress-counts b {
   color: var(--fr-color-brand-strong);
   font-variant-numeric: tabular-nums;
-  font-weight: 650;
+  font-weight: 600;
 }
 
 .fr-progress-copy small {
@@ -470,7 +472,7 @@ onBeforeUnmount(() => {
 }
 
 .fr-modal-waiting .fr-progress-indicator {
-  color: #a87389;
+  color: var(--fr-color-muted);
 }
 
 .fr-static.fr-progress-panel-enter-active,
@@ -496,6 +498,15 @@ onBeforeUnmount(() => {
   .fr-progress-action { min-width: 44px; min-height: 44px; touch-action: manipulation; }
 }
 
+@media (forced-colors: active) {
+  .fr-translation-progress {
+    background: Canvas;
+    border-color: CanvasText;
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .fr-translation-progress,
   .fr-progress-dismiss,
@@ -504,5 +515,21 @@ onBeforeUnmount(() => {
     animation: none;
     transition: none;
   }
+}
+
+:root[data-reduced-motion="true"] :is(
+  .fr-translation-progress,
+  .fr-progress-dismiss,
+  .fr-progress-action,
+  .fr-progress-indicator i
+),
+:host([data-reduced-motion="true"]) :is(
+  .fr-translation-progress,
+  .fr-progress-dismiss,
+  .fr-progress-action,
+  .fr-progress-indicator i
+) {
+  animation: none;
+  transition: none;
 }
 </style>

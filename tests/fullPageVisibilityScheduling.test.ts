@@ -4734,6 +4734,75 @@ describe("全文翻译可见性锚点", () => {
         }
     });
 
+    it('AI 多段在视口模式跨连续帧 IntersectionObserver 回调合并相邻段落', async () => {
+        runtime.config.service = 'ai';
+        runtime.config.model.ai = 'ai-model';
+        runtime.config.enableAIMultiSegment = true;
+        runtime.config.aiMultiSegmentMaxSegments = 8;
+        runtime.config.display = 1;
+        runtime.config.fullPageTranslationMode = 'viewport';
+        document.body.innerHTML = '<main>'
+            + '<p>First visible paragraph.</p>'
+            + '<p>Second visible paragraph.</p>'
+            + '<p>Third visible paragraph.</p>'
+            + '<p>Fourth visible paragraph.</p>'
+            + '</main>';
+        const owners = Array.from(document.querySelectorAll<HTMLElement>('p'));
+        owners.forEach(owner => setLayoutBox(owner, 600, 60));
+        runtime.candidates = owners.map(element => ({element, kind: 'content', reason: 'ai-viewport-scroll-batches'}));
+        autoTranslateEnglishPage();
+        await vi.advanceTimersByTimeAsync(50);
+        expect(runtime.requests).not.toHaveBeenCalled();
+        const observer = TestIntersectionObserver.instances[0]!;
+        for (const owner of owners) {
+            // 每帧（约 16ms）进入一段，四段都应在固定收集窗口内进入同一待发批次。
+            observer.emit(owner, true);
+            await Promise.resolve();
+            await vi.advanceTimersByTimeAsync(16);
+        }
+        expect(runtime.requests).not.toHaveBeenCalled();
+        await vi.advanceTimersByTimeAsync(16);
+        await finishScheduledWork();
+        expect(runtime.requests.mock.calls.map(([origins]) => origins)).toEqual([[
+            'First visible paragraph.',
+            'Second visible paragraph.',
+            'Third visible paragraph.',
+            'Fourth visible paragraph.',
+        ]]);
+        expect(runtime.requestOptions.every(options => options.aiMultiSegment === true)).toBe(true);
+        expect(owners.map(owner => owner.querySelector('.fluent-read-bilingual-content')?.textContent))
+            .toEqual([
+                '译:First visible paragraph.',
+                '译:Second visible paragraph.',
+                '译:Third visible paragraph.',
+                '译:Fourth visible paragraph.',
+            ]);
+    });
+
+    it('AI 多段在视口模式等待约 80ms 后发送孤立可见段落', async () => {
+        runtime.config.service = 'ai';
+        runtime.config.model.ai = 'ai-model';
+        runtime.config.enableAIMultiSegment = true;
+        runtime.config.display = 1;
+        runtime.config.fullPageTranslationMode = 'viewport';
+        document.body.innerHTML = '<main><p>Lone visible paragraph.</p></main>';
+        const owner = document.querySelector<HTMLElement>('p')!;
+        setLayoutBox(owner, 600, 60);
+        runtime.candidates = [{element: owner, kind: 'content', reason: 'ai-viewport-lone-paragraph'}];
+        autoTranslateEnglishPage();
+        await vi.advanceTimersByTimeAsync(50);
+        expect(runtime.requests).not.toHaveBeenCalled();
+        TestIntersectionObserver.instances[0]!.emit(owner, true);
+        await vi.advanceTimersByTimeAsync(79);
+        expect(runtime.requests).not.toHaveBeenCalled();
+        await vi.advanceTimersByTimeAsync(1);
+        await finishScheduledWork();
+        expect(runtime.requests).toHaveBeenCalledOnce();
+        expect(runtime.requests).toHaveBeenCalledWith(['Lone visible paragraph.']);
+        expect(owner.querySelector('.fluent-read-bilingual-content')?.textContent)
+            .toBe('译:Lone visible paragraph.');
+    });
+
     it('AI 多段合并全文 runtime 中异步准备的富文本与普通相邻正文', async () => {
         runtime.config.service = 'ai';
         runtime.config.model.ai = 'ai-model';
@@ -5142,10 +5211,23 @@ describe("全文翻译可见性锚点", () => {
     });
 
     it('AI 多段收集窗口从首个候选起固定有界，后到邻段不延迟发送', async () => {
-        const session = {active: true, translationSlotCache: new Map()};
+        const session = {active: true, translationSlotCache: new Map(), translationMode: 'all' as const};
         const snapshot = translationSnapshot({service: 'ai', enableAIMultiSegment: true});
         const first = translateTextSlots(['First'], snapshot, undefined, undefined, session);
         await vi.advanceTimersByTimeAsync(31);
+        expect(runtime.requests).not.toHaveBeenCalled();
+        const second = translateTextSlots(['Second'], snapshot, undefined, undefined, session);
+        await vi.advanceTimersByTimeAsync(1);
+        await expect(Promise.all([first, second])).resolves.toEqual([['译:First'], ['译:Second']]);
+        expect(runtime.requests).toHaveBeenCalledOnce();
+        expect(runtime.requests).toHaveBeenCalledWith(['First', 'Second']);
+    });
+
+    it('AI 多段视口模式从首个候选起固定保持 80ms 收集窗口并合并窗口内邻段', async () => {
+        const session = {active: true, translationSlotCache: new Map(), translationMode: 'viewport' as const};
+        const snapshot = translationSnapshot({service: 'ai', enableAIMultiSegment: true});
+        const first = translateTextSlots(['First'], snapshot, undefined, undefined, session);
+        await vi.advanceTimersByTimeAsync(79);
         expect(runtime.requests).not.toHaveBeenCalled();
         const second = translateTextSlots(['Second'], snapshot, undefined, undefined, session);
         await vi.advanceTimersByTimeAsync(1);

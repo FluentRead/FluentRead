@@ -824,7 +824,8 @@
       "tests/popupDocSidepanelCraft.test.ts",
       "tests/statsChartGeometryAndDonut.test.ts",
       "tests/imageArticleLayout.test.ts",
-      "tests/frMorphIcon.test.ts"
+      "tests/frMorphIcon.test.ts",
+      "tests/imageArticleTypography.test.ts"
     ],
     "functional": [
       "tests/affectedTests.test.ts",

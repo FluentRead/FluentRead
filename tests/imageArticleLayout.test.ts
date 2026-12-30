@@ -150,6 +150,44 @@ describe('detectFilledBadgeContainer and badge isolation', () => {
         expect(result.lines[2].containerBox).toEqual({x0: 42, y0: 70, x1: 98, y1: 92});
         expect(result.lines[3].isBadgeContainer).toBe(true);
         expect(result.lines[3].containerBox).toEqual({x0: 4, y0: 96, x1: 68, y1: 118});
+
+        // Real JPEG-like grey pill with 1px glyph AA right outside tightBox + 2-3px outer feathering.
+        const jpegCanvas = makeCanvas(400, 120, WHITE);
+        fillRect(jpegCanvas, 40, 20, 180, 50, [227, 227, 227]);
+        drawTextStems(jpegCanvas, 56, 28, 164, 42, BLACK, {stemW: 2, pitch: 8});
+        // Add 1px AA ring outside text box on left/right/top/bottom.
+        fillRect(jpegCanvas, 55, 28, 56, 42, [178, 178, 178]);
+        fillRect(jpegCanvas, 164, 28, 165, 42, [178, 178, 178]);
+        // Outer 2-3px JPEG feathering on left and right edges.
+        fillRect(jpegCanvas, 39, 20, 40, 50, [236, 238, 237]);
+        fillRect(jpegCanvas, 38, 20, 39, 50, [247, 249, 248]);
+        fillRect(jpegCanvas, 180, 20, 181, 50, [236, 238, 237]);
+        fillRect(jpegCanvas, 181, 20, 182, 50, [247, 249, 248]);
+
+        // Real JPEG-like blue pill with white-text AA + JPEG ringing + chroma variance.
+        fillRect(jpegCanvas, 210, 20, 360, 50, [42, 119, 202]);
+        fillRect(jpegCanvas, 216, 22, 226, 48, [23, 123, 208]);
+        drawTextStems(jpegCanvas, 230, 28, 340, 42, WHITE, {stemW: 2, pitch: 8});
+        fillRect(jpegCanvas, 229, 28, 230, 42, [130, 195, 225]);
+        fillRect(jpegCanvas, 228, 28, 229, 42, [46, 124, 170]);
+        fillRect(jpegCanvas, 209, 20, 210, 50, [80, 118, 163]);
+        fillRect(jpegCanvas, 208, 20, 209, 50, [126, 151, 182]);
+        fillRect(jpegCanvas, 360, 20, 361, 50, [80, 118, 163]);
+        fillRect(jpegCanvas, 361, 20, 362, 50, [126, 151, 182]);
+
+        // 3 consecutive non-fill pixels directly outside tightBox fails latch and returns undefined.
+        fillRect(jpegCanvas, 40, 70, 160, 100, [227, 227, 227]);
+        drawTextStems(jpegCanvas, 56, 78, 144, 92, BLACK, {stemW: 2, pitch: 8});
+        fillRect(jpegCanvas, 53, 78, 56, 92, [150, 150, 150]);
+
+        const jpegResult = analyzePageGlyphs(jpegCanvas.data, jpegCanvas.width, jpegCanvas.height, [
+            {text: 'Human Detected', bbox: {x0: 56, y0: 28, x1: 164, y1: 42}},
+            {text: 'Discussion', bbox: {x0: 230, y0: 28, x1: 340, y1: 42}},
+            {text: 'NoLatch', bbox: {x0: 56, y0: 78, x1: 144, y1: 92}},
+        ]);
+        expect(jpegResult.lines[0].isBadgeContainer).toBe(true);
+        expect(jpegResult.lines[1].isBadgeContainer).toBe(true);
+        expect(jpegResult.lines[2].isBadgeContainer).toBeUndefined();
     });
 
     it('rejects yellow highlight strips, 1px hollow frames, wide banners, tiny padding, edge clipping, and partial contrast borders', () => {
@@ -535,5 +573,45 @@ describe('metadata separation, inline continuation alignment, and Reddit article
         ]));
         expect(boldOnly.articleLayout?.isArticle).toBe(false);
         expect(boldOnly.articleLayout?.bodyBaselinePitch).toBe(0);
+
+        // Regular-weight multi-line body slightly above 1.25x xHeight stays 'body' (not 'heading'),
+        // and preserveSource lines never get assigned 'title' or 'heading'.
+        const redditFix = analyzeArticleLayout(makeIr(800, 600, [
+            makePara(0, {x0: 60, y0: 40, x1: 600, y1: 72}, {text: 'Bold title', xHeight: 28, capHeight: 34, fontWeight: 700}),
+            makePara(1, {x0: 60, y0: 90, x1: 720, y1: 148}, {
+                text: 'Got AirPods Pro 3 on Dec 24 and System Data exploded to forty five gigabytes.',
+                xHeight: 24,
+                capHeight: 28,
+                fontWeight: 400,
+                sourceBoxes: [{x0: 60, y0: 90, x1: 720, y1: 114}, {x0: 60, y0: 124, x1: 680, y1: 148}],
+                baselinePitch: 34,
+            }),
+            makePara(2, {x0: 60, y0: 170, x1: 720, y1: 228}, {
+                text: 'I pulled a filesystem snapshot instead of resetting and found the culprit directory.',
+                xHeight: 19,
+                capHeight: 23,
+                fontWeight: 400,
+                sourceBoxes: [{x0: 60, y0: 170, x1: 720, y1: 194}, {x0: 60, y0: 204, x1: 680, y1: 228}],
+                baselinePitch: 34,
+            }),
+            makePara(3, {x0: 60, y0: 250, x1: 720, y1: 308}, {
+                text: 'The cleanup process cannot keep up so it piles up as System Data every time.',
+                xHeight: 19,
+                capHeight: 23,
+                fontWeight: 400,
+                sourceBoxes: [{x0: 60, y0: 250, x1: 720, y1: 274}, {x0: 60, y0: 284, x1: 680, y1: 308}],
+                baselinePitch: 34,
+            }),
+            makePara(4, {x0: 60, y0: 330, x1: 720, y1: 356}, {
+                text: 'https://mesu.apple.com/assets/com_apple_MobileAsset_UARP_A3064.x',
+                xHeight: 26,
+                capHeight: 30,
+                fontWeight: 700,
+                preserveSource: true,
+            }),
+        ]));
+        expect(redditFix.articleLayout?.isArticle).toBe(true);
+        expect(redditFix.paragraphs[1].semanticRole).toBe('body');
+        expect(redditFix.paragraphs[4].semanticRole).toBeUndefined();
     });
 });

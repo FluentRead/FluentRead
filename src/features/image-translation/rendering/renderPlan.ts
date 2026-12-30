@@ -15,10 +15,12 @@ import type {
     VectorEraseRect,
 } from '../core/sceneIr';
 import {
+    ARTICLE_BODY_LEADING_DEFAULT,
     formatRgbColor,
     getRgbRelativeLuminance,
     harmonizeParagraphFontSizes,
     harmonizeParagraphFontWeights,
+    harmonizeRenderedBodyTypography,
     resolveComfortableLineHeight,
     resolveImageFontFamily,
     selectContrastingTextColor,
@@ -219,12 +221,126 @@ function classifyParagraphBackground(
     return 'solid';
 }
 
+function computeBadgeInteriorBox(containerBox: ImageBox): ImageBox {
+    const pillW = Math.max(1, containerBox.x1 - containerBox.x0);
+    const pillH = Math.max(1, containerBox.y1 - containerBox.y0);
+    const padX = Math.min(Math.floor((pillW - 1) * 0.5), Math.max(4, Math.round(pillH * 0.25)));
+    const padY = Math.min(Math.floor((pillH - 1) * 0.5), 2);
+    return {
+        x0: containerBox.x0 + padX,
+        y0: containerBox.y0 + padY,
+        x1: containerBox.x1 - padX,
+        y1: containerBox.y1 - padY,
+    };
+}
+
+function clampVectorErasesToBadges(
+    erases: VectorEraseRect[],
+    paragraphs: readonly LayoutParagraph[],
+): VectorEraseRect[] {
+    const badges = paragraphs.filter(p => p.isBadgeContainer && p.containerBox);
+    if (badges.length === 0) return erases;
+    return erases.map(rect => {
+        let {x, y} = rect;
+        let x1 = x + rect.width;
+        let y1 = y + rect.height;
+        for (const badge of badges) {
+            const cb = badge.containerBox!;
+            if (!colorsMatchFlat(rect.fill, badge.primaryBg)) continue;
+            if (x < cb.x1 && x1 > cb.x0 && y < cb.y1 && y1 > cb.y0) {
+                x = Math.max(x, cb.x0);
+                y = Math.max(y, cb.y0);
+                x1 = Math.min(x1, cb.x1);
+                y1 = Math.min(y1, cb.y1);
+            }
+        }
+        return {x, y, width: Math.max(0, x1 - x), height: Math.max(0, y1 - y), fill: rect.fill};
+    });
+}
+
+function paragraphObstacleBox(para: LayoutParagraph): ImageBox {
+    return para.containerBox ?? para.bbox;
+}
+
+/** 在单行正文/行内续写的平坦纯色间隙内对称扩展垂直高度，避免单行译文被压缩成极小字号。 */
+function expandBodySingleLineVerticalBox(
+    base: ImageBox,
+    paragraphId: number,
+    backgroundKind: RegionBackgroundKind,
+    rowCount: number,
+    targetLineHeight: number,
+    allParagraphs: readonly LayoutParagraph[],
+    highlightErases: readonly HighlightEraseSpan[],
+    texturedBoxes: readonly ImageBox[],
+    pageHeight: number,
+): ImageBox {
+    if (backgroundKind !== 'solid' || rowCount !== 1) return base;
+    const baseH = Math.max(1, base.y1 - base.y0);
+    const targetH = Math.max(baseH, Math.ceil(targetLineHeight));
+    if (targetH <= baseH) return base;
+    const extra = targetH - baseH;
+    let y0 = Math.max(0, base.y0 - Math.floor(extra / 2));
+    let y1 = Math.min(pageHeight, base.y1 + Math.ceil(extra / 2));
+
+    const clampAgainst = (obs: ImageBox): void => {
+        if (obs.x1 <= base.x0 - 2 || obs.x0 >= base.x1 + 2) return;
+        if (obs.y1 <= base.y0) y0 = Math.max(y0, Math.min(base.y0, obs.y1 + 2));
+        else if (obs.y0 >= base.y1) y1 = Math.min(y1, Math.max(base.y1, obs.y0 - 2));
+    };
+    for (const other of allParagraphs) {
+        if (other.id !== paragraphId) clampAgainst(paragraphObstacleBox(other));
+    }
+    for (const span of highlightErases) {
+        clampAgainst({x0: span.x, y0: span.y, x1: span.x + span.width, y1: span.y + span.height});
+    }
+    for (const tex of texturedBoxes) clampAgainst(tex);
+    return y0 === base.y0 && y1 === base.y1 ? base : {x0: base.x0, y0, x1: base.x1, y1};
+}
+
+/** 将文章正文段落左边缘对齐到规范阅读列左界，并允许行内续写段向右安全延伸至列右界。 */
+function alignArticleColumnBox(
+    base: ImageBox,
+    paragraph: LayoutParagraph,
+    layout: PageLayoutIR,
+    highlightErases: readonly HighlightEraseSpan[],
+    texturedBoxes: readonly ImageBox[],
+): ImageBox {
+    const article = layout.articleLayout;
+    if (!article?.isArticle) return base;
+    let {x0, x1} = base;
+    const obstacles: ImageBox[] = [
+        ...layout.paragraphs.filter(p => p.id !== paragraph.id).map(paragraphObstacleBox),
+        ...highlightErases.map(span => ({x0: span.x, y0: span.y, x1: span.x + span.width, y1: span.y + span.height})),
+        ...texturedBoxes,
+    ];
+    const bodyParagraphs = layout.paragraphs.filter(p => p.semanticRole === 'body');
+    const firstBodyY = bodyParagraphs.length > 0
+        ? Math.min(...bodyParagraphs.map(p => p.bbox.y0))
+        : Infinity;
+    if (paragraph.semanticRole === 'body' && !paragraph.hasLeftInlineSibling && Math.abs(x0 - article.columnLeftX) <= 6) {
+        const targetX0 = Math.max(0, article.columnLeftX);
+        const blocked = targetX0 < x0 && obstacles.some(obs =>
+            obs.y1 > base.y0 && obs.y0 < base.y1 && obs.x1 > targetX0 - 2 && obs.x0 < x0,
+        );
+        if (!blocked) x0 = targetX0;
+    } else if (paragraph.semanticRole === 'inline-continuation' && base.y0 >= firstBodyY && x1 < article.columnRightX) {
+        let safeX1 = Math.min(layout.width, article.columnRightX);
+        for (const obs of obstacles) {
+            if (obs.y1 > base.y0 && obs.y0 < base.y1 && obs.x0 >= x1) {
+                safeX1 = Math.min(safeX1, Math.max(x1, obs.x0 - 2));
+            }
+        }
+        x1 = safeX1;
+    }
+    return x0 === base.x0 && x1 === base.x1 ? base : {x0, y0: base.y0, x1, y1: base.y1};
+}
+
 /** 将 PageLayoutIR、修补分类和译文编译为可序列化的混合渲染计划。 */
 export async function buildImageRenderPlan(
     input: BuildRenderPlanInput,
 ): Promise<HybridImageRenderPlan> {
     const {layout, repair, translations, repairedSource, measureCtx, ioPorts, telemetry} = input;
-    const vectorErases: VectorEraseRect[] = [...(repair.vectorEraseRects ?? [])];
+    const vectorErases: VectorEraseRect[] = clampVectorErasesToBadges([...(repair.vectorEraseRects ?? [])], layout.paragraphs);
     const highlightErases: HighlightEraseSpan[] = [...(repair.highlightEraseSpans ?? [])];
     const texturedBoxes: readonly ImageBox[] = repair.texturedBoxes ?? [];
 
@@ -248,9 +364,36 @@ export async function buildImageRenderPlan(
         const translated = resolveTranslation(translations, paragraph, index);
         if (!translated) continue;
         const rowCount = Math.max(1, paragraph.sourceBoxes.length);
-        const isBodyText = rowCount >= 2 || translated.length >= 24;
+        const isBadge = Boolean(paragraph.isBadgeContainer && paragraph.containerBox);
+        const isArticleBodyRole = Boolean(
+            layout.articleLayout?.isArticle
+            && (paragraph.semanticRole === 'body' || paragraph.semanticRole === 'inline-continuation'),
+        );
+        const isBodyText = !isBadge && (isArticleBodyRole || rowCount >= 2 || translated.length >= 24);
         const backgroundKind = classifyParagraphBackground(paragraph, repair, texturedBoxes, highlightErases);
-        const effectiveBox = expandAllCapsVerticalBox(paragraph, layout.paragraphs, layout.height, backgroundKind, rowCount);
+        const baseBox = isBadge
+            ? computeBadgeInteriorBox(paragraph.containerBox!)
+            : expandAllCapsVerticalBox(paragraph, layout.paragraphs, layout.height, backgroundKind, rowCount);
+        const columnBox = isBadge
+            ? baseBox
+            : alignArticleColumnBox(baseBox, paragraph, layout, highlightErases, texturedBoxes);
+        const articleBodyPitch = layout.articleLayout?.isArticle ? layout.articleLayout.bodyBaselinePitch : 0;
+        const estimatedBase = isArticleBodyRole && rowCount === 1 && paragraph.baselinePitch <= 0 && articleBodyPitch > 0
+            ? Math.max(MIN_LEGIBLE_FONT_SIZE, articleBodyPitch / 1.24)
+            : estimateInitialFontSize(paragraph, columnBox);
+        const effectiveBox = isArticleBodyRole && rowCount === 1
+            ? expandBodySingleLineVerticalBox(
+                columnBox,
+                paragraph.id,
+                backgroundKind,
+                rowCount,
+                articleBodyPitch > 0 ? articleBodyPitch : estimatedBase * ARTICLE_BODY_LEADING_DEFAULT,
+                layout.paragraphs,
+                highlightErases,
+                texturedBoxes,
+                layout.height,
+            )
+            : columnBox;
         activeEntries.push({paragraph, effectiveBox, translated, backgroundKind, isBodyText, rowCount});
         candidates.push({
             id: paragraph.id,
@@ -262,23 +405,44 @@ export async function buildImageRenderPlan(
             baselinePitch: paragraph.baselinePitch > 0 ? paragraph.baselinePitch : undefined,
             fontStyle: paragraph.fontStyle,
             fontWeight: paragraph.fontWeight,
-            estimatedFontSize: estimateInitialFontSize(paragraph, effectiveBox),
-            isHeading: paragraph.fontWeight >= 600 && !isBodyText,
+            estimatedFontSize: isArticleBodyRole && rowCount === 1 && paragraph.baselinePitch <= 0 && articleBodyPitch > 0
+                ? Math.max(MIN_LEGIBLE_FONT_SIZE, Math.min((effectiveBox.y1 - effectiveBox.y0) * 1.15, articleBodyPitch / 1.24))
+                : estimateInitialFontSize(paragraph, effectiveBox),
+            isHeading: isBadge || (paragraph.fontWeight >= 600 && !isBodyText),
         });
     }
 
     const harmonizedSizes = harmonizeParagraphFontSizes(candidates);
     const harmonizedWeights = harmonizeParagraphFontWeights(candidates);
-    const textBlocks: HybridRenderTextBlock[] = [];
 
+    interface LaidOutEntry {
+        readonly paragraph: LayoutParagraph;
+        readonly translated: string;
+        readonly backgroundKind: RegionBackgroundKind;
+        readonly isBodyText: boolean;
+        readonly rowCount: number;
+        readonly align: LayoutParagraph['align'];
+        readonly fontFamily: string;
+        readonly fontWeight: LayoutParagraph['fontWeight'];
+        readonly sourceLinePitch?: number;
+        readonly measureCache: ReturnType<typeof createTokenRefMeasureCache>;
+        renderBox: ImageBox;
+        fontSize: number;
+        lineHeight: number;
+        lines?: readonly string[];
+    }
+
+    const laidOutEntries: LaidOutEntry[] = [];
     for (const entry of activeEntries) {
         const {paragraph, effectiveBox, translated, backgroundKind, isBodyText, rowCount} = entry;
-        const boxWidth = Math.max(1, effectiveBox.x1 - effectiveBox.x0);
-        const boxHeight = Math.max(1, effectiveBox.y1 - effectiveBox.y0);
+        const align: LayoutParagraph['align'] = paragraph.isBadgeContainer ? 'center' : paragraph.align;
         const fontFamily = resolveImageFontFamily(paragraph.fontStyle);
         const maxFontSize = harmonizedSizes.get(paragraph.id)!;
         const fontWeight = harmonizedWeights.get(paragraph.id)!;
         const sourceLinePitch = paragraph.baselinePitch > 0 ? paragraph.baselinePitch : undefined;
+        const boxWidth = Math.max(1, effectiveBox.x1 - effectiveBox.x0);
+        const boxHeight = Math.max(1, effectiveBox.y1 - effectiveBox.y0);
+        const balanceLines = !isBodyText || align === 'center';
 
         let fontSize = maxFontSize;
         let lineHeight = resolveComfortableLineHeight({
@@ -291,8 +455,8 @@ export async function buildImageRenderPlan(
         let lines: readonly string[] | undefined;
 
         let renderBox = effectiveBox;
+        const measureCache = createTokenRefMeasureCache();
         if (measureCtx) {
-            const measureCache = createTokenRefMeasureCache();
             let laidOut = computeTextBlockLayout(measureCtx, {
                 text: translated,
                 width: boxWidth,
@@ -300,6 +464,8 @@ export async function buildImageRenderPlan(
                 maxFontSize,
                 fontFamily,
                 fontWeight,
+                align,
+                balanceLines,
                 isBodyText,
                 sourceLinePitch,
                 telemetry,
@@ -323,6 +489,8 @@ export async function buildImageRenderPlan(
                         maxFontSize,
                         fontFamily,
                         fontWeight,
+                        align,
+                        balanceLines,
                         isBodyText,
                         sourceLinePitch,
                         telemetry,
@@ -339,23 +507,103 @@ export async function buildImageRenderPlan(
             lines = laidOut.lines;
         }
 
-        const color = selectContrastingTextColor(paragraph.primaryBg, paragraph.inkColor, paragraph.secondaryBg);
+        laidOutEntries.push({
+            paragraph,
+            translated,
+            backgroundKind,
+            isBodyText,
+            rowCount,
+            align,
+            fontFamily,
+            fontWeight,
+            sourceLinePitch,
+            measureCache,
+            renderBox,
+            fontSize,
+            lineHeight,
+            lines,
+        });
+    }
+
+    // Pass 2: 对文章正文兄弟组（含单行导语和行内续写）统一最终字号、行高和相近墨迹色。
+    const articleBodyGroup = layout.articleLayout?.isArticle
+        ? laidOutEntries.filter(item =>
+            item.paragraph.semanticRole === 'body' || item.paragraph.semanticRole === 'inline-continuation',
+        )
+        : [];
+    const harmonizedBody = articleBodyGroup.length >= 2
+        ? harmonizeRenderedBodyTypography(
+            articleBodyGroup.map(item => ({
+                id: item.paragraph.id,
+                fontSize: item.fontSize,
+                lineHeight: item.lineHeight,
+                inkColor: item.paragraph.inkColor,
+                rowCount: item.rowCount,
+                lineCount: item.lines?.length ?? item.rowCount,
+                boxHeight: Math.max(1, item.renderBox.y1 - item.renderBox.y0),
+            })),
+            MIN_LEGIBLE_FONT_SIZE,
+        )
+        : undefined;
+    const harmonizedBodyIds = new Set(harmonizedBody ? articleBodyGroup.map(item => item.paragraph.id) : []);
+
+    if (measureCtx && harmonizedBody) {
+        for (const item of articleBodyGroup) {
+            const needsRelayout = Math.abs(item.fontSize - harmonizedBody.fontSize) > 0.75
+                || Math.abs(item.lineHeight - harmonizedBody.lineHeight) > 0.75;
+            if (!needsRelayout) continue;
+            // 允许已扩高但 Pass-1 受 capHeight 估算限制的单行正文与行内续写增长至统一正文字号。
+            const relaid = computeTextBlockLayout(measureCtx, {
+                text: item.translated,
+                width: Math.max(1, item.renderBox.x1 - item.renderBox.x0),
+                height: Math.max(1, item.renderBox.y1 - item.renderBox.y0),
+                maxFontSize: harmonizedBody.fontSize,
+                fontFamily: item.fontFamily,
+                fontWeight: item.fontWeight,
+                align: item.align,
+                balanceLines: item.align === 'center',
+                isBodyText: true,
+                sourceLinePitch: harmonizedBody.lineHeight,
+                telemetry,
+                measureCache: item.measureCache,
+            });
+            item.fontSize = relaid.fontSize;
+            item.lineHeight = relaid.lineHeight;
+            item.lines = relaid.lines;
+        }
+    }
+
+    const textBlocks: HybridRenderTextBlock[] = [];
+    for (const item of laidOutEntries) {
+        const {paragraph, translated, backgroundKind, rowCount, align, fontFamily, fontWeight, renderBox, fontSize, lineHeight, lines} = item;
+        const effectiveInk = harmonizedBody?.inkColor && harmonizedBodyIds.has(paragraph.id)
+            ? harmonizedBody.inkColor
+            : paragraph.inkColor;
+        const color = selectContrastingTextColor(paragraph.primaryBg, effectiveInk, paragraph.secondaryBg);
         const drawStroke = shouldDrawBackgroundStroke({
             backgroundKind,
-            inkRgb: paragraph.inkColor,
+            inkRgb: effectiveInk,
             backgroundRgb: paragraph.primaryBg,
             secondaryBackgroundRgb: paragraph.secondaryBg,
         });
         const isLightText = color === '#ffffff'
-            || (color === formatRgbColor(paragraph.inkColor) && getRgbRelativeLuminance(paragraph.inkColor) > 0.45);
+            || (color === formatRgbColor(effectiveInk) && getRgbRelativeLuminance(effectiveInk) > 0.45);
         const strokeColor = drawStroke ? (isLightText ? '#111827' : '#ffffff') : undefined;
+        const verticalAlign: 'top' | 'middle' = Boolean(
+            layout.articleLayout?.isArticle
+            && paragraph.semanticRole === 'body'
+            && (rowCount >= 2 || (lines !== undefined && lines.length >= 2)),
+        )
+            ? 'top'
+            : 'middle';
 
         textBlocks.push({
             id: paragraph.id,
             text: translated,
             sourceText: paragraph.text,
             bbox: renderBox,
-            align: paragraph.align,
+            align,
+            verticalAlign,
             fontSize,
             lineHeight,
             fontWeight,

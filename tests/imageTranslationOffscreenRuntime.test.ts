@@ -4461,8 +4461,9 @@ describe('Wave B1 offscreenRuntime reliability, LaMa, speculative overlap, Visio
         const badgeBlock = result.renderPlan?.textBlocks.find(b => b.text === '讨论');
         const contBlock = result.renderPlan?.textBlocks.find(b => b.text.includes('截至今天'));
         expect(badgeBlock?.align).toBe('center');
-        expect(badgeBlock!.bbox.x0).toBeLessThanOrEqual(45);
-        expect(badgeBlock!.bbox.x1).toBeGreaterThanOrEqual(165);
+        expect(badgeBlock?.verticalAlign).toBe('middle');
+        // Padded interior box derived from containerBox {x0:43,y0:20,x1:167,y1:48} (padX=7, padY=2).
+        expect(badgeBlock!.bbox).toEqual({x0: 50, y0: 22, x1: 160, y1: 46});
         expect(contBlock?.align).toBe('left');
     });
 });

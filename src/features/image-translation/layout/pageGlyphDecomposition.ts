@@ -730,6 +730,48 @@ function hasContrastingOuterSide(
     return contrasting * 5 >= samples * 4;
 }
 
+function probeBadgeEdge(
+    pixels: Uint8ClampedArray,
+    width: number,
+    height: number,
+    primaryBg: ImageRgb,
+    fillTol: number,
+    isHorizontal: boolean,
+    fixedCoord: number,
+    startCoord: number,
+    dir: -1 | 1,
+    maxSpan: number,
+): number | undefined {
+    const limit = isHorizontal ? width : height;
+    let pos = startCoord;
+    let steps = 0;
+    let latched = false;
+    let nonFillRun = 0;
+    // 允许跳过紧贴紧致墨迹框外缘 0..2px 的抗锯齿/JPEG 振铃像素，再锁定真实胶囊填充与外边界。
+    while (pos >= 0 && pos < limit && steps <= maxSpan) {
+        const rgb = isHorizontal
+            ? readPixelRgb(pixels, width, pos, fixedCoord)
+            : readPixelRgb(pixels, width, fixedCoord, pos);
+        const diff = maxRgbDiff(rgb, primaryBg);
+        if (!latched) {
+            if (diff <= fillTol) {
+                latched = true;
+                nonFillRun = 0;
+            } else if (steps >= 2) {
+                return undefined;
+            }
+        } else if (diff > fillTol) {
+            nonFillRun += 1;
+            if (nonFillRun >= 2) return pos - dir;
+        } else {
+            nonFillRun = 0;
+        }
+        pos += dir;
+        steps += 1;
+    }
+    return latched && nonFillRun === 1 ? pos - dir : undefined;
+}
+
 /** 探测紧凑单行文字是否位于四面闭合且对比鲜明的实底胶囊/徽标容器内。 */
 export function detectFilledBadgeContainer(
     pixels: Uint8ClampedArray,
@@ -764,38 +806,23 @@ export function detectFilledBadgeContainer(
         if (secondaryHits * 100 >= sampled * 6) return undefined;
     }
 
+    const bgChroma = Math.max(primaryBg[0], primaryBg[1], primaryBg[2])
+        - Math.min(primaryBg[0], primaryBg[1], primaryBg[2]);
+    // 饱和彩底胶囊允许更高 JPEG 色度振铃容差，灰/白低饱和底保持 18 以准确识别浅灰胶囊。
+    const fillTol = bgChroma >= 40 ? 34 : 18;
     const maxSpanX = Math.min(width, Math.max(48, Math.round(lineW * 2.5)));
     const maxSpanY = Math.min(height, Math.max(16, Math.round(lineH * 1.4)));
     const midX = (x0 + x1) >> 1;
     const midY = (y0 + y1) >> 1;
 
-    let rawLeft = x0 - 1;
-    while (rawLeft >= 0 && x0 - 1 - rawLeft <= maxSpanX) {
-        if (maxRgbDiff(readPixelRgb(pixels, width, rawLeft, midY), primaryBg) > 18) break;
-        rawLeft -= 1;
-    }
-    if (rawLeft < 0 || x0 - 1 - rawLeft > maxSpanX) return undefined;
-
-    let rawRight = x1;
-    while (rawRight < width && rawRight - x1 <= maxSpanX) {
-        if (maxRgbDiff(readPixelRgb(pixels, width, rawRight, midY), primaryBg) > 18) break;
-        rawRight += 1;
-    }
-    if (rawRight >= width || rawRight - x1 > maxSpanX) return undefined;
-
-    let rawTop = y0 - 1;
-    while (rawTop >= 0 && y0 - 1 - rawTop <= maxSpanY) {
-        if (maxRgbDiff(readPixelRgb(pixels, width, midX, rawTop), primaryBg) > 18) break;
-        rawTop -= 1;
-    }
-    if (rawTop < 0 || y0 - 1 - rawTop > maxSpanY) return undefined;
-
-    let rawBottom = y1;
-    while (rawBottom < height && rawBottom - y1 <= maxSpanY) {
-        if (maxRgbDiff(readPixelRgb(pixels, width, midX, rawBottom), primaryBg) > 18) break;
-        rawBottom += 1;
-    }
-    if (rawBottom >= height || rawBottom - y1 > maxSpanY) return undefined;
+    const rawLeft = probeBadgeEdge(pixels, width, height, primaryBg, fillTol, true, midY, x0 - 1, -1, maxSpanX);
+    if (rawLeft === undefined) return undefined;
+    const rawRight = probeBadgeEdge(pixels, width, height, primaryBg, fillTol, true, midY, x1, 1, maxSpanX);
+    if (rawRight === undefined) return undefined;
+    const rawTop = probeBadgeEdge(pixels, width, height, primaryBg, fillTol, false, midX, y0 - 1, -1, maxSpanY);
+    if (rawTop === undefined) return undefined;
+    const rawBottom = probeBadgeEdge(pixels, width, height, primaryBg, fillTol, false, midX, y1, 1, maxSpanY);
+    if (rawBottom === undefined) return undefined;
 
     const containerX0 = rawLeft + 1;
     const containerX1 = rawRight;

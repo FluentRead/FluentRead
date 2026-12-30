@@ -666,7 +666,7 @@ function resetAppearance(): void {
   width: 4px;
   height: 4px;
   border-radius: var(--fr-radius-full, 9999px);
-  background: #fff;
+  background: var(--fr-on-brand);
   opacity: 0;
 }
 

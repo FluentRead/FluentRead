@@ -25,7 +25,7 @@ defineProps<{label: string; stickyPreview?: boolean}>()
 .settings-preview-example.sticky-preview { padding:0; border:0; background:transparent; }
 .sticky-preview .settings-preview-content { position:sticky; top:18px; padding:18px; border:1px solid var(--line); border-radius:12px; background:var(--surface-soft); }
 .settings-preview-caption { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:6px 12px; margin-bottom:16px; color:var(--muted); }
-.settings-preview-caption strong { font-size:12px; font-weight:550; }
+.settings-preview-caption strong { font-size:12px; font-weight:600; }
 .settings-preview-caption small { font-size:11px; }
 .settings-preview-controls { min-width:0; }
 @media(max-width:850px) { .settings-preview-layout { grid-template-columns:minmax(0,1fr); padding:16px; gap:18px; } .sticky-preview .settings-preview-content { position:static; } }

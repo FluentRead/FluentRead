@@ -92,7 +92,7 @@ function setLimits(limits: TranslationRequestLimits): void {
 .connection-field { display: grid; grid-template-columns: 140px minmax(0, 1fr); align-items: start; gap: 16px; min-width: 0; padding: 14px 0; }
 .connection-field + .connection-field { border-top: 1px solid var(--line); }
 .connection-field-label { display: flex; align-items: center; flex-wrap: wrap; gap: 4px; min-height: 38px; min-width: 0; }
-.connection-field-label strong { color: var(--ink); font-size: 13px; font-weight: 550; line-height: 1.5; }
+.connection-field-label strong { color: var(--ink); font-size: 13px; font-weight: 500; line-height: 1.5; }
 .connection-field-control { display: grid; gap: 6px; width: 100%; max-width: 360px; min-width: 0; }
 .request-limit-hint { display: block; margin: 0; color: var(--muted); font-size: 12px; line-height: 1.6; overflow-wrap: anywhere; }
 @container (max-width: 600px) {

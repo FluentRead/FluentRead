@@ -676,8 +676,7 @@ async function undoLastReset(): Promise<void> {
   background: var(--surface-soft);
   color: var(--muted);
   transition: border-color var(--fr-duration-instant, 120ms) var(--fr-ease-out, ease),
-    background-color var(--fr-duration-instant, 120ms) var(--fr-ease-out, ease),
-    box-shadow var(--fr-duration-instant, 120ms) var(--fr-ease-out, ease);
+    background-color var(--fr-duration-instant, 120ms) var(--fr-ease-out, ease);
 }
 
 .modified-search-box:focus-within {
@@ -777,12 +776,10 @@ async function undoLastReset(): Promise<void> {
 .modified-tab.is-active {
   color: var(--brand-strong);
   background: var(--brand-soft);
-  font-weight: 600;
 }
 
 .modified-tab.is-active small {
   opacity: 1;
-  font-weight: 600;
 }
 
 /* 固定于滚动井顶部的撤销条，复位列表深处设置时始终可见 */

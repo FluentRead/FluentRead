@@ -430,8 +430,7 @@ const actions = computed(() => {
   line-height: 1.4;
   cursor: pointer;
   transition: background-color var(--fr-duration-fast) var(--fr-ease-out),
-    color var(--fr-duration-fast) var(--fr-ease-out),
-    box-shadow var(--fr-duration-fast) var(--fr-ease-out);
+    color var(--fr-duration-fast) var(--fr-ease-out);
 }
 
 .script-tab-button:hover:not(:disabled):not([aria-selected='true']) {
@@ -441,7 +440,6 @@ const actions = computed(() => {
 .script-tab-button[aria-selected='true'] {
   background: var(--fr-color-surface);
   color: var(--fr-color-brand-strong);
-  font-weight: 600;
   box-shadow: var(--fr-shadow-xs);
 }
 

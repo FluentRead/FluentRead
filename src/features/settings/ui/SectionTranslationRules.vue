@@ -125,20 +125,20 @@ function saveDraft(): void {
 .rule-row { display: flex; align-items: center; gap: 10px; min-height: var(--fr-settings-row-min-height, 66px); }
 .rule-row.is-disabled .rule-main { opacity: .55; }
 .rule-main { flex: 1; min-width: 0; }
-.rule-main strong { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; line-height: 1.5; color: var(--ink, #172033); }
-.rule-profile-missing { font-size: 11px; line-height: 1.5; color: var(--el-color-warning, #a66a00); }
+.rule-main strong { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; line-height: 1.5; color: var(--ink); }
+.rule-profile-missing { font-size: 11px; line-height: 1.5; color: var(--fr-warning); }
 .rule-mode { flex: 0 0 144px; width: 144px; }
 .rule-actions { display: flex; gap: 4px; align-items: center; }
 .rule-actions :deep(.el-button + .el-button) { margin-left: 0; }
 .rule-editor { display: grid; grid-template-columns: minmax(0, 1fr) 140px; gap: 12px; }
-.rule-editor label { display: grid; gap: 6px; min-width: 0; font-size: 12px; color: var(--ink, #172033); }
+.rule-editor label { display: grid; gap: 6px; min-width: 0; font-size: 12px; color: var(--ink); }
 .profile-editor, .rule-advanced, .rule-error, .editor-actions { grid-column: 1 / -1; }
 .rule-advanced { min-width: 0; }
-.section-rules .rule-editor .rule-advanced > summary { width: fit-content; min-height: 0; margin: 0; padding: 0; border: 0; border-radius: 0; background: transparent; box-shadow: none; color: var(--muted, #737c8f); font-size: 12px; line-height: 24px; cursor: pointer; }
+.section-rules .rule-editor .rule-advanced > summary { width: fit-content; min-height: 0; margin: 0; padding: 0; border: 0; border-radius: 0; background: transparent; box-shadow: none; color: var(--muted); font-size: 12px; line-height: 24px; cursor: pointer; }
 .section-rules .rule-editor .rule-advanced[open] > summary { margin-bottom: 8px; }
-.selector-editor small { color: var(--muted, #737c8f); line-height: 1.5; }
+.selector-editor small { color: var(--muted); line-height: 1.5; }
 .selector-editor :deep(textarea) { font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size: 12px; }
-.rule-error { margin: 0; font-size: 12px; color: var(--el-color-danger, #d92c60); }
+.rule-error { margin: 0; font-size: 12px; color: var(--fr-danger); }
 .editor-actions { display: flex; justify-content: flex-end; gap: 8px; }
 .editor-actions :deep(.el-button + .el-button) { margin-left: 0; }
 @media (max-width: 640px) {

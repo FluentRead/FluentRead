@@ -325,7 +325,7 @@ onBeforeUnmount(() => close(false))
   height: 22px;
   padding: 0;
   border: 1px solid color-mix(in srgb, var(--brand) 24%, var(--line));
-  border-radius: 999px;
+  border-radius: var(--fr-radius-full, 9999px);
   color: var(--brand-strong);
   background: color-mix(in srgb, var(--brand) 8%, var(--surface));
   cursor: pointer;
@@ -484,7 +484,7 @@ onBeforeUnmount(() => close(false))
   width: 18px;
   height: 18px;
   place-items: center;
-  border-radius: 999px;
+  border-radius: var(--fr-radius-full, 9999px);
   color: #64748b;
   background: rgba(15, 23, 42, .07);
   font-size: 11px;
@@ -493,14 +493,14 @@ onBeforeUnmount(() => close(false))
 }
 
 .font-align-demo-bridge.is-aligned .font-align-demo-arrow {
-  color: #fff;
+  color: var(--fr-on-brand);
   background: var(--brand);
   transform: translateY(1px);
 }
 
 .font-align-demo-status {
   padding: 2px 8px;
-  border-radius: 999px;
+  border-radius: var(--fr-radius-full, 9999px);
   color: #475569;
   background: rgba(15, 23, 42, .07);
   font-size: var(--fr-text-xs, 11px);
@@ -510,7 +510,7 @@ onBeforeUnmount(() => close(false))
 
 .font-align-demo-bridge.is-aligned .font-align-demo-status {
   color: var(--brand-strong);
-  background: color-mix(in srgb, var(--brand) 14%, #fff);
+  background: color-mix(in srgb, var(--brand) 14%, var(--fr-on-brand));
 }
 
 .font-align-demo-target-line {
@@ -523,7 +523,7 @@ onBeforeUnmount(() => close(false))
 
 .font-align-demo-target-line.is-aligned {
   border-color: color-mix(in srgb, var(--brand) 28%, transparent);
-  background: #fff;
+  background: var(--fr-on-brand);
   box-shadow: 0 3px 12px -6px color-mix(in srgb, var(--brand) 42%, transparent);
 }
 
@@ -542,7 +542,7 @@ onBeforeUnmount(() => close(false))
   min-height: 22px;
   padding: 0 9px;
   border: 1px solid var(--line);
-  border-radius: 999px;
+  border-radius: var(--fr-radius-full, 9999px);
   color: var(--muted);
   background: var(--surface-soft);
   cursor: pointer;
@@ -579,6 +579,18 @@ onBeforeUnmount(() => close(false))
   50% { transform: scale(1.16); opacity: .72; }
 }
 
+@media (any-pointer: coarse) {
+  .font-align-demo-trigger { min-width: 36px; min-height: 36px; }
+  .font-align-demo-tab,
+  .font-align-demo-phase { min-height: 34px; }
+}
+
+@media (forced-colors: active) {
+  .font-align-demo-trigger,
+  .font-align-demo-tab.active,
+  .font-align-demo-phase.active { border-color: Highlight; }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .font-align-demo-trigger,
   .font-align-demo-popover,
@@ -591,5 +603,17 @@ onBeforeUnmount(() => close(false))
     animation: none !important;
     transition: none !important;
   }
+}
+
+:global(:root[data-reduced-motion="true"]) .font-align-demo-trigger,
+:global(:root[data-reduced-motion="true"]) .font-align-demo-popover,
+:global(:root[data-reduced-motion="true"]) .font-align-demo-target-line,
+:global(:root[data-reduced-motion="true"]) .font-align-demo-sparkle,
+:global(:root[data-reduced-motion="true"]) .font-align-demo-arrow,
+:global(:root[data-reduced-motion="true"]) .font-align-demo-status,
+:global(:root[data-reduced-motion="true"]) .font-align-demo-tab,
+:global(:root[data-reduced-motion="true"]) .font-align-demo-phase {
+  animation: none !important;
+  transition: none !important;
 }
 </style>

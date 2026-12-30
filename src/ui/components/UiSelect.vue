@@ -166,6 +166,7 @@ defineExpose({
   border-radius: var(--fr-menu-radius, 12px);
   background: var(--surface, var(--fr-color-surface));
   box-shadow: var(--fr-menu-shadow, var(--fr-shadow-md));
+  transform-origin: top center;
   --el-bg-color-overlay: var(--surface, var(--fr-color-surface));
   --el-color-primary: var(--brand, var(--fr-color-brand));
   --el-border-color-light: var(--line, var(--fr-color-line));

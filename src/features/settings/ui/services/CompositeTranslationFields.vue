@@ -102,19 +102,19 @@ const actions = computed(() => {
 })
 </script>
 <style scoped>
-.composite-fields { container: composite-fields / inline-size; display: grid; gap: 0; min-width: 0; color: var(--ink, #172033); }
+.composite-fields { container: composite-fields / inline-size; display: grid; gap: 0; min-width: 0; color: var(--ink, var(--fr-color-ink)); }
 .composite-setting-row { display: grid; grid-template-columns: var(--fr-service-label-width, 140px) minmax(0, 1fr); gap: var(--fr-service-column-gap, 16px); align-items: start; padding: var(--fr-settings-row-padding-block, 14px) 0; }
 .composite-setting-row + .composite-setting-row { border-top: 1px solid var(--line); }
-.setting-label { display: flex; align-items: center; gap: 3px; min-height: var(--fr-service-control-height, 40px); font-size: 13px; font-weight: 550; line-height: 1.5; }
+.setting-label { display: flex; align-items: center; gap: 3px; min-height: var(--fr-service-control-height, 40px); font-size: 13px; font-weight: 500; line-height: 1.5; }
 .setting-control { display: grid; gap: 7px; min-width: 0; }
 .setting-control { width: 100%; max-width: var(--fr-service-control-width, 640px); justify-self: start; }
-input, select { box-sizing: border-box; width: 100%; min-width: 0; min-height: var(--fr-service-control-height, 40px); padding: 8px 12px; border: 1px solid var(--line, #dfe3eb); border-radius: 8px; background: var(--surface, #fff); color: inherit; font: inherit; font-size: 13px; line-height: 1.5; }
+input, select { box-sizing: border-box; width: 100%; min-width: 0; min-height: var(--fr-service-control-height, 40px); padding: 8px 12px; border: 1px solid var(--line, var(--fr-color-line)); border-radius: 8px; background: var(--surface, var(--fr-color-surface)); color: inherit; font: inherit; font-size: 13px; line-height: 1.5; }
 select { max-width: 360px; }
 input:hover:not(:disabled), select:hover:not(:disabled) { border-color: var(--brand); }
-input:focus-visible, select:focus-visible, button:focus-visible, summary:focus-visible { outline: 2px solid var(--brand, #ef4776); outline-offset: 2px; }
-input[aria-invalid='true'] { border-color: var(--el-color-danger, #d9345e); }
-.setting-description { margin: 0; color: var(--muted, #737c8f); font-size: 12px; line-height: 1.6; }
-.field-error { color: var(--el-color-danger, #c52f58); font-size: 12px; }
+input:focus-visible, select:focus-visible, button:focus-visible, summary:focus-visible { outline: 2px solid var(--brand, var(--fr-color-brand)); outline-offset: 2px; }
+input[aria-invalid='true'] { border-color: var(--fr-danger); }
+.setting-description { margin: 0; color: var(--muted, var(--fr-color-muted)); font-size: 12px; line-height: 1.6; }
+.field-error { color: var(--fr-danger); font-size: 12px; }
 .composite-member-list { margin: 0; padding: 0; list-style: none; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
 .composite-member-list li { display: flex; align-items: center; gap: 8px; min-width: 0; min-height: 40px; padding: 3px 7px; }
 .composite-member-list li + li { border-top: 1px solid var(--line); }

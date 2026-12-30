@@ -257,7 +257,7 @@ describe('executable enforcement of former agent prose rules', () => {
     });
 
     it('新增设置中心交互按钮组件必须内置焦点、降动效、高对比与粗指针无障碍契约', () => {
-        const legacyButtons = new Set(baselines.legacySettingsButtonComponents);
+        const legacyButtons = new Set<string>(baselines.legacySettingsButtonComponents);
         const components = walkFiles('src/features/settings/ui/components', rel => rel.endsWith('.vue'));
         const violations: string[] = [];
 
@@ -297,7 +297,7 @@ describe('executable enforcement of former agent prose rules', () => {
     });
 
     it('新增 UI 样式仅使用标准字重（400/500/600/700），锁定非标字重历史债务上限', () => {
-        const legacyNonStandard = new Set(baselines.legacyNonStandardFontWeightFiles);
+        const legacyNonStandard = new Set<string>(baselines.legacyNonStandardFontWeightFiles);
         const standardWeights = new Set(['400', '500', '600', '700']);
         const uiStyles = walkFiles('src', rel => UI_STYLE_PATH.test(rel));
         const violations: string[] = [];

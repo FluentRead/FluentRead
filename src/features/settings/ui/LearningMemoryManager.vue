@@ -726,8 +726,7 @@ onBeforeUnmount(() => {
   white-space: nowrap;
   box-shadow: var(--fr-shadow-brand-action, none);
   transition:
-    background var(--fr-duration-instant, 120ms) var(--fr-ease-out, ease),
-    box-shadow var(--fr-duration-instant, 120ms) var(--fr-ease-out, ease);
+    background-color var(--fr-duration-instant, 120ms) var(--fr-ease-out, ease);
 }
 
 .fr-memory-primary-cta:hover:not(:disabled) {
@@ -777,7 +776,6 @@ onBeforeUnmount(() => {
   color: var(--fr-color-brand-on-soft, var(--brand-strong));
   background: var(--brand-soft);
   border-color: var(--fr-color-brand-border, transparent);
-  font-weight: 600;
 }
 
 .fr-memory-chip-count {

@@ -648,8 +648,8 @@ function profileSwitchLabel(profile: QuickTranslationProfile): string {
   min-width: 0;
   box-sizing: border-box;
   padding: 16px 20px;
-  border-top: 1px solid var(--line, #e5e8ef);
-  color: var(--ink, #172033);
+  border-top: 1px solid var(--line);
+  color: var(--ink);
 }
 
 .quick-translation-profiles[data-action="section"] {
@@ -687,13 +687,13 @@ function profileSwitchLabel(profile: QuickTranslationProfile): string {
 
 .profiles-copy h3 {
   font-size: 13px;
-  font-weight: 550;
+  font-weight: 500;
   line-height: 1.45;
 }
 
 .profiles-copy p {
   margin-top: 3px;
-  color: var(--muted, #737c8f);
+  color: var(--muted);
   font-size: 12px;
   line-height: 1.55;
 }
@@ -705,9 +705,9 @@ function profileSwitchLabel(profile: QuickTranslationProfile): string {
 
 .capacity-label {
   flex: none;
-  color: var(--muted, #737c8f);
+  color: var(--muted);
   font-size: 11px;
-  font-weight: 650;
+  font-weight: 600;
 }
 
 .profile-list {
@@ -718,9 +718,9 @@ function profileSwitchLabel(profile: QuickTranslationProfile): string {
 
 .profile-card {
   overflow: hidden;
-  border: 1px solid var(--line, #e5e8ef);
+  border: 1px solid var(--line);
   border-radius: 11px;
-  background: var(--surface, #fff);
+  background: var(--surface);
   transition: border-color var(--fr-duration-instant, 120ms) var(--fr-ease-out, ease), background-color var(--fr-duration-instant, 120ms) var(--fr-ease-out, ease);
 }
 
@@ -769,8 +769,8 @@ kbd {
   overflow: hidden;
   border: 1px solid rgba(239, 71, 118, .2);
   border-radius: 8px;
-  color: var(--brand-strong, #dc315f);
-  background: var(--brand-soft, #fff0f4);
+  color: var(--brand-strong);
+  background: var(--brand-soft);
   font-size: var(--fr-text-xs, 11px);
   font-weight: 700;
   text-align: center;
@@ -779,9 +779,9 @@ kbd {
 }
 
 .profile-summary > kbd.empty {
-  border-color: var(--line, #e5e8ef);
-  color: var(--muted, #737c8f);
-  background: var(--surface-soft, #f7f8fb);
+  border-color: var(--line);
+  color: var(--muted);
+  background: var(--surface-soft);
 }
 
 .service-summary {
@@ -805,17 +805,17 @@ kbd {
 
 .service-summary small {
   margin-top: 2px;
-  color: var(--muted, #737c8f);
+  color: var(--muted);
   font-size: var(--fr-text-xs, 11px);
 }
 
 .service-summary small.warning {
-  color: #9c6b12;
+  color: var(--fr-warning);
 }
 
 .summary-chevron {
   flex: none;
-  color: var(--muted, #737c8f);
+  color: var(--muted);
   font-size: var(--fr-text-base, 13px);
   transform: rotate(0deg);
   transition: transform var(--fr-duration-instant, 120ms) var(--fr-ease-out, ease);
@@ -834,7 +834,7 @@ kbd {
   padding: 6px 2px;
   border: 0;
   border-radius: 7px;
-  color: #b42b50;
+  color: var(--fr-danger);
   background: transparent;
   cursor: pointer;
   font-size: var(--fr-text-xs, 11px);
@@ -842,7 +842,7 @@ kbd {
 }
 
 .delete-button:hover {
-  color: #c52751;
+  color: var(--fr-danger);
   text-decoration: underline;
 }
 
@@ -851,8 +851,8 @@ kbd {
   grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 12px;
   padding: 13px 12px 10px;
-  border-top: 1px solid var(--line, #e5e8ef);
-  background: var(--surface-soft, #f7f8fb);
+  border-top: 1px solid var(--line);
+  background: var(--surface-soft);
 }
 
 .editor-field {
@@ -863,7 +863,7 @@ kbd {
 }
 
 .editor-field > span {
-  color: var(--muted, #737c8f);
+  color: var(--muted);
   font-size: var(--fr-text-xs, 11px);
   font-weight: 700;
 }
@@ -875,17 +875,17 @@ kbd {
 .editor-field :deep(.el-select__wrapper) {
   min-height: 38px;
   border-radius: 10px;
-  box-shadow: 0 0 0 1px var(--line, #e5e8ef) inset;
+  box-shadow: 0 0 0 1px var(--line) inset;
 }
 
 .field-hint {
   margin-top: -2px;
-  color: var(--muted, #737c8f);
+  color: var(--muted);
   font-size: var(--fr-text-xs, 11px);
 }
 
 .field-warning {
-  color: #9c6b12;
+  color: var(--fr-warning);
   line-height: 1.45;
 }
 
@@ -901,30 +901,30 @@ kbd {
   gap: 12px;
   min-height: 40px;
   padding: 7px 10px;
-  border: 1px solid var(--line, #e5e8ef);
+  border: 1px solid var(--line);
   border-radius: 10px;
-  color: var(--ink, #172033);
-  background: var(--surface, #fff);
+  color: var(--ink);
+  background: var(--surface);
   cursor: pointer;
   text-align: left;
 }
 
 .hotkey-button:hover {
-  border-color: var(--brand, #ef4776);
+  border-color: var(--brand);
 }
 
 .hotkey-button kbd {
-  color: var(--brand-strong, #dc315f);
+  color: var(--brand-strong);
   font-size: 11px;
-  font-weight: 750;
+  font-weight: 700;
 }
 
 .hotkey-button.empty kbd {
-  color: var(--muted, #737c8f);
+  color: var(--muted);
 }
 
 .hotkey-button small {
-  color: var(--muted, #737c8f);
+  color: var(--muted);
   font-size: var(--fr-text-xs, 11px);
 }
 

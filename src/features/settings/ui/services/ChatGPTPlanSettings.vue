@@ -256,27 +256,27 @@ onBeforeUnmount(invalidate);
 </script>
 
 <style scoped>
-.chatgpt-plan-settings { display: grid; gap: 18px; min-width: 0; color: var(--ink, #172033); font-size: 13px; }
+.chatgpt-plan-settings { display: grid; gap: 18px; min-width: 0; color: var(--ink, var(--fr-color-ink)); font-size: 13px; }
 .chatgpt-plan-settings strong { font-weight: 600; }
-.chatgpt-plan-help { margin: 0; color: var(--muted, #697386); font-size: 12px; line-height: 1.7; overflow-wrap: anywhere; }
+.chatgpt-plan-help { margin: 0; color: var(--muted, var(--fr-color-muted)); font-size: 12px; line-height: 1.7; overflow-wrap: anywhere; }
 .chatgpt-plan-step { display: grid; gap: 8px; min-width: 0; }
-.chatgpt-plan-step + .chatgpt-plan-step { padding-top: 18px; border-top: 1px solid var(--line, #e4e7ef); }
-.chatgpt-plan-command { display: block; width: fit-content; max-width: 100%; padding: 9px 12px; border: 1px solid var(--line, #e4e7ef); border-radius: 8px; background: var(--surface-soft, #f6f8fc); font-size: 12px; white-space: pre-wrap; overflow-wrap: anywhere; }
-.chatgpt-plan-guide { width: fit-content; color: var(--brand-strong, #bd2853); font-size: 12px; }
+.chatgpt-plan-step + .chatgpt-plan-step { padding-top: 18px; border-top: 1px solid var(--line, var(--fr-color-line)); }
+.chatgpt-plan-command { display: block; width: fit-content; max-width: 100%; padding: 9px 12px; border: 1px solid var(--line, var(--fr-color-line)); border-radius: 8px; background: var(--surface-soft, var(--fr-color-surface-soft)); font-size: 12px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.chatgpt-plan-guide { width: fit-content; color: var(--brand-strong, var(--fr-color-brand-strong)); font-size: 12px; }
 .chatgpt-plan-pairing-controls { display: flex; align-items: center; gap: 8px; max-width: 480px; }
 .chatgpt-plan-pairing-controls :deep(.el-input) { min-width: 0; flex: 1; }
 .chatgpt-plan-account { display: grid; gap: 10px; }
 .chatgpt-plan-account-label { display: flex; flex-wrap: wrap; gap: 6px 12px; margin: 0; font-size: 12px; overflow-wrap: anywhere; }
 .chatgpt-plan-status { display: flex; flex-wrap: wrap; align-items: center; gap: 7px; }
-.chatgpt-plan-status small { color: var(--muted, #697386); font-size: 11px; }
-.chatgpt-plan-status-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--muted, #697386); flex: none; }
-.chatgpt-plan-status.is-connected .chatgpt-plan-status-dot { background: var(--el-color-success, #47a369); }
+.chatgpt-plan-status small { color: var(--muted, var(--fr-color-muted)); font-size: 11px; }
+.chatgpt-plan-status-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--muted, var(--fr-color-muted)); flex: none; }
+.chatgpt-plan-status.is-connected .chatgpt-plan-status-dot { background: var(--fr-success-indicator); }
 .chatgpt-plan-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .chatgpt-plan-settings :deep(.el-button + .el-button) { margin-left: 0; }
 .chatgpt-plan-model-heading { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
 .chatgpt-plan-model :deep(.el-select) { width: 100%; max-width: 420px; }
 .chatgpt-plan-feedback { display: flex; align-items: start; flex-wrap: wrap; gap: 8px; }
 .chatgpt-plan-feedback p { flex: 1; min-width: 200px; margin: 0; font-size: 12px; line-height: 1.7; }
-.chatgpt-plan-error { margin: 0; color: var(--el-color-danger, #d94e58); font-size: 12px; line-height: 1.7; overflow-wrap: anywhere; }
+.chatgpt-plan-error { margin: 0; color: var(--fr-danger); font-size: 12px; line-height: 1.7; overflow-wrap: anywhere; }
 .chatgpt-plan-guide:focus-visible { outline: 2px solid var(--brand); outline-offset: 3px; }
 </style>

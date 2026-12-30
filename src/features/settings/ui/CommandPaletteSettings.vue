@@ -234,7 +234,7 @@ function handleCustomHotkeyCancel(): void {
 
 <style scoped>
 .hotkey-config { display: flex; flex-direction: column; gap: 8px; width: 100%; }
-.command-palette-hotkey-custom { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 4px 8px; border: 1px dashed var(--line, #e7e9f0); border-radius: 8px; }
-.command-palette-hotkey-text { font-size: 12px; color: var(--ink, #172033); }
-.command-palette-hotkey-placeholder { color: var(--muted, #737c8f); }
+.command-palette-hotkey-custom { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 4px 8px; border: 1px dashed var(--line); border-radius: 8px; }
+.command-palette-hotkey-text { font-size: 12px; color: var(--ink); }
+.command-palette-hotkey-placeholder { color: var(--muted); }
 </style>

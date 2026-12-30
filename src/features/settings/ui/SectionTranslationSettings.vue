@@ -176,7 +176,7 @@ function handleCustomHotkeyCancel(): void {
 <style scoped>
 .section-translation-heading-actions { display: inline-flex; align-items: center; gap: 8px; flex: none; margin-left: auto; }
 .hotkey-config { display: flex; flex-direction: column; gap: 8px; width: 100%; }
-.section-translation-hotkey-custom { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 4px 8px; border: 1px dashed var(--line, #e7e9f0); border-radius: 8px; }
-.section-translation-hotkey-text { font-size: 12px; color: var(--ink, #172033); }
-.section-translation-hotkey-placeholder { color: var(--muted, #737c8f); }
+.section-translation-hotkey-custom { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 4px 8px; border: 1px dashed var(--line); border-radius: 8px; }
+.section-translation-hotkey-text { font-size: 12px; color: var(--ink); }
+.section-translation-hotkey-placeholder { color: var(--muted); }
 </style>

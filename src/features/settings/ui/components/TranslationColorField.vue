@@ -304,7 +304,7 @@ function handleKeydown(event: KeyboardEvent, currentIndex: number): void {
   position: absolute;
   inset: 8px;
   border-radius: var(--fr-radius-full, 9999px);
-  background: #fff;
+  background: var(--fr-on-brand);
   box-shadow: 0 0 0 1px rgba(15, 23, 42, .28);
   opacity: 0;
   transition: opacity 140ms ease;
@@ -371,11 +371,24 @@ function handleKeydown(event: KeyboardEvent, currentIndex: number): void {
 .translation-color-value:focus-visible { outline: 2px solid var(--brand); outline-offset: 1px; }
 .translation-color-value[aria-invalid="true"] { border-color: var(--fr-danger); }
 .translation-color-error { color: var(--fr-danger); font-size: var(--fr-text-xs, 11px); line-height: var(--fr-leading-ui, 1.45); }
+@media (any-pointer: coarse) {
+  .translation-color-default { min-height: 40px; padding-inline: 14px; }
+  .translation-color-swatch { width: 34px; height: 34px; }
+}
+@media (forced-colors: active) {
+  .translation-color-default.selected { outline: 2px solid Highlight; }
+  .translation-color-swatch.selected { outline: 2px solid Highlight; outline-offset: 2px; }
+}
 @media (prefers-reduced-motion: reduce) {
   .translation-color-default,
   .translation-color-swatch,
   .translation-color-swatch > i {
     transition: none;
   }
+}
+:global(:root[data-reduced-motion="true"]) .translation-color-default,
+:global(:root[data-reduced-motion="true"]) .translation-color-swatch,
+:global(:root[data-reduced-motion="true"]) .translation-color-swatch > i {
+  transition: none;
 }
 </style>

@@ -551,17 +551,17 @@ async function confirmRestore(operation: RestoreOperation) {
 .preview-comparison button:focus-visible { outline: 2px solid var(--brand-strong); outline-offset: 2px; }
 .comparison-hint { margin: 10px 2px 0; color: var(--muted); font-size: 11px; line-height: 1.6; }
 .view-link, .current-mark { color: var(--brand-strong); font-size: var(--fr-text-xs, 11px); font-weight: 700; }
-.current-mark { padding: 3px 7px; border-radius: 999px; background: var(--brand-soft); }
+.current-mark { padding: 3px 7px; border-radius: var(--fr-radius-full, 9999px); background: var(--brand-soft); }
 .version-empty { padding: 28px 16px; color: var(--muted); font-size: 11px; text-align: center; }
 .preview-summary { display: flex; align-items: center; justify-content: space-between; gap: 14px; padding: 13px 14px; border: 1px solid var(--line); border-radius: var(--fr-card-radius, 12px); background: var(--surface-soft); }
 .preview-summary > div { display: flex; flex-direction: column; gap: 3px; }
 .preview-summary span { color: var(--muted); font-size: 12px; }
 .preview-summary strong { color: var(--ink); font-size: 13px; }
-.preview-summary b { padding: 4px 9px; border-radius: 999px; color: var(--brand-strong); background: var(--brand-soft); font-size: var(--fr-text-xs, 11px); }
+.preview-summary b { padding: 4px 9px; border-radius: var(--fr-radius-full, 9999px); color: var(--brand-strong); background: var(--brand-soft); font-size: var(--fr-text-xs, 11px); }
 .preview-summary b.empty { color: var(--fr-success); background: var(--fr-success-soft); }
 .diff-groups { display: grid; gap: 14px; max-height: 48vh; margin-top: 16px; padding-right: 4px; overflow-y: auto; }
 .diff-group h3 { display: flex; align-items: center; gap: 7px; margin: 0 0 7px; color: var(--ink); font-size: 12px; }
-.diff-group h3 span { display: grid; place-items: center; min-width: 20px; height: 20px; border-radius: 999px; color: var(--brand-strong); background: var(--brand-soft); font-size: var(--fr-text-xs, 11px); font-variant-numeric: tabular-nums; }
+.diff-group h3 span { display: grid; place-items: center; min-width: 20px; height: 20px; border-radius: var(--fr-radius-full, 9999px); color: var(--brand-strong); background: var(--brand-soft); font-size: var(--fr-text-xs, 11px); font-variant-numeric: tabular-nums; }
 .diff-list { overflow: hidden; border: 1px solid var(--line); border-radius: 12px; }
 .diff-item { display: grid; grid-template-columns: minmax(130px, .65fr) repeat(2, minmax(0, 1fr)); gap: 12px; padding: 10px 12px; border-bottom: 1px solid var(--line); }
 .diff-item:last-child { border-bottom: 0; }

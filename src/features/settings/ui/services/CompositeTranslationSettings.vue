@@ -71,7 +71,7 @@ watch(() => active.value, () => {deleteOpen.value = false}, {flush: 'sync'})
 .composite-settings { container: composite-editor / inline-size; display: grid; gap: 0; width: 100%; }
 footer { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px 16px; padding-top: 16px; border-top: 1px solid var(--line); }
 .composite-save-actions { display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 10px; min-width: 0; margin-inline-start: auto; }
-button { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: var(--fr-service-control-height, 40px); padding: 8px 16px; border: 1px solid var(--line); border-radius: 8px; color: var(--ink); background: var(--surface); font: inherit; font-size: 12px; font-weight: 550; line-height: 1.5; cursor: pointer; }
+button { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: var(--fr-service-control-height, 40px); padding: 8px 16px; border: 1px solid var(--line); border-radius: 8px; color: var(--ink); background: var(--surface); font: inherit; font-size: 12px; font-weight: 500; line-height: 1.5; cursor: pointer; }
 .delete-button { border-color: transparent; color: var(--el-color-danger); }
 .delete-button svg { flex: none; width: 16px; height: 16px; }
 .save-button { border-color: var(--fr-color-brand-action); color: var(--fr-on-brand, white); background: var(--fr-color-brand-action); }

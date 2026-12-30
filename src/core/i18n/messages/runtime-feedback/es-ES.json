@@ -613,5 +613,7 @@
   "失败回退主服务": "Volver al servicio principal si falla",
   "简单文本字符上限": "Límite de caracteres para texto simple",
   "复杂文本字符下限": "Umbral de caracteres para texto complejo",
-  "显示 ↔ 关闭": "Mostrar ↔ Ocultar"
+  "显示 ↔ 关闭": "Mostrar ↔ Ocultar",
+  "减小文字面板字号": "Reducir tamaño de fuente del panel de texto",
+  "增大文字面板字号": "Aumentar tamaño de fuente del panel de texto"
 }

@@ -589,13 +589,17 @@ export async function buildImageRenderPlan(
         const isLightText = color === '#ffffff'
             || (color === formatRgbColor(effectiveInk) && getRgbRelativeLuminance(effectiveInk) > 0.45);
         const strokeColor = drawStroke ? (isLightText ? '#111827' : '#ffffff') : undefined;
-        const verticalAlign: 'top' | 'middle' = Boolean(
+        const isTopAnchored = Boolean(
             layout.articleLayout?.isArticle
             && paragraph.semanticRole === 'body'
             && (rowCount >= 2 || (lines !== undefined && lines.length >= 2)),
-        )
-            ? 'top'
-            : 'middle';
+        );
+        const verticalAlign: 'top' | 'middle' = isTopAnchored ? 'top' : 'middle';
+        const boxH = Math.max(1, renderBox.y1 - renderBox.y0);
+        // 顶对齐多行正文按框高夹紧行高，确保末行句号与下伸部始终落在裁切框内。
+        const finalLineHeight = isTopAnchored && lines && lines.length >= 2 && lineHeight * lines.length > boxH
+            ? boxH / lines.length
+            : lineHeight;
 
         textBlocks.push({
             id: paragraph.id,
@@ -605,7 +609,7 @@ export async function buildImageRenderPlan(
             align,
             verticalAlign,
             fontSize,
-            lineHeight,
+            lineHeight: finalLineHeight,
             fontWeight,
             fontStyle: paragraph.fontStyle,
             fontFamily,

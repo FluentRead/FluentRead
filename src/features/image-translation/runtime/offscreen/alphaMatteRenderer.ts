@@ -4,7 +4,8 @@
  * 主要内容：计算单图绘制与采样夹紧框、执行透明重排字形度量预检、在严格 alpha 准入失败后执行完整 RGBA 救援上传、过滤视口外漫画段落并使用复用画布并发编码漫画图块。
  * 模块边界：仅承担几何、Alpha 救援与图块编码子阶段，不负责 OCR 识别、文本批译或整体图片重绘编排。
  */
-import type {OcrLine} from '@/src/features/image-translation/core';
+import type {OcrLine} from '@/src/shared/image/types';
+import type {ImageParagraphSemanticRole} from '../../core/sceneIr';
 import type {ImageViewport} from '@/src/shared/image/types';
 import {getInpaintDirtyRects, imageMaskBoxes} from '../../core/imageMaskBox';
 import {
@@ -25,6 +26,7 @@ import {throwIfImageOperationAborted} from './offscreenImageIo';
 export type OffscreenImageTranslationLine = OcrLine & {
     backgroundColor: string;
     sourceText?: string;
+    role?: ImageParagraphSemanticRole;
     renderSkipped?: true;
     numericUncertain?: true;
     translationFailed?: true;

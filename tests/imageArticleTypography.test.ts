@@ -628,4 +628,62 @@ describe('textBlockDraw verticalAlign support', () => {
         expect(fillCalls[0].y).toBe(138); // 100 + (100 - 48) * 0.5 + 12
         expect(fillCalls[1].y).toBe(162);
     });
+
+    it('prevents bottom descender clipping on top-anchored multi-line article body blocks', async () => {
+        const ctx = createMeasureCtx(0.55);
+        // Case 1: maxLineHeight >= fontSize * 1.18 -> clamps lineHeight so lineHeight * lines <= boxHeight.
+        const clampedPlan = await buildImageRenderPlan({
+            layout: makeArticleIr(800, 300, [
+                makeParagraph(0, {x0: 60, y0: 40, x1: 740, y1: 128}, {
+                    text: 'First body paragraph with tight bottom edge for two lines of text.',
+                    sourceBoxes: [{x0: 60, y0: 40, x1: 740, y1: 74}, {x0: 60, y0: 88, x1: 740, y1: 122}],
+                    baselinePitch: 48,
+                    capHeight: 28,
+                    semanticRole: 'body',
+                }),
+                makeParagraph(1, {x0: 60, y0: 150, x1: 740, y1: 238}, {
+                    text: 'Second body paragraph with tight bottom edge for two lines of text.',
+                    sourceBoxes: [{x0: 60, y0: 150, x1: 740, y1: 184}, {x0: 60, y0: 198, x1: 740, y1: 232}],
+                    baselinePitch: 48,
+                    capHeight: 28,
+                    semanticRole: 'body',
+                }),
+            ], {bodyBaselinePitch: 48}),
+            repair: {},
+            translations: [
+                '12 月 24 日入手了 AirPods Pro 3，系统数据高达 45.58 GB，应用不断重置且手机反复注销重启。',
+                '12 月 24 日入手了 AirPods Pro 3，系统数据高达 45.58 GB，应用不断重置且手机反复注销重启。',
+            ],
+            measureCtx: ctx,
+        });
+        for (const block of clampedPlan.textBlocks) {
+            expect(block.verticalAlign).toBe('top');
+            const boxH = block.bbox.y1 - block.bbox.y0;
+            expect(block.lineHeight * block.lines!.length).toBeLessThanOrEqual(boxH + 0.001);
+        }
+
+        // Verify tight 2-line box also satisfies lineHeight * lines <= boxHeight without expanding into neighbors.
+        const tightPlan = await buildImageRenderPlan({
+            layout: makeArticleIr(800, 300, [
+                makeParagraph(0, {x0: 60, y0: 40, x1: 210, y1: 86}, {
+                    text: 'Tight multi line body paragraph that needs clamping.',
+                    sourceBoxes: [{x0: 60, y0: 40, x1: 210, y1: 60}, {x0: 60, y0: 66, x1: 210, y1: 86}],
+                    baselinePitch: 26,
+                    capHeight: 16,
+                    semanticRole: 'body',
+                }),
+                makeParagraph(1, {x0: 60, y0: 100, x1: 210, y1: 120}, {
+                    text: 'Neighbor below',
+                    preserveSource: true,
+                }),
+            ], {bodyBaselinePitch: 26}),
+            repair: {},
+            translations: ['两行正文内容测试换行效果啦。', 'Neighbor below'],
+            measureCtx: ctx,
+        });
+        const tightBlock = tightPlan.textBlocks[0];
+        expect(tightBlock.verticalAlign).toBe('top');
+        expect(tightBlock.bbox.y1).toBe(86);
+        expect(tightBlock.lineHeight * tightBlock.lines!.length).toBeLessThanOrEqual(tightBlock.bbox.y1 - tightBlock.bbox.y0 + 0.001);
+    });
 });

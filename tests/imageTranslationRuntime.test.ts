@@ -4568,4 +4568,22 @@ describe('Group E 性能与运行时卫生回归', () => {
             deleteCachedRenderPlan(src);
         }
     });
+
+    it('propagates articleMode through setImageReaderLines for non-manga article results', async () => {
+        const {setImageReaderLines} = await import('@/src/features/image-translation/content/runtimeState');
+        const setLines = vi.fn();
+        setImageReaderLines({
+            manga: false,
+            lines: [
+                {text: '标题', bbox: {x0: 0, y0: 0, x1: 100, y1: 20}, backgroundColor: 'transparent', role: 'title'},
+                {text: '第一段', bbox: {x0: 0, y0: 30, x1: 100, y1: 50}, backgroundColor: 'transparent', role: 'body'},
+                {text: '第二段', bbox: {x0: 0, y0: 60, x1: 100, y1: 80}, backgroundColor: 'transparent', role: 'body'},
+            ],
+            controls: {setLines},
+        } as unknown as Parameters<typeof setImageReaderLines>[0]);
+        expect(setLines).toHaveBeenCalledWith(
+            expect.any(Array),
+            expect.objectContaining({articleMode: true}),
+        );
+    });
 });

@@ -6,7 +6,7 @@
  * 模块边界：仅操作所属 Shadow DOM，不读取配置、不访问网络、不持有图片请求；业务动作及生命周期由 content/runtime 注入。
  */
 import shadowTokensCss from '@/src/ui/styles/shadow-tokens.css?inline';
-import {createImageTextReader, IMAGE_READER_CSS, type ImageReaderLanguages, type ImageReaderLine} from './textReader';
+import {createImageTextReader, IMAGE_READER_CSS, isArticleReaderLines, type ImageReaderLanguages, type ImageReaderLine} from './textReader';
 import imageControlsCss from '../ui/image-controls.css?inline';
 import brandIcon from '../../../../public/icon/32.png?inline';
 import {
@@ -165,7 +165,7 @@ function bindControlsEvents(
 function createInitialControlsState(): ControlsRuntimeState {
     return {
         readerTrigger: null, returningFocus: false, hovered: true, focused: false,
-        hasLines: false, phase: 'idle', retainedReading: false, sourceMessage: '翻译图片',
+        hasLines: false, articleMode: false, phase: 'idle', retainedReading: false, sourceMessage: '翻译图片',
         progress: undefined, showPercent: true, disposed: false, peekable: false,
         peeking: false, suppressClick: false, peekTimer: null,
         copyFeedback: 'idle', copyTimer: null,
@@ -213,7 +213,7 @@ export function createImageControls(actions: ImageControlsActions) {
         dom.element.dataset.expanded = String(expanded);
         dom.element.hidden = (dom.feedback.dataset.manga === 'true' && !mangaActions && !partialFailure)
             || (state.phase === 'loading' && details.hidden)
-            || (state.phase === 'translated' && !partialFailure && !expanded);
+            || (state.phase === 'translated' && !partialFailure && !state.articleMode && !expanded);
     };
     const reader = createImageTextReader(localize, (ownedFocus) => handleReaderClose(dom, state, ownedFocus, refreshVisibility));
     const details = reader.element;
@@ -270,8 +270,12 @@ export function createImageControls(actions: ImageControlsActions) {
         hideReader() {details.hidden = true; state.readerTrigger = null; dom.inspect.setAttribute('aria-expanded', 'false'); refreshVisibility();},
         setLines(lines: ImageReaderLine[], languages?: ImageReaderLanguages) {
             state.hasLines = lines.length > 0;
+            state.articleMode = lines.length > 0 && dom.feedback.dataset.manga !== 'true'
+                && (languages?.articleMode ?? isArticleReaderLines(lines));
+            dom.element.dataset.articleMode = String(state.articleMode);
             reader.setLines(lines, languages);
             dom.inspect.hidden = !canReadControls(state) || dom.feedback.dataset.manga === 'true';
+            refreshVisibility();
         },
         dispose() {
             state.disposed = true;

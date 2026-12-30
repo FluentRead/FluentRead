@@ -613,5 +613,7 @@
   "失败回退主服务": "Fall back to primary service on failure",
   "简单文本字符上限": "Simple text character limit",
   "复杂文本字符下限": "Complex text character threshold",
-  "显示 ↔ 关闭": "Show ↔ Hide"
+  "显示 ↔ 关闭": "Show ↔ Hide",
+  "减小文字面板字号": "Decrease text panel font size",
+  "增大文字面板字号": "Increase text panel font size"
 }

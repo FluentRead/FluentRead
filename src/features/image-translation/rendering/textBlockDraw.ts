@@ -55,8 +55,8 @@ export function drawSingleRenderTextBlock(
             : block.align === 'right'
                 ? block.bbox.x1
                 : block.bbox.x0 + boxWidth * 0.5;
-        // 多行高亮保留段落固定首行垂直中心与框顶对齐，防止行数变化导致译文整体下移脱离高亮条。
-        const startY = block.preserveHighlight && lines.length > 1
+        // 顶对齐文章多行正文与高亮保留段落均固定首行垂直中心与框顶对齐，避免行数变化引起漂移。
+        const startY = (block.verticalAlign === 'top' || (block.preserveHighlight && lines.length > 1))
             ? block.bbox.y0 + lineHeight * 0.5
             : block.bbox.y0 + (boxHeight - lineHeight * lines.length) * 0.5 + lineHeight * 0.5;
 

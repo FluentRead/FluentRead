@@ -367,3 +367,79 @@ export function harmonizeParagraphFontWeights(
 
     return result;
 }
+
+export const ARTICLE_BODY_LEADING_MIN = 1.34;
+export const ARTICLE_BODY_LEADING_DEFAULT = 1.38;
+export const ARTICLE_BODY_LEADING_MAX = 1.42;
+const BODY_INK_UNIFY_MAX_DIFF = 28;
+
+export interface RenderedBodyBlockMetrics {
+    readonly id: number;
+    readonly fontSize: number;
+    readonly lineHeight: number;
+    readonly inkColor: ImageRgb;
+    readonly rowCount: number;
+    readonly lineCount: number;
+    readonly boxHeight: number;
+}
+
+export interface HarmonizedBodyTypography {
+    readonly fontSize: number;
+    readonly lineHeight: number;
+    readonly inkColor?: ImageRgb;
+}
+
+function rgbMaxChannelDiff(a: ImageRgb, b: ImageRgb): number {
+    return Math.max(Math.abs(a[0] - b[0]), Math.abs(a[1] - b[1]), Math.abs(a[2] - b[2]));
+}
+
+/** 在同组文章正文块内统一最终渲染字号、舒适行距（1.34–1.42×）及相近墨迹色，排除异常窄框对整篇的拖拽。 */
+export function harmonizeRenderedBodyTypography(
+    blocks: readonly RenderedBodyBlockMetrics[],
+    minFontSize = 10,
+): HarmonizedBodyTypography | undefined {
+    const valid = blocks.filter(block => Number.isFinite(block.fontSize) && block.fontSize > 0);
+    if (valid.length === 0) return undefined;
+
+    const multiLine = valid.filter(block => block.rowCount >= 2 || block.lineCount >= 2);
+    const poolSource = multiLine.length > 0 ? multiLine : valid;
+    const sortedSizes = poolSource.map(block => block.fontSize).sort((a, b) => a - b);
+    const medianSize = sortedSizes[sortedSizes.length >> 1];
+    // 剔除显著偏小的异常受限框（< 中位数 80%），防止个别拥挤段落拉低整篇正文字号。
+    const robustSizes = sortedSizes.filter(size => size >= medianSize * 0.8);
+    const lowerQuartile = robustSizes[Math.floor((robustSizes.length - 1) * 0.25)];
+    const anchorSize = robustSizes.length >= 3 ? Math.min(medianSize, lowerQuartile * 1.05) : robustSizes[0];
+    const fontSize = Math.max(minFontSize, anchorSize);
+
+    const pitchRatios = multiLine
+        .filter(block => block.lineHeight > 0)
+        .map(block => clamp(block.lineHeight / fontSize, ARTICLE_BODY_LEADING_MIN, ARTICLE_BODY_LEADING_MAX))
+        .sort((a, b) => a - b);
+    let targetRatio = pitchRatios.length > 0
+        ? pitchRatios[pitchRatios.length >> 1]
+        : ARTICLE_BODY_LEADING_DEFAULT;
+    for (const block of multiLine) {
+        if (block.boxHeight > 0 && block.lineCount > 0) {
+            const avail = block.boxHeight / (fontSize * block.lineCount);
+            if (avail < targetRatio) targetRatio = Math.max(ARTICLE_BODY_LEADING_MIN, avail);
+        }
+    }
+    const lineHeight = fontSize * targetRatio;
+
+    const refInk = valid[0].inkColor;
+    const inksConsistent = valid.every(block => rgbMaxChannelDiff(block.inkColor, refInk) <= BODY_INK_UNIFY_MAX_DIFF);
+    let inkColor: ImageRgb | undefined;
+    if (inksConsistent) {
+        const mid = valid.length >> 1;
+        const rs = valid.map(block => block.inkColor[0]).sort((a, b) => a - b);
+        const gs = valid.map(block => block.inkColor[1]).sort((a, b) => a - b);
+        const bs = valid.map(block => block.inkColor[2]).sort((a, b) => a - b);
+        inkColor = [rs[mid], gs[mid], bs[mid]];
+    }
+
+    return {
+        fontSize,
+        lineHeight,
+        ...(inkColor ? {inkColor} : {}),
+    };
+}

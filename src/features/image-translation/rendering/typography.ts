@@ -4,7 +4,7 @@
  * 主要内容：对所有包含中日韩文字的段落前置执行无行数限制的 Intl.Segmenter 词边界切分，消除超四行段落的词中截断；修复空白后紧跟行首禁排标点（如 " 。Next"）时的回绑缺陷；仅在 32px 参考字号下测量唯一词块并共享单一汉字宽探针，复用 typographyCore 最小可读字号下限与短块（2–3 行）行宽平衡评分消除末行孤字，以纯算术二分与最多两步割线验证输出 measureText 调用遥测。
  * 模块边界：仅依赖 harmonization、typographyCore、linePunctuationData、graphemeSpaceData 与 textBoundary 的纯辅助能力，通过调用方传入的 CanvasRenderingContext2D 执行测量；不直接绘制像素、不管理缓存生命周期或读写配置。
  */
-import type {ImageFontStyle, ImageFontWeight} from '../core/sceneIr';
+import type {ImageFontStyle, ImageFontWeight, ImageTextAlign} from '../core/sceneIr';
 import {isSpaceGraphemeExtension, isSpaceGraphemePrepend} from '../graphemeSpaceData';
 import {imageLinePunctuationKind} from '../linePunctuationData';
 import {getImageTextDirection} from '../textBoundary';
@@ -141,13 +141,37 @@ function bindPunctuationTokens(rawTokens: ReadonlyArray<string | null>): string[
     return result;
 }
 
+/** 将超长含斜杠的 URL 或文件路径按 `/` 边界切分为可断行片段，且不插入多余空格。 */
+function splitLongSlashToken(token: string): string[] {
+    if (token.length <= 20 || !token.includes('/')) return [token];
+    const parts: string[] = [];
+    let start = 0;
+    let cursor = 0;
+    while (cursor < token.length) {
+        if (token[cursor] === '/') {
+            if (cursor === start) {
+                cursor += 1;
+                continue;
+            }
+            while (cursor + 1 < token.length && token[cursor + 1] === '/') cursor += 1;
+            parts.push(token.slice(start, cursor + 1));
+            start = cursor + 1;
+        }
+        cursor += 1;
+    }
+    if (start < token.length) parts.push(token.slice(start));
+    return parts;
+}
+
 /** 对单个显式段落执行分词与标点回绑；所有 CJK 段落不论行数一律前置词级切分。 */
 export function tokenizeForImageWrap(paragraph: string): string[] {
     if (!paragraph) return [];
     const rawSegments = CJK_SCRIPT_RE.test(paragraph)
         ? Array.from(wordSegmenter.segment(paragraph), seg => (WHITESPACE_RE.test(seg.segment) ? null : seg.segment))
         : paragraph.match(FALLBACK_TOKENS_RE)!.map(tok => (WHITESPACE_RE.test(tok) ? null : tok));
-    return bindPunctuationTokens(rawSegments);
+    return bindPunctuationTokens(rawSegments).flatMap(tok => (
+        tok === ' ' || CJK_SCRIPT_RE.test(tok) ? [tok] : splitLongSlashToken(tok)
+    ));
 }
 
 /** 排版测量调用统计结构，供回归测试与性能棘轮校验。 */
@@ -189,6 +213,8 @@ export interface SecantLayoutOptions {
     readonly minFontSize?: number;
     readonly fontFamily: string;
     readonly fontWeight?: ImageFontWeight;
+    readonly align?: ImageTextAlign;
+    readonly balanceLines?: boolean;
     readonly isBodyText?: boolean;
     readonly sourceLinePitch?: number;
     readonly lineSpacing?: number;
@@ -232,6 +258,7 @@ export function layoutImageTextSecant(
 
     const weight = normalizeImageFontWeight(options.fontWeight);
     const isBodyText = options.isBodyText ?? false;
+    const shouldBalanceLines = options.balanceLines ?? (!isBodyText || options.align === 'center');
     const baseSpacing = options.lineSpacing ?? (isBodyText ? BODY_COMFORTABLE_LEADING_MIN : 1.18);
     const effectiveMax = options.maxFontSize;
     const minSize = Math.min(options.minFontSize ?? MIN_LEGIBLE_FONT_SIZE, effectiveMax);
@@ -517,7 +544,7 @@ export function layoutImageTextSecant(
     }
 
     let size = estSize;
-    let lines = wrapAtSize(size, true);
+    let lines = wrapAtSize(size, shouldBalanceLines);
     let secantSteps = 0;
     let lineHeight = resolveComfortableLineHeight({
         fontSize: size,
@@ -574,7 +601,7 @@ export function layoutImageTextSecant(
         const stepMin = hRatio < 0.998 ? hardFloor : activeMinSize;
         if (ratio >= 0.998 || step === 2 || size <= stepMin) break;
         size = Math.max(stepMin, size * ratio * 0.99);
-        lines = wrapAtSize(size, true);
+        lines = wrapAtSize(size, shouldBalanceLines);
         secantSteps += 1;
     }
 
@@ -591,6 +618,8 @@ export interface TextBlockLayoutInput {
     readonly fontStyle?: ImageFontStyle;
     readonly fontFamily?: string;
     readonly fontWeight?: ImageFontWeight;
+    readonly align?: ImageTextAlign;
+    readonly balanceLines?: boolean;
     readonly isBodyText?: boolean;
     readonly sourceLinePitch?: number;
     readonly telemetry?: MeasureTelemetry;
@@ -610,6 +639,8 @@ export function computeTextBlockLayout(
         minFontSize: input.minFontSize,
         fontFamily: input.fontFamily ?? resolveImageFontFamily(input.fontStyle ?? 'sans'),
         fontWeight: input.fontWeight,
+        align: input.align,
+        balanceLines: input.balanceLines,
         isBodyText: input.isBodyText,
         sourceLinePitch: input.sourceLinePitch,
         telemetry: input.telemetry,

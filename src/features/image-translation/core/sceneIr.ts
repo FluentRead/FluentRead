@@ -155,6 +155,7 @@ export interface RenderTextBlock {
     readonly text: string;
     readonly bbox: ImageBox;
     readonly align: ImageTextAlign;
+    readonly verticalAlign?: 'top' | 'middle';
     readonly fontSize: number;
     readonly lineHeight: number;
     readonly fontWeight: ImageFontWeight;

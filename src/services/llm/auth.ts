@@ -1,10 +1,11 @@
 /**
  * @file src/services/llm/auth.ts
  * 文件职责：提供共享 LLM 鉴权头、代理 URL 校验、Gemini 代理端点策略以及智谱 JWT 签名与缓存工具。
- * 主要内容：导出 appendOptionalBearer、appendOptionalHeader、resolveHttpProxyUrl、resolveGeminiEndpoint、signZhipuJwt 与 clearZhipuJwtCache，供翻译 provider 与阅读/写作 Harness 共用。
+ * 主要内容：导出 appendOptionalBearer、appendOptionalHeader、appendVendorSessionHeaders、resolveHttpProxyUrl、resolveGeminiEndpoint、signZhipuJwt 与 clearZhipuJwtCache，供翻译 provider 与阅读/写作 Harness 共用。
  * 模块边界：位于 src/services/llm 共享协议层，零 config/store 依赖；不访问网络、不管理页面 DOM 或配置持久化。
  */
 
+import {services} from '@/src/core/config/catalog';
 import {hmacSha256Base64Url} from '@/src/shared/crypto/lightCrypto';
 import {bytesToBase64Url} from '@/src/shared/function/base64';
 import {sha256Hex} from '@/src/shared/function/sha256';
@@ -23,6 +24,29 @@ export function appendOptionalBearer(headers: Headers, token?: string): void {
 export function appendOptionalHeader(headers: Headers, name: string, value?: string): void {
     const trimmedValue = value?.trim();
     if (trimmedValue) headers.set(name, trimmedValue);
+}
+
+function safeHostname(endpointUrl: string): string {
+    try {
+        return new URL(endpointUrl).hostname.toLowerCase();
+    } catch {
+        return '';
+    }
+}
+
+/** 仅对精确官方域名附加逐请求随机临时会话头，避免跨站点关联并满足服务端必填校验。 */
+export function appendVendorSessionHeaders(
+    headers: Record<string, string>,
+    service: string,
+    endpointUrl: string,
+): void {
+    const hostname = safeHostname(endpointUrl);
+    if ((service === services.opencodeZen || service === services.opencodeGo) && hostname === 'opencode.ai') {
+        headers['x-opencode-session'] = `ses_fr_${crypto.randomUUID()}`;
+    }
+    if (service === services.commandcode && hostname === 'api.commandcode.ai') {
+        headers['CommandCode-Session-Id'] = `fr_${crypto.randomUUID()}`;
+    }
 }
 
 /**

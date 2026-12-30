@@ -7,6 +7,7 @@
 export {
     appendOptionalBearer,
     appendOptionalHeader,
+    appendVendorSessionHeaders,
     clearZhipuJwtCache,
     resolveGeminiEndpoint,
     resolveHttpProxyUrl,

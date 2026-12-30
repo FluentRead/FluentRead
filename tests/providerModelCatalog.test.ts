@@ -325,8 +325,8 @@ describe('fetchProviderModelCatalog', () => {
     });
 
     it.each([
-        [services.opencodeZen, 'https://opencode.ai/inference/openai/v1/models', 'gemini-3.5-flash-lite'],
-        [services.opencodeGo, 'https://opencode.ai/inference/go/openai/v1/models', 'deepseek-v4.1-flash'],
+        [services.opencodeZen, 'https://opencode.ai/inference/v1/models', 'gemini-3.5-flash-lite'],
+        [services.opencodeGo, 'https://opencode.ai/inference/go/v1/models', 'deepseek-v4.1-flash'],
         [services.commandcode, 'https://api.commandcode.ai/provider/v1/models', 'deepseek/deepseek-v4.1-flash'],
         [services.opendesign, 'https://amr-link.open-design.ai/v1/models', 'deepseek-v4.1-flash'],
     ])('fetches %s model catalog from %s', async (service, expectedUrl, modelId) => {
@@ -338,6 +338,27 @@ describe('fetchProviderModelCatalog', () => {
         expect(result.models).toEqual([modelId]);
         expect(runtimeFetchMock.mock.calls[0][0]).toBe(expectedUrl);
         expect((runtimeFetchMock.mock.calls[0][1].headers as Headers).get('authorization')).toBe(`Bearer key-${service}`);
+    });
+
+    it('keeps explicit proxy model catalog URLs untouched and normalizes custom OpenCode inference URLs', async () => {
+        const proxied = new Config();
+        proxied.token[services.opencodeGo] = 'key-proxy';
+        proxied.proxy[services.opencodeGo] = 'https://gateway.example/v1/chat/completions';
+        runtimeFetchMock.mockResolvedValueOnce(jsonResponse({data: [{id: 'deepseek-v4.1-flash'}]}));
+        await fetchProviderModelCatalog(services.opencodeGo, {config: createTranslationProviderConfigSnapshot(proxied)});
+        expect(runtimeFetchMock.mock.calls[0][0]).toBe('https://gateway.example/v1/models');
+
+        const custom = new Config();
+        custom.customOpenAIProviders = [{
+            id: 'custom:opencode-go',
+            name: 'OpenCode Go Custom',
+            endpoint: 'https://opencode.ai/inference/go/openai/v1',
+            models: ['deepseek-v4.1-flash'],
+        }];
+        custom.token['custom:opencode-go'] = 'key-custom';
+        runtimeFetchMock.mockResolvedValueOnce(jsonResponse({data: [{id: 'deepseek-v4.1-flash'}]}));
+        await fetchProviderModelCatalog('custom:opencode-go', {config: createTranslationProviderConfigSnapshot(custom)});
+        expect(runtimeFetchMock.mock.calls[1][0]).toBe('https://opencode.ai/inference/go/v1/models');
     });
 });
 

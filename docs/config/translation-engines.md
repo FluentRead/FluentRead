@@ -90,7 +90,7 @@
 | `https://api.example.com/v1` | 自动补全 `/chat/completions` |
 | 完整接口路径或代理地址 | 原样请求，不自动补全 |
 
-以 [OpenCode Zen](https://opencode.ai/docs/zen/) 为例，地址填 `https://opencode.ai/zen/v1`，模型填不带 `opencode/` 前缀的 ID。仅支持 `/responses`、`/messages` 或原生 Gemini 协议的接口不能填在 OpenAI 兼容处。
+**OpenCode Zen**、**OpenCode Go**、**Command Code** 与 **OpenDesign** 已内置在聚合平台目录中（官方直连会自动附加所需会话头）。若通过自定义接口接入 OpenAI 兼容端点（如 `https://opencode.ai/inference/openai/v1` 或旧别名 `https://opencode.ai/zen/v1`），模型填不带 `opencode/` 前缀的 ID。仅支持 `/responses`、`/messages` 或原生 Gemini 协议的接口不能填在 OpenAI 兼容处。
 
 ### 请求头与代理
 

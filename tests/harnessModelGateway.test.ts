@@ -407,6 +407,46 @@ describe('harness model gateway', () => {
     expect(fetchMock).toHaveBeenCalledOnce();
   });
 
+  it.each([
+    {service: services.opencodeZen, model: 'gemini-3.5-flash-lite', endpoint: 'https://opencode.ai/inference/openai/v1/chat/completions', sessionHeader: 'x-opencode-session'},
+    {service: services.opencodeGo, model: 'deepseek-v4.1-flash', endpoint: 'https://opencode.ai/inference/go/openai/v1/chat/completions', sessionHeader: 'x-opencode-session'},
+    {service: services.commandcode, model: 'deepseek/deepseek-v4.1-flash', endpoint: 'https://api.commandcode.ai/provider/v1/chat/completions', sessionHeader: 'CommandCode-Session-Id'},
+    {service: services.opendesign, model: 'deepseek-v4.1-flash', endpoint: 'https://amr-link.open-design.ai/v1/chat/completions'},
+  ].flatMap(provider => ['', 'https://gateway.example/v1/chat/completions'].map(proxy => ({
+    ...provider,
+    proxy,
+  }))))('applies scoped ephemeral session headers for $service with proxy "$proxy"', async ({service, model, endpoint, proxy, sessionHeader}) => {
+    const config = new Config();
+    config.token[service] = `fixture-${service}-only`;
+    config.model[service] = model;
+    config.proxy[service] = proxy;
+    const fetchMock = vi.fn(async () => openaiSse('ok'));
+    setRuntimeFetch(fetchMock);
+    const generate = createHarnessGenerator(config, service, model, []);
+    await expect(generate(promptInput('First turn'))).resolves.toMatchObject({text: 'ok'});
+    const [firstUrl, firstInit] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
+    expect(firstUrl).toBe(proxy || endpoint);
+    const firstHeaders = new Headers(firstInit.headers);
+    expect(firstHeaders.get('authorization')).toBe(`Bearer fixture-${service}-only`);
+    if (sessionHeader) {
+      if (proxy) {
+        expect(firstHeaders.get(sessionHeader)).toBeNull();
+      } else {
+        const expectedPrefix = sessionHeader === 'x-opencode-session' ? /^ses_fr_[0-9a-f-]{36}$/i : /^fr_[0-9a-f-]{36}$/i;
+        const firstSession = firstHeaders.get(sessionHeader);
+        expect(firstSession).toMatch(expectedPrefix);
+        await expect(generate(promptInput('Second turn'))).resolves.toMatchObject({text: 'ok'});
+        const [, secondInit] = fetchMock.mock.calls[1] as unknown as [string, RequestInit];
+        const secondSession = new Headers(secondInit.headers).get(sessionHeader);
+        expect(secondSession).toMatch(expectedPrefix);
+        expect(secondSession).not.toBe(firstSession);
+      }
+    } else {
+      expect(firstHeaders.get('x-opencode-session')).toBeNull();
+      expect(firstHeaders.get('CommandCode-Session-Id')).toBeNull();
+    }
+  });
+
   it('rejects machine services and DeepSeek Responses mode', async () => {
     const config = new Config();
     expect(() => createHarnessGenerator(config, services.google, 'x', [])).toThrow('尚未适配');

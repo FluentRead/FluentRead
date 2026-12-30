@@ -17,6 +17,7 @@ let pendingSpotCard: HTMLElement | null = null
 let pendingSpotX = 0
 let pendingSpotY = 0
 let disposeSpotlight: (() => void) | null = null
+let revealObserver: IntersectionObserver | null = null
 
 function clearSpotlight() {
   if (spotFrame !== null) {
@@ -47,9 +48,39 @@ function flushSpotlight() {
 onMounted(() => {
   const root = homeRoot.value
   if (!root || typeof window === 'undefined') return
+  const reducedQuery = window.matchMedia?.('(prefers-reduced-motion: reduce)')
+
+  // 一次性滚动入场揭示：SSR/无 JS/不支持 IntersectionObserver/减少动效时默认完全可见。
+  if (typeof IntersectionObserver !== 'undefined' && !reducedQuery?.matches) {
+    const sections = [...root.querySelectorAll<HTMLElement>('.bv-section')]
+    const fold = window.innerHeight * 0.92
+    const pending: HTMLElement[] = []
+    for (const section of sections) {
+      if (section.getBoundingClientRect().top < fold) {
+        section.setAttribute('data-revealed', 'true')
+      } else {
+        pending.push(section)
+      }
+    }
+    if (pending.length > 0) {
+      root.setAttribute('data-reveal-ready', 'true')
+      revealObserver = new IntersectionObserver(
+        (entries) => {
+          for (const entry of entries) {
+            if (!entry.isIntersecting) continue
+            const el = entry.target as HTMLElement
+            el.setAttribute('data-revealed', 'true')
+            revealObserver?.unobserve(el)
+          }
+        },
+        { threshold: 0.08, rootMargin: '0px 0px -32px 0px' },
+      )
+      for (const section of pending) revealObserver.observe(section)
+    }
+  }
+
   const coarse = window.matchMedia?.('(any-pointer: coarse)').matches
   if (coarse) return
-  const reducedQuery = window.matchMedia?.('(prefers-reduced-motion: reduce)')
 
   const handlePointerMove = (event: PointerEvent) => {
     if (reducedQuery?.matches) {
@@ -81,6 +112,8 @@ onMounted(() => {
 })
 
 onBeforeUnmount(() => {
+  revealObserver?.disconnect()
+  revealObserver = null
   disposeSpotlight?.()
   disposeSpotlight = null
 })

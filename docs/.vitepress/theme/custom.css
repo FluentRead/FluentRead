@@ -2305,9 +2305,18 @@
   color: var(--fr-ink);
 }
 .bv-home-header {
-  position: relative;
+  position: sticky;
+  top: 0;
   z-index: 20;
-  background: var(--vp-c-bg);
+  border-bottom: 1px solid transparent;
+  background: color-mix(in srgb, var(--vp-c-bg) 96%, transparent);
+  transition: background-color 160ms var(--fr-docs-ease-out), border-color 160ms var(--fr-docs-ease-out);
+}
+.bv-home-header.is-scrolled {
+  border-bottom-color: var(--fr-docs-line);
+  background: color-mix(in srgb, var(--vp-c-bg) 86%, transparent);
+  backdrop-filter: blur(14px) saturate(140%);
+  -webkit-backdrop-filter: blur(14px) saturate(140%);
 }
 .bv-home-header nav {
   max-width: 1180px;
@@ -2582,4 +2591,73 @@
 }
 .gv-sentence mark.gv-selected {
   border-bottom-color: var(--vp-c-brand-1);
+}
+
+/* Scroll-Craft 阅读进度细线、键盘键帽精修与数字等宽排版（Batch PR #3）。 */
+.bv-reading-progress {
+  position: fixed;
+  inset: 0 0 auto 0;
+  height: 2px;
+  z-index: 60;
+  pointer-events: none;
+}
+.bv-reading-progress-bar {
+  display: block;
+  width: 100%;
+  height: 100%;
+  transform: scaleX(0);
+  transform-origin: left center;
+  background: linear-gradient(90deg, var(--fr-docs-brand), var(--fr-docs-brand-strong));
+  will-change: transform;
+}
+
+.vp-doc kbd,
+.bv-site kbd {
+  display: inline-block;
+  padding: 1px 6px;
+  border: 1px solid var(--fr-docs-line-strong);
+  border-bottom-width: 2px;
+  border-radius: 5px;
+  background: var(--fr-docs-surface-soft);
+  color: var(--fr-docs-ink);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 12px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.4;
+  vertical-align: baseline;
+}
+
+.vp-doc table,
+.vp-doc td,
+.vp-doc th,
+.bv-section-number {
+  font-variant-numeric: tabular-nums;
+}
+
+@media (forced-colors: active) {
+  .bv-reading-progress {
+    display: none;
+  }
+  .bv-home-header.is-scrolled {
+    background: Canvas;
+    border-bottom-color: CanvasText;
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+  }
+  .vp-doc kbd,
+  .bv-site kbd {
+    background: Canvas;
+    border-color: CanvasText;
+    color: CanvasText;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .bv-reading-progress {
+    display: none;
+  }
+  .bv-home-header {
+    transition: none;
+  }
 }

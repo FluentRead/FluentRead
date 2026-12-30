@@ -60,6 +60,7 @@ import {
     sideBySideTableDividers,
 } from './pdfTableStructure';
 import {
+    findStructuredFigureLabelIndexes,
     hasAdjacentLegendSwatch,
     hasFigureBarrierBetween,
     isFigureTickOrCode,
@@ -90,6 +91,63 @@ interface DraftBlock {
     region?: PdfPreservedRegion;
     bounds: Rectangle;
     panel?: TextPanel;
+}
+
+const BOLD_FONT_FAMILY = /(?:bold|black|heavy|semibold|demibold|extrabold|ultrabold|cmbx\d*|[-_](?:bd|bx|tb|tbi|med)$|(?:tb|tbi|bx|rb)(?:,|$))/iu;
+const MULTI_AFFILIATION_LINE = /\b(?:University|College|Academy|Institute|School|Faculty|Department|Laborator(?:y|ies))\b|大学|学院|研究所|研究院|实验室/iu;
+
+function clusterRectangles(rects: readonly Rectangle[], padding = 2): Rectangle[] {
+    const clusters: Rectangle[] = [];
+    for (const rect of rects) {
+        let merged: Rectangle = {x: rect.x, y: rect.y, width: rect.width, height: rect.height};
+        let changed = true;
+        while (changed) {
+            changed = false;
+            for (let i = clusters.length - 1; i >= 0; i -= 1) {
+                if (!overlaps(merged, clusters[i], padding)) continue;
+                merged = union(merged, clusters[i]);
+                clusters.splice(i, 1);
+                changed = true;
+            }
+        }
+        clusters.push(merged);
+    }
+    return clusters;
+}
+
+/** 混合矢量图内常散落小图标；仅保留真正占面积的光栅子图作为 imageRect，避免把空白矢量区及相邻标注吞入遮罩抑制范围。 */
+function resolveFigureImageRect(box: Rectangle, rasterShapes: readonly PdfGraphicsShape[]): Rectangle | undefined {
+    if (!rasterShapes.length) return undefined;
+    const largeRasters = rasterShapes.filter(shape => (shape.width >= 24 || shape.height >= 24) && shape.width * shape.height >= 400);
+    if (!largeRasters.length) {
+        const whole = rasterShapes.reduce<Rectangle>((acc, shape) => union(acc, shape), {
+            x: rasterShapes[0].x,
+            y: rasterShapes[0].y,
+            width: rasterShapes[0].width,
+            height: rasterShapes[0].height,
+        });
+        return rasterShapes.length === 1 || whole.width * whole.height >= box.width * box.height * 0.5 ? whole : undefined;
+    }
+    const clusters = clusterRectangles(largeRasters, 2);
+    if (clusters.length === 1) return clusters[0];
+    const whole = clusters.reduce<Rectangle>((acc, shape) => union(acc, shape), clusters[0]);
+    const clusterAreaSum = clusters.reduce((sum, shape) => sum + shape.width * shape.height, 0);
+    if (clusterAreaSum >= whole.width * whole.height * 0.8) return whole;
+    return clusters.reduce((best, item) => item.width * item.height > best.width * best.height ? item : best);
+}
+
+function isPredominantlyBoldDraft(draft: DraftBlock): boolean {
+    let total = 0;
+    let bold = 0;
+    for (const line of draft.lines) {
+        for (const run of line.runs) {
+            const length = run.text.replace(/\s+/gu, '').length;
+            if (!length) continue;
+            total += length;
+            if (BOLD_FONT_FAMILY.test(run.fontFamily)) bold += length;
+        }
+    }
+    return total > 0 && bold >= total * 0.6;
 }
 
 const CAPTION_START = /^(?:(?:[Ff]igure|FIGURE|[Tt]able|TABLE|[Ff]ig\.|FIG\.|[Ll]isting|LISTING|[Aa]lgorithm|ALGORITHM|[Cc]hart|CHART|[Pp]late|PLATE|[Ss]cheme|SCHEME|[Dd]iagram|DIAGRAM|Abb\.|Tab\.|Tableau|Рис\.|Табл\.)\s+\d+[.:]?|TABLE\s+[IVXLC]+$|[图表圖図]\s*\d+(?:[-.．]\d+)*[\s:：.．]|(?:그림|표)\s*\d+(?:[-.．]\d+)*[\s:：.．])/u;
@@ -444,9 +502,7 @@ function detectRegionsAndMath(
     const regions: PdfPreservedRegion[] = [
         ...figures.map((box, index) => {
             const rasterShapes = rasterImageIndex.queryY(box.y - 1, bottom(box) + 1).filter(shape => overlaps(box, shape, 1));
-            const imageRect = rasterShapes.length
-                ? rasterShapes.reduce<Rectangle>((acc, shape) => union(acc, shape), rasterShapes[0])
-                : undefined;
+            const imageRect = resolveFigureImageRect(box, rasterShapes);
             return {
                 ...box,
                 id: `figure-${index + 1}`,
@@ -491,7 +547,9 @@ function detectRegionsAndMath(
         }
     }
     const inRegion = (region: PdfPreservedRegion, line: LayoutLine) => coversLine(region, line)
-        && !(region.kind === 'figure' && (prose.has(line) || wrappers.length > 0 && !directFigureLines.has(line)
+        && !(region.kind === 'figure' && (
+            prose.has(line) && (wrappers.length > 0 || font >= 14 || line.fontSize > font * 0.65)
+            || wrappers.length > 0 && !directFigureLines.has(line)
             || (font >= 14 && line.fontSize >= 12 && readable(line.text))));
     const regionGrid = new PdfSpatialGrid<PdfPreservedRegion>(Math.max(24, font * 4));
     const regionOrder = new Map<PdfPreservedRegion, number>();
@@ -848,7 +906,7 @@ export function analyzePdfPageLayout(input: PageLayoutInput): {blocks: PdfLayout
         }
         const previous = ordinary[index - 1];
         if (previous && authorDetails.has(previous) && line.text.length < 120
-            && (contactLine.test(line.text) || !sentenceLine(line) && affiliationLine.test(line.text))
+            && (contactLine.test(line.text) || !sentenceLine(line) && (affiliationLine.test(line.text) || MULTI_AFFILIATION_LINE.test(line.text)))
             && line.baseline > previous.baseline && line.baseline - previous.baseline <= previous.fontSize * 2.5
             && line.fontSize <= previous.fontSize * 1.05 && (Math.abs(line.x - previous.x) <= font
                 || Math.abs(line.x + line.width / 2 - previous.x - previous.width / 2) <= font)) authorDetails.add(line);
@@ -1122,14 +1180,26 @@ export function analyzePdfPageLayout(input: PageLayoutInput): {blocks: PdfLayout
         const kind = region ? region.kind === 'figure' ? 'figure-label' : region.kind : classify(line);
         const vectorFigure = Boolean(region?.kind === 'figure' && vectorFigures.has(region));
         const isBibTail = !region && kind === 'formula' && bibliographyTail(line.text);
+        const numberedMatch = line.text.match(/^\((\d+)\)\s/u);
+        const numberedValue = numberedMatch ? Number(numberedMatch[1]) : 0;
         let selected: DraftBlock | undefined;
         let lineMaxPeerEnd = -1;
-        if (kind !== 'footer' && !/^\(\d+\)\s/u.test(line.text) && !bulleted.has(line) && !tocEntries.has(line)) {
+        if (kind !== 'footer' && !bulleted.has(line) && !tocEntries.has(line)) {
             for (const draft of active) {
                 const last = draft.lines.at(-1)!;
                 if (tocEntries.has(last)) continue;
                 const gap = line.baseline - last.baseline;
                 if (gap <= 0) continue;
+                if (numberedMatch) {
+                    // 仅当上一段以冒号引出“(1)”，或段内已出现前一个行内编号“(n-1) ”时合并续行，保留独立列表与语言学例句分离。
+                    const previousMarker = numberedValue > 1 ? `(${numberedValue - 1})` : '';
+                    const inlineContinuation = !region && draft.kind === 'text' && kind === 'text'
+                        && Math.abs(line.x - last.x) <= font * 0.8
+                        && gap <= Math.max(font, last.fontSize) * 1.45 * loose
+                        && ((numberedValue === 1 && /[:：]$/u.test(last.text.trim()))
+                            || (previousMarker !== '' && draft.lines.some(peer => peer.text.includes(`${previousMarker} `))));
+                    if (!inlineContinuation) continue;
+                }
                 if (vectorFigure) {
                     if (draft.region !== region) continue;
                     // 矢量图表内不合并同基线左右相邻标签、数值刻度与可读文字、跨图例色块或水平图元边界，按图内字号控制行距。
@@ -1137,8 +1207,17 @@ export function analyzePdfPageLayout(input: PageLayoutInput): {blocks: PdfLayout
                     if (isFigureTickOrCode(last.text) !== isFigureTickOrCode(line.text)) continue;
                     const lineMidY = line.y + line.height / 2;
                     const lastMidY = last.y + last.height / 2;
-                    if (hasAdjacentLegendSwatch(line, graphicsIndex.queryY(lineMidY - line.fontSize * 1.85, lineMidY + line.fontSize * 1.85))
-                        || hasAdjacentLegendSwatch(last, graphicsIndex.queryY(lastMidY - last.fontSize * 1.85, lastMidY + last.fontSize * 1.85))) continue;
+                    const lineHasSwatch = hasAdjacentLegendSwatch(line, graphicsIndex.queryY(lineMidY - line.fontSize * 1.85, lineMidY + line.fontSize * 1.85));
+                    const lastHasSwatch = hasAdjacentLegendSwatch(last, graphicsIndex.queryY(lastMidY - last.fontSize * 1.85, lastMidY + last.fontSize * 1.85));
+                    // 真实多条图例每条左侧都有色块；若仅首行左侧紧邻头像/角标框而次行无色块且同处气泡外框内，则允许续行合并。
+                    const insideSameCalloutBox = lastHasSwatch && !lineHasSwatch
+                        && graphicsIndex.queryY(Math.min(last.y, line.y) - 4, Math.max(bottom(last), bottom(line)) + 4)
+                            .some(shape => shape.kind === 'path'
+                                && shape.width >= Math.max(last.width, line.width) && shape.width < region!.width * 0.45
+                                && shape.height >= bottom(line) - last.y && shape.height <= line.fontSize * 9
+                                && shape.x <= Math.min(last.x, line.x) + 1 && right(shape) >= Math.max(right(last), right(line)) - 1
+                                && shape.y <= last.y + 1 && bottom(shape) >= bottom(line) - 1);
+                    if (lineHasSwatch || (lastHasSwatch && !insideSameCalloutBox)) continue;
                     if (hasFigureBarrierBetween(last, line, graphicsIndex.queryY(last.baseline, line.y + 1))) continue;
                 } else {
                     if (gap > Math.max(font, last.fontSize) * 1.7 * loose && !(unfinished(draft) && kind === 'text'
@@ -1294,7 +1373,7 @@ export function analyzePdfPageLayout(input: PageLayoutInput): {blocks: PdfLayout
             lineHeight: leading.length ? median(leading) : first.fontSize,
             lineCount: draft.lines.length,
             fontFamily: first.fontFamily,
-            fontWeight: draft.kind === 'heading' ? 700 : 400,
+            fontWeight: draft.kind === 'heading' ? 700 : isPredominantlyBoldDraft(draft) ? 600 : 400,
             textAlign,
             ...(blockDir ? {dir: blockDir} : {}),
             ...(first.rotationDeg ? {rotationDeg: first.rotationDeg} : {}),
@@ -1308,6 +1387,31 @@ export function analyzePdfPageLayout(input: PageLayoutInput): {blocks: PdfLayout
         if (draft.region?.kind === 'table') blockTables.set(block, draft.region);
         return block;
     });
+
+    const structuredFigureIndexes = findStructuredFigureLabelIndexes(
+        blocks.map((block, index) => {
+            const draft = drafts[index];
+            const eligible = Boolean(draft.region?.kind === 'figure'
+                && (vectorFigures.has(draft.region)
+                    || draft.lines.every(line => attachedFigureLabels.has(line))
+                    || Boolean(draft.region.imageRect && !overlaps(draft.bounds, draft.region.imageRect, 0))));
+            return {
+                x: block.x,
+                y: block.y,
+                width: block.width,
+                height: block.height,
+                source: block.source,
+                fontSize: block.fontSize,
+                region: eligible ? draft.region : undefined,
+                translatable: block.kind === 'figure-text',
+            };
+        }),
+        input.graphics,
+    );
+    for (const index of structuredFigureIndexes) {
+        blocks[index].kind = 'figure-text';
+        blocks[index].preserveSource = false;
+    }
 
     const inferredColumnTables = new Set(regions.filter(region => region.kind === 'table'
         && inferredTableDividers.some(divider => divider.x > region.x + 2 && divider.x < right(region) - 2

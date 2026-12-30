@@ -1313,6 +1313,23 @@ describe('DocumentWorkspace.vue complete workflow coverage', () => {
     }
     const modeStubs = fx.findAll('.glossary-lib-stub');
     void modeStubs;
+    // Exercise all 3 glossary help tooltip branches & compact language fallback
+    mocks.docSupportsGlossaryRef.value = false;
+    await nextTick();
+    config.glossaryEnabled = false;
+    await nextTick();
+    mocks.docSupportsGlossaryRef.value = true;
+    config.glossaryEnabled = true;
+    const prevFrom = config.from;
+    const prevTo = config.to;
+    config.from = 'custom_lang';
+    config.to = '';
+    await nextTick();
+    config.from = 'auto';
+    await nextTick();
+    config.from = prevFrom;
+    config.to = prevTo;
+    await nextTick();
 
     // Exercise downloadDialog details toggle & SegmentedControl buttons
     for (const btn of fx.findAll('#document-download-panel button')) {

@@ -31,8 +31,8 @@
       :can-compare="canCompare"
       :config-open="configPopoverOpen"
       :preset-status="presetStatus"
-      :preset-service="presetServiceDisplay"
-      :preset-languages="presetLanguageDisplay"
+      :preset-service="presetServiceCompact"
+      :preset-languages="presetLanguageCompact"
       :preset-tooltip="presetTooltip"
       :cta-state="ctaState"
       :run-state="runState"
@@ -719,25 +719,38 @@
       @rerecognize-page="configPopoverOpen = false; rerecognizePdfPage()"
     >
       <template v-if="config.glossaryLibraries.length || config.glossaryEnabled" #glossary>
-        <GlossaryLibrarySelect
-          v-model="config.documentGlossaryIds"
-          :libraries="config.glossaryLibraries"
-          :enabled="config.glossaryEnabled"
-          :unsupported="!documentSupportsGlossary"
-          :disabled="queueBusy"
-        >
-          <template #mode-control="{ mode, changeMode }">
-            <UiSelectLite
-              class="document-select"
-              :model-value="mode"
-              :options="glossaryModeOptions"
-              :disabled="queueBusy"
-              :wrap-label="false"
-              :aria-label="t('glossary.mode')"
-              @update:model-value="changeMode($event as 'inherit' | 'none' | 'selected')"
-            />
-          </template>
-        </GlossaryLibrarySelect>
+        <div class="fr-doc-glossary-compact">
+          <span class="fr-doc-field-label">
+            <UiIcon name="glossary" :size="14" />
+            <span>{{ t('glossary.title') }}</span>
+            <span
+              class="fr-doc-help-tip"
+              :title="!config.glossaryEnabled ? t('glossary.disabledHint') : !documentSupportsGlossary ? t('glossary.unsupportedHint') : t('glossary.scopeHint')"
+            >
+              <UiIcon name="help-circle" :size="13" />
+            </span>
+          </span>
+          <GlossaryLibrarySelect
+            v-model="config.documentGlossaryIds"
+            :libraries="config.glossaryLibraries"
+            :enabled="config.glossaryEnabled"
+            :unsupported="!documentSupportsGlossary"
+            :disabled="queueBusy"
+            :show-copy="false"
+          >
+            <template #mode-control="{ mode, changeMode }">
+              <UiSelectLite
+                class="document-select"
+                :model-value="mode"
+                :options="glossaryModeOptions"
+                :disabled="queueBusy"
+                :wrap-label="false"
+                :aria-label="t('glossary.mode')"
+                @update:model-value="changeMode($event as 'inherit' | 'none' | 'selected')"
+              />
+            </template>
+          </GlossaryLibrarySelect>
+        </div>
       </template>
     </DocumentConfigPopover>
 
@@ -881,6 +894,7 @@
 
 <script setup lang="ts">
 import {computed, defineAsyncComponent, defineComponent, h, markRaw, nextTick, onMounted, onUnmounted, ref, shallowRef, toRaw, watch, type PropType} from 'vue';
+import {normalizeLanguageCode} from '@/src/core/language/codes';
 import {
   buildDelimitedGrid,
   buildDocxOutline,
@@ -1302,16 +1316,42 @@ const localizedDialogTargetOptions = computed(() => mapLanguageOptions(options.t
 const presetStatus = computed<'ready' | 'warning' | 'paused'>(() =>
   !props.config.on ? 'paused' : credentialWarning.value ? 'warning' : 'ready',
 );
-const presetServiceDisplay = computed(() => {
-  const service = serviceOptions.value.find(item => item.value === effectiveDocumentService.value)?.label
-    || unavailableDocumentServiceLabel.value
-    || effectiveDocumentService.value;
-  return documentUsesModel.value && selectedDocumentModel.value ? `${service} · ${selectedDocumentModel.value}` : service;
-});
+const COMPACT_LANG_KEYS: Readonly<Record<string, PdfWorkspaceMessageKey>> = {
+  'zh-hans': 'workspace.langShort.zh-hans',
+  'zh-hant': 'workspace.langShort.zh-hant',
+  en: 'workspace.langShort.en',
+  ja: 'workspace.langShort.ja',
+  ko: 'workspace.langShort.ko',
+  fr: 'workspace.langShort.fr',
+  de: 'workspace.langShort.de',
+  es: 'workspace.langShort.es',
+  ru: 'workspace.langShort.ru',
+};
+function formatCompactLanguageTag(raw: string): string {
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed.toLowerCase() === 'auto') return '';
+  const normalized = normalizeLanguageCode(trimmed) || trimmed;
+  const lower = normalized.toLowerCase();
+  const key = COMPACT_LANG_KEYS[lower];
+  return key ? wsText(key) : lower.split('-')[0].toUpperCase();
+}
+const presetServiceCompact = computed(() =>
+  serviceOptions.value.find(item => item.value === effectiveDocumentService.value)?.label
+  || unavailableDocumentServiceLabel.value
+  || effectiveDocumentService.value,
+);
+const presetServiceDisplay = computed(() =>
+  documentUsesModel.value && selectedDocumentModel.value ? `${presetServiceCompact.value} · ${selectedDocumentModel.value}` : presetServiceCompact.value,
+);
 const presetLanguageDisplay = computed(() => {
   const fromOpt = options.from.find(item => item.value === props.config.from);
   const toOpt = options.to.find(item => item.value === props.config.to);
   return `${fromOpt ? translateLegacy(fromOpt.label) : props.config.from} → ${toOpt ? translateLegacy(toOpt.label) : props.config.to}`;
+});
+const presetLanguageCompact = computed(() => {
+  const target = formatCompactLanguageTag(props.config.to) || wsText('workspace.langShort.auto');
+  const source = formatCompactLanguageTag(props.config.from);
+  return source ? `${source} → ${target}` : `→ ${target}`;
 });
 const presetTooltip = computed(() => `${presetServiceDisplay.value} · ${presetLanguageDisplay.value}`);
 
@@ -1500,24 +1540,26 @@ const evidenceSummaryText = computed(() => lazyRequestEvidence.value
 const activityItems = computed<ActivityItem[]>(() => {
   const list: ActivityItem[] = [];
   const activeImportError = workspaceImportError.value || props.importError;
-  if (activeImportError) list.push({id: 'import-error', tone: 'error', text: activeImportError, dismissible: Boolean(workspaceImportError.value)});
+  if (activeImportError) list.push({id: 'import-error', tone: 'error', text: activeImportError, pillText: wsText('workspace.activity.pill.importError'), dismissible: Boolean(workspaceImportError.value)});
   if (activeTask.value?.historyReadUnavailable || activeTask.value?.historyConflict) {
     list.push({
       id: 'history-unavailable',
       tone: 'warning',
       text: t(activeTask.value.historyConflict ? 'document.historyConflict' : 'document.historyReadUnavailable'),
+      pillText: wsText('workspace.activity.pill.historyNotice'),
       actionLabel: t('document.historyRetry'),
       actionDisabled: queueBusy.value,
       testId: 'document-history-unavailable',
     });
   }
   if (props.configSaveError || credentialWarning.value) {
-    list.push({id: 'config-error', tone: 'error', text: props.configSaveError || credentialWarning.value!, actionLabel: wsText('workspace.config.configure')});
+    list.push({id: 'config-error', tone: 'error', text: props.configSaveError || credentialWarning.value!, pillText: wsText('workspace.activity.pill.configError'), actionLabel: wsText('workspace.config.configure')});
   } else if (translationFailureVisible.value) {
     list.push({
       id: 'translation-failure',
       tone: 'error',
       text: documentFailureSummary(errorMessage.value),
+      pillText: wsText('workspace.activity.pill.translationFailed'),
       detail: errorMessage.value,
       actionLabel: t('document.translationRecovery.switchService'),
       testId: 'document-translation-recovery',
@@ -1527,6 +1569,7 @@ const activityItems = computed<ActivityItem[]>(() => {
       id: 'retry-notice',
       tone: 'warning',
       text: documentFailureSummary(retryNotice.value),
+      pillText: wsText('workspace.activity.pill.retrying'),
       detail: retryNotice.value,
       actionLabel: translating.value && retryWaiting.value ? t('document.translationRecovery.switchService') : undefined,
     });
@@ -1537,22 +1580,22 @@ const activityItems = computed<ActivityItem[]>(() => {
     list.push({id: 'import-progress', tone: 'info', text: props.importProgress || t('document.pdfReading.downloading'), actionLabel: t('document.pdfReading.cancelImport')});
   }
   if (!downloadOpen.value && !preparingDownload.value && downloadError.value) {
-    list.push({id: 'download-error', tone: 'error', text: `${downloadCopy.value.failedTitle}${getDocumentDownloadErrorCopy(language.value, downloadError.value)}`, actionLabel: downloadCopy.value.retry, testId: 'direct-download-error'});
+    list.push({id: 'download-error', tone: 'error', text: `${downloadCopy.value.failedTitle}${getDocumentDownloadErrorCopy(language.value, downloadError.value)}`, pillText: wsText('workspace.activity.pill.exportFailed'), actionLabel: downloadCopy.value.retry, testId: 'direct-download-error'});
   }
   if (pdfOcrReviewPages.value.length) {
-    list.push({id: 'ocr-review', tone: 'warning', text: t('document.pdfReading.ocrReview', {count: pdfOcrReviewPages.value.length}), actionLabel: t('document.pdfReading.reviewOriginal'), testId: 'document-pdf-ocr-review'});
+    list.push({id: 'ocr-review', tone: 'warning', text: t('document.pdfReading.ocrReview', {count: pdfOcrReviewPages.value.length}), pillText: wsText('workspace.activity.pill.ocrReview'), actionLabel: t('document.pdfReading.reviewOriginal'), testId: 'document-pdf-ocr-review'});
   }
   if (pdfSourceCharacterWarning.value && !dismissedNotices.value.has('pdf-source-warning')) {
-    list.push({id: 'pdf-source-warning', tone: 'warning', text: t('document.pdfReading.sourceCharacterWarning'), dismissible: true, testId: 'document-pdf-source-warning'});
+    list.push({id: 'pdf-source-warning', tone: 'warning', text: t('document.pdfReading.sourceCharacterWarning'), pillText: wsText('workspace.activity.pill.sourceWarning'), dismissible: true, testId: 'document-pdf-source-warning'});
   }
   if (historyPayloadSkippedNotice.value && !dismissedNotices.value.has('history-skip')) {
-    list.push({id: 'history-skip', tone: 'info', text: historyPayloadSkippedNotice.value, dismissible: true, testId: 'document-history-payload-skipped'});
+    list.push({id: 'history-skip', tone: 'info', text: historyPayloadSkippedNotice.value, pillText: wsText('workspace.activity.pill.historyNotice'), dismissible: true, testId: 'document-history-payload-skipped'});
   }
   if (largeFileNoticeMessage.value && !dismissedNotices.value.has('large-file')) {
-    list.push({id: 'large-file', tone: 'info', text: largeFileNoticeMessage.value, dismissible: true, testId: 'document-large-file-notice'});
+    list.push({id: 'large-file', tone: 'info', text: largeFileNoticeMessage.value, pillText: wsText('workspace.activity.pill.largeFile'), dismissible: true, testId: 'document-large-file-notice'});
   }
   if (legacyOfficeExportNotice.value && !dismissedNotices.value.has('legacy-office')) {
-    list.push({id: 'legacy-office', tone: 'info', text: legacyOfficeExportNotice.value, dismissible: true, testId: 'document-legacy-office-notice'});
+    list.push({id: 'legacy-office', tone: 'info', text: legacyOfficeExportNotice.value, pillText: wsText('workspace.activity.pill.legacyOffice'), dismissible: true, testId: 'document-legacy-office-notice'});
   }
   if (pendingGlossaryRetranslation.value && !queueBusy.value) {
     list.push({id: 'glossary-retry', tone: 'info', text: glossaryCopy.value.retry, actionLabel: glossaryCopy.value.retry});
@@ -1695,14 +1738,15 @@ const configPopoverLabels = computed<Partial<DocumentConfigPopoverLabels>>(() =>
   inheritGlobal: t('document.requestEvidence.inheritGlobal'),
   extractGlossary: glossaryCopy.value.extract,
   pdfScopeLabel: wsText('pdf.scope.label'),
-  pdfScopeAll: wsText('pdf.scope.all'),
-  pdfScopeCurrent: wsText('pdf.scope.current', {page: pdfPage.value}),
-  pdfScopeRange: wsText('pdf.scope.range'),
+  pdfScopeAll: wsText('workspace.config.scopeAll'),
+  pdfScopeCurrent: wsText('workspace.config.scopeCurrent', {page: pdfPage.value}),
+  pdfScopeRange: wsText('workspace.config.scopeRange'),
   pdfRangePlaceholder: wsText('pdf.scope.rangePlaceholder'),
   pdfRangeInvalid: wsText('pdf.scope.rangeInvalid', {max: pdfPageCount.value}),
   editSource: t('document.sourceEdit.open'),
   rerecognizePage: t('document.sourceEdit.rerecognize', {page: pdfPage.value}),
   globalSettings: wsText('workspace.topbar.globalSettings'),
+  moreTools: wsText('workspace.config.moreTools'),
 }));
 
 const glossaryModeOptions = computed<UiSelectLiteOption[]>(() => [

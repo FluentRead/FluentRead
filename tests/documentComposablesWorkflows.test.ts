@@ -2713,4 +2713,35 @@ describe('executeDocumentTranslation (useDocumentTranslationRunner)', () => {
       mocks.collectPdfFigureImageTargets.mockReturnValue([]);
     }
   });
+
+  it('clears leaked pdfFigurePending keys when text translation aborts while a figure is still pending', async () => {
+    const doc = {
+      fileName: 'abort-fig.pdf',
+      format: 'pdf',
+      label: 'PDF 文件',
+      parts: [],
+      segments: [{id: 0, source: 'S0'}],
+      binary: {kind: 'pdf', bytes: new Uint8Array([1]), pages: [{pageNumber: 1, width: 600, height: 800, blocks: [], segmentIndexes: [0]}]},
+    } as unknown as ParsedDocument;
+    mocks.collectPdfFigureImageTargets.mockReturnValueOnce([{key: '1:figure-1', pageNumber: 1, regionId: 'figure-1'}]);
+    mocks.translateDocumentSegments.mockRejectedValueOnce(new Error('text translation failed'));
+    const abortFigCtx = makeCtx({
+      isPdfDocument: () => true,
+      parsedDocument: ref<ParsedDocument | null>(doc),
+      activeSegments: () => doc.segments,
+      pdfFigureImages: ref<Record<string, PdfTranslatedFigureImage>>({}),
+      pdfFigureTranslateAll: vi.fn(async (_doc, opts: Record<string, unknown>) => {
+        (opts.onFigureStart as (t: unknown) => void)({key: '1:figure-1', pageNumber: 1, regionId: 'figure-1'});
+        await new Promise<void>(resolve => {
+          const signal = opts.signal as AbortSignal;
+          if (signal.aborted) resolve();
+          else signal.addEventListener('abort', () => resolve(), {once: true});
+        });
+      }),
+    });
+    abortFigCtx.config.documentTranslateImages = true;
+    await executeDocumentTranslation(abortFigCtx);
+    expect(abortFigCtx.setPdfFigurePending).toHaveBeenCalledWith('1:figure-1', true);
+    expect(abortFigCtx.setPdfFigurePending).toHaveBeenCalledWith('1:figure-1', false);
+  });
 });

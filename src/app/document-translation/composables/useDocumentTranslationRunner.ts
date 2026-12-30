@@ -237,6 +237,7 @@ export async function executeDocumentTranslation(
   ctx.retryWaiting.value = 0;
   const controller = new AbortController();
   const requestId = ctx.nextTranslationRequestId();
+  const activeFigurePendingKeys = new Set<string>();
   ctx.setAbortController(controller);
   let ocrIncompleteCount = 0;
   try {
@@ -428,12 +429,17 @@ export async function executeDocumentTranslation(
         },
         onFigureStart: (item: PdfFigureImageTarget) => {
           if (ctx.isDisposed() || requestId !== ctx.getTranslationRequestId() || ctx.parsedDocument.value !== current) return;
+          activeFigurePendingKeys.add(item.key);
           ctx.setPdfFigurePending(item.key, true);
           ctx.setPdfFigureError(item.key);
         },
-        onFigureComplete: (figure: PdfTranslatedFigureImage) => ctx.commitPdfFigureResult(current, figure),
+        onFigureComplete: (figure: PdfTranslatedFigureImage) => {
+          activeFigurePendingKeys.delete(figure.key);
+          ctx.commitPdfFigureResult(current, figure);
+        },
         onFigureError: (item: PdfFigureImageTarget, error: unknown) => {
           if (ctx.isDisposed() || requestId !== ctx.getTranslationRequestId() || ctx.parsedDocument.value !== current) return;
+          activeFigurePendingKeys.delete(item.key);
           ctx.setPdfFigurePending(item.key, false);
           ctx.setPdfFigureError(item.key, error instanceof Error ? error.message : String(error));
         },
@@ -531,6 +537,8 @@ export async function executeDocumentTranslation(
       ctx.retryWaiting.value = 0;
       ctx.recognitionProgress.value = '';
       ctx.pdfFigureProgress.value = null;
+      for (const key of activeFigurePendingKeys) ctx.setPdfFigurePending(key, false);
+      activeFigurePendingKeys.clear();
       if (ctx.getAbortController() === controller) ctx.setAbortController(null);
       ctx.persistHistory();
     }

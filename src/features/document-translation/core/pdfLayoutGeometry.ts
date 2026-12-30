@@ -424,7 +424,8 @@ export function joinRuns(runs: readonly PdfLayoutAtom[], dir: 'ltr' | 'rtl' = 'l
     let edge = dir === 'rtl' ? Infinity : -Infinity;
     for (const run of runs) {
         const gap = dir === 'rtl' ? edge - right(run) : run.x - edge;
-        if (text && gap > Math.max(1.1, run.fontSize * 0.1) && !/[\s\-–—/]$/u.test(text) && !/^[,.;:!?，。；：！？)\]}]/u.test(run.text)) {
+        const spaceThreshold = run.fontSize < 6 ? Math.max(0.5, run.fontSize * 0.14) : Math.max(1.1, run.fontSize * 0.1);
+        if (text && gap > spaceThreshold && !/[\s\-–—/]$/u.test(text) && !/^[,.;:!?，。；：！？)\]}]/u.test(run.text)) {
             text += ' ';
         }
         text += run.text;

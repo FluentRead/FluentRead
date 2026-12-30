@@ -81,11 +81,11 @@ vi.mock('@/src/services/config/store', () => ({
 vi.mock('@/src/ui/components/UiSelectLite.vue', () => ({
   default: {
     name: 'UiSelectLite',
-    props: ['modelValue', 'options', 'disabled'],
+    props: ['modelValue', 'options', 'disabled', 'title'],
     emits: ['update:modelValue'],
-    setup(props: {modelValue: string; options: Array<{value: string; label: string}>}, {emit}: {emit: (e: string, v: string) => void}) {
+    setup(props: {modelValue: string; options: Array<{value: string; label: string}>; title?: string}, {emit, slots}: {emit: (e: string, v: string) => void; slots: {label?: () => any}}) {
       return () => h('div', {class: 'fr-select-lite'}, [
-        h('button', {class: 'fr-select-lite__trigger', type: 'button'}),
+        h('button', {class: 'fr-select-lite__trigger', type: 'button', title: props.title}, slots.label?.()),
         ...(props.options || []).map(opt => h('button', {
           class: 'fr-select-lite__option',
           type: 'button',
@@ -399,7 +399,7 @@ describe('DocumentActivityPill.vue', () => {
     };
     const state = reactive({
       items: [
-        {id: 'err', tone: 'error', text: 'Failed', detail: 'stack', testId: 'err-item', actionLabel: 'Retry', dismissible: true},
+        {id: 'err', tone: 'error', text: 'Failed: full detailed message', pillText: 'Error', detail: 'stack', testId: 'err-item', actionLabel: 'Retry', dismissible: true},
         {id: 'info', tone: 'info', text: 'Working'},
       ] as ActivityItem[],
       hasRawEvidence: true,
@@ -432,8 +432,12 @@ describe('DocumentActivityPill.vue', () => {
 
     const pill = fx.find('[data-testid="document-activity-pill"]');
     pill.focus = vi.fn();
+    expect(pill.textContent).toContain('Error');
+    expect(pill.textContent).not.toContain('full detailed message');
+    expect(pill.getAttribute('title')).toBe('Failed: full detailed message');
     expect(pill.textContent).toContain('+2');
     await fx.click(pill);
+    expect(fx.find('[data-testid="document-activity-popover"]').textContent).toContain('Failed: full detailed message');
     await fx.click(fx.find('.fr-doc-activity-action'));
     await fx.click(fx.find('[data-testid="taskbar-toast-dismiss"]'));
 
@@ -469,9 +473,11 @@ describe('DocumentActivityPill.vue', () => {
     await nextTick();
     expect(fx.find('[data-testid="document-activity-pill"]')).toBeNull();
 
-    // Open again and click outside
+    // Open again without pillText (falls back to full text) and click outside
     state.items = [{id: 'ok', tone: 'success', text: 'Done'}];
     await nextTick();
+    expect(fx.find('[data-testid="document-activity-pill"]').textContent).toContain('Done');
+    expect(fx.find('[data-testid="document-activity-pill"]').getAttribute('title')).toBe('Done');
     await fx.click(fx.find('[data-testid="document-activity-pill"]'));
     await fx.pointerdown(fx.win, fx.document.body);
     expect(fx.find('[data-testid="document-activity-popover"]')).toBeNull();
@@ -522,7 +528,7 @@ describe('DocumentConfigPopover.vue', () => {
         ...state,
         serviceOptions: [{value: 'openai', label: 'OpenAI'}],
         sourceOptions: [{value: 'auto', label: 'Auto'}, {value: 'en', label: 'English'}],
-        targetOptions: [{value: 'zh-CN', label: 'Chinese'}, {value: 'ja', label: 'Japanese'}],
+        targetOptions: [{value: 'zh-CN', label: '简体中文 / Simplified Chinese'}, {value: 'ja', label: '日本語 / Japanese / 日语'}],
         followDefaultLabel: 'Follow default',
         unavailableServiceLabel: 'Legacy (unavailable)',
         modelSelection: '',
@@ -562,6 +568,14 @@ describe('DocumentConfigPopover.vue', () => {
 
     // Update all selects via UiSelectLite triggers/options
     const selectWraps = fx.findAll('.fr-select-lite');
+    const targetTriggerBtn = selectWraps[1].querySelector('.fr-select-lite__trigger');
+    expect(targetTriggerBtn.textContent).toBe('简体中文');
+    expect(targetTriggerBtn.getAttribute('title')).toBe('简体中文 / Simplified Chinese');
+    state.config.from = 'xx';
+    await nextTick();
+    expect(selectWraps[0].querySelector('.fr-select-lite__trigger').textContent).toBe('xx');
+    state.config.from = 'auto';
+    await nextTick();
     for (const [idx, optVal] of [[0, 'en'], [1, 'ja'], [2, 'openai'], [3, 'gpt-4o-mini']] as const) {
       await fx.click(selectWraps[idx].querySelector(`.fr-select-lite__option[data-value="${optVal}"]`));
     }
@@ -583,13 +597,24 @@ describe('DocumentConfigPopover.vue', () => {
     await fx.click(scopeBtns[1]);
     await fx.click(scopeBtns[2]);
 
-    // Valid range summary branch + unsupported AI context branch + custom OpenAI provider
+    // Valid range summary branch + unsupported AI context branch + custom OpenAI provider + non-PDF glossary-only tools
     state.pdfScopeValid = true;
     state.pdfScopeSummary = '3 pages';
     state.documentAIContextSupported = false;
     state.isCustomOpenAIProvider = true;
     state.pdfPageCount = 1;
     await nextTick();
+    state.isPdf = false;
+    state.inWorkspace = false;
+    await nextTick();
+    state.canExtractGlossary = false;
+    await nextTick();
+    state.canExtractGlossary = true;
+    state.inWorkspace = true;
+    state.isPdf = true;
+    state.canEditPdfSource = false;
+    await nextTick();
+    state.canEditPdfSource = true;
     state.pdfPageCount = 5;
     await nextTick();
 
@@ -646,6 +671,37 @@ describe('DocumentConfigPopover.vue', () => {
     expect(events).toContain('global');
     app.unmount();
   });
+
+  it('hides the more-tools disclosure when not PDF and without glossary slot or extract action', async () => {
+    const fx = createFixture();
+    const state = reactive({inWorkspace: false, isPdf: false});
+    const app = fx.renderer.createApp({
+      setup: () => () => h(DocumentConfigPopover, {
+        open: true,
+        anchorEl: null,
+        inWorkspace: state.inWorkspace,
+        isPdf: state.isPdf,
+        canExtractGlossary: false,
+        documentUsesModel: false,
+        modelSelection: '',
+        modelOptions: [],
+        defaultModelLabel: 'Default',
+        followDefaultLabel: 'Follow default',
+        serviceOptions: [{value: 'openai', label: 'OpenAI'}],
+        sourceOptions: [{value: 'auto', label: 'Auto'}],
+        targetOptions: [{value: 'zh-CN', label: 'Chinese'}],
+        config: {from: 'auto', to: 'zh-CN', documentService: ''},
+      }),
+    });
+    app.mount(fx.host);
+    await nextTick();
+    expect(fx.find('[data-testid="config-popover-more"]')).toBeNull();
+    state.inWorkspace = true;
+    state.isPdf = true;
+    await nextTick();
+    expect(fx.find('[data-testid="config-popover-more"]')).toBeTruthy();
+    app.unmount();
+  });
 });
 
 describe('WorkspaceTopbar.vue', () => {
@@ -693,7 +749,7 @@ describe('WorkspaceTopbar.vue', () => {
         presetStatus: 'ready',
         presetService: 'OpenAI',
         presetLanguages: 'EN → ZH',
-        presetTooltip: 'OpenAI',
+        presetTooltip: 'OpenAI · gpt-5.4-mini · English → 简体中文',
         ctaState: state.ctaState,
         runState: state.runState,
         hasTranslation: state.hasTranslation,
@@ -757,7 +813,11 @@ describe('WorkspaceTopbar.vue', () => {
 
     await fx.click(fx.find('[data-testid="workspace-back-button"]'));
     await fx.click(fx.find('[data-testid="workspace-sidebar-toggle"]'));
-    await fx.click(fx.find('[data-testid="workspace-config-pill"]'));
+    const presetPill = fx.find('[data-testid="workspace-config-pill"]');
+    expect(presetPill.textContent).toContain('OpenAI');
+    expect(presetPill.textContent).toContain('EN → ZH');
+    expect(presetPill.getAttribute('title')).toBe('OpenAI · gpt-5.4-mini · English → 简体中文');
+    await fx.click(presetPill);
     await fx.click(fx.find('[data-testid="workspace-search-button"]'));
     for (const seg of fx.findAll('.fr-doc-segmented-item')) await fx.click(seg);
     expect(fx.find('.fr-doc-status-dot')?.getAttribute('class')).toContain('is-idle');

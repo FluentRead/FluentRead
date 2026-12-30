@@ -1555,7 +1555,7 @@ describe('PDF reader actual Vue component reading interaction', () => {
         // 两行段落保持原栏宽；高度可借用到下一段（y=300）上方 1.5pt 处。
         expect(first.style.left).toBe('50px'); expect(first.style.top).toBe('70px'); expect(first.style.width).toBe('200px'); expect(first.style.height).toBe('228.5px');
         expect((first.querySelector('.pdf-translation-text') as HTMLElement).style.getPropertyValue('fontSize')).toBe('12px');
-        expect(first.querySelectorAll('.pdf-translation-erase')).toHaveLength(1);
+        expect(layer.querySelectorAll('.pdf-translation-erase-layer .pdf-translation-erase[data-pdf-erase-segment="0"]')).toHaveLength(1);
         expect(block(1)).toBeNull(); expect(layer.querySelectorAll('.pdf-translation-block')).toHaveLength(1);
         const pending = spinner(1)!;
         expect(pending.getAttribute('role')).toBe('status'); expect(spinner(0)).toBeNull(); expect(layer.querySelectorAll('.pdf-translation-spinner')).toHaveLength(1);
@@ -1598,9 +1598,9 @@ describe('PDF reader actual Vue component reading interaction', () => {
         for (const zoom of ['1', '1.5']) {
             state.zoom = zoom; await componentFlush();
             const block = root.querySelector('.pdf-translation-block') as HTMLElement;
-            const erase = block.querySelector('.pdf-translation-erase') as HTMLElement;
-            expect(block.querySelectorAll('.pdf-translation-erase')).toHaveLength(1);
-            expect(erase.style.left).toBe('-0.5px'); expect(erase.style.top).toBe('-0.5px');
+            const erase = root.querySelector('.pdf-translation-erase-layer .pdf-translation-erase[data-pdf-erase-segment="0"]') as HTMLElement;
+            expect(root.querySelectorAll('.pdf-translation-erase-layer .pdf-translation-erase[data-pdf-erase-segment="0"]')).toHaveLength(1);
+            expect(erase.style.left).toBe('9.5px'); expect(erase.style.top).toBe('19.5px');
             expect(erase.style.width).toBe('31px'); expect(erase.style.height).toBe('11px');
             expect(block.style.width).toBe('30px'); expect(block.style.height).toBe('10px');
         }
@@ -3253,16 +3253,15 @@ describe('PDF figure hover controls and lightbox comparison', () => {
         expect(verticalText.style.getPropertyValue('transform')).toContain('rotate(-90deg)');
         expect([...verticalText.querySelectorAll('span')].map(span => span.textContent)).toEqual(['准确率（%）']);
 
-        // 2. .pdf-translation-erase 基于 line.runs 生成 2 个独立擦除矩形，并约束在 figureRegion 边界内（right<=259.5, bottom<=459.5）
-        const runBlock = root.querySelector('.pdf-translation-block[data-pdf-segment-index="1"]') as HTMLElement;
-        const eraseRects = [...runBlock.querySelectorAll('.pdf-translation-erase')] as HTMLElement[];
+        // 2. .pdf-translation-erase 基于 line.runs 生成 2 个独立擦除矩形（页坐标），并约束在 figureRegion 边界内（right<=259.5, bottom<=459.5）
+        const eraseRects = [...root.querySelectorAll('.pdf-translation-erase-layer .pdf-translation-erase[data-pdf-erase-segment="1"]')] as HTMLElement[];
         expect(eraseRects).toHaveLength(2);
         const secondEraseLeft = Number.parseFloat(eraseRects[1].style.left);
         const secondEraseWidth = Number.parseFloat(eraseRects[1].style.width);
         const secondEraseTop = Number.parseFloat(eraseRects[1].style.top);
         const secondEraseHeight = Number.parseFloat(eraseRects[1].style.height);
-        expect(60 + secondEraseLeft + secondEraseWidth).toBeLessThanOrEqual(259.51);
-        expect(445 + secondEraseTop + secondEraseHeight).toBeLessThanOrEqual(459.51);
+        expect(secondEraseLeft + secondEraseWidth).toBeLessThanOrEqual(259.51);
+        expect(secondEraseTop + secondEraseHeight).toBeLessThanOrEqual(459.51);
 
         // 3. 紧凑小字表格支持 minFontSize 下探与 minScaleX 横向轻压
         const tableBlock = root.querySelector('.pdf-translation-block[data-pdf-segment-index="2"]') as HTMLElement;
@@ -3327,12 +3326,12 @@ describe('Wave 3 PDF reader DOM reduction, dirty-batch reactivity, visible-page-
         const {root} = mountReader(doc, 'bilingual', ['已翻译段落文本']);
         await componentFlush(); flushFrames(); await componentFlush();
 
-        const eraseNodes = [...root.querySelectorAll('.pdf-translation-erase')] as HTMLElement[];
+        const eraseNodes = [...root.querySelectorAll('.pdf-translation-erase-layer .pdf-translation-erase')] as HTMLElement[];
         // 36 inline runs collapse down to 4 bands: line1, line2-left, line2-right, line3 (preserved formula untouched).
         expect(eraseNodes.length).toBeLessThanOrEqual(4);
         for (const el of eraseNodes) {
-            const left = 50 + Number.parseFloat(el.style.left);
-            const top = 70 + Number.parseFloat(el.style.top);
+            const left = Number.parseFloat(el.style.left);
+            const top = Number.parseFloat(el.style.top);
             const right = left + Number.parseFloat(el.style.width);
             const bottom = top + Number.parseFloat(el.style.height);
             const overlapsFormula = left < 180 && right > 140 && top < 100 && bottom > 88;
@@ -3480,19 +3479,19 @@ describe('Wave 3 PDF reader DOM reduction, dirty-batch reactivity, visible-page-
         await componentFlush(); flushFrames(); await componentFlush();
 
         // 1. Table cell inside preserved table region keeps its erase rect instead of being wiped out.
-        const tableErase = root.querySelectorAll('.pdf-translation-block[data-pdf-segment-index="0"] .pdf-translation-erase');
+        const tableErase = root.querySelectorAll('.pdf-translation-erase-layer .pdf-translation-erase[data-pdf-erase-segment="0"]');
         expect(tableErase).toHaveLength(1);
 
         // 2. Grazing figure overlapping only the +2px bottom padding does not slice heading erase rect.
-        const headingErase = [...root.querySelectorAll('.pdf-translation-block[data-pdf-segment-index="1"] .pdf-translation-erase')] as HTMLElement[];
+        const headingErase = [...root.querySelectorAll('.pdf-translation-erase-layer .pdf-translation-erase[data-pdf-erase-segment="1"]')] as HTMLElement[];
         expect(headingErase).toHaveLength(1);
         expect(Number.parseFloat(headingErase[0].style.width)).toBeGreaterThanOrEqual(180);
 
-        // 3. Inline formula splits line erase band around formula (x: 100..130, local 60..90) so formula stays untouched.
-        const formulaErase = [...root.querySelectorAll('.pdf-translation-block[data-pdf-segment-index="2"] .pdf-translation-erase')] as HTMLElement[];
+        // 3. Inline formula splits line erase band around formula (x: 100..130 in page coords) so formula stays untouched.
+        const formulaErase = [...root.querySelectorAll('.pdf-translation-erase-layer .pdf-translation-erase[data-pdf-erase-segment="2"]')] as HTMLElement[];
         expect(formulaErase).toHaveLength(2);
-        expect(Number.parseFloat(formulaErase[0].style.left) + Number.parseFloat(formulaErase[0].style.width)).toBeLessThanOrEqual(60.5);
-        expect(Number.parseFloat(formulaErase[1].style.left)).toBeGreaterThanOrEqual(89.5);
+        expect(Number.parseFloat(formulaErase[0].style.left) + Number.parseFloat(formulaErase[0].style.width)).toBeLessThanOrEqual(100.5);
+        expect(Number.parseFloat(formulaErase[1].style.left)).toBeGreaterThanOrEqual(129.5);
 
         // 4. Tall narrow rotated margin block without textAngle self-heals into vertical rotate(-90deg) with sane fontSize.
         const verticalBlock = root.querySelector('.pdf-translation-block[data-pdf-segment-index="3"]') as HTMLElement;
@@ -3503,7 +3502,7 @@ describe('Wave 3 PDF reader DOM reduction, dirty-batch reactivity, visible-page-
         expect(Number.parseFloat(verticalBlock.style.width)).toBeLessThanOrEqual(25);
 
         // 5. Two lines separated by an intervening formula are NOT merged across the formula region.
-        const splitErase = [...root.querySelectorAll('.pdf-translation-block[data-pdf-segment-index="4"] .pdf-translation-erase')] as HTMLElement[];
+        const splitErase = [...root.querySelectorAll('.pdf-translation-erase-layer .pdf-translation-erase[data-pdf-erase-segment="4"]')] as HTMLElement[];
         expect(splitErase).toHaveLength(2);
     });
 
@@ -3572,5 +3571,72 @@ describe('Wave 3 PDF reader DOM reduction, dirty-batch reactivity, visible-page-
         await componentFlush();
         expect(root.querySelector('.pdf-translation-block[data-pdf-segment-index="3"]')).toBeTruthy();
         expect(root.querySelector('[data-pdf-pending-segment="4"]')).toBeTruthy();
+    });
+
+    it('separates erase layer ahead of all translation blocks, clips erase against email sibling and rules, and matches academic serif fonts', async () => {
+        const doc = model(1);
+        if (doc.binary?.kind !== 'pdf') throw new Error('Expected PDF model');
+        doc.segments = [
+            {id: 0, source: 'Paragraph ending with Figure 1 (c):'},
+            {id: 1, source: '(1) Anomaly Notification.'},
+            {id: 2, source: '1Tsinghua University 2Pigsty 3ModelBest'},
+            {id: 3, source: 'Figure 1: Database diagnosis is a complex problem handled by human expertise.'},
+        ];
+        const page = doc.binary.pages[0];
+        page.segmentIndexes = [0, 1, 2, 3];
+        page.layoutBoundaries = [{x: 50, y: 74, width: 240, height: 0}];
+        page.preservedRegions = [
+            {id: 'figure-1', kind: 'figure', x: 316.25, y: 173.33, width: 246.74, height: 163.18, hasRasterImage: true, imageRect: {x: 333.9, y: 173.35, width: 69.31, height: 65.32}},
+            {id: 'figure-right-edge', kind: 'figure', x: 520, y: 173.33, width: 69.31, height: 65.32, hasRasterImage: true},
+            {id: 'figure-wide', kind: 'figure', x: 100, y: 460, width: 220, height: 80, hasRasterImage: true},
+        ];
+        page.blocks = [
+            {segmentIndex: 0, x: 53.8, y: 637.5, width: 241.3, height: 41.87, fontSize: 8.97, lineHeight: 10.96, lineCount: 1, fontFamily: 'NTLVIM+LinLibertineT', fontWeight: 400, textAlign: 'left', kind: 'text'},
+            {segmentIndex: 1, x: 53.25, y: 678.26, width: 241.78, height: 12.07, fontSize: 8.97, lineHeight: 10.96, lineCount: 1, fontFamily: 'DJRLPJ+LinBiolinumTB', fontWeight: 700, textAlign: 'left', kind: 'text'},
+            {segmentIndex: 2, x: 222.68, y: 139.95, width: 167.47, height: 12.36, fontSize: 9.96, lineHeight: 9.96, lineCount: 1, fontFamily: 'AAAAAH+Charter-Italic', fontWeight: 400, textAlign: 'left', kind: 'text'},
+            {segmentIndex: 3, x: 317.96, y: 349.67, width: 200, height: 52.8, fontSize: 8.97, lineHeight: 10.96, lineCount: 3, fontFamily: 'NTLVIM+LinLibertineT', fontWeight: 400, textAlign: 'left', kind: 'caption'},
+            {segmentIndex: -1, x: 175.02, y: 154.3, width: 262.96, height: 9.96, fontSize: 9.96, lineHeight: 9.96, lineCount: 1, fontFamily: 'sans-serif', fontWeight: 400, textAlign: 'center', kind: 'metadata', preserveSource: true},
+        ];
+        const {root} = mountReader(doc, 'bilingual', [
+            '如图 1 (c)）：',
+            '（1）异常通知。',
+            '1清华大学 2Pigsty 3ModelBest',
+            '图 1：数据库诊断是一个主要由人类专业知识处理的复杂问题 —（a）数据库供应商异常的根本原因示例；（b）诊断方法比较。',
+        ]);
+        await componentFlush(); flushFrames(); await componentFlush();
+
+        const layer = root.querySelector('.pdf-translation-layer')!;
+        const children = [...layer.children];
+        const eraseLayerIndex = children.findIndex(el => classes(el).includes('pdf-translation-erase-layer'));
+        const firstBlockIndex = children.findIndex(el => classes(el).includes('pdf-translation-block'));
+        expect(eraseLayerIndex).toBeGreaterThanOrEqual(0);
+        expect(firstBlockIndex).toBeGreaterThan(eraseLayerIndex);
+        // No erase mask ever lives inside a translation block
+        expect(root.querySelectorAll('.pdf-translation-block .pdf-translation-erase')).toHaveLength(0);
+        // Affiliation erase mask stops cleanly before the preserved email line (y=154.30)
+        const affiliationErase = root.querySelector('.pdf-translation-erase-layer .pdf-translation-erase[data-pdf-erase-segment="2"]') as HTMLElement;
+        expect(Number.parseFloat(affiliationErase.style.top) + Number.parseFloat(affiliationErase.style.height)).toBeLessThanOrEqual(154.06);
+        // Block 0 (LinLibertineT) & Block 2 (Charter-Italic) get serif font; Block 1 (LinBiolinumTB) stays sans
+        const font0 = (root.querySelector('.pdf-translation-block[data-pdf-segment-index="0"] .pdf-translation-text') as HTMLElement).style.getPropertyValue('fontFamily');
+        const font1 = (root.querySelector('.pdf-translation-block[data-pdf-segment-index="1"] .pdf-translation-text') as HTMLElement).style.getPropertyValue('fontFamily');
+        const font2 = (root.querySelector('.pdf-translation-block[data-pdf-segment-index="2"] .pdf-translation-text') as HTMLElement).style.getPropertyValue('fontFamily');
+        expect(font0).toContain('serif');
+        expect(font1).toContain('sans-serif');
+        expect(font2).toContain('serif');
+        // Block-sampled background CSS variable propagates to erase mask
+        expect(affiliationErase.style.getPropertyValue('--pdf-block-background')).toMatch(/^rgb\(|^#fff$/);
+        // Multi-line captions stay ragged-left (no text-align-last: justify stretching)
+        const captionSpans = [...root.querySelectorAll('.pdf-translation-block[data-pdf-segment-index="3"] .pdf-translation-text > span')];
+        expect(captionSpans.length).toBeGreaterThanOrEqual(2);
+        expect(captionSpans.every(span => !classes(span).includes('justified'))).toBe(true);
+        // Figure controls tuck inside top-right when a text/metadata block sits tightly above the figure,
+        // and anchor left for narrow figures with room on the right so controls don't spill into adjacent prose
+        const figureControls = root.querySelector('.pdf-figure-overlay[data-pdf-figure-key="1:figure-1"] .pdf-figure-controls')!;
+        expect(classes(figureControls)).toContain('is-near-top');
+        expect(classes(figureControls)).toContain('is-anchor-left');
+        const rightEdgeControls = root.querySelector('.pdf-figure-overlay[data-pdf-figure-key="1:figure-right-edge"] .pdf-figure-controls')!;
+        expect(classes(rightEdgeControls)).not.toContain('is-anchor-left');
+        const wideControls = root.querySelector('.pdf-figure-overlay[data-pdf-figure-key="1:figure-wide"] .pdf-figure-controls')!;
+        expect(classes(wideControls)).not.toContain('is-anchor-left');
     });
 });

@@ -1,5 +1,5 @@
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
-import {createRenderer, h, nextTick, ref, type App} from 'vue';
+import {computed, createRenderer, h, nextTick, ref, type App} from 'vue';
 import JSZip from 'jszip';
 import {Config} from '@/src/core/config/model';
 import {customModelString, models} from '@/src/core/config/catalog';
@@ -58,7 +58,7 @@ vi.mock('@/src/features/document-translation/services/archive', async () => {
     return {...actual, generateDocumentArchive: ports.archive};
 });
 vi.mock('@/src/ui/i18n', () => ({useUiI18n: () => ({
-    language: ref('zh-CN'), translateLegacy: (text: string) => text,
+    language: computed(() => ports.config.uiLanguage || 'zh-CN'), translateLegacy: (text: string) => text,
     t: (key: string, values?: Record<string, unknown>) => values ? `${key} ${JSON.stringify(values)}` : key,
 })}));
 vi.mock('@/src/ui/components/UiSelectLite.vue', () => ({default: {
@@ -280,7 +280,11 @@ describe('document user actions: configuration consumers', () => {
     it('shows configuration readiness failure without enabling translation or losing the imported document', async () => {
         apps.pop()!.unmount(); const ready = deferred<unknown>(undefined); ports.ready = ready.promise; mount();
         await importFiles(file('readiness-failure.txt')); ready.reject(new Error('configuration unavailable')); await flush();
-        expect(textOf(root)).toContain('document.config.loadFailed'); expect(translateButton().props.disabled).toBe(true);
+        const pill = find(node => node.props['data-testid'] === 'document-activity-pill');
+        expect(pill.props.title).toContain('document.config.loadFailed');
+        await fire(pill, 'click');
+        expect(textOf(root)).toContain('document.config.loadFailed');
+        expect(translateButton().props.disabled).toBe(true);
         expect(ports.single).not.toHaveBeenCalled(); expect(ports.batch).not.toHaveBeenCalled();
     });
     it('defaults to batching for each document and retains a local opt-out without saving global settings', async () => {
@@ -1507,5 +1511,43 @@ describe('document user actions: confirmation and task consumers', () => {
         await openProofreadEditor();
         expect(textarea(0).value).toBe('R:First paragraph.');
         expect(textarea(1).value).toBe('R:Second paragraph.');
+    });
+
+    it('renders compact language tags and service name in the preset pill while keeping full labels in tooltip', async () => {
+        const setLang = async (ui: 'zh-CN' | 'zh-TW' | 'en-US', from: string, to: string) => {
+            apps.pop()!.unmount();
+            ports.config.uiLanguage = ui;
+            ports.config.from = from;
+            ports.config.to = to;
+            mount();
+            await flush();
+            await importFiles(file('compact-pill.txt', 'Hello world.'));
+        };
+        const pill = () => find(node => node.props['data-testid'] === 'workspace-config-pill', taskbar());
+
+        await setLang('zh-CN', 'en', 'zh-Hans');
+        expect(textOf(pill())).toContain('英 → 简中');
+        expect(pill().props.title).toContain('简体中文');
+
+        await setLang('zh-CN', 'auto', 'zh-Hans');
+        expect(textOf(pill())).toContain('→ 简中');
+
+        await setLang('zh-CN', 'pt', 'auto');
+        expect(textOf(pill())).toContain('PT → 自动');
+
+        await setLang('zh-TW', 'ko', 'zh-Hans');
+        expect(textOf(pill())).toContain('韓 → 簡中');
+
+        await setLang('en-US', 'en', 'zh-Hans');
+        expect(textOf(pill())).toContain('EN → ZH');
+
+        await setLang('en-US', 'ja', 'zh-Hant');
+        expect(textOf(pill())).toContain('JA → ZH-TW');
+
+        await setLang('en-US', 'auto', 'pt');
+        expect(textOf(pill())).toContain('→ PT');
+
+        await setLang('en-US', 'en', 'auto');
+        expect(textOf(pill())).toContain('EN → AUTO');
     });
 });

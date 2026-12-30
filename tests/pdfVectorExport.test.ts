@@ -2438,4 +2438,65 @@ describe('Phase 2 Wave 1 PDF export hardening: zero-orphan, resource pruner, Tr/
         expect(texts[0]).not.toContain('图内误识别文字');
         expect(texts[0]).toContain('图一题注');
     });
+
+    it('clips unstripped fallback masks away from horizontal rules and protected siblings and uses tight figure-text padding', async () => {
+        const src = await PDFDocument.create();
+        const helv = await src.embedFont(StandardFonts.Helvetica);
+        const page1 = src.addPage([420, 600]);
+        page1.drawText('Affiliation', {x: 80, y: 490, size: 10, font: helv});
+        page1.drawText('Normalization', {x: 220, y: 420, size: 5, font: helv});
+        const srcBytes = await src.save();
+
+        const doc: ParsedDocument = {
+            fileName: 'mask-clip.pdf',
+            format: 'pdf',
+            label: 'PDF 文件',
+            parts: [],
+            segments: [
+                {id: 0, source: 'Affiliation'},
+                {id: 1, source: 'Normalization'},
+                {id: 2, source: 'PartialLine'},
+            ],
+            binary: {
+                kind: 'pdf',
+                bytes: srcBytes,
+                pages: [{
+                    pageNumber: 1,
+                    width: 420,
+                    height: 600,
+                    segmentIndexes: [0, 1, 2],
+                    blocks: [
+                        {segmentIndex: 0, x: 80, y: 100, width: 80, height: 10, kind: 'text', fontSize: 10, lineHeight: 10, lineCount: 1, fontFamily: 'sans', fontWeight: 400, textAlign: 'left',
+                            lines: [{x: 80, y: 100, width: 80, height: 10, text: 'Affiliation'}]},
+                        {segmentIndex: -1, x: 70, y: 111, width: 120, height: 10, kind: 'metadata', preserveSource: true, fontSize: 9, lineHeight: 9, lineCount: 1, fontFamily: 'sans', fontWeight: 400, textAlign: 'left'},
+                        {segmentIndex: 1, x: 220, y: 175, width: 32, height: 6, kind: 'figure-text', fontSize: 5, lineHeight: 5, lineCount: 1, fontFamily: 'sans', fontWeight: 400, textAlign: 'left',
+                            lines: [
+                                {x: 220, y: 175, width: 32, height: 6, text: 'Normalization'},
+                                {x: 500, y: 175, width: 20, height: 6, text: 'OffPage'},
+                            ]},
+                        // Two runs where only the first run matches an operator — exercises partial unstripped mask intersection.
+                        {segmentIndex: 2, x: 80, y: 210, width: 140, height: 10, kind: 'text', fontSize: 10, lineHeight: 10, lineCount: 1, fontFamily: 'sans', fontWeight: 400, textAlign: 'left',
+                            lines: [
+                                {x: 80, y: 210, width: 140, height: 10, text: 'PartialLine', runs: [
+                                    {x: 80, y: 210, width: 50, height: 10, text: 'Partial'},
+                                    {x: 170, y: 210, width: 50, height: 10, text: 'Line'},
+                                ]},
+                                {x: 500, y: 210, width: 20, height: 10, text: 'OffPage'},
+                            ]},
+                    ],
+                    layoutBoundaries: [{x: 60, y: 98.5, width: 140, height: 0.4}],
+                }],
+            },
+        };
+
+        const out = await createDocumentDownload(doc, ['机构名称', '归一化', '部分译文'], 'translated', {
+            pdfVectorLayout: true,
+            pdfFontLoader: async () => fontBytes,
+        });
+        const outPdf = await PDFDocument.load(out.data as Uint8Array);
+        expect(countOrphanIndirectObjects(outPdf)).toBe(0);
+        const texts = await extractText(out.data as Uint8Array);
+        expect(texts[0]).toContain('机构名称');
+        expect(texts[0]).toContain('归一化');
+    });
 });

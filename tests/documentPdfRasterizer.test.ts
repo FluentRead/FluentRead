@@ -139,7 +139,7 @@ describe('PDF translation painter rotated geometry', () => {
         expect(context.getImageData).toHaveBeenCalledWith(0, 0, ...size);
         expect(context.fillStyle).toBe('rgb(10, 30, 50)');
         expect(context.rect).toHaveBeenCalledWith(10, 20, 74, 178.5);
-        expect(context.fillRect).toHaveBeenCalledWith(8, 18, 34, 44);
+        expect(context.fillRect).toHaveBeenCalledWith(9, 19, 32, 43);
         expect(context.fillText).toHaveBeenCalledWith('译文', 10, 20, 74 * 0.985);
         expect(context.save).toHaveBeenCalledTimes(2); expect(context.restore).toHaveBeenCalledTimes(2);
         expect(canvases).toHaveLength(1); expect(canvas.width).toBe(size[0]); expect(canvas.height).toBe(size[1]);
@@ -169,18 +169,43 @@ describe('PDF translation painter rotated geometry', () => {
         expect(context.fillText).toHaveBeenCalledWith('…', 99, 199, 1);
     });
 
-    it('preserves formulas and graphics, and erases only original glyph runs for fitting text', () => {
+    it('preserves formulas and graphics, clips erase masks away from overlapping preserved siblings, and uses academic serif fonts', () => {
         const canvas = document.createElement('canvas'); canvas.width = 100; canvas.height = 200;
         const context = canvases[0].getContext();
         const fitting = {...block, width: 80, lines: [{x: 10, y: 20, width: 50, height: 12, text: 'Original', runs: [{x: 10, y: 20, width: 20, height: 12, text: 'One'}]}]};
         paintPdfTranslation(canvas, {...input(), width: 100, height: 200, blocks: [fitting, {...block, segmentIndex: 1, preserveSource: true}], translations: ['译文', '公式']});
-        expect(context.fillRect).toHaveBeenCalledWith(8, 18, 24, 16);
+        // 保留公式兄弟块占据 x=10..40；擦除遮罩必须向右让出该区间，只擦除剩余 x=40..61。
+        expect(context.fillRect).toHaveBeenCalledWith(40, 19, 21, 15);
         expect(context.fillText).toHaveBeenCalledOnce();
         expect(context.font).toContain('sans-serif');
         context.fillText.mockClear(); context.fillRect.mockClear();
         paintPdfTranslation(canvas, {...input(), width: 100, height: 200, blocks: [fitting], preservedRegions: [{id: 'r', kind: 'figure', x: 10, y: 20, width: 50, height: 50}], translations: ['译文']});
         // 过大的图形包围盒不能把普通正文误判为保护区域；与阅读器相同，仍然替换正文。
         expect(context.fillRect).toHaveBeenCalled(); expect(context.fillText).toHaveBeenCalledOnce();
+        // 学术衬线族（如 LinLibertineT）应匹配衬线回退字体，且水平分隔线与受保护兄弟块不被擦除遮罩切断。
+        context.fillText.mockClear(); context.fillRect.mockClear();
+        const serifBlock = {...block, x: 20, y: 40, width: 60, height: 10, fontFamily: 'NTLVIM+LinLibertineT', lines: [{x: 20, y: 40, width: 60, height: 10, text: 'Affiliation'}]};
+        const emailSibling = {...block, segmentIndex: -1, x: 10, y: 51, width: 80, height: 10, kind: 'metadata' as const, preserveSource: true};
+        paintPdfTranslation(canvas, {
+            ...input(),
+            width: 100,
+            height: 200,
+            blocks: [serifBlock, emailSibling],
+            layoutBoundaries: [{x: 0, y: 39.2, width: 100, height: 0.4}],
+            translations: ['机构'],
+        });
+        expect(context.font).toContain('serif');
+        for (const [rx, ry, rw, rh] of context.fillRect.mock.calls as Array<[number, number, number, number]>) {
+            expect(ry).toBeGreaterThanOrEqual(40);
+            expect(ry + rh).toBeLessThanOrEqual(51);
+            expect(rx).toBeGreaterThanOrEqual(19);
+            expect(rx + rw).toBeLessThanOrEqual(81);
+        }
+        // figure-text 使用按字号收紧的擦除边距，不切断紧邻刻度或箭头。
+        context.fillText.mockClear(); context.fillRect.mockClear();
+        const figLabel = {...block, x: 40, y: 80, width: 30, height: 6, fontSize: 4.92, lineHeight: 4.92, kind: 'figure-text' as const, lines: [{x: 40, y: 80, width: 30, height: 6, text: 'Normalization'}]};
+        paintPdfTranslation(canvas, {...input(), width: 100, height: 200, blocks: [figLabel], translations: ['归一化']});
+        expect(context.fillRect).toHaveBeenCalledWith(39, 79, 32, 8);
     });
     it('never trusts original leading beyond the visible page bounds to fit translation', () => {
         const canvas = document.createElement('canvas'); canvas.width = 100; canvas.height = 200;
@@ -746,13 +771,14 @@ describe('PDF searchable raster metadata', () => {
             fontSize: 8,
             lineHeight: 10,
             fontWeight: 400,
-            fontFamily: 'sans-serif',
+            fontFamily: 'NTLVIM+LinLibertineT',
             textAlign: 'left',
             blockKind: 'table',
             foreground: [0, 0, 0],
         });
         expect(nudgedPatch.format).toBe('png');
         expect(nudgedPatch.textItems[0].y).toBeGreaterThan(0);
+        expect(canvases.at(-1).getContext().font).toContain('serif');
     });
 
     it('skips painting erase boxes and overlay text covered by rendered pdfFigureImages in rasterizePdfTranslationPage', async () => {

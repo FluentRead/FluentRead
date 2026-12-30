@@ -6,7 +6,7 @@
  */
 import {describe, expect, it} from 'vitest';
 import type {PdfDocumentBlock, PdfDocumentPage} from '@/src/features/document-translation/core/document';
-import {fitPdfBlockText, pdfOverlayBlocks} from '@/src/features/document-translation/core/pdfBlockFit';
+import {buildBlockEraseRects, fitPdfBlockText, isAcademicSerifFont, isProtectedPdfBlock, pdfOverlayBlocks} from '@/src/features/document-translation/core/pdfBlockFit';
 
 const block = (segmentIndex: number, x: number, y: number, width: number, height: number, extra: Partial<PdfDocumentBlock> = {}): PdfDocumentBlock => ({segmentIndex, x, y, width, height, fontSize: 10, lineHeight: 12, lineCount: 2, fontFamily: 'serif', fontWeight: 400, textAlign: 'left', kind: 'text', ...extra});
 const page = (blocks: PdfDocumentBlock[], extra: Partial<PdfDocumentPage> = {}): PdfDocumentPage => ({pageNumber: 1, width: 600, height: 800, segmentIndexes: blocks.map(entry => entry.segmentIndex), blocks, ...extra});
@@ -314,5 +314,237 @@ describe('PDF layout overlay text fitting', () => {
             },
         ));
         expect(overlays.map(entry => entry.block.segmentIndex)).toEqual([2, 3, 4]);
+    });
+
+    it('pushes block y below an intruding horizontal rule without mutating source lines', () => {
+        const lines = [{text: 'Heading touching rule', x: 50, y: 120, width: 200, height: 12}];
+        const heading = block(0, 50, 120, 200, 16, {lineCount: 1, fontSize: 12, lines});
+        const overlays = pdfOverlayBlocks(page([heading], {
+            layoutBoundaries: [
+                {x: 40, y: 118, width: 220, height: 3},
+                {x: 300, y: 118, width: 100, height: 3},
+            ],
+        }));
+        expect(overlays[0].block.y).toBeCloseTo(121.5);
+        expect(overlays[0].block.lines).toBe(lines);
+        expect(heading.y).toBe(120);
+    });
+
+    it('matches academic serif families and excludes sans/biolinum/monospace families', () => {
+        for (const family of [
+            'serif', 'Times-Roman', 'AAAAAH+TimesNewRomanPSMT', 'NTLVIM+LinLibertineT',
+            'XQDTLK+LinLibertineTB', 'DDWMMS+LinLibertineTI', 'ZIBAPG+LinLibertineTBI',
+            'NimbusRomNo9L-Regu', 'CMR10', 'CMBX12', 'CMTI10', 'CMCSC10', 'LMRoman10-Regular',
+            'Palatino', 'URWPalladioL-Roma', 'AAAAAH+Charter-Italic', 'XCharter-Roman',
+            'EBGaramond', 'MinionPro-Regular', 'STIXGeneral', 'Georgia', 'Cambria',
+            'Baskerville', 'Bookman', 'Century', 'Utopia', 'SourceSerif4', 'NotoSerifCJKsc',
+            'Songti SC', 'PMingLiU',
+        ]) {
+            expect(isAcademicSerifFont(family), family).toBe(true);
+        }
+        for (const family of [
+            '', 'sans', 'sans-serif', 'DJRLPJ+LinBiolinumTB', 'DJRLPJ+LinBiolinumTI',
+            'Helvetica', 'Arial', 'Verdana', 'Calibri', 'Tahoma', 'Courier', 'Consolas',
+            'RobotoMono', 'Inconsolata', 'Inter', 'Lato', 'OpenSans', 'SourceSans3', 'NotoSansCJKsc',
+        ]) {
+            expect(isAcademicSerifFont(family), family).toBe(false);
+        }
+        expect(isProtectedPdfBlock({preserveSource: true, kind: 'text'})).toBe(true);
+        expect(isProtectedPdfBlock({kind: 'metadata'})).toBe(true);
+        expect(isProtectedPdfBlock({kind: 'footer'})).toBe(true);
+        expect(isProtectedPdfBlock({kind: 'formula'})).toBe(true);
+        expect(isProtectedPdfBlock({kind: 'figure-label'})).toBe(true);
+        expect(isProtectedPdfBlock({kind: 'text'})).toBe(false);
+        expect(isProtectedPdfBlock({kind: undefined})).toBe(false);
+    });
+
+    it('clips erase rects against rules, sibling blocks, and inline marks while bridging safe intra-paragraph slits', () => {
+        // Affiliation #9 vs preserved email #10 below (gap 1.99pt < default padBottom 2pt)
+        const affiliation = block(8, 222.68, 139.95, 167.47, 12.36, {lineCount: 1, fontSize: 9.96});
+        const email = block(-1, 175.02, 154.3, 262.96, 9.96, {kind: 'metadata', preserveSource: true});
+        const affRects = buildBlockEraseRects({block: affiliation, siblingBlocks: [email]});
+        expect(affRects).toHaveLength(1);
+        expect(affRects[0].bottom).toBeCloseTo(154.05);
+
+        // Horizontal rules above & below clip top/bottom cleanly with 0.5pt clearance
+        const body = block(0, 50, 100, 200, 12, {lineCount: 1, fontSize: 10});
+        const ruleClipped = buildBlockEraseRects({
+            block: body,
+            layoutBoundaries: [
+                {x: 50, y: 98.5, width: 200, height: 0.5},
+                {x: 50, y: 112.5, width: 200, height: 0.5},
+                {x: 300, y: 98.5, width: 100, height: 0.5},
+                {x: 50, y: 105, width: 200, height: 0.5},
+            ],
+        });
+        expect(ruleClipped).toHaveLength(1);
+        expect(ruleClipped[0].top).toBeCloseTo(99.5);
+        expect(ruleClipped[0].bottom).toBeCloseTo(112.0);
+
+        // Sibling above, grazing top/bottom, inline horizontal split, and fully covered collapse
+        const line = block(1, 50, 100, 100, 12, {lineCount: 1, fontSize: 10});
+        const sibAbove = {x: 50, y: 88, width: 100, height: 11.6};
+        const sibGrazeTop = {x: 50, y: 90, width: 100, height: 11};
+        const sibGrazeBot = {x: 50, y: 111, width: 100, height: 11};
+        const sibInline = {x: 90, y: 100, width: 20, height: 12};
+        const sibFar = {x: 200, y: 100, width: 20, height: 12};
+        const sibAboveFar = {x: 50, y: 50, width: 100, height: 10};
+        const complex = buildBlockEraseRects({
+            block: line,
+            siblingBlocks: [line, sibAbove, sibGrazeTop, sibGrazeBot, sibInline, sibFar, sibAboveFar],
+        });
+        expect(complex).toHaveLength(2);
+        expect(complex[0].top).toBeCloseTo(101);
+        expect(complex[0].bottom).toBeCloseTo(111);
+        expect(complex[0].right).toBeCloseTo(90);
+        expect(complex[1].left).toBeCloseTo(110);
+
+        // Fully occluded block returns empty array (vertical collapse & horizontal full cover)
+        expect(buildBlockEraseRects({block: line, siblingBlocks: [{x: 40, y: 90, width: 120, height: 30}]})).toEqual([]);
+        expect(buildBlockEraseRects({
+            block: line,
+            siblingBlocks: [{x: 40, y: 89, width: 120, height: 11.4}, {x: 40, y: 111.6, width: 120, height: 10}],
+            padding: {x: 0, top: 2, bottom: 2},
+        }).every(r => r.bottom > r.top)).toBe(true);
+        expect(buildBlockEraseRects({
+            block: block(2, 50, 100, 100, 1, {lineCount: 1, fontSize: 10}),
+            boundary: {x: 50, y: 100, width: 100, height: 0.5},
+        })).toEqual([]);
+        expect(buildBlockEraseRects({
+            block: line,
+            siblingBlocks: [{x: 40, y: 90, width: 120, height: 15}, {x: 40, y: 100, width: 120, height: 15}],
+        })).toEqual([]);
+        expect(buildBlockEraseRects({
+            block: block(3, 50, 100, 10, 10, {lineCount: 1}),
+            siblingBlocks: [{x: 50, y: 95, width: 10, height: 5.3}, {x: 50, y: 100, width: 10, height: 5.2}],
+            padding: {x: 0, top: 0, bottom: 0},
+        })).toEqual([]);
+        expect(buildBlockEraseRects({
+            block: line,
+            layoutBoundaries: [{x: 40, y: 100, width: 120, height: 0}],
+            siblingBlocks: [{x: 40, y: 99, width: 120, height: 1.5}],
+        }).length).toBeGreaterThanOrEqual(0);
+        // Tight figure-text padding and barrier-aware slit bridging
+        const figText = block(4, 496, 280, 30, 6, {kind: 'figure-text', lineCount: 1, fontSize: 4.92});
+        const figErase = buildBlockEraseRects({
+            block: figText,
+            preservedRegions: [{x: 400, y: 200, width: 200, height: 200, kind: 'figure'}],
+            siblingBlocks: [{x: 469, y: 271.8, width: 30, height: 5.05}],
+        });
+        expect(figErase).toHaveLength(1);
+        expect(figErase[0].top).toBeCloseTo(279.5);
+        expect(figErase[0].bottom).toBeCloseTo(287);
+
+        // Two lines separated by a 3pt slit bridge cleanly when clear, stay split across a rule or sibling
+        const twoLines = block(5, 50, 100, 100, 28, {
+            lineCount: 2,
+            lines: [
+                {x: 50, y: 100, width: 100, height: 10, text: 'Line 1'},
+                {x: 50, y: 115.5, width: 100, height: 10, text: 'Line 2'},
+            ],
+        });
+        expect(buildBlockEraseRects({block: twoLines})).toHaveLength(1);
+        expect(buildBlockEraseRects({block: twoLines, layoutBoundaries: [{x: 50, y: 113, width: 100, height: 0.5}]})).toHaveLength(2);
+        expect(buildBlockEraseRects({block: twoLines, siblingBlocks: [{x: 50, y: 112.5, width: 100, height: 2}]})).toHaveLength(2);
+
+        // Split-piece non-overlap paths across multiple formulas, rules, and siblings + vertical rule/sibling collapse
+        const wideLine = block(6, 50, 100, 200, 12, {lineCount: 1, fontSize: 10});
+        const splitMulti = buildBlockEraseRects({
+            block: wideLine,
+            preservedRegions: [
+                {x: 90, y: 100, width: 20, height: 12, kind: 'formula'},
+                {x: 60, y: 100, width: 10, height: 12, kind: 'formula'},
+            ],
+            layoutBoundaries: [{x: 50, y: 99, width: 35, height: 0.5}],
+            siblingBlocks: [{x: 50, y: 112.5, width: 35, height: 4}],
+        });
+        expect(splitMulti.length).toBeGreaterThanOrEqual(2);
+        expect(buildBlockEraseRects({
+            block: block(6, 50, 100, 200, 1, {lineCount: 1, fontSize: 10}),
+            layoutBoundaries: [
+                {x: 50, y: 99, width: 200, height: 1},
+                {x: 50, y: 101, width: 200, height: 1},
+            ],
+        })).toEqual([]);
+        expect(buildBlockEraseRects({
+            block: wideLine,
+            siblingBlocks: [
+                {x: 50, y: 90, width: 200, height: 10.5},
+                {x: 50, y: 112, width: 200, height: 4},
+            ],
+            padding: {x: 0, top: 0, bottom: 0},
+        }).every(r => r.bottom > r.top)).toBe(true);
+        expect(buildBlockEraseRects({
+            block: block(7, 50, 100, 100, 10, {lineCount: 1, fontSize: 10}),
+            siblingBlocks: [
+                {x: 50, y: 90, width: 100, height: 10.2},
+                {x: 50, y: 109.8, width: 100, height: 5},
+            ],
+            padding: {x: 0, top: 0, bottom: 0},
+        }).every(r => r.bottom > r.top)).toBe(true);
+        expect(buildBlockEraseRects({
+            block: block(8, 50, 100, 100, 10, {lineCount: 1, fontSize: 10}),
+            layoutBoundaries: [
+                {x: 50, y: 90, width: 100, height: 15},
+            ],
+        })).toHaveLength(1);
+        expect(buildBlockEraseRects({
+            block: block(9, 50, 100, 100, 0.5, {lineCount: 1, fontSize: 10}),
+            siblingBlocks: [
+                {x: 50, y: 95, width: 100, height: 5.5},
+                {x: 50, y: 100.5, width: 100, height: 5},
+            ],
+            padding: {x: 0, top: 0, bottom: 0},
+        })).toEqual([]);
+        // Centered table cell widens symmetrically inside cellBounds
+        const centered = block(11, 60, 100, 40, 12, {
+            kind: 'table', textAlign: 'center', lineCount: 1,
+            cellBounds: {x: 40, y: 98, width: 80, height: 16},
+        });
+        const [centeredOverlay] = pdfOverlayBlocks(page([centered]));
+        expect(centeredOverlay.block.x).toBe(42);
+        expect(centeredOverlay.block.width).toBe(76);
+        // Preserved formula spanning all split pieces hits early break; edge-hugging formula skips narrow sliver
+        expect(buildBlockEraseRects({
+            block: wideLine,
+            preservedRegions: [
+                {x: 100, y: 100, width: 20, height: 12, kind: 'formula'},
+                {x: 40, y: 100, width: 220, height: 12, kind: 'formula'},
+            ],
+        })).toEqual([]);
+        expect(buildBlockEraseRects({
+            block: wideLine,
+            preservedRegions: [{x: 50, y: 100, width: 10, height: 12, kind: 'formula'}],
+        })).toEqual([{left: 60, top: 99, right: 251, bottom: 114}]);
+    });
+
+    it('balances 1-char CJK orphan wraps in tight boxes without breaking valid wraps', () => {
+        // Figure 1(d) Fixed Labeles: 21.51x15.89 box at 6.53pt -> 固定\n标签 instead of 固定标\n签
+        const fit = fitPdfBlockText({
+            text: '固定标签',
+            width: 21.51 * 0.985,
+            height: 15.89,
+            fontSize: 6.53,
+            lineHeight: 6.53,
+            minFontSize: 3.6,
+            weight: 400,
+        }, monospace);
+        expect(fit.overflow).toBe(false);
+        expect(fit.lines).toEqual(['固定', '标签']);
+
+        // Balanced or non-orphan edge cases remain untouched
+        expect(fitPdfBlockText({text: '一二三四', width: 25, height: 30, fontSize: 10, lineHeight: 12, minFontSize: 6, weight: 400}, monospace).lines).toEqual(['一二', '三四']);
+        expect(fitPdfBlockText({text: '一A签', width: 22, height: 30, fontSize: 10, lineHeight: 12, minFontSize: 6, weight: 400}, monospace).lines).toEqual(['一A', '签']);
+        expect(fitPdfBlockText({text: '一二A签', width: 32, height: 30, fontSize: 10, lineHeight: 12, minFontSize: 6, weight: 400}, monospace).lines).toEqual(['一二A', '签']);
+        expect(fitPdfBlockText({text: '一二三', width: 20, height: 30, fontSize: 10, lineHeight: 12, minFontSize: 6, weight: 400}, monospace).lines).toEqual(['一二', '三']);
+        expect(fitPdfBlockText({
+            text: '一固定签',
+            width: 31,
+            height: 40,
+            fontSize: 10,
+            lineHeight: 12,
+            minFontSize: 6,
+            weight: 400,
+        }, (text, size) => (text === '定签' ? 99 : Array.from(text).length * size)).lines).toEqual(['一固定', '签']);
     });
 });

@@ -24,7 +24,7 @@ import {
 } from 'pdf-lib';
 import type {PdfDocumentPage} from '@/src/features/document-translation/core/document';
 import {isBlockCoveredByFigureRect, type PdfTranslatedFigureImage} from '../core/pdfFigureImages';
-import {fitPdfBlockText, pdfOverlayBlocks} from '../core/pdfBlockFit';
+import {buildBlockEraseRects, fitPdfBlockText, isProtectedPdfBlock, pdfOverlayBlocks} from '../core/pdfBlockFit';
 import type {PdfMat6, PdfRgbColor, PdfStripRect} from '../core/pdfContentStrip';
 import type {PdfReadingPlan} from '../core/pdfReadingPlan';
 import {paginatePdfReadingPlan, pdfReadingFont, wrapPdfReadingText} from '../core/pdfTextLayout';
@@ -238,17 +238,21 @@ export async function tryRenderVectorLayoutPage(request: VectorLayoutPageRequest
         return {ok: false};
     }
 
-    const overlaidBlocks = new Set(overlays.map(item => item.block));
+    const overlaidSegmentIndexes = new Set(overlays.map(item => item.block.segmentIndex));
+    const siblingBlocks = pageData.blocks.filter(block =>
+        isProtectedPdfBlock(block) || !overlaidSegmentIndexes.has(block.segmentIndex));
     const eraseRects: PdfStripRect[] = [];
     const overlayEraseEntries: Array<Array<{rectId: number; maskRect: PdfRect}>> = overlays.map(item => {
         const rawRects = item.block.lines?.flatMap(line => line.runs?.length ? line.runs : [line]);
         const rects = rawRects?.length ? rawRects : [{x: item.x, y: item.y, width: item.block.width, height: item.block.height}];
         const boundary = item.block.cellBounds ?? item.block.panelBounds;
+        const stripPad = item.block.kind === 'figure-text' ? Math.min(0.6, item.block.fontSize * 0.14) : 0.8;
+        const maskPad = item.block.kind === 'figure-text' ? Math.min(0.6, item.block.fontSize * 0.14) : 1.2;
         const entries: Array<{rectId: number; maskRect: PdfRect}> = [];
         for (const rect of rects) {
-            const stripRect = clampEraseRect(rect, boundary, contentWidth, contentHeight, 0.8);
+            const stripRect = clampEraseRect(rect, boundary, contentWidth, contentHeight, stripPad);
             if (!stripRect) continue;
-            const maskRect = clampEraseRect(rect, boundary, contentWidth, contentHeight, 1.2)!;
+            const maskRect = clampEraseRect(rect, boundary, contentWidth, contentHeight, maskPad)!;
             const rectId = eraseRects.length;
             eraseRects.push({...stripRect, blockIndex: rectId});
             entries.push({rectId, maskRect});
@@ -258,7 +262,7 @@ export async function tryRenderVectorLayoutPage(request: VectorLayoutPageRequest
     // 只保护未替换的文本块（按行/run 粒度，避免整块包围盒屏蔽相邻或重叠译文剔除）；大范围图形/表格包围盒不在此列。
     const preservedRects: PdfStripRect[] = [];
     for (const block of pageData.blocks) {
-        if (overlaidBlocks.has(block)) continue;
+        if (overlaidSegmentIndexes.has(block.segmentIndex)) continue;
         const rawRects = block.lines?.flatMap(line => line.runs?.length ? line.runs : [line]);
         const rects = rawRects?.length ? rawRects : [block];
         for (const rect of rects) {
@@ -290,8 +294,34 @@ export async function tryRenderVectorLayoutPage(request: VectorLayoutPageRequest
             }
         }
         if (!entries.length || unstrippedRects.length) {
+            const block = overlays[overlayIndex].block;
+            const safeRects = buildBlockEraseRects({
+                block,
+                boundary: block.cellBounds ?? block.panelBounds,
+                preservedRegions: pageData.preservedRegions,
+                layoutBoundaries: pageData.layoutBoundaries,
+                siblingBlocks,
+                ...(block.kind === 'figure-text'
+                    ? {padding: {x: Math.min(0.6, block.fontSize * 0.14), top: Math.min(0.4, block.fontSize * 0.1), bottom: Math.min(0.8, block.fontSize * 0.18)}}
+                    : {}),
+            }).flatMap(rect => {
+                const left = Math.max(0, rect.left);
+                const top = Math.max(0, rect.top);
+                const right = Math.min(contentWidth, rect.right);
+                const bottom = Math.min(contentHeight, rect.bottom);
+                return right > left && bottom > top ? [{x: left, y: top, width: right - left, height: bottom - top}] : [];
+            });
+            const maskedRects = unstrippedRects.length === entries.length
+                ? safeRects
+                : unstrippedRects.flatMap(raw => safeRects.flatMap(safe => {
+                    const left = Math.max(raw.x, safe.x);
+                    const top = Math.max(raw.y, safe.y);
+                    const right = Math.min(raw.x + raw.width, safe.x + safe.width);
+                    const bottom = Math.min(raw.y + raw.height, safe.y + safe.height);
+                    return right > left && bottom > top ? [{x: left, y: top, width: right - left, height: bottom - top}] : [];
+                }));
             unstrippedIndices.push(overlayIndex);
-            unstrippedRectsByOverlay.set(overlayIndex, unstrippedRects);
+            unstrippedRectsByOverlay.set(overlayIndex, maskedRects);
         }
     });
 

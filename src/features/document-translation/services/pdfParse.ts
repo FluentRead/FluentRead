@@ -80,17 +80,30 @@ export function pdfTextAtoms(
         const fontHeight = Math.max(1, Math.hypot(transform[2], transform[3]) || item.height || 1);
         // Type 1 字体可能给出 NaN 或全零指标；零 ascent 会把字形顶部误放到基线，遮罩漏掉正文。
         // 保留数学字体合法的小正 ascent；仅无效时采用有限负 descent 或既有的 0.8em 回退。
-        const ascent = typeof style.ascent === 'number' && Number.isFinite(style.ascent) && style.ascent > 0
+        const rawAscent = typeof style.ascent === 'number' && Number.isFinite(style.ascent) && style.ascent > 0
             ? style.ascent
-            : typeof style.descent === 'number' && Number.isFinite(style.descent) && style.descent < 0 && style.descent > -1
-                ? 1 + style.descent
-                : 0.8;
+            : undefined;
+        const rawDescent = typeof style.descent === 'number' && Number.isFinite(style.descent) && style.descent < 0
+            ? style.descent
+            : undefined;
+        // 某些嵌入字体（如 LinLibertineT/LinBiolinumTB）把 x-height 误报为 ascent（~0.45）且缺少负 descent；
+        // 仅在带字母或数字的普通文本项且总高度过矮时回退到 0.8em，保留数学括号合法的小正 ascent。
+        const suspiciousShortAscent = rawAscent !== undefined && rawAscent < 0.55
+            && (rawDescent === undefined || rawAscent - rawDescent < 0.6)
+            && /[\p{L}\p{N}]/u.test(text);
+        const ascent = suspiciousShortAscent
+            ? 0.8
+            : rawAscent !== undefined
+                ? rawAscent
+                : rawDescent !== undefined && rawDescent > -1
+                    ? 1 + rawDescent
+                    : 0.8;
         const x = transform[4];
         let y = transform[5] - fontHeight * ascent;
         // 高 ascent 字体的一个 em 不一定覆盖 p/g 降部；按声明的负 descent 补足字形下界。
         // 只扩展边界，保留既有最小高度；字号、基线、advance 和遮罩 padding 不变。
-        let height = typeof style.descent === 'number' && Number.isFinite(style.descent) && style.descent < 0
-            ? fontHeight * Math.max(1, ascent - style.descent)
+        let height = rawDescent !== undefined
+            ? fontHeight * Math.max(1, ascent - rawDescent)
             : fontHeight;
         let width = Math.max(fontHeight * 0.2, Math.abs(item.width));
         const fontWidth = Math.hypot(transform[0], transform[1]);
@@ -571,6 +584,40 @@ function collectVerticalTextPayload(
     return {items: verticalItems, styles: verticalStyles, transform: viewport.transform};
 }
 
+const GENERIC_ENRICHABLE_FONTS = new Set(['sans-serif', 'serif', '']);
+const PDFJS_FONT_KEY = /^g_d\d+_[fs]\d+$/u;
+
+/** 从 PDF.js commonObjs 补全真实 BaseFont 名称与 serif 语义，保留 monospace 原样以兼容结构化代码块识别。 */
+export function enrichStylesWithFontInfo(
+    styles: Record<string, PdfTextStyle>,
+    objects?: {has(key: string): boolean; get(key: string): any},
+): Record<string, PdfTextStyle> {
+    if (!objects || typeof objects.has !== 'function' || typeof objects.get !== 'function') return styles;
+    let updated: Record<string, PdfTextStyle> | undefined;
+    for (const [key, style] of Object.entries(styles)) {
+        const current = (style.fontFamily || '').trim().toLowerCase();
+        if (!GENERIC_ENRICHABLE_FONTS.has(current) || !PDFJS_FONT_KEY.test(key) || !objects.has(key)) continue;
+        let font: {name?: unknown; isSerifFont?: unknown; isMonospace?: unknown} | undefined;
+        try {
+            font = objects.get(key) as {name?: unknown; isSerifFont?: unknown; isMonospace?: unknown} | undefined;
+        } catch {
+            continue;
+        }
+        if (!font || typeof font.name !== 'string') continue;
+        const baseName = font.name.trim().replace(/^[A-Z]{6}\+/u, '');
+        if (!baseName) continue;
+        const family = font.isMonospace === true
+            ? 'monospace'
+            : font.isSerifFont === true
+                ? `${baseName}, serif`
+                : baseName;
+        if (family === style.fontFamily) continue;
+        updated ??= {...styles};
+        updated[key] = {...style, fontFamily: family};
+    }
+    return updated ?? styles;
+}
+
 async function openSharedPdfHandle(
     bytes: Uint8Array,
     signal?: AbortSignal,
@@ -589,6 +636,7 @@ async function openSharedPdfHandle(
         ...createPdfDocumentSource(pdfJs, bytes),
         ...(typeof password === 'string' ? {password} : {}),
         disableFontFace: true,
+        fontExtraProperties: true,
         disableWorkerRendering: true,
         useWorkerFetch: false,
         ...(pdfAssetRoot ? {
@@ -660,7 +708,8 @@ async function preparePdfPage(
         orientation = 'sourceRotation' in geometry
             ? {sourceRotation: geometry.sourceRotation as PdfDocumentPage['sourceRotation']}
             : 'rotation' in geometry ? {rotation: geometry.rotation} : {};
-        const mathCollector = operators ? createMathGlyphCollector(items, baseStyles, page.commonObjs) : undefined;
+        const enrichedStyles = enrichStylesWithFontInfo(baseStyles, page.commonObjs);
+        const mathCollector = operators ? createMathGlyphCollector(items, enrichedStyles, page.commonObjs) : undefined;
         if (operators) {
             // 单遍融合扫描：一次 CTM 堆栈推演同步采集图形包围盒、Form BBox 裁切文字与数学字形轮廓。
             const artifacts = extractPdfOperatorArtifacts(operators, pdfJs.OPS, viewport, {
@@ -671,7 +720,7 @@ async function preparePdfPage(
             graphics = artifacts.shapes;
             clippedFormText = artifacts.clippedText;
         }
-        styles = mathCollector ? mathCollector.finalize() : baseStyles;
+        styles = mathCollector ? mathCollector.finalize() : enrichedStyles;
         if (styles !== baseStyles) {
             atoms = pdfTextAtoms(items, styles, viewport, true) as PdfLayoutAtom[];
         }

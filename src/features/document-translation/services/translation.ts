@@ -210,6 +210,18 @@ function untranslatedEcho(error: unknown): boolean {
     return (error as {code?: unknown} | null)?.code === 'UNTRANSLATED_RESPONSE';
 }
 
+/**
+ * 学术文献、专名混排或极少数边界段落在重试后仍可能触发 WRONG_LANGUAGE_RESPONSE；
+ * 对整篇文档保留原文继续翻译其余段落，避免个别参考文献中断几百段全文。
+ */
+function wrongLanguageResponse(error: unknown): boolean {
+    return (error as {code?: unknown} | null)?.code === 'WRONG_LANGUAGE_RESPONSE';
+}
+
+function keepOriginalOnResponseError(error: unknown): boolean {
+    return untranslatedEcho(error) || wrongLanguageResponse(error);
+}
+
 /** 多段槽格式不兼容时才降级；限流、认证与传输错误继续原请求的退避或停止策略。 */
 function invalidAIMultiSegment(error: unknown): boolean {
     return (error as {code?: unknown} | null)?.code === 'AI_MULTI_SEGMENT_RESPONSE_INVALID';
@@ -320,7 +332,7 @@ async function withRetryBackoff<T>(work: (attempt: DocumentTranslationAttempt) =
             || (details.kind === 'rate-limit' && details.statusCode === 429));
         const remaining = Math.min(budget - waited, deadlineAt === undefined ? Infinity : deadlineAt - Date.now());
         const delayMs = computeRetryBackoffDelay(attempt, retryAfterMs, remaining);
-        if (delayMs <= 0 || untranslatedEcho(error) || invalidAIMultiSegment(error)
+        if (delayMs <= 0 || keepOriginalOnResponseError(error) || invalidAIMultiSegment(error)
             || (error instanceof TranslationRequestError && error.code === 'TRANSLATION_DISABLED')
             || retryAfterMs > remaining || (!details.retryable && !temporaryCooldown)) throw error;
         onWaiting(true);
@@ -810,7 +822,7 @@ export function createDocumentSegmentTranslator(
                                 translation = await translateSegment(segment, deadlineAt);
                             } catch (single) {
                                 throwIfAborted(options.signal);
-                                if (!untranslatedEcho(single)) {
+                                if (!keepOriginalOnResponseError(single)) {
                                     stopAfterFailure(single, segment.id);
                                     return;
                                 }
@@ -932,7 +944,7 @@ export function createDocumentSegmentTranslator(
                         if (committedAny) reportProgress();
                     } catch (error) {
                         throwIfAborted(options.signal);
-                        if (single && untranslatedEcho(error)) {
+                        if (single && keepOriginalOnResponseError(error)) {
                             commit(batch[0].id, batch[0].source);
                             reportProgress();
                             return;
@@ -964,7 +976,7 @@ export function createDocumentSegmentTranslator(
                             await processBatch(right, false, deadlineAt, canSplitAgain);
                             return;
                         }
-                        if (untranslatedEcho(error) || (aiMultiSegment && invalidAIMultiSegment(error))) {
+                        if (keepOriginalOnResponseError(error) || (aiMultiSegment && invalidAIMultiSegment(error))) {
                             if (invalidAIMultiSegment(error)) {
                                 consecutiveInvalidBatches += 1;
                                 if (!hadBatchSuccess || consecutiveInvalidBatches >= AI_INVALID_FALLBACK_THRESHOLD) {
@@ -1049,7 +1061,7 @@ export function createDocumentSegmentTranslator(
                         reportProgress();
                     } catch (error) {
                         throwIfAborted(options.signal);
-                        if (untranslatedEcho(error)) {commit(segment.id, segment.source); reportProgress(); continue;}
+                        if (keepOriginalOnResponseError(error)) {commit(segment.id, segment.source); reportProgress(); continue;}
                         stopAfterFailure(error, segment.id);
                         return;
                     } finally {

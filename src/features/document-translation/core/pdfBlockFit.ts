@@ -38,11 +38,191 @@ export interface PdfBlockFit {
     scaleX?: number;
 }
 export type PdfBlockMeasure = (text: string, fontSize: number, weight: 400 | 600 | 700) => number;
+export interface PdfEraseRect {
+    left: number;
+    top: number;
+    right: number;
+    bottom: number;
+}
+export interface PdfBlockEraseInput {
+    block: PdfDocumentBlock;
+    /** 单元格 / 图文卡片 / 矢量图区域的约束框；缺省表示不额外按父框内缩。 */
+    boundary?: PdfBox;
+    /** 同页保留区（formula / figure / table）。 */
+    preservedRegions?: readonly (PdfBox & {kind?: string})[];
+    /** 同页水平分隔线 / 细边界，禁止擦除遮罩切断横线。 */
+    layoutBoundaries?: readonly PdfBox[];
+    /** 同页未翻译或受保护的兄弟块（如元数据邮件行、公式上标、figure-label）。 */
+    siblingBlocks?: readonly PdfBox[];
+    /** 擦除矩形外扩（PDF 点）；默认水平 1、上 1、下 2。 */
+    padding?: {x?: number; top?: number; bottom?: number};
+}
 
 const PROTECTED_KINDS = new Set(['formula', 'figure-label', 'metadata', 'footer']);
 const HAN_SCRIPT_RE = /\p{Script=Han}/u;
+const HAN_SINGLE_OR_PUNCT_RE = /^\p{Script=Han}[，。！？；：、,.!?;:%）\]】》」』”’]*$/u;
+const SERIF_FONT_RE = /(?:serif|roman|times|song|ming|linlibertine|libertine|nimbusrom|\bcm(?:r|bx|ti|csc)|lmroman|palatino|urwpalladio|x?charter|garamond|minion|stix|georgia|cambria|baskerville|bookman|century|utopia|sourceserif|notoserif)/iu;
+const NON_SERIF_FONT_RE = /(?:sans|biolinum|helvetica|arial|verdana|calibri|tahoma|courier|consolas|mono|inconsolata|roboto|inter|lato|opensans|sourcesans|notosans)/iu;
 const right = (box: {x: number; width: number}) => box.x + box.width;
 const bottom = (box: {y: number; height: number}) => box.y + box.height;
+
+/** 判断 PDF 字体名是否属于学术衬线族（覆盖 LinLibertine/NimbusRom/CM/Palatino/Charter/STIX 等，排除 sans 与 Biolinum）。 */
+export function isAcademicSerifFont(fontFamily: string): boolean {
+    if (!fontFamily) return false;
+    return SERIF_FONT_RE.test(fontFamily) && !NON_SERIF_FONT_RE.test(fontFamily);
+}
+
+/** 仅允许调用方与版面分析共用同一保护块语义判定。 */
+export function isProtectedPdfBlock(block: Pick<PdfDocumentBlock, 'preserveSource' | 'kind'>): boolean {
+    return Boolean(block.preserveSource || PROTECTED_KINDS.has(block.kind ?? ''));
+}
+
+function clipEraseHorizontally(rect: PdfEraseRect, regions: readonly PdfBox[], unpaddedTop: number, unpaddedBottom: number): PdfEraseRect[] {
+    let pieces: PdfEraseRect[] = [rect];
+    const lineH = Math.max(0, unpaddedBottom - unpaddedTop);
+    for (const region of regions) {
+        const rLeft = region.x;
+        const rTop = region.y;
+        const rRight = right(region);
+        const rBottom = bottom(region);
+        const overlapY = Math.min(unpaddedBottom, rBottom) - Math.max(unpaddedTop, rTop);
+        if (overlapY < Math.min(lineH, region.height) * 0.35) continue;
+        const next: PdfEraseRect[] = [];
+        for (const piece of pieces) {
+            if (rRight <= piece.left || rLeft >= piece.right || rBottom <= piece.top || rTop >= piece.bottom) {
+                next.push(piece);
+                continue;
+            }
+            if (rLeft <= piece.left && rRight >= piece.right) continue;
+            if (rLeft - piece.left > 1.5) next.push({left: piece.left, top: piece.top, right: rLeft, bottom: piece.bottom});
+            if (piece.right - rRight > 1.5) next.push({left: rRight, top: piece.top, right: piece.right, bottom: piece.bottom});
+        }
+        pieces = next;
+        if (!pieces.length) break;
+    }
+    return pieces;
+}
+
+function clampEraseVertically(
+    base: PdfEraseRect,
+    unpaddedTop: number,
+    unpaddedBottom: number,
+    obstacles: readonly PdfBox[],
+    clearance: number,
+): PdfEraseRect[] {
+    let top = base.top;
+    let bot = base.bottom;
+    const lineCenterY = (unpaddedTop + unpaddedBottom) / 2;
+    const lineH = Math.max(0, unpaddedBottom - unpaddedTop);
+    const horizontalObs: PdfBox[] = [];
+    for (const obs of obstacles) {
+        const oLeft = obs.x;
+        const oRight = right(obs);
+        if (oRight <= base.left || oLeft >= base.right) continue;
+        const oTop = obs.y;
+        const oBottom = bottom(obs);
+        if (oBottom <= top - clearance || oTop >= bot + clearance) continue;
+        if (oBottom <= unpaddedTop + 0.5) {
+            top = Math.max(top, oBottom + clearance);
+        } else if (oTop >= unpaddedBottom - 0.5) {
+            bot = Math.min(bot, oTop - clearance);
+        } else {
+            const overlapY = Math.min(unpaddedBottom, oBottom) - Math.max(unpaddedTop, oTop);
+            if (overlapY >= Math.min(lineH, obs.height) * 0.35) {
+                horizontalObs.push(obs);
+            } else if ((oTop + oBottom) / 2 >= lineCenterY) {
+                bot = Math.min(bot, oTop);
+            } else {
+                top = Math.max(top, oBottom);
+            }
+        }
+    }
+    if (bot <= top) return [];
+    const clamped: PdfEraseRect = {left: base.left, top, right: base.right, bottom: bot};
+    return horizontalObs.length ? clipEraseHorizontally(clamped, horizontalObs, unpaddedTop, unpaddedBottom) : [clamped];
+}
+
+function rectsHitAny(left: number, top: number, rightEdge: number, bottomEdge: number, boxes: readonly PdfBox[]): boolean {
+    return boxes.some(box => left < right(box) && rightEdge > box.x && top < bottom(box) && bottomEdge > box.y);
+}
+
+/** 计算边界感知的页面坐标擦除矩形：避开保留公式/插图、水平分隔线与未翻译/受保护兄弟块，并桥接段内细缝。 */
+export function buildBlockEraseRects(input: PdfBlockEraseInput): PdfEraseRect[] {
+    const {block, boundary, preservedRegions = [], layoutBoundaries = [], siblingBlocks = [], padding} = input;
+    const isFigureText = block.kind === 'figure-text';
+    const isTableCell = block.kind === 'table';
+    const cx = block.x + block.width / 2;
+    const cy = block.y + block.height / 2;
+    const clipRegions = isFigureText || isTableCell ? [] : preservedRegions.filter(region =>
+        region.kind === 'formula' || (region.kind === 'figure' && !(cx >= region.x && cx <= right(region) && cy >= region.y && cy <= bottom(region))));
+    const padX = padding?.x ?? 1;
+    const padTop = padding?.top ?? (isFigureText ? 0.5 : 1);
+    const padBottom = padding?.bottom ?? (isFigureText ? 1 : 2);
+    const lines = block.lines?.length ? block.lines : [block];
+    const minLeft = boundary ? boundary.x + 0.5 : -Infinity;
+    const minTop = boundary ? boundary.y + 0.5 : -Infinity;
+    const maxRight = boundary ? right(boundary) - 0.5 : Infinity;
+    const maxBottom = boundary ? bottom(boundary) - 0.5 : Infinity;
+    const activeRules = layoutBoundaries.filter(rule => right(rule) > block.x - padX && rule.x < right(block) + padX && bottom(rule) > block.y - padTop - 1 && rule.y < bottom(block) + padBottom + 1);
+    const activeSiblings = siblingBlocks.filter(sib => sib !== block && right(sib) > block.x - padX && sib.x < right(block) + padX && bottom(sib) > block.y - padTop - 1 && sib.y < bottom(block) + padBottom + 1);
+    const clipped: PdfEraseRect[] = [];
+    for (const line of lines) {
+        const lineRects = (isFigureText || isTableCell) && 'runs' in line && line.runs?.length ? line.runs : [line];
+        for (const rect of lineRects) {
+            const unpaddedTop = Math.max(rect.y, minTop);
+            const unpaddedBottom = Math.min(bottom(rect), maxBottom);
+            const base: PdfEraseRect = {
+                left: Math.max(rect.x - padX, minLeft),
+                top: Math.max(rect.y - padTop, minTop),
+                right: Math.min(right(rect) + padX, maxRight),
+                bottom: Math.min(bottom(rect) + padBottom, maxBottom),
+            };
+            if (base.right <= base.left || base.bottom <= base.top) continue;
+            let pieces = clipRegions.length ? clipEraseHorizontally(base, clipRegions, unpaddedTop, unpaddedBottom) : [base];
+            if (activeRules.length && pieces.length) {
+                pieces = pieces.flatMap(piece => {
+                    let top = piece.top;
+                    let bot = piece.bottom;
+                    for (const rule of activeRules) {
+                        if (right(rule) <= piece.left || rule.x >= piece.right) continue;
+                        const ruleTop = rule.y - 0.5;
+                        const ruleBottom = bottom(rule) + 0.5;
+                        if (ruleBottom <= unpaddedTop + 0.5) top = Math.max(top, ruleBottom);
+                        else if (ruleTop >= unpaddedBottom - 0.5) bot = Math.min(bot, ruleTop);
+                    }
+                    return bot > top ? [{left: piece.left, top, right: piece.right, bottom: bot}] : [];
+                });
+            }
+            if (activeSiblings.length && pieces.length) {
+                pieces = pieces.flatMap(piece => clampEraseVertically(piece, unpaddedTop, unpaddedBottom, activeSiblings, 0.25));
+            }
+            clipped.push(...pieces);
+        }
+    }
+    if (!isFigureText && !isTableCell && clipped.length > 1) {
+        clipped.sort((a, b) => a.top - b.top || a.left - b.left);
+        const merged: PdfEraseRect[] = [clipped[0]];
+        for (let i = 1; i < clipped.length; i += 1) {
+            const prev = merged[merged.length - 1];
+            const curr = clipped[i];
+            const nextLeft = Math.min(prev.left, curr.left);
+            const nextRight = Math.max(prev.right, curr.right);
+            const nextBottom = Math.max(prev.bottom, curr.bottom);
+            const hitsBarrier = (clipRegions.length > 0 && rectsHitAny(nextLeft, prev.top, nextRight, nextBottom, clipRegions))
+                || (activeRules.length > 0 && rectsHitAny(nextLeft, prev.top, nextRight, nextBottom, activeRules))
+                || (activeSiblings.length > 0 && rectsHitAny(nextLeft, prev.top, nextRight, nextBottom, activeSiblings));
+            if (!hitsBarrier && curr.top <= prev.bottom + 4 && Math.abs(curr.left - prev.left) <= 2 && Math.abs(curr.right - prev.right) <= 2) {
+                prev.left = nextLeft;
+                prev.right = nextRight;
+                prev.bottom = nextBottom;
+            } else {
+                merged.push(curr);
+            }
+        }
+        return merged;
+    }
+    return clipped;
+}
 
 interface PdfBox {
     x: number;
@@ -79,7 +259,8 @@ export function pdfOverlayBlocks(page: PdfDocumentPage): PdfOverlayBlock[] {
     const regions = page.preservedRegions ?? [];
     const figureRegions = regions.filter(region => region.kind === 'figure');
     const rasterImageRects = figureRegions.flatMap(region => region.hasRasterImage && region.imageRect ? [region.imageRect] : []);
-    const neighbours: readonly PdfBox[] = [...page.blocks, ...regions, ...(page.layoutBoundaries ?? [])];
+    const layoutRules = page.layoutBoundaries ?? [];
+    const neighbours: readonly PdfBox[] = [...page.blocks, ...regions, ...layoutRules];
     const neighboursByX = [...neighbours].sort((a, b) => a.x - b.x);
     const neighboursByY = [...neighbours].sort((a, b) => a.y - b.y);
     let blocksByX: PdfDocumentBlock[] | undefined;
@@ -146,6 +327,19 @@ export function pdfOverlayBlocks(page: PdfDocumentPage): PdfOverlayBlock[] {
             }
         }
         const clippedHeight = Math.max(1, Math.min(sourceBlock.height, bottomLimit - sourceBlock.y));
+        // 若水平分隔线擦过或略微压住块顶沿，仅微调渲染起点使其与横线保持间距（原 sourceBlock.lines 坐标不受影响）。
+        let topClearedY = sourceBlock.y;
+        if (!isFigureText && layoutRules.length > 0) {
+            const maxTopShift = Math.min(sourceBlock.height * 0.4, sourceBlock.fontSize * 0.6);
+            for (const rule of layoutRules) {
+                if (right(rule) <= sourceBlock.x || rule.x >= rightInset) continue;
+                const ruleBottom = bottom(rule);
+                if (rule.y <= sourceBlock.y + maxTopShift && ruleBottom + 0.5 > topClearedY && ruleBottom + 0.5 < sourceBlock.y + maxTopShift) {
+                    topClearedY = ruleBottom + 0.5;
+                }
+            }
+        }
+        const clearedHeight = Math.max(1, Math.min(clippedHeight, bottomLimit - topClearedY) - (topClearedY - sourceBlock.y));
         // 居中表格单元格使用单元格内部对称宽度，避免译文以原文左沿为锚向右冲出并撞上右竖线。
         const centeredTableCell = sourceBlock.kind === 'table' && sourceBlock.textAlign === 'center' && sourceBlock.cellBounds
             && sourceBlock.cellBounds.width > sourceBlock.width + 4;
@@ -153,11 +347,12 @@ export function pdfOverlayBlocks(page: PdfDocumentPage): PdfOverlayBlock[] {
             ? {
                 ...sourceBlock,
                 x: sourceBlock.cellBounds!.x + 2,
+                y: topClearedY,
                 width: Math.max(sourceBlock.width, sourceBlock.cellBounds!.width - 4),
-                height: clippedHeight,
+                height: clearedHeight,
             }
-            : rightInset < sourceRight || clippedHeight < sourceBlock.height
-                ? {...sourceBlock, width: Math.max(1, rightInset - sourceBlock.x), height: clippedHeight}
+            : rightInset < sourceRight || clearedHeight < sourceBlock.height || topClearedY !== sourceBlock.y
+                ? {...sourceBlock, y: topClearedY, width: Math.max(1, rightInset - sourceBlock.x), height: clearedHeight}
                 : sourceBlock;
         const blockRight = right(block);
         const blockBottom = bottom(block);
@@ -226,6 +421,31 @@ export function pdfOverlayBlocks(page: PdfDocumentPage): PdfOverlayBlock[] {
     return result;
 }
 
+function balanceCjkOrphanWrap(
+    lines: string[],
+    width: number,
+    fontSize: number,
+    weight: 400 | 600 | 700,
+    measure: PdfBlockMeasure,
+    hasCjk: boolean,
+): string[] {
+    if (!hasCjk || lines.length < 2) return lines;
+    const last = lines[lines.length - 1];
+    if (!HAN_SINGLE_OR_PUNCT_RE.test(last)) return lines;
+    const prev = lines[lines.length - 2];
+    const prevChars = Array.from(prev);
+    if (prevChars.length < 3) return lines;
+    const moved = prevChars[prevChars.length - 1];
+    if (!HAN_SCRIPT_RE.test(moved)) return lines;
+    const candidatePrev = prevChars.slice(0, -1).join('');
+    const candidateLast = moved + last;
+    if (measure(candidateLast, fontSize, weight) > width) return lines;
+    const next = [...lines];
+    next[next.length - 2] = candidatePrev;
+    next[next.length - 1] = candidateLast;
+    return next;
+}
+
 /**
  * 字号只在放不下时收缩；每一步按“需要高度 / 可用高度”的平方根估计，通常两三步收敛。
  * 多行紧凑原文沿用其原始行距比例（下限 1.12），单行起点保持 1.25；字号缩到原来的四分之三以下后进一步收紧行距，
@@ -247,7 +467,14 @@ export function fitPdfBlockText(input: PdfBlockFitInput, measure: PdfBlockMeasur
     const evaluate = (fontSize: number, leadingRatio: number, scaleX = 1): PdfBlockFit & {needed: number; widest: number} => {
         const lineHeight = fontSize * leadingRatio;
         const effectiveWidth = width / scaleX;
-        const lines = wrapPdfReadingText(input.text, effectiveWidth, {size: fontSize, weight: input.weight, lineHeight}, (text, font) => measure(text, font.size, font.weight));
+        const lines = balanceCjkOrphanWrap(
+            wrapPdfReadingText(input.text, effectiveWidth, {size: fontSize, weight: input.weight, lineHeight}, (text, font) => measure(text, font.size, font.weight)),
+            effectiveWidth,
+            fontSize,
+            input.weight,
+            measure,
+            hasCjk,
+        );
         const needed = lines.length * lineHeight;
         const widest = lines.reduce((max, line) => {
             const measured = measure(line, fontSize, input.weight);

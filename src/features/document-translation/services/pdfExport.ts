@@ -39,11 +39,12 @@ function clampStripRect(
     boundary: PdfRect | undefined,
     contentWidth: number,
     contentHeight: number,
+    padding: number,
 ): PdfRect | undefined {
-    const left = Math.max(0, rect.x - 0.8, boundary ? boundary.x + 0.5 : 0);
-    const top = Math.max(0, rect.y - 0.8, boundary ? boundary.y + 0.5 : 0);
-    const right = Math.min(contentWidth, rect.x + rect.width + 0.8, boundary ? boundary.x + boundary.width - 0.5 : contentWidth);
-    const bottom = Math.min(contentHeight, rect.y + rect.height + 0.8, boundary ? boundary.y + boundary.height - 0.5 : contentHeight);
+    const left = Math.max(0, rect.x - padding, boundary ? boundary.x + 0.5 : 0);
+    const top = Math.max(0, rect.y - padding, boundary ? boundary.y + 0.5 : 0);
+    const right = Math.min(contentWidth, rect.x + rect.width + padding, boundary ? boundary.x + boundary.width - 0.5 : contentWidth);
+    const bottom = Math.min(contentHeight, rect.y + rect.height + padding, boundary ? boundary.y + boundary.height - 0.5 : contentHeight);
     return right > left && bottom > top ? {x: left, y: top, width: right - left, height: bottom - top} : undefined;
 }
 
@@ -67,21 +68,22 @@ function buildPrefetchedStripRequest(
             return [{block, x, y}];
         });
     if (!overlays.length) return undefined;
-    const overlaidBlocks = new Set(overlays.map(item => item.block));
+    const overlaidSegmentIndexes = new Set(overlays.map(item => item.block.segmentIndex));
     const eraseRects: PdfStripRect[] = [];
     for (const item of overlays) {
         const rawRects = item.block.lines?.flatMap(line => line.runs?.length ? line.runs : [line]);
         const rects = rawRects?.length ? rawRects : [{x: item.x, y: item.y, width: item.block.width, height: item.block.height}];
         const boundary = item.block.cellBounds ?? item.block.panelBounds;
+        const pad = item.block.kind === 'figure-text' ? Math.min(0.6, item.block.fontSize * 0.14) : 0.8;
         for (const rect of rects) {
-            const stripRect = clampStripRect(rect, boundary, contentWidth, contentHeight);
+            const stripRect = clampStripRect(rect, boundary, contentWidth, contentHeight, pad);
             if (!stripRect) continue;
             eraseRects.push({...stripRect, blockIndex: eraseRects.length});
         }
     }
     const preservedRects: PdfStripRect[] = [];
     for (const block of pageData.blocks) {
-        if (overlaidBlocks.has(block)) continue;
+        if (overlaidSegmentIndexes.has(block.segmentIndex)) continue;
         const rawRects = block.lines?.flatMap(line => line.runs?.length ? line.runs : [line]);
         const rects = rawRects?.length ? rawRects : [block];
         for (const rect of rects) {

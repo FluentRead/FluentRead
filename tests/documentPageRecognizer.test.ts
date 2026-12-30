@@ -378,6 +378,64 @@ describe('Wave 2 cross-system runtime adapters (background repairer, block raste
         });
         expect(fallback).toEqual(['译:Encoder', '译:Decoder']);
 
+        // 超过字符预算时拆分批处理；后续分片失败时保留已译分片，单条 fallback 对 UNTRANSLATED_RESPONSE / WRONG_LANGUAGE_RESPONSE / GLOSSARY_PLACEHOLDER_INVALID 优雅保留原文。
+        const longLabelA = 'A'.repeat(1_000);
+        const longLabelB = 'B'.repeat(1_000);
+        const longLabelC = 'C'.repeat(40);
+        const longLabelD = 'D'.repeat(20);
+        mocks.translateTextBatch.mockClear();
+        mocks.translateTextBatch
+            .mockResolvedValueOnce(['译长A'])
+            .mockRejectedValueOnce(new Error('chunk 2 failed'));
+        mocks.translateText.mockClear().mockImplementation(async (text: string) => {
+            if (text === longLabelB) throw Object.assign(new Error('echo'), {code: 'UNTRANSLATED_RESPONSE'});
+            if (text === longLabelC) throw Object.assign(new Error('wrong lang'), {code: 'WRONG_LANGUAGE_RESPONSE'});
+            throw Object.assign(new Error('placeholder'), {code: 'GLOSSARY_PLACEHOLDER_INVALID'});
+        });
+        const partialRecovered = await translatePdfFigureLabels([longLabelA, longLabelB, longLabelC, longLabelD], {
+            fileName: 'dense.pdf',
+            serviceOverride: 'freeTranslation',
+        });
+        expect(mocks.translateTextBatch).toHaveBeenCalledTimes(2);
+        expect(partialRecovered).toEqual(['译长A', longLabelB, longLabelC, longLabelD]);
+
+        // 单条 fallback 中止信号必须直接抛出，不得吞为原文。
+        const abortCtrl = new AbortController();
+        mocks.translateText.mockClear().mockImplementationOnce(async () => {
+            abortCtrl.abort();
+            throw Object.assign(new Error('echo'), {code: 'UNTRANSLATED_RESPONSE'});
+        });
+        await expect(translatePdfFigureLabels(['AbortLabel'], {
+            fileName: 'dense.pdf',
+            serviceOverride: 'openai',
+            signal: abortCtrl.signal,
+        })).rejects.toMatchObject({code: 'UNTRANSLATED_RESPONSE'});
+
+        // 批量分片中止信号直接抛出，且超过 16 条短标签按条数上限切分。
+        const batchAbortCtrl = new AbortController();
+        mocks.translateTextBatch.mockClear().mockImplementationOnce(async () => {
+            batchAbortCtrl.abort();
+            throw new Error('aborted batch');
+        });
+        await expect(translatePdfFigureLabels(['X1', 'X2'], {
+            fileName: 'dense.pdf',
+            serviceOverride: 'freeTranslation',
+            signal: batchAbortCtrl.signal,
+        })).rejects.toThrow('aborted batch');
+        const seventeen = Array.from({length: 17}, (_, i) => `L${i}`);
+        mocks.translateTextBatch.mockClear()
+            .mockResolvedValueOnce(seventeen.slice(0, 16).map(t => `译:${t}`))
+            .mockResolvedValueOnce([`译:${seventeen[16]}`]);
+        expect(await translatePdfFigureLabels(seventeen, {
+            fileName: 'dense.pdf',
+            serviceOverride: 'freeTranslation',
+        })).toEqual(seventeen.map(t => `译:${t}`));
+        expect(mocks.translateTextBatch).toHaveBeenCalledTimes(2);
+
+        // Microsoft 文档批量配置收敛为安全并发上限 <=2。
+        const {resolveDocumentBatchProfile} = await import('@/src/app/document-translation/runtime');
+        expect(resolveDocumentBatchProfile('microsoft', undefined, 5)).toEqual({items: 16, characters: 3_500, concurrency: 2});
+
         // createPdfFigureImagePorts 透传 sourceRotation 到 renderPdfFigureImage
         mocks.renderFigure.mockResolvedValue({image: 'data:image/png;base64,OK', width: 100, height: 100});
         const ports = createPdfFigureImagePorts();

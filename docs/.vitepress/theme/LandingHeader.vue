@@ -1,14 +1,29 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useData, withBase } from 'vitepress'
 
 const props = defineProps<{ en?: boolean; languageLink: string }>()
 const data = useData()
 const fallbackDark = ref(false)
 const mounted = ref(false)
+const scrolled = ref(false)
+
+function updateScrolled() {
+  if (typeof window === 'undefined') return
+  const next = window.scrollY > 12
+  if (scrolled.value !== next) scrolled.value = next
+}
 
 onMounted(() => {
   mounted.value = true
+  if (typeof window === 'undefined') return
+  updateScrolled()
+  window.addEventListener('scroll', updateScrolled, { passive: true })
+})
+
+onBeforeUnmount(() => {
+  if (typeof window === 'undefined') return
+  window.removeEventListener('scroll', updateScrolled)
 })
 
 const darkRef = computed({
@@ -27,7 +42,7 @@ const themeToggleLabel = computed(() => (props.en ? 'Dark mode' : '深色模式'
 </script>
 <template>
   <a class="bv-home-skip" href="#VPContent">{{ en ? 'Skip to content' : '跳到正文' }}</a>
-  <header class="bv-home-header">
+  <header class="bv-home-header" :class="{ 'is-scrolled': scrolled }">
     <nav :aria-label="en ? 'Main navigation' : '主导航'">
       <a
         class="bv-home-brand"

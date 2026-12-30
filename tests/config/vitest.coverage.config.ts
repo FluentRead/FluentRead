@@ -1709,6 +1709,7 @@ export default defineConfig({
                 'src/features/settings/ui/components/OptionsCommandPalette.vue',
                 'src/ui/components/stats/StatsDonutChart.vue',
                 'src/ui/components/stats/chartGeometry.ts',
+                'src/ui/components/FrMorphIcon.vue',
             ],
             exclude: ['**/*.d.ts'],
             thresholds: {

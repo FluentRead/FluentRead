@@ -27,5 +27,6 @@
   "uiCraft.stats.chartModeToggleAria": "推移グラフの表示形式を切り替え",
   "uiCraft.stats.donutTotal": "合計",
   "uiCraft.stats.serviceShareTitle": "サービス構成比",
-  "uiCraft.stats.serviceShareAria": "翻訳サービスごとの利用割合"
+  "uiCraft.stats.serviceShareAria": "翻訳サービスごとの利用割合",
+  "uiCraft.shareCard.themeFlexoki": "Flexoki 墨紙"
 }

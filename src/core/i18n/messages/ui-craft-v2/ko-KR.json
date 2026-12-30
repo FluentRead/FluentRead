@@ -27,5 +27,6 @@
   "uiCraft.stats.chartModeToggleAria": "추세 차트 보기 모드 전환",
   "uiCraft.stats.donutTotal": "합계",
   "uiCraft.stats.serviceShareTitle": "서비스 비중",
-  "uiCraft.stats.serviceShareAria": "번역 서비스별 사용 비중"
+  "uiCraft.stats.serviceShareAria": "번역 서비스별 사용 비중",
+  "uiCraft.shareCard.themeFlexoki": "Flexoki 먹종이"
 }

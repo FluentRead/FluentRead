@@ -107,6 +107,57 @@
   }
 }
 
+/* Pattern Craft 点阵背景纹理：16px 间距 1px 微点，克制营造编辑画布质感。 */
+.fr-pattern-dots {
+  background-image: radial-gradient(
+    circle,
+    var(--fr-pattern-dot-color, color-mix(in srgb, var(--fr-color-ink) 6%, transparent)) 1px,
+    transparent 1px
+  );
+  background-size: 16px 16px;
+}
+
+/* Pattern Craft 细线网格背景：24px 间距 1px 极轻辅助线，适合工作区与空态底纹。 */
+.fr-pattern-grid {
+  background-image:
+    linear-gradient(
+      to right,
+      var(--fr-pattern-grid-color, color-mix(in srgb, var(--fr-color-ink) 4%, transparent)) 1px,
+      transparent 1px
+    ),
+    linear-gradient(
+      to bottom,
+      var(--fr-pattern-grid-color, color-mix(in srgb, var(--fr-color-ink) 4%, transparent)) 1px,
+      transparent 1px
+    );
+  background-size: 24px 24px;
+}
+
+/* 触感按压反馈：仅驱动 GPU transform 轻缩放，不触发布局重排。 */
+.fr-tactile-press {
+  transition: transform var(--fr-duration-micro, 90ms) var(--fr-ease-out, cubic-bezier(0.23, 1, 0.32, 1));
+}
+
+.fr-tactile-press:active:not(:disabled) {
+  transform: scale(0.97);
+}
+
+/* 浮层源点入场动画：Emil Kowalski 风格微缩放淡入，仅使用 opacity + transform。 */
+.fr-popover-origin {
+  animation: fr-popover-origin-in var(--fr-duration-fast, 160ms) var(--fr-ease-spring, cubic-bezier(0.22, 1, 0.36, 1)) both;
+}
+
+@keyframes fr-popover-origin-in {
+  from {
+    opacity: 0;
+    transform: scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
 @media (any-pointer: coarse) {
   .fr-magic-card::before {
     display: none;
@@ -127,11 +178,16 @@
     backdrop-filter: none;
     -webkit-backdrop-filter: none;
   }
+  .fr-pattern-dots,
+  .fr-pattern-grid {
+    background-image: none;
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {
   .fr-magic-card,
-  .fr-magic-card::before {
+  .fr-magic-card::before,
+  .fr-tactile-press {
     transition: none;
   }
   .fr-magic-card::before,
@@ -139,17 +195,23 @@
     display: none;
     animation: none;
   }
-  .fr-stagger-item {
+  .fr-stagger-item,
+  .fr-popover-origin {
     animation: none;
     opacity: 1;
+    transform: none;
+  }
+  .fr-tactile-press:active:not(:disabled) {
     transform: none;
   }
 }
 
 :root[data-reduced-motion="true"] .fr-magic-card,
 :root[data-reduced-motion="true"] .fr-magic-card::before,
+:root[data-reduced-motion="true"] .fr-tactile-press,
 :host([data-reduced-motion="true"]) .fr-magic-card,
-:host([data-reduced-motion="true"]) .fr-magic-card::before {
+:host([data-reduced-motion="true"]) .fr-magic-card::before,
+:host([data-reduced-motion="true"]) .fr-tactile-press {
   transition: none;
 }
 
@@ -162,8 +224,15 @@
 }
 
 :root[data-reduced-motion="true"] .fr-stagger-item,
-:host([data-reduced-motion="true"]) .fr-stagger-item {
+:root[data-reduced-motion="true"] .fr-popover-origin,
+:host([data-reduced-motion="true"]) .fr-stagger-item,
+:host([data-reduced-motion="true"]) .fr-popover-origin {
   animation: none;
   opacity: 1;
+  transform: none;
+}
+
+:root[data-reduced-motion="true"] .fr-tactile-press:active:not(:disabled),
+:host([data-reduced-motion="true"]) .fr-tactile-press:active:not(:disabled) {
   transform: none;
 }

@@ -27,5 +27,6 @@
   "uiCraft.stats.chartModeToggleAria": "Changer le mode d'affichage du graphique",
   "uiCraft.stats.donutTotal": "Somme",
   "uiCraft.stats.serviceShareTitle": "Part par service",
-  "uiCraft.stats.serviceShareAria": "Répartition d'utilisation par service de traduction"
+  "uiCraft.stats.serviceShareAria": "Répartition d'utilisation par service de traduction",
+  "uiCraft.shareCard.themeFlexoki": "Encre Flexoki"
 }

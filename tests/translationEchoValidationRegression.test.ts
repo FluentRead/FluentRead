@@ -601,4 +601,22 @@ describe('编码乱码与污染译文守卫 (mojibake guard)', () => {
         // 源文本身包含同串时不误拒
         expect(isLikelyCorruptedMojibakeResponse(frenchGbkMojibake, frenchGbkMojibake)).toBe(false);
     });
+
+    it('exempts numbered bibliography entries and explicit citation markers from dominant foreign residue while rejecting real prose and mojibake', () => {
+        const bibOrigin = '[42] Yujia Qin, Shihao Liang, Yining Ye, and et al. Toolllm: Facilitating large language models to master 16000+ real-world apis. CoRR, abs/2307.16789, 2023.';
+        const bibResult = '[42] Yujia Qin、Shihao Liang、Yining Ye 等人。Toolllm：Facilitating large language models to master 16000+ real-world apis。CoRR, abs/2307.16789, 2023.';
+        expect(isClearlyWrongLanguageResponse(bibOrigin, bibResult, 'zh-Hans')).toBe(false);
+
+        const venueOrigin = 'Database diagnosis benchmark suite released as arXiv:2312.01454 covering real database anomaly events and evaluation metrics.';
+        const venueResult = '基准。Database diagnosis benchmark suite released as arXiv:2312.01454 covering real database anomaly events and evaluation metrics.';
+        expect(isClearlyWrongLanguageResponse(venueOrigin, venueResult, 'zh-Hans')).toBe(false);
+
+        // 参考文献遇到编码乱码仍须拒绝
+        expect(isClearlyWrongLanguageResponse(bibOrigin, '译文\uFFFD\uFFFD损坏', 'zh-Hans')).toBe(true);
+
+        // 普通英文正文（无编号文献/引文标记）仍严格拒绝
+        const proseOrigin = 'We observe that large language models can solve complex database anomaly diagnosis tasks across diverse production workloads when guided by structured prompts.';
+        const proseResult = '我们发现 large language models can solve complex database anomaly diagnosis tasks across diverse production workloads when guided by structured prompts.';
+        expect(isClearlyWrongLanguageResponse(proseOrigin, proseResult, 'zh-Hans')).toBe(true);
+    });
 });

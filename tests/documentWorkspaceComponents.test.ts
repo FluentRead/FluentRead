@@ -699,7 +699,7 @@ describe('WorkspaceTopbar.vue', () => {
         presetStatus: 'ready',
         presetService: 'OpenAI',
         presetLanguages: 'EN → ZH',
-        presetTooltip: 'OpenAI',
+        presetTooltip: 'OpenAI · gpt-5.4-mini · English → 简体中文',
         ctaState: state.ctaState,
         runState: state.runState,
         hasTranslation: state.hasTranslation,
@@ -763,7 +763,11 @@ describe('WorkspaceTopbar.vue', () => {
 
     await fx.click(fx.find('[data-testid="workspace-back-button"]'));
     await fx.click(fx.find('[data-testid="workspace-sidebar-toggle"]'));
-    await fx.click(fx.find('[data-testid="workspace-config-pill"]'));
+    const presetPill = fx.find('[data-testid="workspace-config-pill"]');
+    expect(presetPill.textContent).toContain('OpenAI');
+    expect(presetPill.textContent).toContain('EN → ZH');
+    expect(presetPill.getAttribute('title')).toBe('OpenAI · gpt-5.4-mini · English → 简体中文');
+    await fx.click(presetPill);
     await fx.click(fx.find('[data-testid="workspace-search-button"]'));
     for (const seg of fx.findAll('.fr-doc-segmented-item')) await fx.click(seg);
     expect(fx.find('.fr-doc-status-dot')?.getAttribute('class')).toContain('is-idle');

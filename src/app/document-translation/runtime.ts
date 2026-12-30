@@ -81,6 +81,9 @@ export function resolveDocumentBatchProfile(
     if (service === services.google) {
         return {items: 32, characters: 10_000, concurrency: Math.min(2, concurrency)};
     }
+    if (service === services.microsoft) {
+        return {items: 16, characters: 3_500, concurrency: Math.min(2, concurrency)};
+    }
     if (service === services.localTranslation) {
         return {items: 32, characters: 10_000, concurrency: 1};
     }
@@ -411,11 +414,36 @@ export function createPdfPageRecognizer(sourceLanguage: string): (input: PdfPage
 }
 
 const MAX_FIGURE_LABEL_BATCH = 16;
+const MAX_FIGURE_LABEL_CHARS = 1_800;
 const MAX_FIGURE_LABEL_CONCURRENCY = 4;
+
+function isSkippableFigureResponseError(error: unknown): boolean {
+    const code = (error as {code?: unknown} | null)?.code;
+    return code === 'UNTRANSLATED_RESPONSE' || code === 'WRONG_LANGUAGE_RESPONSE' || code === 'GLOSSARY_PLACEHOLDER_INVALID';
+}
+
+function buildFigureLabelChunks(texts: readonly string[]): number[][] {
+    const chunks: number[][] = [];
+    let current: number[] = [];
+    let chars = 0;
+    for (let index = 0; index < texts.length; index += 1) {
+        const len = texts[index].length;
+        if (current.length > 0 && (current.length >= MAX_FIGURE_LABEL_BATCH || chars + len > MAX_FIGURE_LABEL_CHARS)) {
+            chunks.push(current);
+            current = [];
+            chars = 0;
+        }
+        current.push(index);
+        chars += len;
+    }
+    if (current.length > 0) chunks.push(current);
+    return chunks;
+}
 
 /**
  * PDF 内嵌插图短标签专用翻译入口：沿用当前文档服务、模型与用户术语库，传入图题上下文与文件名，
- * 支持原生批量服务分片合批及其他服务的有界并发翻译，不启用文档级 CamelCase 代码字面量锁定。
+ * 支持原生批量服务按条数与字符预算分片合批及其他服务的有界并发翻译，单批失败仅降级该分片并保留已译结果，
+ * 单个标签返回 UNTRANSLATED_RESPONSE/WRONG_LANGUAGE_RESPONSE 时保留原文不中断整张插图。
  */
 export async function translatePdfFigureLabels(
     texts: readonly string[],
@@ -454,37 +482,45 @@ export async function translatePdfFigureLabels(
         || supportsNativeTranslationBatch(effectiveService)
         || supportsOnDeviceTranslationBatch(effectiveService)
     );
+    const results = new Array<string>(texts.length);
+    let pendingIndexes: number[];
     if (supportsBatch) {
-        const batched: string[] = [];
-        let batchFailed = false;
-        for (let offset = 0; offset < texts.length; offset += MAX_FIGURE_LABEL_BATCH) {
+        pendingIndexes = [];
+        for (const chunkIndexes of buildFigureLabelChunks(texts)) {
             options.signal?.throwIfAborted();
-            const chunk = texts.slice(offset, offset + MAX_FIGURE_LABEL_BATCH);
+            const chunkTexts = chunkIndexes.map(index => texts[index]);
             try {
-                const chunkTranslated = await translateTextBatch(chunk, context, requestOptions);
-                batched.push(...chunkTranslated);
+                const chunkTranslated = await translateTextBatch(chunkTexts, context, requestOptions);
+                for (let i = 0; i < chunkIndexes.length; i += 1) {
+                    results[chunkIndexes[i]] = chunkTranslated[i];
+                }
             } catch (error) {
                 if (options.signal?.aborted) throw error;
-                batchFailed = true;
-                break;
+                pendingIndexes.push(...chunkIndexes);
             }
         }
-        if (!batchFailed && batched.length === texts.length) return batched;
+        if (!pendingIndexes.length) return results;
+    } else {
+        pendingIndexes = texts.map((_, index) => index);
     }
-    const results = new Array<string>(texts.length);
-    let nextIndex = 0;
+    let nextPos = 0;
     let firstError: unknown;
     let hasError = false;
-    const workerCount = Math.min(MAX_FIGURE_LABEL_CONCURRENCY, texts.length);
+    const workerCount = Math.min(MAX_FIGURE_LABEL_CONCURRENCY, pendingIndexes.length);
     const workers = Array.from({length: workerCount}, async () => {
         while (!hasError) {
             options.signal?.throwIfAborted();
-            const index = nextIndex;
-            nextIndex += 1;
-            if (index >= texts.length) return;
+            const pos = nextPos;
+            nextPos += 1;
+            if (pos >= pendingIndexes.length) return;
+            const index = pendingIndexes[pos];
             try {
                 results[index] = await translateText(texts[index], context, requestOptions);
             } catch (error) {
+                if (!options.signal?.aborted && isSkippableFigureResponseError(error)) {
+                    results[index] = texts[index];
+                    continue;
+                }
                 if (!hasError) {
                     hasError = true;
                     firstError = error;

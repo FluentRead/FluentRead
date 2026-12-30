@@ -2923,4 +2923,56 @@ describe('Wave 1 document streaming, bisection, discourse concurrency, priority,
         echoCtrl.abort();
         await expect(waitAbortTask).rejects.toMatchObject({name: 'AbortError'});
     });
+
+    it('keeps original text instead of aborting the whole document when a bibliography or edge segment triggers WRONG_LANGUAGE_RESPONSE', async () => {
+        const wrongLangError = Object.assign(new Error('wrong language'), {code: 'WRONG_LANGUAGE_RESPONSE'});
+        const txBatch = createDocumentSegmentTranslator({
+            waitUntilReady: mocks.waitUntilReady,
+            getDefaultService: () => 'microsoft',
+            supportsBatch: () => true,
+            translateText: vi.fn(async (text: string) => {
+                if (text.includes('Toolllm')) throw wrongLangError;
+                return `译:${text}`;
+            }),
+            translateTextBatch: vi.fn(async () => { throw wrongLangError; }),
+        });
+        const batchOut = await txBatch([
+            {id: 0, source: 'Normal sentence one.'},
+            {id: 1, source: '[42] Yujia Qin et al. Toolllm. 2023.'},
+            {id: 2, source: 'Normal sentence two.'},
+        ], {
+            fileName: 'paper.pdf',
+            retryBackoff: {maxWaitMs: 60_000, sleep: async () => { throw new Error('must not retry WRONG_LANGUAGE_RESPONSE'); }},
+        });
+        expect(batchOut).toEqual([
+            '译:Normal sentence one.',
+            '[42] Yujia Qin et al. Toolllm. 2023.',
+            '译:Normal sentence two.',
+        ]);
+
+        // Also cover single-item batch (single=true) and sequential non-batch mode
+        const singleBatchOut = await txBatch([
+            {id: 0, source: '[42] Yujia Qin et al. Toolllm. 2023.'},
+        ], {fileName: 'single.pdf', batchLimits: {items: 1}});
+        expect(singleBatchOut).toEqual(['[42] Yujia Qin et al. Toolllm. 2023.']);
+
+        const txSeq = createDocumentSegmentTranslator({
+            waitUntilReady: mocks.waitUntilReady,
+            getDefaultService: () => 'openai',
+            supportsBatch: () => false,
+            translateText: vi.fn(async (text: string) => {
+                if (text.includes('Toolllm')) throw wrongLangError;
+                return `译:${text}`;
+            }),
+            translateTextBatch: vi.fn(),
+        });
+        const seqOut = await txSeq([
+            {id: 0, source: '[42] Yujia Qin et al. Toolllm. 2023.'},
+            {id: 1, source: 'After reference.'},
+        ], {fileName: 'seq.pdf'});
+        expect(seqOut).toEqual([
+            '[42] Yujia Qin et al. Toolllm. 2023.',
+            '译:After reference.',
+        ]);
+    });
 });

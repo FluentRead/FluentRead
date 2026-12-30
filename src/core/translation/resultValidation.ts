@@ -309,6 +309,15 @@ function hasAtLeastKanaChars(value: string, minimum: number): boolean {
     return false;
 }
 
+const NUMBERED_BIBLIOGRAPHY_ENTRY = /^\[\d+\]\s+\S[\s\S]*\b(?:19|20)\d{2}\b/u;
+const BIBLIOGRAPHY_VENUE_MARKER = /\b(?:CoRR,\s*abs\/\d{4}\.\d+|arXiv:\s*\d{4}\.\d+|doi:\s*10\.\d{4,9}\/|In\s+Proceedings\s+of\s+the\b|IEEE\s+Trans\.|ACM\s+Trans\.)/iu;
+
+/** 识别带年份的编号参考文献或显式引文标记条目，避免其合法保留英文作者与篇名被误判为错语种正文。 */
+function isAcademicReferenceEntry(text: string): boolean {
+    const trimmed = text.trim();
+    return NUMBERED_BIBLIOGRAPHY_ENTRY.test(trimmed) || BIBLIOGRAPHY_VENUE_MARKER.test(trimmed);
+}
+
 /** 原文归属必须可信，且引文之外仍有大量外语正文；比例不能独立作为错语种依据。 */
 function hasDominantForeignResidue(
     origin: string,
@@ -317,6 +326,7 @@ function hasDominantForeignResidue(
     getOriginLanguage: () => ReturnType<typeof identifyTextLanguage>,
 ): boolean {
     if (!hasAtLeastForeignResidueChars(result, 60)) return false;
+    if (isAcademicReferenceEntry(origin)) return false;
     const translated = residueDetectionCopy(outsideQuotedText(result));
     const han = (translated.match(/\p{Script=Han}/gu) ?? []).length;
     const arabic = (translated.match(/\p{Script=Arabic}/gu) ?? []).length;

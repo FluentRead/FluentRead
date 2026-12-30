@@ -31,8 +31,8 @@
       :can-compare="canCompare"
       :config-open="configPopoverOpen"
       :preset-status="presetStatus"
-      :preset-service="presetServiceDisplay"
-      :preset-languages="presetLanguageDisplay"
+      :preset-service="presetServiceCompact"
+      :preset-languages="presetLanguageCompact"
       :preset-tooltip="presetTooltip"
       :cta-state="ctaState"
       :run-state="runState"
@@ -881,6 +881,7 @@
 
 <script setup lang="ts">
 import {computed, defineAsyncComponent, defineComponent, h, markRaw, nextTick, onMounted, onUnmounted, ref, shallowRef, toRaw, watch, type PropType} from 'vue';
+import {normalizeLanguageCode} from '@/src/core/language/codes';
 import {
   buildDelimitedGrid,
   buildDocxOutline,
@@ -1302,16 +1303,60 @@ const localizedDialogTargetOptions = computed(() => mapLanguageOptions(options.t
 const presetStatus = computed<'ready' | 'warning' | 'paused'>(() =>
   !props.config.on ? 'paused' : credentialWarning.value ? 'warning' : 'ready',
 );
-const presetServiceDisplay = computed(() => {
-  const service = serviceOptions.value.find(item => item.value === effectiveDocumentService.value)?.label
-    || unavailableDocumentServiceLabel.value
-    || effectiveDocumentService.value;
-  return documentUsesModel.value && selectedDocumentModel.value ? `${service} · ${selectedDocumentModel.value}` : service;
-});
+const COMPACT_LANG_ZH_CN: Record<string, string> = {
+  'zh-hans': '简中',
+  'zh-cn': '简中',
+  zh: '简中',
+  'zh-hant': '繁中',
+  'zh-tw': '繁中',
+  'zh-hk': '繁中',
+  en: '英',
+  ja: '日',
+  ko: '韩',
+  fr: '法',
+  de: '德',
+  es: '西',
+  ru: '俄',
+};
+const COMPACT_LANG_ZH_TW: Record<string, string> = {
+  ...COMPACT_LANG_ZH_CN,
+  'zh-hans': '簡中',
+  'zh-cn': '簡中',
+  zh: '簡中',
+  ko: '韓',
+};
+function formatCompactLanguageTag(raw: string, uiLang: string): string {
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed.toLowerCase() === 'auto') return '';
+  const normalized = normalizeLanguageCode(trimmed) || trimmed;
+  const lower = normalized.toLowerCase();
+  const base = lower.split('-')[0] || lower;
+  if (uiLang.toLowerCase().startsWith('zh')) {
+    const table = /^zh-(?:tw|hk|hant)/iu.test(uiLang) ? COMPACT_LANG_ZH_TW : COMPACT_LANG_ZH_CN;
+    return table[lower] || table[base] || base.toUpperCase();
+  }
+  if (lower === 'zh-hans' || lower === 'zh-cn' || lower === 'zh') return 'ZH';
+  if (lower === 'zh-hant' || lower === 'zh-tw' || lower === 'zh-hk') return 'ZH-TW';
+  return base.toUpperCase();
+}
+const presetServiceCompact = computed(() =>
+  serviceOptions.value.find(item => item.value === effectiveDocumentService.value)?.label
+  || unavailableDocumentServiceLabel.value
+  || effectiveDocumentService.value,
+);
+const presetServiceDisplay = computed(() =>
+  documentUsesModel.value && selectedDocumentModel.value ? `${presetServiceCompact.value} · ${selectedDocumentModel.value}` : presetServiceCompact.value,
+);
 const presetLanguageDisplay = computed(() => {
   const fromOpt = options.from.find(item => item.value === props.config.from);
   const toOpt = options.to.find(item => item.value === props.config.to);
   return `${fromOpt ? translateLegacy(fromOpt.label) : props.config.from} → ${toOpt ? translateLegacy(toOpt.label) : props.config.to}`;
+});
+const presetLanguageCompact = computed(() => {
+  const isZh = language.value.toLowerCase().startsWith('zh');
+  const target = formatCompactLanguageTag(props.config.to, language.value) || (isZh ? '自动' : 'AUTO');
+  const source = formatCompactLanguageTag(props.config.from, language.value);
+  return source ? `${source} → ${target}` : `→ ${target}`;
 });
 const presetTooltip = computed(() => `${presetServiceDisplay.value} · ${presetLanguageDisplay.value}`);
 

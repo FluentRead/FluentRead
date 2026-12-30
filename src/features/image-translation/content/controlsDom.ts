@@ -80,6 +80,7 @@ export interface ControlsRuntimeState {
     hovered: boolean;
     focused: boolean;
     hasLines: boolean;
+    articleMode: boolean;
     phase: ImageControlPhase;
     retainedReading: boolean;
     sourceMessage: string;

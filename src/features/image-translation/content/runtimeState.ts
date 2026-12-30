@@ -14,6 +14,8 @@ import {buildGlossaryRevision} from '@/src/core/glossary';
 import {normalizeUiLanguage, translate} from '@/src/core/i18n';
 import {normalizeLanguageCode} from '@/src/core/language/codes';
 import type {OcrLine} from '@/src/features/image-translation/core';
+import type {ImageParagraphSemanticRole} from '../core/sceneIr';
+import {isArticleReaderLines} from './textReader';
 import type {ImagePresentation} from './presentation';
 import {isNativeModal, type PreviewImageSource} from './imagePreview';
 import type {createImageControls, ImageControlPhase, ImageSettingsSection} from './controls';
@@ -46,6 +48,7 @@ export type TranslatedSurface = HTMLImageElement | HTMLCanvasElement;
 export type ImageTranslationLine = OcrLine & {
     backgroundColor: string;
     sourceText?: string;
+    role?: ImageParagraphSemanticRole;
     renderSkipped?: true;
     numericUncertain?: true;
     translationFailed?: true;
@@ -451,9 +454,11 @@ export function translatedImageMessage(state: ImageTranslationState, hasRendered
 }
 
 export function setImageReaderLines(state: ImageTranslationState): void {
+    const articleMode = !state.manga && isArticleReaderLines(state.lines);
     state.controls.setLines(state.lines, {
         source: normalizeLanguageCode(state.manga ? mangaSourceLanguage() : config.from),
         target: normalizeLanguageCode(config.to),
+        ...(articleMode ? {articleMode: true} : {}),
     });
 }
 

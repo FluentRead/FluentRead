@@ -12,7 +12,7 @@ function event(target: Element, type = 'click', trusted = true, key = '') {
     target.dispatchEvent(value);
     return value;
 }
-const compare = () => reader.element.querySelector('header button')!;
+const compare = () => reader.element.querySelector<HTMLButtonElement>('.fr-image-reader-compare')!;
 const copy = () => reader.element.querySelector('footer button')!;
 const body = () => reader.element.querySelector('.fr-image-reader-body')!;
 const feedback = () => reader.element.querySelector('[role=status]')!;
@@ -191,7 +191,7 @@ describe('图片文字独立阅读面板', () => {
         event(body(),'keydown',true,'Enter');expect(reader.element.hidden).toBe(false);
         expect(event(body(),'keydown',true,'Escape').defaultPrevented).toBe(true);
         expect(reader.element.hidden).toBe(true);expect(onClose).toHaveBeenCalledOnce();
-        reader.open();event(reader.element.querySelectorAll('header button')[1]);
+        reader.open();event(reader.element.querySelector('.fr-image-reader-close')!);
         expect(onClose).toHaveBeenCalledTimes(2);
     });
     it.each([
@@ -219,7 +219,7 @@ describe('图片文字独立阅读面板', () => {
             node.addEventListener=((type:string,callback:EventListener,options?:any)=>{if(type==='click')callbacks.push(callback);add(type,callback,options);}) as typeof node.addEventListener;
             return node;
         });
-        reader=createImageTextReader(text=>text,onClose);const target=reader.element.querySelector('header button')!;
+        reader=createImageTextReader(text=>text,onClose);const target=reader.element.querySelector('.fr-image-reader-compare')!;
         reader.dispose();callbacks[0]({isTrusted:true,target,stopPropagation:vi.fn()} as unknown as Event);
         expect(target.getAttribute('aria-pressed')).toBe('false');expect(onClose).not.toHaveBeenCalled();
     });
@@ -269,5 +269,118 @@ describe('图片文字半成功失败段落标注', () => {
         language = 'en';
         reader.refreshLanguage();
         expect(note.textContent).toBe('This segment failed to translate; original kept');
+    });
+});
+
+describe('文章阅读模式、字号调节、安全令牌高亮与智能复制', () => {
+    it('enables article layout mode with role attributes, safe inline token code elements, XSS safety, font scale controls, and smart copy', async () => {
+        const writeText = vi.fn().mockResolvedValue(undefined);
+        Object.assign(navigator, {clipboard: {writeText}});
+        reader = createImageTextReader(text => text, vi.fn());
+        document.body.append(reader.element);
+        reader.setLines([
+            {text: 'r/ios • 2 天前', sourceText: 'r/ios • 2d ago', role: 'metadata'},
+            {text: '讨论', sourceText: 'Discussion', role: 'badge'},
+            {text: 'AirPods 存储问题', sourceText: 'AirPods storage bug', role: 'title'},
+            {text: '排查过程', sourceText: 'Investigation', role: 'heading'},
+            {
+                text: '路径 /private/var/db/assets 和 https://mesu.apple.com/a/b.xml 以及 r/ios 与 u/test <script>alert(1)</script> 末尾。',
+                sourceText: 'Path /private/var/db/assets at https://mesu.apple.com/a/b.xml by r/ios and u/test <script>alert(1)</script> end.',
+                role: 'body',
+            },
+            {text: '截至今天依然错误。', sourceText: 'Still wrong today.', role: 'inline-continuation'},
+        ], {source: 'en', target: 'zh-CN'});
+        reader.open();
+
+        expect(reader.element.dataset.layout).toBe('article');
+        expect(reader.element.dataset.fontScale).toBe('md');
+        const fontGroup = reader.element.querySelector<HTMLElement>('.fr-image-reader-font-controls')!;
+        expect(fontGroup.hidden).toBe(false);
+        const [fontDown, fontUp] = Array.from(fontGroup.querySelectorAll<HTMLButtonElement>('button'));
+        expect(fontDown.disabled).toBe(false);
+        expect(fontUp.disabled).toBe(false);
+        expect(fontDown.getAttribute('aria-label')).toBe('减小文字面板字号');
+        expect(fontUp.getAttribute('aria-label')).toBe('增大文字面板字号');
+
+        // Step down to sm (disables A-) and guard extra click at lower bound.
+        event(fontDown);
+        expect(reader.element.dataset.fontScale).toBe('sm');
+        expect(fontDown.disabled).toBe(true);
+        event(fontDown);
+        expect(reader.element.dataset.fontScale).toBe('sm');
+
+        // Step up through md to lg (disables A+) and guard extra click at upper bound.
+        event(fontUp);
+        expect(reader.element.dataset.fontScale).toBe('md');
+        event(fontUp);
+        expect(reader.element.dataset.fontScale).toBe('lg');
+        expect(fontUp.disabled).toBe(true);
+        event(fontUp);
+        expect(reader.element.dataset.fontScale).toBe('lg');
+
+        // Check role attributes and safe token highlighting with zero XSS elements.
+        const articles = Array.from(reader.element.querySelectorAll('article'));
+        expect(articles.map(a => a.dataset.role)).toEqual(['metadata', 'badge', 'title', 'heading', 'body', 'inline-continuation']);
+        expect(reader.element.querySelector('script')).toBeNull();
+        const tokens = Array.from(articles[4].querySelectorAll('code.fr-image-reader-token')).map(el => el.textContent);
+        expect(tokens).toEqual(['/private/var/db/assets', 'https://mesu.apple.com/a/b.xml', 'r/ios', 'u/test']);
+
+        // Smart copy prefixes title (#) and heading (##) in translation-only mode.
+        event(reader.element.querySelector('.fr-image-reader-copy')!);
+        await Promise.resolve();
+        expect(writeText).toHaveBeenLastCalledWith([
+            'r/ios • 2 天前',
+            '讨论',
+            '# AirPods 存储问题',
+            '## 排查过程',
+            '路径 /private/var/db/assets 和 https://mesu.apple.com/a/b.xml 以及 r/ios 与 u/test <script>alert(1)</script> 末尾。',
+            '截至今天依然错误。',
+        ].join('\n\n'));
+
+        // In compare mode, source tokens are also safely highlighted and copy omits markdown headings.
+        event(compare());
+        expect(reader.element.querySelectorAll('pre.fr-image-reader-source code.fr-image-reader-token').length).toBeGreaterThanOrEqual(4);
+        event(reader.element.querySelector('.fr-image-reader-copy')!);
+        await Promise.resolve();
+        expect(writeText.mock.calls.at(-1)![0]).not.toContain('# AirPods 存储问题');
+        expect(writeText.mock.calls.at(-1)![0]).toContain('AirPods storage bug\nAirPods 存储问题');
+
+        // Switching to non-article lines hides font controls and removes data-layout.
+        reader.setLines([{text: '你好', sourceText: 'Hello'}], {source: 'en', target: 'zh-CN'});
+        expect(reader.element.dataset.layout).toBeUndefined();
+        expect(fontGroup.hidden).toBe(true);
+
+        // Explicit articleMode: true with untokenized text / trailing token / empty text exercises all highlight branches.
+        reader.setLines([
+            {text: 'plain sentence without tokens'},
+            {text: ''},
+            {text: 'see https://example.com/end'},
+            {text: 'prefix r/ios'},
+        ], {source: 'en', target: 'zh-CN', articleMode: true});
+        expect(reader.element.dataset.layout).toBe('article');
+        expect(reader.element.querySelectorAll('article[data-role]').length).toBe(0);
+        expect(Array.from(reader.element.querySelectorAll('code.fr-image-reader-token')).map(el => el.textContent))
+            .toEqual(['https://example.com/end', 'r/ios']);
+    });
+
+    it('keeps translated controls visible in 1-click for article mode without hovering', async () => {
+        const {createImageControls} = await import('@/src/features/image-translation/content/controls');
+        const controls = createImageControls({onAction: vi.fn(), onPrepare: vi.fn()});
+        document.body.append(controls.element, controls.feedback);
+        controls.setHovered(false);
+        controls.setLines([
+            {text: '标题', sourceText: 'Title', role: 'title'},
+            {text: '第一段', sourceText: 'Para 1', role: 'body'},
+            {text: '第二段', sourceText: 'Para 2', role: 'body'},
+        ], {source: 'en', target: 'zh-CN'});
+        controls.update('translated', '已翻译 · 点击恢复原图');
+        expect(controls.element.dataset.articleMode).toBe('true');
+        expect(controls.element.hidden).toBe(false);
+        expect(controls.element.querySelector<HTMLButtonElement>('.fr-image-inspect')!.hidden).toBe(false);
+
+        controls.setLines([]);
+        expect(controls.element.dataset.articleMode).toBe('false');
+        expect(controls.element.hidden).toBe(true);
+        controls.dispose();
     });
 });

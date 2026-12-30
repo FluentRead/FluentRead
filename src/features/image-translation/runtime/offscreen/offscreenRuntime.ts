@@ -1287,14 +1287,20 @@ async function prepareNormalWebTranslatedImage(
     throwIfImageOperationAborted(signal);
     const selected = candidates.filter(candidate => !skipped.has(candidate.index));
     const translatedLines = selected.map(candidate => candidate.translated);
-    const readingLines: OffscreenImageTranslationLine[] = lines.flatMap((line, index) => line.guardOnly ? [] : [{
-        ...line,
-        sourceText: line.text,
-        text: translations[index]?.trim() || line.text,
-        backgroundColor: 'transparent',
-        ...(skipped.has(index) ? {renderSkipped: true as const} : {}),
-        ...(failedLineIndexes?.has(index) ? {translationFailed: true as const} : {}),
-    }]);
+    const {paragraphByRegion} = webContext;
+    const readingLines: OffscreenImageTranslationLine[] = lines.flatMap((line, index) => {
+        if (line.guardOnly) return [];
+        const role = paragraphByRegion.get(line)?.semanticRole;
+        return [{
+            ...line,
+            sourceText: line.text,
+            text: translations[index]?.trim() || line.text,
+            backgroundColor: 'transparent',
+            ...(role ? {role} : {}),
+            ...(skipped.has(index) ? {renderSkipped: true as const} : {}),
+            ...(failedLineIndexes?.has(index) ? {translationFailed: true as const} : {}),
+        }];
+    });
 
     if (translatedLines.length === 0) {
         return {
@@ -1311,7 +1317,7 @@ async function prepareNormalWebTranslatedImage(
     }
 
     const {canvas, context, sourcePixels} = webContext.captured;
-    const {layoutIr, paragraphByRegion, glyphsByRegion} = webContext;
+    const {layoutIr, glyphsByRegion} = webContext;
     try {
         const translatedToOriginal = new Map(selected.map(c => [c.translated, c.original]));
         const protection = planAlphaProtection(sourcePixels.data, width, height, translatedLines, {

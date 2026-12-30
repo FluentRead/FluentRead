@@ -1128,7 +1128,7 @@ describe('图片结果面板所有权', () => {
         const inspect=ui.element.querySelectorAll<HTMLButtonElement>('.fr-image-actions button')[2];
         click(inspect);expect(ui.reader.hidden).toBe(false);
         ui.hideReader();expect(ui.reader.hidden).toBe(true);expect(inspect.getAttribute('aria-expanded')).toBe('false');
-        click(inspect);click(ui.reader.querySelectorAll('header button')[1]);
+        click(inspect);click(ui.reader.querySelector('.fr-image-reader-close')!);
         expect(ui.reader.hidden).toBe(true);expect(inspect.getAttribute('aria-expanded')).toBe('false');
         ui.dispose();
     });
@@ -1250,7 +1250,7 @@ describe('普通图片提示入口的焦点与恢复', () => {
     });
     it('打开时焦点已在外部控件，不抢走焦点；关闭时也不抢回入口',()=>{
         const f=fixture();f.setActive(f.outside);f.click(f.warning,1);expect(f.ui.reader.hidden).toBe(false);expect(f.active()).toBe(f.outside);expect(f.readerFocus).not.toHaveBeenCalled();
-        f.click(f.ui.reader.querySelectorAll('header button')[1]);expect(f.ui.reader.hidden).toBe(true);expect(f.active()).toBe(f.outside);expect(f.warningFocus).not.toHaveBeenCalled();expect(f.inspectFocus).not.toHaveBeenCalled();f.ui.dispose();
+        f.click(f.ui.reader.querySelector('.fr-image-reader-close')!);expect(f.ui.reader.hidden).toBe(true);expect(f.active()).toBe(f.outside);expect(f.warningFocus).not.toHaveBeenCalled();expect(f.inspectFocus).not.toHaveBeenCalled();f.ui.dispose();
     });
     it('工具栏文字入口打开后关闭时归还到该入口',()=>{
         const f=fixture();f.ui.setHovered(true);f.setActive(f.inspect);f.click(f.inspect);
@@ -1263,14 +1263,14 @@ describe('普通图片提示入口的焦点与恢复', () => {
     });
     it('焦点离开阅读器后关闭不抢回；入口移除后归还同一结果的可见文字按钮',()=>{
         const f=fixture();f.setActive(f.warning);f.click(f.warning);expect(f.active()).toBe(f.ui.reader);f.setActive(f.outside);
-        f.click(f.ui.reader.querySelectorAll('header button')[1]);expect(f.active()).toBe(f.outside);expect(f.warningFocus).not.toHaveBeenCalled();
+        f.click(f.ui.reader.querySelector('.fr-image-reader-close')!);expect(f.active()).toBe(f.outside);expect(f.warningFocus).not.toHaveBeenCalled();
         f.setActive(f.warning);f.click(f.warning);f.warning.remove();f.key(f.ui.reader,'Escape');expect(f.warningFocus).not.toHaveBeenCalled();expect(f.inspectFocus).toHaveBeenCalledOnce();expect(f.active()).toBe(f.inspect);expect(f.ui.element.hidden).toBe(false);f.ui.dispose();
     });
     it.each(['pointer','keyboard'] as const)('原警示隐藏后 %s 关闭，焦点退回可见文字入口且保留到离开',kind=>{
         const f=fixture();f.setActive(f.warning);f.click(f.warning,1);
         f.ui.update('translated','已识别文字，原图未改动');
         expect(f.warning.isConnected).toBe(false);
-        if(kind==='pointer')f.click(f.ui.reader.querySelectorAll('header button')[1]);else f.key(f.ui.reader,'Escape');
+        if(kind==='pointer')f.click(f.ui.reader.querySelector('.fr-image-reader-close')!);else f.key(f.ui.reader,'Escape');
         expect(f.active()).toBe(f.inspect);expect(f.inspectFocus).toHaveBeenCalledOnce();expect(f.ui.element.hidden).toBe(false);
         const blur=new f.window.Event('focusout',{bubbles:true});Object.defineProperty(blur,'relatedTarget',{value:f.outside});f.setActive(f.outside);f.inspect.dispatchEvent(blur);
         expect(f.ui.element.hidden).toBe(true);f.ui.dispose();
@@ -1284,7 +1284,7 @@ describe('普通图片提示入口的焦点与恢复', () => {
             f.setActive(f.inspect);f.inspect.dispatchEvent(new f.window.Event('focusin',{bubbles:true}));
             if(f.ui.element.hidden)f.setActive(f.document.body);
         });
-        f.click(f.ui.reader.querySelectorAll('header button')[1],1);
+        f.click(f.ui.reader.querySelector('.fr-image-reader-close')!,1);
         expect(f.active()).toBe(f.inspect);expect(f.ui.element.hidden).toBe(false);expect(f.inspectFocus).toHaveBeenCalledOnce();f.ui.dispose();
     });
     it.each(['empty','removed','hidden'] as const)('不存在可用的同结果入口时不把焦点交给隐藏或断开的元素：%s',state=>{
@@ -1320,7 +1320,7 @@ describe('图片文字面板 Shadow DOM 焦点边界',()=>{
     });
     it('提示打开前或阅读中焦点已转到宿主其他控件，不主动转移或归还',()=>{
         const f=fixture();f.setFocus(f.external,null);f.click(f.warning);expect(f.readerFocus).not.toHaveBeenCalled();expect(f.docActive()).toBe(f.external);
-        f.click(f.ui.reader.querySelectorAll('header button')[1]);expect(f.docActive()).toBe(f.external);expect(f.warningFocus).not.toHaveBeenCalled();f.ui.dispose();
+        f.click(f.ui.reader.querySelector('.fr-image-reader-close')!);expect(f.docActive()).toBe(f.external);expect(f.warningFocus).not.toHaveBeenCalled();f.ui.dispose();
     });
     it('封闭根仍保留内部活动值，但Document焦点已在外部时关闭也不归还',()=>{
         const f=fixture();f.click(f.warning);expect(f.shadowActive()).toBe(f.ui.reader);

@@ -1633,6 +1633,7 @@ export default defineConfig({
                 'src/features/image-translation/layout/pageGlyphDecomposition.ts',
                 'src/features/image-translation/layout/pageLayoutTree.ts',
                 'src/features/image-translation/layout/pageAlignment.ts',
+                'src/features/image-translation/layout/articleLayout.ts',
                 'src/features/image-translation/inpainting/alphaProtection.ts',
                 'src/features/image-translation/inpainting/neuralLama.ts',
                 'src/features/image-translation/inpainting/strokeRepair.ts',

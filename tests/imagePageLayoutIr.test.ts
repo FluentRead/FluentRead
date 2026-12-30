@@ -553,6 +553,15 @@ describe('pageLayoutTree stitching, dividers, XY-Cut, grouping, and perturbation
             lines: [],
             paragraphs: [],
             columns: [],
+            articleLayout: {
+                isArticle: false,
+                dominantColumnId: -1,
+                columnLeftX: 0,
+                columnRightX: 0,
+                bodyParagraphIds: [],
+                bodyXHeight: 0,
+                bodyBaselinePitch: 0,
+            },
         });
         expect(snapNormalizedBoxesToInk(canvas.data, 100, 100, [])).toEqual([]);
     });

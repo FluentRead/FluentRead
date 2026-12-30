@@ -16,6 +16,7 @@ import type {
 } from '../core/sceneIr';
 import {
     analyzePageGlyphs,
+    detectFilledBadgeContainer,
     distanceToBackgroundModel,
     getRgbContrast,
     getRgbLuminance,
@@ -24,6 +25,7 @@ import {
     type LayoutLineInput,
 } from './pageGlyphDecomposition';
 import {inferPageAlignments} from './pageAlignment';
+import {analyzeArticleLayout} from './articleLayout';
 
 interface StitchedLine {
     readonly text: string;
@@ -39,11 +41,32 @@ interface StitchedLine {
     readonly inkColor: ImageRgb;
     readonly fontWeight: ImageFontWeight;
     readonly fontStyle: ImageFontStyle;
+    readonly containerBox?: ImageBox;
+    readonly isBadgeContainer?: boolean;
     readonly preserveSource?: boolean;
     readonly isLogoOrIcon?: boolean;
     readonly vertical?: boolean;
     readonly quarterTurn?: boolean;
     readonly guardOnly?: boolean;
+}
+
+const METADATA_HANDLE_PREFIX_RE = /^(?:r\/|u\/|@)\S/iu;
+const METADATA_RELATIVE_TIME_SEP_RE = /[•·|]\s*\d+\s*(?:[smhdwy]|(?:min|hr|day|wk|mo|yr)s?)\s*ago\b/iu;
+const METADATA_TRAILING_HANDLE_OR_TIME_RE = /(?:(?:r\/|u\/|@)[\w.-]+|\d+\s*(?:[smhdwy]|(?:min|hr|day|wk|mo|yr)s?)\s*ago)$/iu;
+
+function sharesSameContainer(a: ImageBox | undefined, b: ImageBox | undefined): boolean {
+    return Boolean(a && b && a.x0 < b.x1 && a.x1 > b.x0 && a.y0 < b.y1 && a.y1 > b.y0);
+}
+
+function isMetadataRowText(text: string): boolean {
+    const trimmed = text.trim();
+    return METADATA_HANDLE_PREFIX_RE.test(trimmed) || METADATA_RELATIVE_TIME_SEP_RE.test(trimmed);
+}
+
+function isMetadataRowBoundary(prev: StitchedLine, cand: StitchedLine, columnWidth: number): boolean {
+    if (isMetadataRowText(prev.text) || isMetadataRowText(cand.text)) return true;
+    const prevW = prev.tightBox.x1 - prev.tightBox.x0;
+    return prevW < columnWidth * 0.55 && METADATA_TRAILING_HANDLE_OR_TIME_RE.test(prev.text.trim());
 }
 
 const isNonMergeable = (line: StitchedLine): boolean =>
@@ -266,6 +289,8 @@ function stitchHorizontalLines(
         inkColor: g.inkColor,
         fontWeight: g.fontWeight,
         fontStyle: g.fontStyle,
+        ...(g.containerBox ? {containerBox: {...g.containerBox}} : {}),
+        ...(g.isBadgeContainer ? {isBadgeContainer: true} : {}),
         ...(g.preserveSource ? {preserveSource: true} : {}),
         ...(g.isLogoOrIcon ? {isLogoOrIcon: true} : {}),
         ...(g.vertical ? {vertical: true} : {}),
@@ -285,6 +310,12 @@ function stitchHorizontalLines(
             if (used[j] || isNonMergeable(merged)) continue;
             const nxt = ordered[j];
             if (isNonMergeable(nxt)) continue;
+            if (
+                (merged.isBadgeContainer || nxt.isBadgeContainer)
+                && !(merged.isBadgeContainer && nxt.isBadgeContainer && sharesSameContainer(merged.containerBox, nxt.containerBox))
+            ) {
+                continue;
+            }
             const minH = Math.min(merged.tightBox.y1 - merged.tightBox.y0, nxt.tightBox.y1 - nxt.tightBox.y0);
             const vOv = Math.min(merged.tightBox.y1, nxt.tightBox.y1) - Math.max(merged.tightBox.y0, nxt.tightBox.y0);
             const [left, right] = merged.tightBox.x0 <= nxt.tightBox.x0 ? [merged, nxt] : [nxt, merged];
@@ -317,8 +348,24 @@ function stitchHorizontalLines(
                     capHeight: Math.round((left.capHeight + right.capHeight) / 2),
                     baselineY: Math.round((left.baselineY + right.baselineY) / 2),
                     ...(left.secondaryBg || right.secondaryBg ? {secondaryBg: left.secondaryBg ?? right.secondaryBg} : {}),
+                    ...(merged.isBadgeContainer && nxt.isBadgeContainer && merged.containerBox && nxt.containerBox
+                        ? {containerBox: unionBox(merged.containerBox, nxt.containerBox), isBadgeContainer: true}
+                        : {}),
                     ...(left.isLogoOrIcon || right.isLogoOrIcon ? {isLogoOrIcon: true} : {}),
                 };
+            }
+        }
+        if (!merged.isBadgeContainer && merged.lineIds.length > 1 && !isNonMergeable(merged)) {
+            const containerBox = detectFilledBadgeContainer(
+                pixels,
+                width,
+                height,
+                merged.tightBox,
+                merged.primaryBg,
+                merged.secondaryBg,
+            );
+            if (containerBox) {
+                merged = {...merged, containerBox, isBadgeContainer: true};
             }
         }
         stitched.push(merged);
@@ -439,6 +486,8 @@ function groupColumnParagraphs(
     guardItems: readonly StitchedLine[],
 ): LayoutParagraph[] {
     const ordered = [...items].sort((a, b) => a.tightBox.y0 - b.tightBox.y0 || a.tightBox.x0 - b.tightBox.x0);
+    const colBounds = itemsBounds(ordered);
+    const columnWidth = colBounds.x1 - colBounds.x0;
     const used = new Uint8Array(ordered.length);
     const paragraphs: LayoutParagraph[] = [];
     let nextId = startParagraphId;
@@ -457,12 +506,13 @@ function groupColumnParagraphs(
         let minC = (first.tightBox.x0 + first.tightBox.x1) / 2;
         let maxC = minC;
 
-        if (!isNonMergeable(first)) {
+        if (!isNonMergeable(first) && !first.isBadgeContainer) {
             for (let j = i + 1; j < ordered.length; j += 1) {
                 if (used[j]) continue;
                 const prev = members[members.length - 1];
                 const cand = ordered[j];
-                if (isNonMergeable(cand)) continue;
+                if (isNonMergeable(cand) || cand.isBadgeContainer) continue;
+                if (isMetadataRowBoundary(prev, cand, columnWidth)) continue;
 
                 const prevH = prev.tightBox.y1 - prev.tightBox.y0;
                 const candH = cand.tightBox.y1 - cand.tightBox.y0;
@@ -548,6 +598,8 @@ function groupColumnParagraphs(
             fontStyle: dominantFontStyle(members),
             align: 'left',
             columnId,
+            ...(members.length === 1 && members[0].containerBox ? {containerBox: {...members[0].containerBox}} : {}),
+            ...(members.length === 1 && members[0].isBadgeContainer ? {isBadgeContainer: true} : {}),
             ...(members.some(m => m.preserveSource) ? {preserveSource: true} : {}),
             ...(members.some(m => m.isLogoOrIcon) ? {isLogoOrIcon: true} : {}),
         });
@@ -674,24 +726,40 @@ export function analyzePageLayoutIR(
         });
     }
 
+    const withInlineSiblings = rawParagraphs.map(para => {
+        if (para.sourceBoxes.length !== 1 || para.isBadgeContainer) return para;
+        const paraH = Math.max(1, para.bbox.y1 - para.bbox.y0);
+        const maxGap = Math.max(paraH * 4, 80);
+        const ownIds = new Set(para.lineIds);
+        const hasLeft = glyphs.lines.some(other => {
+            if (ownIds.has(other.id)) return false;
+            const otherBox = other.tightBox;
+            const minH = Math.min(paraH, Math.max(1, otherBox.y1 - otherBox.y0));
+            const vOv = Math.min(para.bbox.y1, otherBox.y1) - Math.max(para.bbox.y0, otherBox.y0);
+            const gapX = para.bbox.x0 - otherBox.x1;
+            return vOv >= minH * 0.5 && gapX >= -4 && gapX <= maxGap;
+        });
+        return hasLeft ? {...para, hasLeftInlineSibling: true} : para;
+    });
+
     const alignments = inferPageAlignments({
         width,
         height,
         lines: glyphs.lines,
-        paragraphs: rawParagraphs,
+        paragraphs: withInlineSiblings,
         columns,
     });
-    const paragraphs = rawParagraphs.map(para => ({
+    const paragraphs = withInlineSiblings.map(para => ({
         ...para,
         align: alignments.get(para.id)!,
     }));
 
-    return {
+    return analyzeArticleLayout({
         width,
         height,
         isOpaquePage: glyphs.isOpaquePage,
         lines: glyphs.lines,
         paragraphs,
         columns,
-    };
+    });
 }

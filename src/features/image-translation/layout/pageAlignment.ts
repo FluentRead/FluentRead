@@ -50,9 +50,20 @@ export function inferPageAlignments(
     const lineById = new Map(lines.map(line => [line.id, line]));
     const internalResolved = new Set<number>();
 
+    // 0. 胶囊/徽标强制内部居中，行内续写强制左对齐，均不被轴线投票或居中传播覆盖。
+    for (const para of paragraphs) {
+        if (para.isBadgeContainer) {
+            result.set(para.id, 'center');
+            internalResolved.add(para.id);
+        } else if (para.hasLeftInlineSibling) {
+            result.set(para.id, 'left');
+            internalResolved.add(para.id);
+        }
+    }
+
     // 1. 多行段落内部左右与中心边线离散度判定；等宽模糊段落留给轴线与页中规则。
     for (const para of paragraphs) {
-        if (para.sourceBoxes.length < 2) continue;
+        if (internalResolved.has(para.id) || para.sourceBoxes.length < 2) continue;
         let minL = Infinity;
         let maxL = -Infinity;
         let minR = Infinity;
@@ -90,10 +101,12 @@ export function inferPageAlignments(
     };
     for (let i = 0; i < paragraphs.length; i += 1) {
         const first = paragraphs[i];
+        if (first.isBadgeContainer || first.hasLeftInlineSibling) continue;
         const hA = Math.max(1, first.xHeight);
         const wA = boxWidth(first.bbox);
         for (let j = i + 1; j < paragraphs.length; j += 1) {
             const second = paragraphs[j];
+            if (second.isBadgeContainer || second.hasLeftInlineSibling) continue;
             const hB = Math.max(1, second.xHeight);
             const minH = Math.min(hA, hB);
             if (Math.max(hA, hB) > minH * 3.8) continue;
@@ -158,7 +171,7 @@ export function inferPageAlignments(
     const queue: LayoutParagraph[] = [];
     const queued = new Set<number>();
     for (const para of paragraphs) {
-        if (result.get(para.id) === 'center') {
+        if (result.get(para.id) === 'center' && !para.isBadgeContainer) {
             queue.push(para);
             queued.add(para.id);
         }

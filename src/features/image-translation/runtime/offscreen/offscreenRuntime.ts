@@ -1016,9 +1016,13 @@ function buildRegionsFromLayoutIr(
         const numericUncertain = memberLines.some(line => line.numericUncertain);
         const preserveSource = Boolean(para.preserveSource || memberLines.some(line => line.preserveSource || numericProtection(line.text)));
         const explicitAlign = memberLines.find(line => line.textAlign)?.textAlign;
-        const inferredAlign = para.align === 'left' && !quarterTurn && isCenteredInFilledContainer(pixels, width, height, para)
+        const inferredAlign = para.isBadgeContainer
             ? 'center' as const
-            : para.align;
+            : para.hasLeftInlineSibling
+                ? 'left' as const
+                : para.align === 'left' && !quarterTurn && isCenteredInFilledContainer(pixels, width, height, para)
+                    ? 'center' as const
+                    : para.align;
         const singleOrig = memberLines.length === 1 ? memberLines[0] : undefined;
         const singleOrigFontSize = singleOrig && typeof singleOrig.fontSize === 'number' && Number.isFinite(singleOrig.fontSize) && singleOrig.fontSize > 0
             ? singleOrig.fontSize
@@ -1075,6 +1079,7 @@ interface FinalizeWebRenderInput {
     readonly sourcePixels: ImageData;
     readonly isOpaquePage: boolean;
     readonly lines: readonly LineGlyphMetrics[];
+    readonly articleLayout?: PageLayoutIR['articleLayout'];
     readonly protection: AlphaProtection | undefined;
     readonly preferRenderPlan: boolean;
     readonly activeParagraphs: LayoutParagraph[];
@@ -1099,6 +1104,7 @@ async function finalizeNormalWebRender(input: FinalizeWebRenderInput): Promise<O
         sourcePixels,
         isOpaquePage,
         lines,
+        articleLayout,
         protection,
         preferRenderPlan,
         activeParagraphs,
@@ -1211,6 +1217,7 @@ async function finalizeNormalWebRender(input: FinalizeWebRenderInput): Promise<O
         lines,
         paragraphs: activeParagraphs,
         columns: buildSingleColumnLayout(activeParagraphs, width, height),
+        ...(articleLayout ? {articleLayout} : {}),
     };
     const shouldBuildRenderPlan = !protection && (canUseRenderPlan || activeParagraphs.length > 0);
     const renderPlan = shouldBuildRenderPlan
@@ -1347,6 +1354,14 @@ async function prepareNormalWebTranslatedImage(
             const para = paragraphByRegion.get(original)!;
             const effectiveAlign = resolveRegionAlign(original, para.align);
             let bounds = clampedDrawBounds.get(original) ?? imageDrawBounds(original, width, height);
+            if (para.isBadgeContainer && para.containerBox && !clampedDrawBounds.has(original)) {
+                bounds = {
+                    x0: Math.min(bounds.x0, para.containerBox.x0),
+                    y0: Math.min(bounds.y0, para.containerBox.y0),
+                    x1: Math.max(bounds.x1, para.containerBox.x1),
+                    y1: Math.max(bounds.y1, para.containerBox.y1),
+                };
+            }
             let prepared: ReturnType<typeof prepareImageAlphaTextLayout>;
             if (protection) {
                 const available = clearAlphaProtectedRects(protection, bounds, alphaBudget)
@@ -1462,6 +1477,7 @@ async function prepareNormalWebTranslatedImage(
             sourcePixels,
             isOpaquePage: layoutIr.isOpaquePage,
             lines: layoutIr.lines,
+            articleLayout: layoutIr.articleLayout,
             protection,
             preferRenderPlan,
             activeParagraphs,

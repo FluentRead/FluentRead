@@ -21,6 +21,26 @@ export type ImageFontStyle = 'sans' | 'serif' | 'mono';
 /** 段落或文本块的水平对齐方式。 */
 export type ImageTextAlign = 'left' | 'center' | 'right';
 
+/** 段落或文本块的语义角色分类。 */
+export type ImageParagraphSemanticRole =
+    | 'title'
+    | 'heading'
+    | 'body'
+    | 'badge'
+    | 'metadata'
+    | 'inline-continuation';
+
+/** 整页文章版面语义画像。 */
+export interface ArticleLayoutProfile {
+    readonly isArticle: boolean;
+    readonly dominantColumnId: number;
+    readonly columnLeftX: number;
+    readonly columnRightX: number;
+    readonly bodyParagraphIds: readonly number[];
+    readonly bodyXHeight: number;
+    readonly bodyBaselinePitch: number;
+}
+
 /** 单遍像素分解产出的单行字形与背景度量。 */
 export interface LineGlyphMetrics {
     readonly id: number;
@@ -44,6 +64,10 @@ export interface LineGlyphMetrics {
     readonly iconSplitBox?: ImageBox;
     /** 剥离行首独立图标后正文墨迹的起始横坐标。 */
     readonly textStartX?: number;
+    /** 若该行位于独立实底胶囊/徽标容器内，记录安全内缩后的容器像素框。 */
+    readonly containerBox?: ImageBox;
+    /** 该行是否被判定为独立实底胶囊/徽标容器。 */
+    readonly isBadgeContainer?: boolean;
     readonly vertical?: boolean;
     readonly quarterTurn?: boolean;
     readonly guardOnly?: boolean;
@@ -68,6 +92,10 @@ export interface LayoutParagraph {
     readonly fontStyle: ImageFontStyle;
     readonly align: ImageTextAlign;
     readonly columnId: number;
+    readonly containerBox?: ImageBox;
+    readonly isBadgeContainer?: boolean;
+    readonly semanticRole?: ImageParagraphSemanticRole;
+    readonly hasLeftInlineSibling?: boolean;
     readonly preserveSource?: boolean;
     readonly isLogoOrIcon?: boolean;
 }
@@ -89,6 +117,7 @@ export interface PageLayoutIR {
     readonly lines: readonly LineGlyphMetrics[];
     readonly paragraphs: readonly LayoutParagraph[];
     readonly columns: readonly LayoutColumn[];
+    readonly articleLayout?: ArticleLayoutProfile;
 }
 
 /** 可直接用纯色矢量填充的背景擦除矩形。 */

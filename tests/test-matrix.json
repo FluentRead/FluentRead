@@ -822,7 +822,8 @@
       "tests/uiMotionAndCraft.test.ts",
       "tests/optionsCommandPalette.test.ts",
       "tests/popupDocSidepanelCraft.test.ts",
-      "tests/statsChartGeometryAndDonut.test.ts"
+      "tests/statsChartGeometryAndDonut.test.ts",
+      "tests/imageArticleLayout.test.ts"
     ],
     "functional": [
       "tests/affectedTests.test.ts",

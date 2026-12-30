@@ -693,10 +693,156 @@ interface ExpandedRoi {
     readonly ry1: number;
 }
 
+function readPixelRgb(pixels: Uint8ClampedArray, width: number, x: number, y: number): ImageRgb {
+    const o = (y * width + x) * 4;
+    return [pixels[o], pixels[o + 1], pixels[o + 2]];
+}
+
+function hasContrastingOuterSide(
+    pixels: Uint8ClampedArray,
+    width: number,
+    height: number,
+    primaryBg: ImageRgb,
+    isHorizontal: boolean,
+    fixedCoord: number,
+    start: number,
+    end: number,
+    stepDir: -1 | 1,
+): boolean {
+    const span = end - start;
+    const samples = Math.min(5, span);
+    let contrasting = 0;
+    for (let i = 0; i < samples; i += 1) {
+        const pos = start + Math.floor((i * (span - 1)) / (samples - 1));
+        const x = isHorizontal ? pos : fixedCoord;
+        const y = isHorizontal ? fixedCoord : pos;
+        let sideOk = maxRgbDiff(readPixelRgb(pixels, width, x, y), primaryBg) >= 14;
+        if (sideOk) {
+            const beyondX = isHorizontal ? x : x + stepDir;
+            const beyondY = isHorizontal ? y + stepDir : y;
+            if (beyondX >= 0 && beyondX < width && beyondY >= 0 && beyondY < height) {
+                // 确认 1px 边界外仍保持背景色差，避免将白底 1px 线框矩形误判为实底胶囊。
+                sideOk = maxRgbDiff(readPixelRgb(pixels, width, beyondX, beyondY), primaryBg) >= 14;
+            }
+        }
+        if (sideOk) contrasting += 1;
+    }
+    return contrasting * 5 >= samples * 4;
+}
+
+/** 探测紧凑单行文字是否位于四面闭合且对比鲜明的实底胶囊/徽标容器内。 */
+export function detectFilledBadgeContainer(
+    pixels: Uint8ClampedArray,
+    width: number,
+    height: number,
+    tightBox: ImageBox,
+    primaryBg: ImageRgb,
+    secondaryBg?: ImageRgb,
+): ImageBox | undefined {
+    const x0 = Math.max(0, Math.floor(tightBox.x0));
+    const y0 = Math.max(0, Math.floor(tightBox.y0));
+    const x1 = Math.min(width, Math.ceil(tightBox.x1));
+    const y1 = Math.min(height, Math.ceil(tightBox.y1));
+    const lineW = x1 - x0;
+    const lineH = y1 - y0;
+    if (lineW <= 0 || lineH < 6 || lineW >= width * 0.5) return undefined;
+
+    // 拒绝文字框内部混有次背景色的高亮条带（如白底多词行内的局部黄色高亮）。
+    if (secondaryBg) {
+        const stepX = Math.max(1, Math.floor(lineW / 16));
+        const stepY = Math.max(1, Math.floor(lineH / 6));
+        let sampled = 0;
+        let secondaryHits = 0;
+        for (let y = y0; y < y1; y += stepY) {
+            for (let x = x0; x < x1; x += stepX) {
+                const rgb = readPixelRgb(pixels, width, x, y);
+                sampled += 1;
+                const dSec = maxRgbDiff(rgb, secondaryBg);
+                if (dSec <= 18 && dSec < maxRgbDiff(rgb, primaryBg)) secondaryHits += 1;
+            }
+        }
+        if (secondaryHits * 100 >= sampled * 6) return undefined;
+    }
+
+    const maxSpanX = Math.min(width, Math.max(48, Math.round(lineW * 2.5)));
+    const maxSpanY = Math.min(height, Math.max(16, Math.round(lineH * 1.4)));
+    const midX = (x0 + x1) >> 1;
+    const midY = (y0 + y1) >> 1;
+
+    let rawLeft = x0 - 1;
+    while (rawLeft >= 0 && x0 - 1 - rawLeft <= maxSpanX) {
+        if (maxRgbDiff(readPixelRgb(pixels, width, rawLeft, midY), primaryBg) > 18) break;
+        rawLeft -= 1;
+    }
+    if (rawLeft < 0 || x0 - 1 - rawLeft > maxSpanX) return undefined;
+
+    let rawRight = x1;
+    while (rawRight < width && rawRight - x1 <= maxSpanX) {
+        if (maxRgbDiff(readPixelRgb(pixels, width, rawRight, midY), primaryBg) > 18) break;
+        rawRight += 1;
+    }
+    if (rawRight >= width || rawRight - x1 > maxSpanX) return undefined;
+
+    let rawTop = y0 - 1;
+    while (rawTop >= 0 && y0 - 1 - rawTop <= maxSpanY) {
+        if (maxRgbDiff(readPixelRgb(pixels, width, midX, rawTop), primaryBg) > 18) break;
+        rawTop -= 1;
+    }
+    if (rawTop < 0 || y0 - 1 - rawTop > maxSpanY) return undefined;
+
+    let rawBottom = y1;
+    while (rawBottom < height && rawBottom - y1 <= maxSpanY) {
+        if (maxRgbDiff(readPixelRgb(pixels, width, midX, rawBottom), primaryBg) > 18) break;
+        rawBottom += 1;
+    }
+    if (rawBottom >= height || rawBottom - y1 > maxSpanY) return undefined;
+
+    const containerX0 = rawLeft + 1;
+    const containerX1 = rawRight;
+    const containerY0 = rawTop + 1;
+    const containerY1 = rawBottom;
+    const leftPad = x0 - containerX0;
+    const rightPad = containerX1 - x1;
+    const topPad = y0 - containerY0;
+    const bottomPad = containerY1 - y1;
+    const containerW = containerX1 - containerX0;
+    const containerH = containerY1 - containerY0;
+    if (
+        leftPad < 2
+        || rightPad < 2
+        || topPad < 1
+        || bottomPad < 1
+        || containerW >= width * 0.5
+        || containerH > lineH * 2.6
+    ) {
+        return undefined;
+    }
+
+    const horizMargin = Math.min(4, Math.floor(containerW * 0.15));
+    const vertMargin = Math.min(2, Math.floor(containerH * 0.2));
+    if (
+        !hasContrastingOuterSide(pixels, width, height, primaryBg, false, rawLeft, containerY0 + vertMargin, containerY1 - vertMargin, -1)
+        || !hasContrastingOuterSide(pixels, width, height, primaryBg, false, rawRight, containerY0 + vertMargin, containerY1 - vertMargin, 1)
+        || !hasContrastingOuterSide(pixels, width, height, primaryBg, true, rawTop, containerX0 + horizMargin, containerX1 - horizMargin, -1)
+        || !hasContrastingOuterSide(pixels, width, height, primaryBg, true, rawBottom, containerX0 + horizMargin, containerX1 - horizMargin, 1)
+    ) {
+        return undefined;
+    }
+
+    const insetX = Math.min(3, Math.max(2, Math.floor(Math.min(leftPad, rightPad) * 0.5)));
+    return {
+        x0: Math.min(x0, containerX0 + insetX),
+        y0: containerY0,
+        x1: Math.max(x1, containerX1 - insetX),
+        y1: containerY1,
+    };
+}
+
 /** 在指定 ROI 内对单行执行单遍字形与背景分解。 */
 function decomposeLineInRoi(
     pixels: Uint8ClampedArray,
     width: number,
+    height: number,
     id: number,
     line: LayoutLineInput,
     roi: ExpandedRoi,
@@ -918,6 +1064,9 @@ function decomposeLineInRoi(
         x1: rx0 + tx1,
         y1: ry0 + textTy1,
     };
+    const containerBox = !isTransparentBg && !line.vertical && !line.quarterTurn && !line.guardOnly && !iconSplit
+        ? detectFilledBadgeContainer(pixels, width, height, strokeMaskBox, resolvedPrimaryBg, secondaryBg)
+        : undefined;
 
     const metrics: LineGlyphMetrics = {
         id,
@@ -934,6 +1083,7 @@ function decomposeLineInRoi(
         fontStyle,
         ...(includeStrokeMasks ? {strokeMask: extractStrokeMask(diffBuf, rw, tx0, textTy0, tx1, textTy1, fgThr)} : {}),
         strokeMaskBox,
+        ...(containerBox ? {containerBox, isBadgeContainer: true} : {}),
         ...(iconSplit
             ? {
                 isLogoOrIcon: true,
@@ -1018,7 +1168,7 @@ export function decomposeLineGlyphs(
     const ry0 = Math.max(0, clamped.y0 - padY);
     const rx1 = Math.min(width, clamped.x1 + padX);
     const ry1 = Math.min(height, clamped.y1 + padY);
-    return decomposeLineInRoi(pixels, width, id, line, {rx0, ry0, rx1, ry1}, includeStrokeMasks).metrics;
+    return decomposeLineInRoi(pixels, width, height, id, line, {rx0, ry0, rx1, ry1}, includeStrokeMasks).metrics;
 }
 
 /** 整页单遍字形分解入口：先计算邻居钳制的安全扩张边界，再逐行输出紧致度量与透明度标记。 */
@@ -1100,7 +1250,7 @@ export function analyzePageGlyphs(
         const ry0 = Math.max(0, clamped.y0 - maxUp[i]);
         const rx1 = Math.min(width, clamped.x1 + maxRight[i]);
         const ry1 = Math.min(height, clamped.y1 + maxDown[i]);
-        const decomposed = decomposeLineInRoi(pixels, width, origIdx, line, {rx0, ry0, rx1, ry1}, includeStrokeMasks);
+        const decomposed = decomposeLineInRoi(pixels, width, height, origIdx, line, {rx0, ry0, rx1, ry1}, includeStrokeMasks);
         result[origIdx] = decomposed.metrics;
         if (decomposed.sawTransparent) sawTransparent = true;
     }

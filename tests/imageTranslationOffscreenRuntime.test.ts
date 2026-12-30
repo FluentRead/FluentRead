@@ -4405,6 +4405,66 @@ describe('Wave B1 offscreenRuntime reliability, LaMa, speculative overlap, Visio
             mocks.splitRows.mockImplementation(mocks.realSplitMultiLineParagraphBox);
         }
     });
+
+    it('centers detected badge containers within safe interior bounds and locks inline continuations left', async () => {
+        const w = 420;
+        const h = 180;
+        const pixels = opaqueAlphaPixels(w, h);
+        const paint = (x0: number, y0: number, x1: number, y1: number, r: number, g: number, b: number) => {
+            for (let y = y0; y < y1; y += 1) {
+                for (let x = x0; x < x1; x += 1) {
+                    const o = (y * w + x) * 4;
+                    pixels[o] = r;
+                    pixels[o + 1] = g;
+                    pixels[o + 2] = b;
+                    pixels[o + 3] = 255;
+                }
+            }
+        };
+        const stems = (x0: number, y0: number, x1: number, y1: number, r: number, g: number, b: number) => {
+            for (let x = x0; x + 2 <= x1; x += 8) paint(x, y0, x + 2, y1, r, g, b);
+            paint(x1 - 2, y0, x1, y1, r, g, b);
+        };
+        // Solid blue pill with generous horizontal padding so containerBox is wider than tight text box.
+        paint(40, 20, 170, 48, 37, 99, 235);
+        stems(56, 26, 154, 42, 255, 255, 255);
+        // Preserved left token 'ml' and inline continuation immediately to its right.
+        stems(40, 80, 64, 96, 108, 43, 217);
+        stems(76, 80, 320, 96, 20, 22, 26);
+
+        ordinaryAlphaCanvas(w, h, pixels);
+        mocks.mangaRecognize.mockResolvedValueOnce([
+            {text: 'Discussion', bbox: {x0: 56, y0: 26, x1: 154, y1: 42}},
+            {text: 'ml', bbox: {x0: 40, y0: 80, x1: 64, y1: 96}, preserveSource: true},
+            {text: 'Still wrong as of today.', bbox: {x0: 76, y0: 80, x1: 320, y1: 96}},
+        ]);
+        mocks.inpaint.mockImplementationOnce(mocks.realRepairSync);
+        sendMessage.mockImplementationOnce((message, callback) => {
+            callback(message.type === 'fluentReadImageTranslateTexts'
+                ? {success: true, translations: ['讨论', '截至今天仍然错误。'], targetLanguage: 'zh-CN'}
+                : undefined);
+        });
+
+        const result = await translateImageInOffscreen(
+            'data:image/png;base64,badge-inline-layout',
+            'en',
+            'Article Test',
+            undefined,
+            undefined,
+            false,
+            'paddle',
+            undefined,
+            undefined,
+            {preferRenderPlan: true, useCache: false},
+        );
+
+        const badgeBlock = result.renderPlan?.textBlocks.find(b => b.text === '讨论');
+        const contBlock = result.renderPlan?.textBlocks.find(b => b.text.includes('截至今天'));
+        expect(badgeBlock?.align).toBe('center');
+        expect(badgeBlock!.bbox.x0).toBeLessThanOrEqual(45);
+        expect(badgeBlock!.bbox.x1).toBeGreaterThanOrEqual(165);
+        expect(contBlock?.align).toBe('left');
+    });
 });
 
 

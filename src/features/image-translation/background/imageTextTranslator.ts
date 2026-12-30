@@ -31,6 +31,10 @@ import {
     type TranslationTermPair,
 } from '../translation/imagePrompting';
 import {
+    isNonTranslatableTechnicalLine,
+    restoreCorruptedTechnicalTokens,
+} from '../core/technicalTokens';
+import {
     buildImageDiscourseContext,
     resolveImageTranslationUseCache,
 } from '../translation/cacheKeys';
@@ -171,6 +175,10 @@ const NATIVE_BATCH_RECOVERY_CHUNK_SIZE = 8;
 const GOOGLE_COMPACT_PRE_THRESHOLD = 32;
 const AI_UI_DIALOG_MIN_REGIONS = 3;
 const AI_UI_DIALOG_MAX_MEDIAN_LENGTH = 32;
+const ARTICLE_PROSE_MIN_REGIONS = 3;
+const ARTICLE_PROSE_MIN_REGION_LENGTH = 40;
+const ARTICLE_PROSE_MIN_AVG_LENGTH = 55;
+const ARTICLE_PROSE_MIN_TOTAL_CHARS = 180;
 const REGION_RETRY_DELAY_MS = 350;
 const REGION_RETRY_MIN_REMAINING_MS = 500;
 const FATAL_IMAGE_BATCH_STATUS_CODES = new Set([401, 402, 403, 404]);
@@ -215,6 +223,22 @@ function normalizeImageUiTranslation(
         }
     }
     return normalized;
+}
+
+/** 识别包含多段较长正文的文章/帖子截图，供提示词追加篇章术语与相对时间一致性约束。 */
+function isArticleProseBatch(texts: readonly string[], isManga: boolean): boolean {
+    if (isManga) return false;
+    let count = 0;
+    let totalChars = 0;
+    for (const raw of texts) {
+        const trimmed = raw.trim();
+        if (trimmed.length < ARTICLE_PROSE_MIN_REGION_LENGTH || isNonTranslatableTechnicalLine(trimmed)) continue;
+        count += 1;
+        totalChars += trimmed.length;
+    }
+    return count >= ARTICLE_PROSE_MIN_REGIONS
+        && totalChars >= ARTICLE_PROSE_MIN_TOTAL_CHARS
+        && totalChars / count >= ARTICLE_PROSE_MIN_AVG_LENGTH;
 }
 
 /** 识别短控件密集的界面弹窗，为启用 AI 上下文的整图多段调用附带有界术语一致性参考。 */
@@ -457,6 +481,13 @@ export async function translateImageTexts(
         && glossaryRevision !== buildGlossaryRevision(glossaryConfig.glossaryLibraries, glossaryConfig.glossaryEnabled);
     const has3DPrintingContext = texts.some(text => PRINTING_CONTEXT_PATTERN.test(text));
     const explicitGlossarySources = new Set<string>();
+    const nonTechnicalTexts = new Set<string>();
+    for (let index = 0; index < texts.length; index++) {
+        const text = texts[index]!;
+        if (!isNonTranslatableTechnicalLine(text, index > 0 ? texts[index - 1] : undefined)) {
+            nonTechnicalTexts.add(text);
+        }
+    }
     const meaningfulTexts: string[] = [];
     const uniqueTexts: string[] = [];
     let hasAnyExplicitGlossary = false;
@@ -474,6 +505,7 @@ export async function translateImageTexts(
         }
         if (has3DPrintingContext && PLA_MATERIAL_LABEL_PATTERN.test(text.trim())) continue;
         if (!hasImageTranslationText(text)) continue;
+        if (!nonTechnicalTexts.has(text)) continue;
         meaningfulTexts.push(text);
         if (targetLanguage && !glossaryChanged && classifyTranslationSkipReason(text, targetLanguage) === 'same-target') {
             sawSameTargetLine = true;
@@ -789,11 +821,14 @@ export async function translateImageTexts(
         if (useAIMultiSegment) {
             translations = new Array<string>(requestTexts.length);
             const aiUiDiscourse = useImageContext ? imageUiDialogDiscourse(requestTexts, isManga) : '';
+            const promptPageContext: ImagePromptPageContext = isArticleProseBatch(requestTexts, isManga)
+                ? {...parsedPageContext, articleProse: true}
+                : parsedPageContext;
             const baseImagePrompt = useImageContext
                 ? buildImageContextPrompt({
                     mode: 'batch',
                     targetLanguage,
-                    pageContext: parsedPageContext,
+                    pageContext: promptPageContext,
                 })
                 : '';
             const completedPairs: TranslationTermPair[] = [];
@@ -906,15 +941,18 @@ export async function translateImageTexts(
             hasCancelControl: texts.some(text => text.trim().toLowerCase() === 'cancel'),
             glossarySources: explicitGlossarySources,
         };
+        const finalizeTranslatedRegion = (source: string, translated: string): string => (
+            restoreCorruptedTechnicalTokens(source, normalizeImageUiTranslation(source, translated, uiContext))
+        );
         if (orderedRegions) {
             const result = [...texts];
             sourceIndexes.forEach((sourceIndex, index) => {
                 const translatedIndex = sourceToRequestPos ? sourceToRequestPos[index]! : index;
-                result[sourceIndex] = normalizeImageUiTranslation(texts[sourceIndex]!, translations[translatedIndex]!, uiContext);
+                result[sourceIndex] = finalizeTranslatedRegion(texts[sourceIndex]!, translations[translatedIndex]!);
             });
             return {translations: result, ...language, ...failureSummary};
         }
-        const byText = new Map(uniqueTexts.map((text, index) => [text, normalizeImageUiTranslation(text, translations[index]!, uiContext)]));
+        const byText = new Map(uniqueTexts.map((text, index) => [text, finalizeTranslatedRegion(text, translations[index]!)]));
         return {translations: texts.map(text => byText.get(text) ?? text), ...language, ...failureSummary};
     } finally {
         options.signal.removeEventListener('abort', abort);

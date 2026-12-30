@@ -825,7 +825,8 @@
       "tests/statsChartGeometryAndDonut.test.ts",
       "tests/imageArticleLayout.test.ts",
       "tests/frMorphIcon.test.ts",
-      "tests/imageArticleTypography.test.ts"
+      "tests/imageArticleTypography.test.ts",
+      "tests/imageArticleFidelity.test.ts"
     ],
     "functional": [
       "tests/affectedTests.test.ts",

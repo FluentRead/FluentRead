@@ -171,7 +171,7 @@ const actions = computed(() => {
 .privacy-category.is-selected { border-color: color-mix(in srgb, var(--brand) 28%, var(--line)); color: var(--brand-strong); background: var(--brand-soft); }
 .privacy-category:focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; }
 .privacy-category:disabled { opacity: .55; cursor: default; }
-.privacy-empty-rules { margin: 0; color: var(--fr-warning, #94651c); font-size: 12px; line-height: 1.5; text-align: end; }
+.privacy-empty-rules { margin: 0; color: var(--fr-warning); font-size: 12px; line-height: 1.5; text-align: end; }
 .privacy-term-count, .privacy-preview-label, .privacy-editor-limit, .privacy-editor-usage { color: var(--muted); font-size: 12px; }
 .privacy-preview { display: grid; gap: 8px; padding: 12px var(--fr-card-padding-inline, 20px) 14px; border-top: 1px solid var(--line); background: var(--surface-soft); }
 .privacy-preview-pair { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; font-size: 12px; line-height: 1.7; overflow-wrap: anywhere; }

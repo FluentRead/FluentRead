@@ -214,7 +214,7 @@ function handleThemeKeydown(event: KeyboardEvent): void {
   width: 6px;
   height: 6px;
   border-radius: 50%;
-  background: var(--fr-success-indicator, #24b47e);
+  background: var(--fr-success-indicator);
 }
 
 .skin-stage-status.is-previewing {
@@ -390,7 +390,6 @@ function handleThemeKeydown(event: KeyboardEvent): void {
   max-width: 100%;
   contain: layout style paint;
   isolation: isolate;
-  transition: width 180ms var(--fr-ease-out, ease);
 }
 
 .interface-skin-live-preview :deep(.preview-popup) {
@@ -463,11 +462,31 @@ function handleThemeKeydown(event: KeyboardEvent): void {
   .skin-stage-canvas { min-height: 0; }
 }
 
+@media (any-pointer: coarse) {
+  .skin-stage-theme-switch button {
+    min-width: 40px;
+    min-height: 36px;
+  }
+}
+
+@media (forced-colors: active) {
+  .skin-stage-theme-switch { border-color: CanvasText; }
+  .skin-stage-theme-switch button[aria-checked="true"] {
+    background: Highlight;
+    color: HighlightText;
+  }
+  .skin-stage-theme-switch button:focus-visible { outline: 2px solid Highlight; }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .skin-stage-canvas,
-  .interface-skin-live-preview,
   .skin-stage-theme-switch button {
     transition: none;
   }
+}
+
+:global(:root[data-reduced-motion="true"]) .skin-stage-canvas,
+:global(:root[data-reduced-motion="true"]) .skin-stage-theme-switch button {
+  transition: none;
 }
 </style>

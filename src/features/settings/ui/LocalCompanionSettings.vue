@@ -692,8 +692,7 @@ watch(busy, isBusy => {
   line-height: 1.4;
   box-sizing: border-box;
   transition:
-    border-color var(--fr-duration-fast) var(--fr-ease-out),
-    box-shadow var(--fr-duration-fast) var(--fr-ease-out);
+    border-color var(--fr-duration-fast) var(--fr-ease-out);
 }
 
 .companion-input.is-mono {

@@ -483,8 +483,8 @@ function restoreAllDisabledSites(): void {
 
 .writing-hotkey-controls { display: flex; flex-direction: row; align-items: center; flex-wrap: wrap; gap: 6px 10px; width: 100%; max-width: none; }
 .writing-hotkey-badge { display: flex; flex: 1 1 160px; align-items: center; justify-content: space-between; gap: 8px; min-width: 0; min-height: 36px; padding: 4px 6px 4px 12px; border: 1px dashed var(--fr-color-line-strong, var(--line)); border-radius: 8px; background: var(--surface-soft); }
-.hotkey-text { font-family: var(--fr-font-mono); font-size: 12px; font-weight: 600; color: var(--ink, #172033); overflow-wrap: anywhere; }
-.placeholder-text { font-family: inherit; font-weight: 400; color: var(--muted, #737c8f); }
+.hotkey-text { font-family: var(--fr-font-mono); font-size: 12px; font-weight: 600; color: var(--ink); overflow-wrap: anywhere; }
+.placeholder-text { font-family: inherit; font-weight: 400; color: var(--muted); }
 .writing-hotkey-actions { display: inline-flex; flex: none; align-items: center; gap: 10px; }
 
 .writing-segmented.segmented-control { min-width: 0; width: 100%; grid-auto-columns: auto; }
@@ -492,7 +492,7 @@ function restoreAllDisabledSites(): void {
 
 .writing-service-readout { display: inline-flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 10px; }
 .writing-service-name { color: var(--ink); font-size: 13px; font-weight: 500; }
-.writing-text-button { display: inline-flex; align-items: center; min-height: 22px; padding: 0; border: 0; color: var(--brand-strong); background: transparent; cursor: pointer; font: inherit; font-size: 12px; font-weight: 550; line-height: 1.5; }
+.writing-text-button { display: inline-flex; align-items: center; min-height: 22px; padding: 0; border: 0; color: var(--brand-strong); background: transparent; cursor: pointer; font: inherit; font-size: 12px; font-weight: 500; line-height: 1.5; }
 .writing-text-button:hover { text-decoration: underline; text-underline-offset: 3px; }
 .writing-settings small.writing-setup-message { color: var(--fr-warning); }
 

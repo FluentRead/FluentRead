@@ -694,7 +694,6 @@ async function undoRemove() {
   border-color: var(--fr-color-brand-border);
   background: var(--brand-soft);
   color: var(--brand-strong);
-  font-weight: 600;
 }
 
 .preference-chip.is-danger-tone.is-active {
@@ -753,7 +752,6 @@ async function undoRemove() {
   border-color: var(--fr-color-brand-border);
   background: var(--brand-soft);
   color: var(--brand-strong);
-  font-weight: 600;
 }
 
 .preference-tristate-option.is-neutral-tone.is-active {
@@ -761,7 +759,6 @@ async function undoRemove() {
   background: var(--surface);
   color: var(--ink);
   box-shadow: var(--fr-shadow-xs, 0 1px 2px rgba(23, 32, 51, 0.06));
-  font-weight: 600;
 }
 
 :global(:root.dark) .preference-tristate-option.is-neutral-tone.is-active {
@@ -773,7 +770,6 @@ async function undoRemove() {
   border-color: var(--fr-color-line-strong, var(--line));
   background: var(--surface);
   color: var(--muted);
-  font-weight: 600;
 }
 
 .preference-remove {

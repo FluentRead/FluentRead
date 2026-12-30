@@ -189,27 +189,27 @@ const styleChoices = computed(() => {const current = context.capture(); return s
 </script>
 <style scoped>
 .information-highlight-preferences { display: grid; gap: 22px; min-width: 0; }
-.highlight-enable { display: flex; align-items: center; justify-content: space-between; gap: 16px; min-width: 0; padding-bottom: 18px; border-bottom: 1px solid var(--line, #dce3eb); color: var(--ink, #25354b); }
+.highlight-enable { display: flex; align-items: center; justify-content: space-between; gap: 16px; min-width: 0; padding-bottom: 18px; border-bottom: 1px solid var(--line); color: var(--ink); }
 .highlight-hotkey-controls { display: inline-flex; flex: none; align-items: center; gap: 12px; }
-.highlight-hotkey { flex: none; min-width: 84px; padding: 8px 14px; border: 1px solid var(--line, #dce3eb); border-radius: 8px; color: var(--ink, #25354b); background: var(--surface-soft, #f6f8fb); font: inherit; font-size: 13px; font-weight: 600; cursor: pointer; }
-.highlight-hotkey:hover { border-color: var(--brand, #3680dd); }
-.highlight-hotkey:focus-visible { outline: 2px solid var(--brand, #3680dd); outline-offset: 2px; }
+.highlight-hotkey { flex: none; min-width: 84px; padding: 8px 14px; border: 1px solid var(--line); border-radius: 8px; color: var(--ink); background: var(--surface-soft); font: inherit; font-size: 13px; font-weight: 600; cursor: pointer; }
+.highlight-hotkey:hover { border-color: var(--brand); }
+.highlight-hotkey:focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; }
 .highlight-hotkey:disabled { cursor: default; opacity: .55; }
 .highlight-enable-copy { display: grid; gap: 4px; min-width: 0; }
 .highlight-enable-copy strong { font-size: 14px; font-weight: 600; }
-.highlight-enable-copy small { color: var(--muted, #637184); font-size: 12px; line-height: 1.6; }
+.highlight-enable-copy small { color: var(--muted); font-size: 12px; line-height: 1.6; }
 .highlight-enable-copy .highlight-inline-hint { color: var(--fr-warning, rgb(143 95 22)); }
-.highlight-field { display: grid; gap: 9px; min-width: 0; color: var(--ink, #25354b); font-size: 12px; font-weight: 600; }
-.highlight-field small { color: var(--muted, #637184); font-weight: 400; line-height: 1.6; }
+.highlight-field { display: grid; gap: 9px; min-width: 0; color: var(--ink); font-size: 12px; font-weight: 600; }
+.highlight-field small { color: var(--muted); font-weight: 400; line-height: 1.6; }
 .highlight-segments, .highlight-styles { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; min-width: 0; }
 .highlight-colors { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
-.highlight-segments button, .highlight-colors button, .highlight-styles button { min-width: 0; border: 1px solid var(--line, #dce3eb); border-radius: 10px; padding: 10px 8px; color: var(--muted, #637184); background: var(--surface, #fff); font: inherit; font-weight: 500; cursor: pointer; overflow-wrap: anywhere; transition: border-color .15s ease, background-color .15s ease; }
-.highlight-segments button:hover, .highlight-colors button:hover, .highlight-styles button:hover { border-color: var(--brand, #3680dd); }
-.highlight-segments button.selected, .highlight-colors button.selected, .highlight-styles button.selected { border-color: var(--brand, #3680dd); color: var(--brand-strong, #2464b8); background: var(--brand-soft, #edf5ff); }
-.highlight-segments button:focus-visible, .highlight-colors button:focus-visible, .highlight-styles button:focus-visible { outline: 2px solid var(--brand, #3680dd); outline-offset: 2px; }
+.highlight-segments button, .highlight-colors button, .highlight-styles button { min-width: 0; border: 1px solid var(--line); border-radius: 10px; padding: 10px 8px; color: var(--muted); background: var(--surface); font: inherit; font-weight: 500; cursor: pointer; overflow-wrap: anywhere; transition: border-color .15s ease, background-color .15s ease; }
+.highlight-segments button:hover, .highlight-colors button:hover, .highlight-styles button:hover { border-color: var(--brand); }
+.highlight-segments button.selected, .highlight-colors button.selected, .highlight-styles button.selected { border-color: var(--brand); color: var(--brand-strong); background: var(--brand-soft); }
+.highlight-segments button:focus-visible, .highlight-colors button:focus-visible, .highlight-styles button:focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; }
 .highlight-segments button:disabled, .highlight-colors button:disabled, .highlight-styles button:disabled { cursor: default; opacity: .55; }
 .highlight-colors button { display: grid; gap: 8px; padding: 10px; text-align: left; }
-.highlight-color-ramp { display: flex; gap: 2px; overflow: hidden; height: 18px; border-radius: 5px; background: var(--surface, #fff); }
+.highlight-color-ramp { display: flex; gap: 2px; overflow: hidden; height: 18px; border-radius: 5px; background: var(--surface); }
 .highlight-color-ramp i { flex: 1; min-width: 0; }
 .highlight-color-name { display: flex; align-items: center; justify-content: space-between; gap: 3px; }
 .highlight-color-name svg { width: 14px; height: 14px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }

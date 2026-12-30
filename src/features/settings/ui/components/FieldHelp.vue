@@ -40,4 +40,15 @@ const {
 .field-help:hover, .field-help:focus-visible { color: var(--brand-strong); background: var(--brand-soft); }
 .field-help:focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; }
 :global(.fluentread-field-help-popper) { max-width: min(360px, calc(100vw - 32px)); font-size: 12px; line-height: 1.7; overflow-wrap: anywhere; user-select: text; cursor: text; }
+@media (any-pointer: coarse) {
+  .field-help { min-width: 40px; min-height: 40px; }
+}
+@media (forced-colors: active) {
+  .field-help { color: ButtonText; }
+  .field-help:focus-visible { outline: 2px solid Highlight; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .field-help { transition: none; }
+}
+:global(:root[data-reduced-motion="true"]) .field-help { transition: none; }
 </style>

@@ -152,7 +152,7 @@ onBeforeUnmount(() => {disposed = true; cancelImport();});
 </script>
 <style scoped>
 .dictionary-settings { margin-top: 0; border-top: 1px solid var(--line); font-size: 12px; color: var(--ink); }
-.dictionary-settings > summary { padding: var(--fr-settings-row-padding-block, 14px) var(--fr-card-padding-inline, 20px); border: 0; border-radius: 0; background: transparent; font-size: 13px; font-weight: 550; }
+.dictionary-settings > summary { padding: var(--fr-settings-row-padding-block, 14px) var(--fr-card-padding-inline, 20px); border: 0; border-radius: 0; background: transparent; font-size: 13px; font-weight: 500; }
 .dictionary-settings[open] > summary { margin-bottom: 0; border-bottom: 1px solid var(--line); }
 .dictionary-body { padding: 14px var(--fr-card-padding-inline, 20px) 18px; }
 .dictionary-body h3 { font-size: 13px; font-weight: 600; margin: 4px 0 10px; color: var(--ink); }
@@ -165,7 +165,7 @@ onBeforeUnmount(() => {disposed = true; cancelImport();});
 .dictionary-body button:disabled { opacity: .5; cursor: default; }
 .dictionary-note { font-size: 12px; line-height: 1.65; color: var(--muted); margin: 8px 0; }
 .dictionary-templates, .dictionary-templates details { margin-top: 12px; border-top: 1px solid var(--line); }
-.dictionary-templates > summary, .dictionary-templates details > summary { min-height: 40px; padding: 10px 0; border: 0; border-radius: 0; background: transparent; font-size: 13px; font-weight: 550; color: var(--ink); }
+.dictionary-templates > summary, .dictionary-templates details > summary { min-height: 40px; padding: 10px 0; border: 0; border-radius: 0; background: transparent; font-size: 13px; font-weight: 500; color: var(--ink); }
 .dictionary-templates > summary:hover, .dictionary-templates details > summary:hover { background: transparent; color: var(--brand-strong); }
 .dictionary-templates[open] > summary, .dictionary-templates details[open] > summary { margin-bottom: 4px; }
 .dictionary-editor, .dictionary-grid, .dictionary-mapping { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin: 12px 0; }

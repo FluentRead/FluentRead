@@ -248,3 +248,24 @@ watch(() => [props.container, props.sectionId] as const, ([container]) => {
 
 onBeforeUnmount(() => cleanup?.())
 </script>
+
+<style scoped>
+.settings-section-navigation button:focus-visible {
+  outline: var(--fr-focus-width, 2px) solid var(--fr-focus-color, var(--brand-strong));
+  outline-offset: -2px;
+}
+@media (any-pointer: coarse) {
+  .settings-section-navigation button { min-height: 44px; }
+}
+@media (forced-colors: active) {
+  .settings-section-navigation button[aria-current="location"] {
+    outline: 2px solid Highlight;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .settings-nav-indicator,
+  .settings-section-navigation button { transition: none; }
+}
+:global(:root[data-reduced-motion="true"]) .settings-nav-indicator,
+:global(:root[data-reduced-motion="true"]) .settings-section-navigation button { transition: none; }
+</style>

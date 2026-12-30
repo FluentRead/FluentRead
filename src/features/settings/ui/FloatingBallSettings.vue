@@ -240,13 +240,13 @@ function handlePopoutMarginChange(value: number | undefined) {
   border: 0 !important;
   border-radius: 0 !important;
   font-size: 13px;
-  font-weight: 550;
+  font-weight: 500;
 }
 .floating-ball-advanced > summary small {
   margin-left: auto;
   color: var(--muted);
   font-size: 12px;
-  font-weight: 450;
+  font-weight: 400;
 }
 .floating-ball-advanced[open] > summary {
   margin-bottom: 0 !important;

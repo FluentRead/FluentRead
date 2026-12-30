@@ -658,7 +658,7 @@ onUnmounted(() => {
 .video-model-management { display: grid; gap: 16px; padding: 20px; border-top: 1px solid var(--line); }
 .video-model-download-heading, .video-model-title, .video-model-card-heading, .video-model-card-footer, .video-ai-cache-heading { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .video-model-download-heading, .video-model-card-footer { justify-content: space-between; }
-h3 { margin: 0; color: var(--ink); font-size: 13px; font-weight: 550; line-height: 1.5; }
+h3 { margin: 0; color: var(--ink); font-size: 13px; font-weight: 600; line-height: 1.5; }
 .video-model-title { gap: 2px; }
 .video-model-status { margin: 4px 0 0; color: var(--muted); font-size: 12px; line-height: 1.55; }
 svg { width: 15px; height: 15px; flex: none; }
@@ -668,7 +668,7 @@ svg { width: 15px; height: 15px; flex: none; }
 .video-asr-provider { display: grid; gap: 10px; min-width: 0; margin: 0; padding: 0; border: 0; font-size: 12px; }
 .video-asr-provider > legend { padding: 0; margin-bottom: 6px; color: var(--ink); font-size: 12px; font-weight: 600; }
 .video-asr-provider-options { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
-.video-asr-provider-options > label { display: flex; align-items: center; gap: 8px; padding: 9px 12px; border: 1px solid var(--line); border-radius: 9px; background: var(--surface); color: var(--ink); cursor: pointer; font-weight: 550; }
+.video-asr-provider-options > label { display: flex; align-items: center; gap: 8px; padding: 9px 12px; border: 1px solid var(--line); border-radius: 9px; background: var(--surface); color: var(--ink); cursor: pointer; font-weight: 500; }
 .video-asr-provider-options > label.selected { border-color: var(--brand); color: var(--brand-strong); background: var(--brand-soft); }
 .video-asr-provider-options input { accent-color: var(--brand); margin: 0; }
 .video-native-asr-settings { display: grid; gap: 8px; overflow-wrap: anywhere; }
@@ -690,7 +690,7 @@ svg { width: 15px; height: 15px; flex: none; }
 .video-model-availability { display: inline-flex; align-items: center; gap: 5px; color: var(--muted); font-size: 11px; line-height: 1.5; }
 .video-model-availability.is-ready { color: var(--el-color-success); }
 .video-model-progress { flex: 1 1 140px; min-width: 0; }
-.video-model-download-button { display: inline-flex; align-items: center; justify-content: center; gap: 6px; flex: none; min-height: 32px; padding: 6px 10px; border: 1px solid var(--line); border-radius: 7px; color: var(--ink); background: var(--surface); font: inherit; font-size: 12px; font-weight: 550; cursor: pointer; transition: background 150ms ease, border-color 150ms ease; }
+.video-model-download-button { display: inline-flex; align-items: center; justify-content: center; gap: 6px; flex: none; min-height: 32px; padding: 6px 10px; border: 1px solid var(--line); border-radius: 7px; color: var(--ink); background: var(--surface); font: inherit; font-size: 12px; font-weight: 500; cursor: pointer; transition: background 150ms ease, border-color 150ms ease; }
 .video-model-download-button:hover:not(:disabled) { color: var(--brand-strong); border-color: var(--brand); background: var(--brand-soft); }
 .video-model-download-button.primary { border-color: var(--brand); color: var(--brand-strong); background: var(--brand-soft); }
 .video-model-download-button:focus-visible { outline: 2px solid var(--brand); outline-offset: 3px; }

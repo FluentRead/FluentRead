@@ -143,10 +143,10 @@ async function addKey(): Promise<void> {
 </script>
 
 <style scoped>
-.api-key-list { --key-success: #247454; --key-error: #b33d51; display: grid; grid-template-columns: var(--fr-service-label-width, 140px) minmax(0, var(--fr-service-control-width, 640px)); gap: 8px var(--fr-service-column-gap, 16px); min-width: 0; margin: 0; padding: var(--fr-settings-row-padding-block, 14px) 0; border-top: 1px solid var(--line); color: var(--ink); }
+.api-key-list { --key-success: var(--fr-success); --key-error: var(--fr-danger); display: grid; grid-template-columns: var(--fr-service-label-width, 140px) minmax(0, var(--fr-service-control-width, 640px)); gap: 8px var(--fr-service-column-gap, 16px); min-width: 0; margin: 0; padding: var(--fr-settings-row-padding-block, 14px) 0; border-top: 1px solid var(--line); color: var(--ink); }
 .api-key-list svg { width: 16px; height: 16px; flex-shrink: 0; fill: none; stroke: currentColor; stroke-width: 1.65; stroke-linecap: round; stroke-linejoin: round; }
 .api-key-heading { grid-column: 1; grid-row: 1; display: flex; align-items: center; align-self: start; gap: 3px; flex-wrap: wrap; min-height: var(--fr-service-control-height, 40px); min-width: 0; }
-.api-key-heading strong { font-size: 13px; font-weight: 550; }
+.api-key-heading strong { font-size: 13px; font-weight: 600; }
 .api-key-overview { grid-column: 2; grid-row: 2; font-size: 11px; color: var(--muted); line-height: 1.6; }
 .api-key-summary, .api-key-progress { display: inline-flex; align-items: center; gap: 7px; }
 .api-key-summary.is-success { color: var(--key-success); }
@@ -162,38 +162,39 @@ async function addKey(): Promise<void> {
 .api-key-row.is-standby .api-key-entry { opacity: .62; }
 .api-key-entry { width: 100%; max-width: var(--fr-service-control-width, 640px); min-width: 0; }
 .api-key-entry :deep(.el-input) { width: 100% !important; max-width: none !important; min-width: 0; }
-.api-key-entry :deep(.el-input__wrapper) { min-height: var(--fr-service-control-height, 40px); padding-inline: 11px; border-radius: 8px; background: var(--surface, #fff); box-shadow: inset 0 0 0 1px var(--line); }
-.api-key-entry :deep(.el-input__wrapper:hover) { box-shadow: inset 0 0 0 1px var(--line, #e3e7ee); }
-.api-key-entry :deep(.el-input__wrapper.is-focus) { background: var(--surface, #fff); box-shadow: inset 0 0 0 1px var(--brand, #ef4776); }
+.api-key-entry :deep(.el-input__wrapper) { min-height: var(--fr-service-control-height, 40px); padding-inline: 11px; border-radius: 8px; background: var(--surface, var(--fr-color-surface)); box-shadow: inset 0 0 0 1px var(--line); }
+.api-key-entry :deep(.el-input__wrapper:hover) { box-shadow: inset 0 0 0 1px var(--line, var(--fr-color-line)); }
+.api-key-entry :deep(.el-input__wrapper.is-focus) { background: var(--surface, var(--fr-color-surface)); box-shadow: inset 0 0 0 1px var(--brand, var(--fr-color-brand)); }
 .api-key-entry :deep(.el-input__inner) { font-size: 13px; letter-spacing: .05em; }
 .api-key-entry :deep(.el-input__inner::placeholder) { letter-spacing: 0; }
 .api-key-row-status { min-width: 0; }
-.api-key-state { display: inline-flex; align-items: center; flex-wrap: wrap; gap: 5px; font-size: 11px; line-height: 1.6; color: var(--muted, #737d90); }
+.api-key-state { display: inline-flex; align-items: center; flex-wrap: wrap; gap: 5px; font-size: 11px; line-height: 1.6; color: var(--muted, var(--fr-color-muted)); }
 .api-key-state.is-success { color: var(--key-success); }
 .api-key-state.is-error, .api-key-state.is-duplicate { color: var(--key-error); }
-.api-key-state.is-checking { color: var(--brand-strong, #bd3159); }
-.api-key-duration { margin-left: 1px; color: var(--muted, #5b6476); font-size: var(--fr-text-xs, 11px); font-variant-numeric: tabular-nums; }
+.api-key-state.is-checking { color: var(--brand-strong, var(--fr-color-brand-strong)); }
+.api-key-duration { margin-left: 1px; color: var(--muted, var(--fr-color-muted)); font-size: var(--fr-text-xs, 11px); font-variant-numeric: tabular-nums; }
 .api-key-idle-dot { width: 5px; height: 5px; border-radius: 50%; background: currentColor; opacity: .5; }
 .api-key-error-toggle { border: 0; padding: 3px 0; background: transparent; text-align: left; cursor: pointer; }
 .api-key-error-toggle:hover { text-decoration: underline; text-underline-offset: 3px; }
 .api-key-list .api-key-chevron { width: 12px; height: 12px; transition: transform .15s; }
 .api-key-chevron.is-expanded { transform: rotate(180deg); }
 .api-key-row-actions { display: flex; justify-content: flex-end; gap: 4px; }
-.api-key-icon-button { display: inline-flex; align-items: center; justify-content: center; width: 32px; height: 32px; flex: 0 0 32px; border: 1px solid transparent; border-radius: 8px; padding: 7px; background: transparent; color: var(--muted, #737d90); cursor: pointer; transition: background .15s, border-color .15s, color .15s; }
-.api-key-icon-button:hover:not(:disabled) { background: var(--surface-soft, #f7f8fb); color: var(--ink, #263044); }
-.api-key-icon-button:focus-visible, .api-key-add:focus-visible, .api-key-error-toggle:focus-visible { outline: 2px solid var(--brand, #ef4776); outline-offset: 2px; }
+.api-key-icon-button { display: inline-flex; align-items: center; justify-content: center; width: 32px; height: 32px; flex: 0 0 32px; border: 1px solid transparent; border-radius: 8px; padding: 7px; background: transparent; color: var(--muted, var(--fr-color-muted)); cursor: pointer; transition: background-color .15s, border-color .15s, color .15s; }
+.api-key-icon-button:hover:not(:disabled) { background: var(--surface-soft, var(--fr-color-surface-soft)); color: var(--ink, var(--fr-color-ink)); }
+.api-key-icon-button:focus-visible, .api-key-add:focus-visible, .api-key-error-toggle:focus-visible { outline: 2px solid var(--brand, var(--fr-color-brand)); outline-offset: 2px; }
 .api-key-icon-button.is-retry { color: var(--key-error); }
 .api-key-remove:hover:not(:disabled) { color: var(--key-error); }
 .api-key-icon-button:disabled { opacity: .3; cursor: default; }
 .api-key-error { grid-column: 1 / -1; margin: -2px 0 0; padding: 9px 12px; border-radius: 6px; color: var(--key-error); background: color-mix(in srgb, var(--key-error) 6%, transparent); font-size: 11px; line-height: 1.7; overflow-wrap: anywhere; }
 .api-key-list-footer { grid-column: 2; display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 6px 12px; min-width: 0; }
 .api-key-tools { display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 6px 12px; min-width: 0; }
-.api-key-add { display: inline-flex; align-items: center; flex: 0 0 auto; gap: 5px; min-height: 30px; border: 0; border-radius: 6px; padding: 4px 5px; background: transparent; color: var(--brand-strong, #bd3159); font-size: 12px; font-weight: 550; cursor: pointer; }
-.api-key-add:hover { background: var(--brand-soft, #fff1f5); }
-.api-key-spinner { flex: 0 0 12px; width: 12px; height: 12px; border: 1.5px solid var(--line, #e3e7ee); border-top-color: currentColor; border-radius: 50%; animation: api-key-spin .9s linear infinite; }
-:global(:root.dark .api-key-list) { --key-success: #84d4ae; --key-error: #f3a0ad; }
+.api-key-add { display: inline-flex; align-items: center; flex: 0 0 auto; gap: 5px; min-height: 30px; border: 0; border-radius: 6px; padding: 4px 5px; background: transparent; color: var(--brand-strong, var(--fr-color-brand-strong)); font-size: 12px; font-weight: 500; cursor: pointer; }
+.api-key-add:hover { background: var(--brand-soft, var(--fr-color-brand-soft)); }
+.api-key-spinner { flex: 0 0 12px; width: 12px; height: 12px; border: 1.5px solid var(--line, var(--fr-color-line)); border-top-color: currentColor; border-radius: 50%; animation: api-key-spin .9s linear infinite; }
 @keyframes api-key-spin { to { transform: rotate(360deg); } }
-@media (prefers-reduced-motion: reduce) { .api-key-spinner { animation: none; } }
+@media (prefers-reduced-motion: reduce) { .api-key-spinner { animation: none; } .api-key-list .api-key-chevron, .api-key-icon-button { transition: none; } }
+:root[data-reduced-motion="true"] .api-key-spinner { animation: none; }
+:root[data-reduced-motion="true"] :is(.api-key-list .api-key-chevron, .api-key-icon-button) { transition: none; }
 .is-single .api-key-row { display: flex; flex-direction: column; align-items: stretch; gap: 4px; }
 .is-single .api-key-row-status:empty, .is-single .api-key-row-status:has(.api-key-state.is-idle) { display: none; }
 @container (max-width: 760px) {

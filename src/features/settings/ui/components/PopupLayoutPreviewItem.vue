@@ -136,4 +136,17 @@ function cancel(event: KeyboardEvent) {
 }
 .horizontal-insertion.insert-before::before { right: auto; left: -5px; }
 .horizontal-insertion.insert-after::after { right: -5px; left: auto; }
+@media (any-pointer: coarse) {
+  .layout-preview-drag-handle { min-width: 32px; min-height: 36px; left: -24px; }
+}
+@media (forced-colors: active) {
+  .layout-preview-drag-handle { border-color: ButtonText; color: ButtonText; background: ButtonFace; }
+  .layout-preview-drag-handle:focus-visible { outline: 2px solid Highlight; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .layout-preview-editable-item,
+  .layout-preview-drag-handle { transition: none; }
+}
+:global(:root[data-reduced-motion="true"]) .layout-preview-editable-item,
+:global(:root[data-reduced-motion="true"]) .layout-preview-drag-handle { transition: none; }
 </style>

@@ -341,7 +341,7 @@ onBeforeUnmount(() => {
 <style scoped>
 .timeout-field { display: grid; grid-template-columns: 140px minmax(0, 1fr); align-items: center; gap: 16px; padding: 12px 0; border-bottom: 1px solid var(--line); }
 .timeout-label { display: flex; align-items: center; gap: 4px; min-width: 0; }
-.timeout-label strong { font-size: 13px; font-weight: 550; }
+.timeout-label strong { font-size: 13px; font-weight: 600; }
 .timeout-field :deep(.el-input-number) { width: 120px; }
 @container (max-width: 600px) { .timeout-field { grid-template-columns: 1fr; gap: 8px; } }
 

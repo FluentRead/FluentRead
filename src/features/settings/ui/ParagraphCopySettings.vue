@@ -195,8 +195,8 @@ function handleCustomHotkeyCancel(): void {
 
 <style scoped>
 .hotkey-config { display: flex; flex-direction: column; gap: 8px; width: 100%; }
-.paragraph-copy-hotkey-custom { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 4px 8px; border: 1px dashed var(--line, #e7e9f0); border-radius: 8px; }
-.paragraph-copy-hotkey-text { font-size: 12px; color: var(--ink, #172033); }
-.paragraph-copy-hotkey-placeholder { color: var(--muted, #737c8f); }
-.paragraph-copy-hotkey-conflict { color: var(--fr-warning, #b45309); font-size: 12px; line-height: 1.5; }
+.paragraph-copy-hotkey-custom { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 4px 8px; border: 1px dashed var(--line); border-radius: 8px; }
+.paragraph-copy-hotkey-text { font-size: 12px; color: var(--ink); }
+.paragraph-copy-hotkey-placeholder { color: var(--muted); }
+.paragraph-copy-hotkey-conflict { color: var(--fr-warning); font-size: 12px; line-height: 1.5; }
 </style>

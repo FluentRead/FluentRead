@@ -377,7 +377,7 @@ function skinSwatchStyle(skin: typeof VIDEO_SUBTITLE_SKINS[number]): Record<stri
 .subtitle-preview-scene[data-position="top"] .subtitle-live-preview { max-height: calc(100% - var(--fluent-read-video-subtitle-bottom-offset) - 12px); top: var(--fluent-read-video-subtitle-bottom-offset); }
 .subtitle-live-preview > span { order: 1; color: var(--fluent-read-video-subtitle-text-color); }
 .subtitle-live-preview > span, .subtitle-live-preview > b { paint-order: stroke fill; }
-.subtitle-live-preview b { order: var(--fluent-read-video-subtitle-translation-order, 3); color: var(--fluent-read-video-subtitle-translation-color); font-size: var(--fluent-read-video-subtitle-translation-font-scale, 100%); font-weight: 650; }
+.subtitle-live-preview b { order: var(--fluent-read-video-subtitle-translation-order, 3); color: var(--fluent-read-video-subtitle-translation-color); font-size: var(--fluent-read-video-subtitle-translation-font-scale, 100%); font-weight: 600; }
 .subtitle-live-preview .subtitle-preview-reading { order: 2; color: var(--fluent-read-video-subtitle-text-color); font-size: max(12px, .72em); font-weight: 400; line-height: 1.35; overflow-wrap: anywhere; text-align: center; -webkit-text-stroke: 0; }
 .subtitle-preview-hidden { position: absolute; inset: 0; display: grid; place-items: center; color: #d1d5db; font-size: 13px; }
 .subtitle-appearance-hint { margin: 10px 0 0; color: var(--muted); font-size: 11px; line-height: 1.5; }
@@ -415,7 +415,7 @@ function skinSwatchStyle(skin: typeof VIDEO_SUBTITLE_SKINS[number]): Record<stri
   display: grid; gap: 6px; min-width: 0; padding: 6px;
   border: 1px solid var(--line); border-radius: 10px;
   color: var(--ink); background: var(--surface); text-align: center; cursor: pointer; font: inherit;
-  transition: border-color 140ms ease, background 140ms ease, box-shadow 140ms ease;
+  transition: border-color 140ms ease, background-color 140ms ease;
 }
 .subtitle-skin-option:hover { border-color: color-mix(in srgb, var(--brand) 50%, var(--line)); }
 .subtitle-skin-option.selected { border-color: var(--brand); background: var(--brand-soft); box-shadow: inset 0 0 0 1px var(--brand); }
@@ -456,12 +456,12 @@ function skinSwatchStyle(skin: typeof VIDEO_SUBTITLE_SKINS[number]): Record<stri
   display: grid; gap: 12px; padding: 12px 14px;
   border: 1px solid var(--line); border-radius: 10px; background: var(--surface);
 }
-.subtitle-control-card-title { color: var(--ink); font-size: 12px; font-weight: 650; }
+.subtitle-control-card-title { color: var(--ink); font-size: 12px; font-weight: 600; }
 .subtitle-slider-field { display: grid; gap: 6px; min-width: 0; color: var(--ink); font-size: 12px; }
 .subtitle-slider-field.disabled, .subtitle-color-chip.disabled { opacity: .5; pointer-events: none; }
 .subtitle-field-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .subtitle-field-head span { color: var(--muted); font-size: 11.5px; }
-.subtitle-field-head b { color: var(--ink); font-size: 11.5px; font-weight: 650; font-variant-numeric: tabular-nums; }
+.subtitle-field-head b { color: var(--ink); font-size: 11.5px; font-weight: 600; font-variant-numeric: tabular-nums; }
 .subtitle-slider-row { display: flex; align-items: center; gap: 10px; min-width: 0; }
 .subtitle-slider-field input[type="range"] { width: 100%; min-width: 0; margin: 0; accent-color: var(--brand); cursor: pointer; }
 .subtitle-percent-pill {

@@ -214,7 +214,7 @@ function updateNumber(field: 'backgroundOpacity' | 'lineOpacity' | 'lineThicknes
 <style scoped>
 .sentence-highlight-heading-actions { display: inline-flex; align-items: center; gap: 8px; flex: none; margin-left: auto; }
 .sentence-highlight-bilingual-note { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 0 0 14px; padding: 9px 12px; border: 1px solid color-mix(in srgb, var(--brand) 24%, var(--line)); border-radius: 10px; color: var(--ink); background: color-mix(in srgb, var(--brand) 6%, var(--surface)); font-size: 12px; }
-.sentence-highlight-bilingual-note button { border: 0; border-radius: 7px; padding: 5px 10px; color: var(--brand-strong); background: var(--brand-soft); cursor: pointer; font: inherit; font-weight: 650; }
+.sentence-highlight-bilingual-note button { border: 0; border-radius: 7px; padding: 5px 10px; color: var(--brand-strong); background: var(--brand-soft); cursor: pointer; font: inherit; font-weight: 600; }
 .sentence-highlight-settings { container-type: inline-size; padding: 16px; }
 .sentence-highlight-workbench { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; align-items: start; }
 .sentence-highlight-options { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }

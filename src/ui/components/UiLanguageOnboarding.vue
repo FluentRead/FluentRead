@@ -563,7 +563,6 @@ h1 small {
   transition:
     border-color var(--fr-duration-fast, 160ms) var(--fr-ease-out, cubic-bezier(0.23, 1, 0.32, 1)),
     background-color var(--fr-duration-fast, 160ms) var(--fr-ease-out, cubic-bezier(0.23, 1, 0.32, 1)),
-    box-shadow var(--fr-duration-fast, 160ms) var(--fr-ease-out, cubic-bezier(0.23, 1, 0.32, 1)),
     transform var(--fr-duration-instant, 120ms) var(--fr-ease-out, cubic-bezier(0.23, 1, 0.32, 1));
 }
 .onboarding-default-card:hover:not(:disabled):not(.selected) {
@@ -885,5 +884,25 @@ button:focus-visible {
   .onboarding-skip:active:not(:disabled) {
     transform: none;
   }
+}
+:root[data-reduced-motion="true"] .onboarding-scenario-back,
+:root[data-reduced-motion="true"] .onboarding-language-option,
+:root[data-reduced-motion="true"] .onboarding-default-card,
+:root[data-reduced-motion="true"] .onboarding-default-icon,
+:root[data-reduced-motion="true"] .onboarding-default-check,
+:root[data-reduced-motion="true"] .onboarding-scenario-option,
+:root[data-reduced-motion="true"] .onboarding-scenario-icon,
+:root[data-reduced-motion="true"] .onboarding-scenario-detail,
+:root[data-reduced-motion="true"] .onboarding-confirm,
+:root[data-reduced-motion="true"] .onboarding-skip {
+  transition: none;
+}
+:root[data-reduced-motion="true"] .onboarding-scenario-back:active:not(:disabled),
+:root[data-reduced-motion="true"] .onboarding-language-option:active:not(:disabled),
+:root[data-reduced-motion="true"] .onboarding-default-card:active:not(:disabled),
+:root[data-reduced-motion="true"] .onboarding-scenario-option:active:not(:disabled),
+:root[data-reduced-motion="true"] .onboarding-confirm:active:not(:disabled),
+:root[data-reduced-motion="true"] .onboarding-skip:active:not(:disabled) {
+  transform: none;
 }
 </style>

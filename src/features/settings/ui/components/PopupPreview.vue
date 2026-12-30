@@ -305,7 +305,7 @@ const featureStatus = (id: string) => isQuickFeatureId(id) ? sampleStatus[id] : 
 .preview-action-row { display: flex; align-items: stretch; gap: 6px; }
 .preview-action {
   display: flex; min-width: 0; min-height: 42px; flex: 1 1 auto; align-items: center; justify-content: center; gap: 6px; padding: 6px 10px;
-  border-radius: 8px; color: #fff; background: var(--fr-color-brand-action-gradient, linear-gradient(135deg, #f45686, #e53268));
+  border-radius: 8px; color: var(--fr-on-brand); background: var(--fr-color-brand-action-gradient);
   box-shadow: var(--fr-shadow-brand-action, 0 4px 12px rgba(233, 50, 103, .20));
 }
 .preview-popup .preview-action > strong { min-width: 0; font-size: var(--fr-text-base, 13px); font-weight: 600; line-height: var(--fr-leading-ui, 1.45); text-align: center; overflow-wrap: anywhere; }
@@ -345,19 +345,19 @@ const featureStatus = (id: string) => isQuickFeatureId(id) ? sampleStatus[id] : 
 .preview-feature-icon { display: grid; width: 28px; height: 28px; place-items: center; border-radius: 6px; }
 .preview-feature-icon svg { width: 17px; height: 17px; }
 /* 默认皮肤快捷卡图标沿用品牌色；深色由 .popup-skin-scope[data-popup-theme="dark"] 控制，不读取 Options 的 :root.dark。 */
-.preview-feature-icon.rose { color: var(--brand, #ef4776); background: var(--brand-soft, #fff0f5); }
+.preview-feature-icon.rose { color: var(--brand); background: var(--brand-soft); }
 .preview-feature-icon.violet { color: #6f55d9; background: #f1edff; }
-.preview-feature-icon.blue { color: var(--fr-info, #2563a6); background: var(--fr-info-soft, #edf4ff); }
-.preview-feature-icon.amber { color: var(--fr-warning, #8f5f16); background: var(--fr-warning-soft, #fff6e2); }
-.preview-feature-icon.teal { color: var(--fr-success, #147e5c); background: var(--fr-success-soft, #eaf7f3); }
+.preview-feature-icon.blue { color: var(--fr-info); background: var(--fr-info-soft); }
+.preview-feature-icon.amber { color: var(--fr-warning); background: var(--fr-warning-soft); }
+.preview-feature-icon.teal { color: var(--fr-success); background: var(--fr-success-soft); }
 .preview-popup[data-preview-kind="default"] .preview-feature-icon { color: var(--brand); background: var(--brand-soft); }
 
 .preview-feature-copy { display: flex; min-width: 0; flex-direction: column; overflow-wrap: anywhere; }
 .preview-popup .preview-feature-copy strong { font-size: var(--fr-text-sm, 12px); font-weight: 600; line-height: var(--fr-leading-ui, 1.45); }
 .preview-popup .preview-feature-copy small { margin-top: 1px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .preview-feature > b { justify-self: center; color: var(--muted); font-size: 12px; font-weight: 400; }
-.preview-feature-status { width: 6px; height: 6px; justify-self: center; border-radius: 50%; background: var(--fr-color-line-strong, #cfd5e0); }
-.preview-feature-status.active { background: var(--fr-success-indicator, #24b47e); box-shadow: var(--fr-success-indicator-ring, 0 0 0 3px rgba(36, 180, 126, .16)); }
+.preview-feature-status { width: 6px; height: 6px; justify-self: center; border-radius: 50%; background: var(--fr-color-line-strong); }
+.preview-feature-status.active { background: var(--fr-success-indicator); box-shadow: var(--fr-success-indicator-ring, 0 0 0 3px rgba(36, 180, 126, .16)); }
 
 .preview-footer {
   display: grid; min-height: 30px; grid-template-columns: repeat(3, minmax(0, 1fr)); align-items: center; gap: 6px;
@@ -385,7 +385,14 @@ const featureStatus = (id: string) => isQuickFeatureId(id) ? sampleStatus[id] : 
   .preview-feature-copy > *, .preview-footer > span:not(.preview-open-source), .preview-open-source > span:not(.preview-external-mark)
 ) { min-width: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; overflow-wrap: normal; }
 
+@media (any-pointer: coarse) {
+  .preview-section-heading button { min-height: 36px; padding-inline: 6px; }
+}
+@media (forced-colors: active) {
+  .preview-section-heading button:focus-visible { outline: 2px solid Highlight; }
+}
 @media (prefers-reduced-motion: reduce) {
   .preview-popup { transition: none; }
 }
+:global(:root[data-reduced-motion="true"]) .preview-popup { transition: none; }
 </style>

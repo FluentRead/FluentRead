@@ -290,13 +290,13 @@ const actions = computed(() => {
 
 <style scoped>
 .privacy-log { border-top: 1px solid var(--line); background: var(--surface); }
-.privacy-log-summary { display: flex; align-items: center; gap: 10px; min-height: 48px; margin: 0; padding: var(--fr-settings-row-padding-block, 14px) var(--fr-card-padding-inline, 20px); border: 0; border-radius: 0; background: transparent; color: var(--ink); font-size: 13px; font-weight: 550; list-style: none; cursor: pointer; user-select: none; transition: background-color var(--fr-duration-fast, 160ms) var(--fr-ease-out, ease); }
+.privacy-log-summary { display: flex; align-items: center; gap: 10px; min-height: 48px; margin: 0; padding: var(--fr-settings-row-padding-block, 14px) var(--fr-card-padding-inline, 20px); border: 0; border-radius: 0; background: transparent; color: var(--ink); font-size: 13px; font-weight: 500; list-style: none; cursor: pointer; user-select: none; transition: background-color var(--fr-duration-fast, 160ms) var(--fr-ease-out, ease); }
 .privacy-log-summary::-webkit-details-marker { display: none; }
 .privacy-log-summary::marker { content: ''; }
 .privacy-log-summary::after { display: none; content: none; }
 .privacy-log-summary:hover { background: var(--surface-soft); }
 .privacy-log-summary:focus-visible { outline: var(--fr-focus-width, 2px) solid var(--fr-focus-color, var(--brand-strong)); outline-offset: -4px; }
-.privacy-log-title-wrap { display: inline-flex; align-items: center; gap: 7px; font-weight: 550; }
+.privacy-log-title-wrap { display: inline-flex; align-items: center; gap: 7px; font-weight: 500; }
 .privacy-log-icon { width: 15px; height: 15px; fill: none; stroke: var(--brand-strong); stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
 .privacy-log-summary-meta { margin-inline-start: auto; color: var(--muted); font-size: 12px; font-weight: 400; font-variant-numeric: tabular-nums; }
 .privacy-log-chevron { flex: none; width: 14px; height: 14px; fill: none; stroke: var(--muted); stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; transition: transform var(--fr-duration-fast, 160ms) var(--fr-ease-out, ease); }
@@ -310,7 +310,7 @@ const actions = computed(() => {
 .privacy-log-kpi strong { color: var(--ink); font-size: 16px; font-weight: 600; font-variant-numeric: tabular-nums; line-height: 1.3; }
 
 .privacy-log-categories { display: flex; flex-wrap: wrap; gap: 6px; }
-.privacy-log-cat-chip { display: inline-flex; align-items: center; gap: 5px; padding: 3px 9px; border: 1px solid var(--line); border-radius: 999px; color: var(--muted); background: var(--surface); font: inherit; font-size: 11.5px; cursor: pointer; }
+.privacy-log-cat-chip { display: inline-flex; align-items: center; gap: 5px; padding: 3px 9px; border: 1px solid var(--line); border-radius: var(--fr-radius-full, 9999px); color: var(--muted); background: var(--surface); font: inherit; font-size: 11.5px; cursor: pointer; }
 .privacy-log-cat-chip em { font-style: normal; font-weight: 600; font-variant-numeric: tabular-nums; color: var(--ink); }
 .privacy-log-cat-chip.is-active { border-color: color-mix(in srgb, var(--brand) 34%, var(--line)); color: var(--brand-strong); background: var(--brand-soft); }
 .privacy-log-cat-chip.is-active em { color: var(--brand-strong); }
@@ -326,8 +326,8 @@ const actions = computed(() => {
 .privacy-log-list { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; max-height: 300px; overflow-y: auto; }
 .privacy-log-item { display: grid; gap: 7px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface-soft); }
 .privacy-log-item-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: 12px; }
-.privacy-log-badge { padding: 1px 7px; border-radius: 5px; font-size: 11px; font-weight: 550; }
-.privacy-log-badge.is-masked { color: var(--fr-success, #1f7a4c); background: color-mix(in srgb, var(--fr-success, #1f7a4c) 12%, transparent); }
+.privacy-log-badge { padding: 1px 7px; border-radius: 5px; font-size: 11px; font-weight: 500; }
+.privacy-log-badge.is-masked { color: var(--fr-success); background: color-mix(in srgb, var(--fr-success) 12%, transparent); }
 .privacy-log-badge.is-blocked { color: var(--brand-strong); background: var(--brand-soft); }
 .privacy-log-badge.is-danger { color: var(--el-color-danger); background: color-mix(in srgb, var(--el-color-danger) 12%, transparent); }
 .privacy-log-service { color: var(--ink); font-weight: 500; }

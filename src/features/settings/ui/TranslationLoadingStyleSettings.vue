@@ -221,7 +221,7 @@ const selectedStyle = computed({
   background: var(--surface);
   cursor: pointer;
   contain: layout style paint;
-  transition: border-color 150ms ease, background 150ms ease, box-shadow 150ms ease;
+  transition: border-color 150ms ease, background-color 150ms ease;
 }
 
 .loading-style-option:hover {
@@ -304,7 +304,7 @@ const selectedStyle = computed({
   width: 30px;
   height: 3px;
   margin-right: 1px;
-  border-radius: 999px;
+  border-radius: var(--fr-radius-full, 9999px);
   background: var(--muted);
   opacity: .34;
 }
@@ -342,7 +342,7 @@ const selectedStyle = computed({
   height: 13px;
   place-items: center;
   border: 1px solid var(--line);
-  border-radius: 999px;
+  border-radius: var(--fr-radius-full, 9999px);
   background: var(--surface);
 }
 
@@ -354,8 +354,8 @@ const selectedStyle = computed({
 .loading-style-check > i {
   width: 4px;
   height: 4px;
-  border-radius: 999px;
-  background: #fff;
+  border-radius: var(--fr-radius-full, 9999px);
+  background: var(--fr-on-brand);
   opacity: 0;
 }
 
@@ -379,5 +379,15 @@ const selectedStyle = computed({
   .loading-style-picker {
     grid-template-columns: minmax(0, 1fr);
   }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .loading-style-option {
+    transition: none;
+  }
+}
+
+:root[data-reduced-motion="true"] .loading-style-option {
+  transition: none;
 }
 </style>

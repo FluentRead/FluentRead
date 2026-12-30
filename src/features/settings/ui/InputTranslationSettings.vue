@@ -658,13 +658,13 @@ const actions = computed(() => {
 
 .hotkey-config { display: flex; flex-direction: column; gap: 8px; width: 100%; }
 .input-translation-hotkey-custom { display: flex; flex: 0 0 auto; align-items: center; justify-content: space-between; gap: 8px; box-sizing: border-box; width: 100%; min-width: 0; min-height: 36px; padding: 4px 6px 4px 12px; border: 1px dashed var(--fr-color-line-strong, var(--line)); border-radius: 8px; background: var(--surface-soft); }
-.hotkey-text { font-family: var(--fr-font-mono); font-size: 12px; font-weight: 600; color: var(--ink, #172033); overflow-wrap: anywhere; }
-.placeholder-text { font-family: inherit; font-weight: 400; color: var(--muted, #737c8f); }
+.hotkey-text { font-family: var(--fr-font-mono); font-size: 12px; font-weight: 600; color: var(--ink); overflow-wrap: anywhere; }
+.placeholder-text { font-family: inherit; font-weight: 400; color: var(--muted); }
 
 .input-translation-interval-row,
 .input-translation-service-readout { display: inline-flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 10px; }
 .input-translation-service-name { color: var(--ink); font-size: 13px; font-weight: 500; }
-.input-translation-text-button { display: inline-flex; align-items: center; min-height: 22px; padding: 0; border: 0; color: var(--brand-strong); background: transparent; cursor: pointer; font: inherit; font-size: 12px; font-weight: 550; line-height: 1.5; text-align: left; }
+.input-translation-text-button { display: inline-flex; align-items: center; min-height: 22px; padding: 0; border: 0; color: var(--brand-strong); background: transparent; cursor: pointer; font: inherit; font-size: 12px; font-weight: 500; line-height: 1.5; text-align: left; }
 .input-translation-text-button:hover:not(:disabled) { text-decoration: underline; text-underline-offset: 3px; }
 .input-translation-text-button:disabled { color: var(--muted); cursor: default; }
 

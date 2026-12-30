@@ -324,7 +324,7 @@ watch(pickerOpen, (open) => {
   padding: 7px 10px; border: 1px solid color-mix(in srgb, var(--brand) 38%, var(--line)); border-radius: var(--fr-control-radius, 8px); color: var(--brand-strong); background: var(--brand-soft); font-size: var(--fr-text-xs, 11px); font-weight: 600; cursor: pointer;
 }
 .model-add-button:disabled { border-color: var(--line); color: var(--muted); background: var(--surface-soft); opacity: .6; cursor: not-allowed; }
-.model-limit { margin: -2px 0 9px; color: var(--fr-warning, #92400e); font-size: var(--fr-text-xs, 11px); }
+.model-limit { margin: -2px 0 9px; color: var(--fr-warning); font-size: var(--fr-text-xs, 11px); }
 .model-add-form { margin-bottom: 10px; padding: 10px; border: 1px solid var(--line); border-radius: var(--fr-radius-md, 10px); background: var(--surface-soft); }
 .model-add-form > label { display: block; margin-bottom: 6px; color: var(--ink); font-size: var(--fr-text-xs, 11px); font-weight: 600; }
 .model-add-form > div { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: 7px; }
@@ -333,7 +333,7 @@ watch(pickerOpen, (open) => {
 }
 .model-add-form input:focus, .model-picker-search input:focus { border-color: var(--brand); box-shadow: var(--fr-focus-ring, 0 0 0 3px rgba(239, 71, 118, .12)); }
 .model-add-form .plain-button { border-color: transparent; color: var(--muted); background: transparent; }
-.model-error { margin: 7px 0 0; color: var(--fr-danger, #be123c); font-size: var(--fr-text-xs, 11px); }
+.model-error { margin: 7px 0 0; color: var(--fr-danger); font-size: var(--fr-text-xs, 11px); }
 .model-picker-search { display: grid; grid-template-columns: 18px minmax(0, 1fr); align-items: center; gap: 5px; margin-bottom: 9px; color: var(--muted); }
 .model-picker-search input { width: 100%; }
 .model-picker-list { display: flex; flex-wrap: wrap; max-height: min(300px, 45vh); overflow-y: auto; overscroll-behavior: contain; padding: 1px; gap: 8px; align-content: flex-start; scrollbar-width: thin; }
@@ -373,5 +373,8 @@ watch(pickerOpen, (open) => {
   .model-picker-trigger {
     transition: none;
   }
+}
+:root[data-reduced-motion="true"] .model-picker-trigger {
+  transition: none;
 }
 </style>

@@ -12,10 +12,10 @@
   min-width: 0;
   max-width: 100%;
   padding: 2px 6px;
-  border: 1px solid var(--line, #e3e6ed);
+  border: 1px solid var(--fr-color-line);
   border-radius: var(--fr-radius-xs, 6px);
-  color: var(--muted, #5b6476);
-  background: var(--surface-soft, #f6f7f9);
+  color: var(--fr-color-muted);
+  background: var(--fr-color-surface-soft);
   font-size: var(--fr-text-xs, 11px);
   font-weight: 500;
   line-height: var(--fr-leading-ui, 1.45);
@@ -26,7 +26,7 @@
 }
 .service-badge--default {
   flex-shrink: 0;
-  border-color: color-mix(in srgb, var(--brand, #ef4776) 35%, var(--line, #e3e6ed));
-  color: var(--brand-strong, #d4235a);
-  background: var(--brand-soft, #fff1f5);
+  border-color: color-mix(in srgb, var(--fr-color-brand) 35%, var(--fr-color-line));
+  color: var(--fr-color-brand-strong);
+  background: var(--fr-color-brand-soft);
 }

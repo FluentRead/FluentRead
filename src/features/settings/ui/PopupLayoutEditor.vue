@@ -371,7 +371,7 @@ function finishDrag(): void {
 .popup-layout-section-heading span {
   min-width: 18px;
   padding: 2px 5px;
-  border-radius: 999px;
+  border-radius: var(--fr-radius-full, 9999px);
   color: var(--muted);
   background: var(--surface-soft);
   font-size: var(--fr-text-xs, 11px);

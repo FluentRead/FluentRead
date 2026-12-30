@@ -25,7 +25,16 @@
         {{ tr('已保存规则在其他页面发生变化。草稿已保留，请先导出或复制草稿，再恢复最新配置并重新合并。') }}
       </p>
 
-      <div class="backup-toolbar">
+      <div
+        class="backup-toolbar fr-pattern-dots"
+        :class="{'is-drag-accept': dropState === 'drag-accept', 'is-drag-reject': dropState === 'drag-reject'}"
+        :data-drop-state="dropState"
+        @dragenter.prevent="onDropzoneEnter"
+        @dragover.prevent="onDropzoneOver"
+        @dragleave.prevent="onDropzoneLeave"
+        @drop.prevent="onDropzoneDrop"
+      >
+        <FrBorderBeam :active="dropState === 'drag-accept'" radius="var(--fr-radius-md, 10px)" />
         <div class="rule-actions">
           <button type="button" :disabled="disabled" @click="emit('insert-example')">
             <UiIcon name="sparkles" :size="13" />
@@ -148,14 +157,16 @@
 </template>
 
 <script setup lang="ts">
-import {ref} from 'vue';
+import {ref, watch} from 'vue';
 import UiIcon from '@/src/ui/components/UiIcon.vue';
 import UiSelect from '@/src/ui/components/UiSelect.vue';
+import FrBorderBeam from '@/src/ui/components/FrBorderBeam.vue';
+import {createDropzoneController, type DropzoneState} from '@/src/ui/fileDropzone';
 import {useUiI18n} from '@/src/ui/i18n';
 import {getSiteRulesWorkspaceMessage, type SiteRulesWorkspaceMessageKey} from '@/src/core/i18n/messages/siteRulesWorkspace';
 import type {SiteRuleIssue} from '@/src/core/site-adaptation/types';
 
-defineProps<{
+const props = defineProps<{
   open: boolean;
   draft: string;
   importMode: string;
@@ -186,6 +197,40 @@ const emit = defineEmits<{
 }>();
 
 const fileInput = ref<HTMLInputElement | null>(null);
+const dropzone = createDropzoneController({
+  accept: '.json,application/json',
+  multiple: false,
+  busy: props.disabled,
+});
+const dropState = ref<DropzoneState>(dropzone.getState());
+
+watch(() => props.disabled, (busy) => {
+  dropzone.setBusy(busy);
+  dropState.value = dropzone.getState();
+});
+
+function onDropzoneEnter(event: DragEvent): void {
+  const next = dropzone.handleDragEnter(event);
+  dropState.value = event.dataTransfer ? next : 'drag-accept';
+}
+
+function onDropzoneOver(event: DragEvent): void {
+  const next = dropzone.handleDragOver(event);
+  dropState.value = event.dataTransfer ? next : 'drag-accept';
+}
+
+function onDropzoneLeave(): void {
+  dropState.value = dropzone.handleDragLeave();
+}
+
+function onDropzoneDrop(event: DragEvent): void {
+  const {state, result} = dropzone.handleDrop(event);
+  dropState.value = state;
+  const file = result.accepted[0];
+  if (file && !props.disabled) {
+    emit('import-file', {target: {files: [file], value: ''}} as unknown as Event);
+  }
+}
 
 const i18n = useUiI18n();
 const tr = i18n.translateLegacy;
@@ -211,12 +256,22 @@ const wt = (key: SiteRulesWorkspaceMessageKey, values?: Readonly<Record<string, 
 }
 
 .backup-toolbar {
+  position: relative;
+  overflow: hidden;
   display: grid;
   gap: var(--fr-space-2, 8px);
   padding: 12px;
   border: 1px solid var(--line);
   border-radius: var(--fr-radius-md, 10px);
   background: var(--surface-soft);
+}
+.backup-toolbar.is-drag-accept {
+  border-color: var(--fr-color-brand);
+  background-color: var(--fr-color-brand-soft);
+}
+.backup-toolbar.is-drag-reject {
+  border-color: var(--fr-danger);
+  background-color: var(--fr-danger-soft);
 }
 
 .import-mode {

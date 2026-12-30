@@ -75,7 +75,7 @@ const AnswerInline = ({text}: {text: string}) => parseReadingEvidence(text, prop
 .fr-reading-markdown > :last-child { margin-bottom: 0; }
 .fr-reading-structure { margin-bottom: 14px; }
 .fr-reading-markdown .fr-reading-structure > h3 { margin: 0 0 8px; padding: 0; border: 0; }
-.fr-reading-markdown h3, .fr-reading-markdown h4 { margin: 18px 0 7px; color: inherit; font-size: 13.5px; font-weight: 650; line-height: 1.45; }
+.fr-reading-markdown h3, .fr-reading-markdown h4 { margin: 18px 0 7px; color: inherit; font-size: 13.5px; font-weight: 600; line-height: 1.45; }
 .fr-reading-markdown h3 { font-size: 14.5px; }
 .fr-reading-markdown h3:not(:first-child), .fr-reading-markdown h4:not(:first-child) { padding-top: 11px; border-top: 1px solid var(--fr-answer-border); }
 .fr-reading-markdown p { margin: 0 0 10px; white-space: pre-line; }
@@ -83,7 +83,7 @@ const AnswerInline = ({text}: {text: string}) => parseReadingEvidence(text, prop
 .fr-reading-markdown li { padding-inline-start: 2px; margin: 4px 0; white-space: pre-line; }
 .fr-reading-markdown li::marker { color: var(--fr-answer-accent); }
 .fr-reading-markdown blockquote { margin: 10px 0; padding: 8px 12px; border-inline-start: 2.5px solid color-mix(in srgb, var(--fr-answer-accent) 48%, transparent); color: var(--fr-answer-quote); background: var(--fr-answer-soft); border-radius: 0 7px 7px 0; white-space: pre-line; }
-.fr-reading-markdown :deep(strong) { color: inherit; font-weight: 650; }
+.fr-reading-markdown :deep(strong) { color: inherit; font-weight: 600; }
 .fr-reading-markdown :deep(code) { padding: 1.5px 5px; border-radius: 5px; background: var(--fr-answer-code); color: inherit; font: .9em ui-monospace, SFMono-Regular, Menlo, monospace; }
 .fr-reading-markdown pre { margin: 10px 0; padding: 10px 12px; max-width: 100%; overflow: auto; border: 1px solid var(--fr-answer-border); border-radius: 8px; background: var(--fr-answer-soft); line-height: 1.6; }
 .fr-reading-markdown pre code { display: block; padding: 0; background: transparent; white-space: pre; }

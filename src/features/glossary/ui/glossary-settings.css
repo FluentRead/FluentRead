@@ -184,7 +184,6 @@
 .fluentread-glossary .glossary-tab.active {
   background: var(--surface, var(--el-bg-color));
   color: var(--ink, var(--el-text-color-primary));
-  font-weight: 600;
   box-shadow: var(--fr-shadow-xs, 0 1px 2px rgba(0, 0, 0, 0.06));
 }
 
@@ -286,13 +285,13 @@
   border-color: var(--line, var(--el-border-color));
   color: var(--ink, var(--el-text-color-primary));
   font-size: var(--fr-text-sm, 12px);
+  font-weight: 500;
   gap: 7px;
 }
 .fluentread-glossary .glossary-rail-pill.active {
   background: var(--brand-soft, var(--el-color-primary-light-9));
   border-color: var(--brand, var(--el-color-primary));
   color: var(--brand-strong, var(--el-color-primary));
-  font-weight: 600;
 }
 .fluentread-glossary .glossary-rail-pill.disabled:not(.active) {
   color: var(--muted, var(--el-text-color-secondary));
@@ -344,7 +343,7 @@
 }
 .glossary-workspace-name {
   font-size: var(--fr-text-lg, 15px);
-  font-weight: 650;
+  font-weight: 600;
   overflow-wrap: anywhere;
 }
 .glossary-state-pill {
@@ -1039,7 +1038,7 @@
 .glossary-import-dialog .el-dialog__title {
   color: var(--ink, var(--el-text-color-primary));
   font-size: var(--fr-text-lg, 15px);
-  font-weight: 650;
+  font-weight: 600;
 }
 .glossary-import-dialog .el-dialog__headerbtn { top: 18px; right: 18px; width: 28px; height: 28px; }
 .glossary-import-dialog .el-dialog__body,
@@ -1237,4 +1236,11 @@
   .glossary-disclosure-chevron {
     transition: none;
   }
+}
+
+:root[data-reduced-motion="true"] .fluentread-glossary button,
+:root[data-reduced-motion="true"] .glossary-inline-switch i,
+:root[data-reduced-motion="true"] .glossary-inline-switch b,
+:root[data-reduced-motion="true"] .glossary-disclosure-chevron {
+  transition: none;
 }

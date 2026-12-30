@@ -79,10 +79,19 @@
               </button>
             </div>
 
-            <div class="fr-material-dialog-card">
+            <div
+              class="fr-material-dialog-card fr-material-drop-card fr-pattern-dots"
+              :class="{'is-drag-accept': importDropState === 'drag-accept', 'is-drag-reject': importDropState === 'drag-reject'}"
+              :data-drop-state="importDropState"
+              @dragenter.prevent="onImportDragEnter"
+              @dragover.prevent="onImportDragOver"
+              @dragleave.prevent="onImportDragLeave"
+              @drop.prevent="onImportDrop"
+            >
+              <FrBorderBeam :active="importDropState === 'drag-accept'" radius="inherit" />
               <div class="fr-material-dialog-card-info">
                 <strong>{{ messages['materials.importBackup'] }}</strong>
-                <p>{{ messages['materials.importBackupDesc'] }}</p>
+                <p>{{ importDropState === 'drag-reject' ? t('uiCraft.dropzone.dragReject') : importDropState === 'drag-accept' ? t('uiCraft.dropzone.dragAccept') : messages['materials.importBackupDesc'] }}</p>
               </div>
               <button
                 type="button"
@@ -207,6 +216,9 @@ import {computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch, 
 import browser from 'webextension-polyfill';
 import UiIcon from '@/src/ui/components/UiIcon.vue';
 import IconActionButton from '@/src/ui/components/IconActionButton.vue';
+import FrBorderBeam from '@/src/ui/components/FrBorderBeam.vue';
+import {createDropzoneController, type DropzoneState} from '@/src/ui/fileDropzone';
+import {useUiI18n} from '@/src/ui/i18n';
 import {useModalFocusTrap} from '@/src/ui/useModalFocusTrap';
 import MaterialBackupAlerts from './MaterialBackupAlerts.vue';
 import type {LearningCenterCatalog} from '@/src/core/i18n/messages/learningCenter';
@@ -277,12 +289,47 @@ const emit = defineEmits<{
   activityChange: [active: boolean];
 }>();
 
+const {t} = useUiI18n();
 const backdropElement = ref<HTMLElement | null>(null);
 const dialogElement = ref<HTMLElement | null>(null);
 const importInput = ref<HTMLInputElement | null>(null);
 const confirmClear = ref(props.initialSection === 'clear');
 const backupWarning = ref('');
 const pendingImport = ref<Capability>();
+const importDropzone = createDropzoneController({
+  accept: '.json,application/json',
+  multiple: false,
+  busy: props.busy,
+});
+const importDropState = ref<DropzoneState>(importDropzone.getState());
+
+watch(() => props.busy || Boolean(pendingImport.value), (busy) => {
+  importDropzone.setBusy(busy);
+  importDropState.value = importDropzone.getState();
+});
+
+function onImportDragEnter(event: DragEvent): void {
+  const next = importDropzone.handleDragEnter(event);
+  importDropState.value = event.dataTransfer ? next : 'drag-accept';
+}
+
+function onImportDragOver(event: DragEvent): void {
+  const next = importDropzone.handleDragOver(event);
+  importDropState.value = event.dataTransfer ? next : 'drag-accept';
+}
+
+function onImportDragLeave(): void {
+  importDropState.value = importDropzone.handleDragLeave();
+}
+
+function onImportDrop(event: DragEvent): void {
+  const {state, result} = importDropzone.handleDrop(event);
+  importDropState.value = state;
+  const file = result.accepted[0];
+  if (file && !props.busy && !pendingImport.value) {
+    void importMaterials({target: {files: [file], value: ''}} as unknown as Event);
+  }
+}
 const largeRestoreRunning = ref(false);
 const canForgetPending = ref(false);
 const exportRunning = ref(false);
@@ -1308,6 +1355,21 @@ defineExpose({
   align-items: center;
   flex-wrap: wrap;
   gap: 8px;
+}
+
+.fr-material-drop-card {
+  position: relative;
+  overflow: hidden;
+}
+
+.fr-material-drop-card.is-drag-accept {
+  border-color: var(--fr-color-brand);
+  background-color: var(--fr-color-brand-soft);
+}
+
+.fr-material-drop-card.is-drag-reject {
+  border-color: var(--fr-danger);
+  background-color: var(--fr-danger-soft);
 }
 
 @media (max-width: 520px) {

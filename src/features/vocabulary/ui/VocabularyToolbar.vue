@@ -430,7 +430,7 @@ defineExpose({
   min-height: 30px;
   padding: 0 11px;
   border: 1px solid var(--fr-border-subtle, var(--line));
-  border-radius: var(--fr-radius-pill, 999px);
+  border-radius: var(--fr-radius-full, 9999px);
   background: var(--surface);
   color: var(--muted);
   font: inherit;
@@ -450,7 +450,6 @@ defineExpose({
   color: var(--fr-color-brand-on-soft, var(--brand-strong));
   border-color: var(--fr-color-brand-border, color-mix(in srgb, var(--brand) 32%, var(--line)));
   background: var(--brand-soft);
-  font-weight: 600;
 }
 
 .kpi-pill.is-due.has-due:not(.active) {
@@ -714,7 +713,6 @@ defineExpose({
 .kind-segmented button.active {
   background: var(--surface);
   color: var(--ink);
-  font-weight: 600;
   box-shadow: var(--fr-shadow-xs, 0 1px 2px rgba(15, 23, 42, 0.08));
 }
 
@@ -785,5 +783,10 @@ defineExpose({
   .start-review {
     transition: none;
   }
+}
+
+:root[data-reduced-motion="true"] .kpi-pill,
+:root[data-reduced-motion="true"] .start-review {
+  transition: none;
 }
 </style>

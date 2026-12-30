@@ -28,7 +28,7 @@
     <template #suffix>
       <button
         type="button"
-        class="fr-secret-input-toggle"
+        class="fr-secret-input-toggle fr-tactile-press"
         data-secret-input-toggle
         :disabled="disabled"
         :aria-label="toggleLabel"
@@ -36,16 +36,7 @@
         @mousedown.prevent
         @click="toggle"
       >
-        <svg v-if="visible" viewBox="0 0 24 24" aria-hidden="true">
-          <path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94" />
-          <path d="M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19" />
-          <path d="M14.12 14.12a3 3 0 1 1-4.24-4.24" />
-          <line x1="2" y1="2" x2="22" y2="22" />
-        </svg>
-        <svg v-else viewBox="0 0 24 24" aria-hidden="true">
-          <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z" />
-          <circle cx="12" cy="12" r="3" />
-        </svg>
+        <FrMorphIcon name="eye" :active="visible" :size="16" />
       </button>
     </template>
   </ElInput>
@@ -54,6 +45,7 @@
 <script setup lang="ts">
 import {computed, onDeactivated, ref, useAttrs, watch} from 'vue'
 import {ElInput} from 'element-plus'
+import FrMorphIcon from '@/src/ui/components/FrMorphIcon.vue'
 import {useUiI18n} from '@/src/ui/i18n'
 
 defineOptions({inheritAttrs: false})
@@ -142,12 +134,19 @@ function toggle(): void {
   background: transparent;
   color: var(--muted);
   cursor: pointer;
-  transition: color .15s, background-color .15s;
+  transition:
+    color var(--fr-duration-instant, 120ms) var(--fr-ease-out, cubic-bezier(0.23, 1, 0.32, 1)),
+    background-color var(--fr-duration-instant, 120ms) var(--fr-ease-out, cubic-bezier(0.23, 1, 0.32, 1)),
+    transform var(--fr-duration-micro, 90ms) var(--fr-ease-out, cubic-bezier(0.23, 1, 0.32, 1));
 }
 
 .fr-secret-input-toggle:hover:not(:disabled) {
   color: var(--ink);
   background: color-mix(in srgb, currentColor 8%, transparent);
+}
+
+.fr-secret-input-toggle:active:not(:disabled) {
+  transform: scale(0.95);
 }
 
 .fr-secret-input-toggle:focus-visible {
@@ -160,20 +159,23 @@ function toggle(): void {
   cursor: not-allowed;
 }
 
-.fr-secret-input-toggle svg {
-  width: 15px;
-  height: 15px;
-  fill: none;
-  stroke: currentColor;
-  stroke-width: 1.75;
-  stroke-linecap: round;
-  stroke-linejoin: round;
-}
-
 @media (prefers-reduced-motion: reduce) {
   .fr-secret-input-toggle {
     transition: none;
   }
+  .fr-secret-input-toggle:active:not(:disabled) {
+    transform: none;
+  }
+}
+
+:root[data-reduced-motion="true"] .fr-secret-input-toggle,
+:host([data-reduced-motion="true"]) .fr-secret-input-toggle {
+  transition: none;
+}
+
+:root[data-reduced-motion="true"] .fr-secret-input-toggle:active:not(:disabled),
+:host([data-reduced-motion="true"]) .fr-secret-input-toggle:active:not(:disabled) {
+  transform: none;
 }
 
 @media (forced-colors: active) {

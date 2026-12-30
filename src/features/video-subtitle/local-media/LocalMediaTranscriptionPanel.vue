@@ -26,13 +26,16 @@
 
     <div
       v-if="!selectedFile"
-      class="fr-local-media-dropzone"
-      :class="{'is-dragging': dragging}"
+      class="fr-local-media-dropzone fr-pattern-dots"
+      :class="{'is-dragging': dragging, 'is-reject': dropState === 'drag-reject'}"
+      :data-drop-state="dropState"
       data-local-media-dropzone
-      @dragover.prevent="dragging = true"
-      @dragleave.prevent="dragging = false"
+      @dragenter.prevent="onDragEnter"
+      @dragover.prevent="onDragOver"
+      @dragleave.prevent="onDragLeave"
       @drop.prevent="onDrop"
     >
+      <FrBorderBeam :active="dropState === 'drag-accept'" radius="var(--fr-radius-md, 10px)" />
       <input
         ref="fileInput"
         type="file"
@@ -43,7 +46,7 @@
         :aria-label="t('video.localMedia.chooseFile')"
         @change="onFileInputChange"
       />
-      <p class="fr-local-media-drop-title">{{ t('video.localMedia.dropHint') }}</p>
+      <p class="fr-local-media-drop-title">{{ dropState === 'drag-reject' ? t('uiCraft.dropzone.dragReject') : t('video.localMedia.dropHint') }}</p>
       <p class="fr-local-media-drop-formats">{{ t('video.localMedia.formatsHint') }}</p>
       <button
         type="button"
@@ -255,6 +258,8 @@ import {computed, onActivated, onBeforeUnmount, onDeactivated, ref, shallowRef, 
 import type {Config, VideoSubtitleDisplayMode} from '@/src/core/config/model';
 import type {VideoSubtitleShortcutMenuMode} from '@/src/core/config/videoSubtitleShortcut';
 import {useUiI18n} from '@/src/ui/i18n';
+import FrBorderBeam from '@/src/ui/components/FrBorderBeam.vue';
+import {createDropzoneController, type DropzoneState} from '@/src/ui/fileDropzone';
 import {browserCapabilities} from '@/src/platform/browser/capabilities';
 import {sendRuntimeMessage} from '@/src/platform/browser/runtimeMessages';
 import {translateVideoText, translateVideoTextBatch} from '@/src/services/translation/client';
@@ -299,7 +304,12 @@ const panelRoot = ref<HTMLElement | null>(null);
 const displayModeGroup = ref<HTMLElement | null>(null);
 const fileInput = ref<HTMLInputElement | null>(null);
 const mediaElement = ref<HTMLMediaElement | null>(null);
-const dragging = ref(false);
+const dropzone = createDropzoneController({
+    accept: LOCAL_MEDIA_ACCEPT_ATTRIBUTE,
+    multiple: false,
+});
+const dropState = ref<DropzoneState>(dropzone.getState());
+const dragging = computed(() => dropState.value === 'drag-accept');
 const selectedFile = shallowRef<File | null>(null);
 const baseName = ref('local-media');
 const mediaKind = ref<LocalMediaKind>('video');
@@ -563,8 +573,32 @@ function onFileInputChange(event: Event): void {
     if (file) loadFile(file);
 }
 
+function onDragEnter(event: DragEvent): void {
+    if (!canOperate.value) return;
+    const next = dropzone.handleDragEnter(event);
+    dropState.value = event.dataTransfer ? next : 'drag-accept';
+}
+
+function onDragOver(event: DragEvent): void {
+    if (!canOperate.value) return;
+    const next = dropzone.handleDragOver(event);
+    dropState.value = event.dataTransfer ? next : 'drag-accept';
+}
+
+function onDragLeave(event: DragEvent): void {
+    const currentTarget = event.currentTarget as HTMLElement | null;
+    const relatedTarget = event.relatedTarget as Node | null;
+    const stayedInside = Boolean(
+        currentTarget && relatedTarget && typeof currentTarget.contains === 'function' && currentTarget.contains(relatedTarget),
+    );
+    const next = dropzone.handleDragLeave();
+    if (stayedInside) return;
+    dropState.value = next;
+}
+
 function onDrop(event: DragEvent): void {
-    dragging.value = false;
+    dropzone.reset();
+    dropState.value = dropzone.getState();
     if (!canOperate.value) return;
     const file = event.dataTransfer?.files?.[0];
     if (file) loadFile(file);
@@ -850,6 +884,11 @@ onBeforeUnmount(() => {
   border-color: var(--fr-color-brand);
   background: var(--fr-color-brand-soft);
 }
+.fr-local-media-dropzone.is-reject {
+  border-color: var(--fr-danger);
+  background: var(--fr-danger-soft);
+  color: var(--fr-danger);
+}
 .fr-local-media-file-input {
   display: none;
 }
@@ -1091,5 +1130,8 @@ onBeforeUnmount(() => {
   .fr-local-media-sentence-btn {
     transition: none;
   }
+}
+:root[data-reduced-motion="true"] :is(.fr-local-media-dropzone, .fr-local-media-segment-btn, .fr-local-media-btn, .fr-local-media-sentence-btn) {
+  transition: none;
 }
 </style>

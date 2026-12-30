@@ -486,8 +486,7 @@ defineExpose({
   text-decoration: none;
   cursor: pointer;
   transition:
-    background var(--fr-duration-instant, 120ms) var(--fr-ease-out, ease),
-    box-shadow var(--fr-duration-instant, 120ms) var(--fr-ease-out, ease);
+    background-color var(--fr-duration-instant, 120ms) var(--fr-ease-out, ease);
 }
 
 .fr-material-primary:hover:not(:disabled) {
@@ -694,7 +693,6 @@ defineExpose({
   border-color: var(--fr-color-brand-border, var(--brand));
   background: var(--brand-soft);
   color: var(--fr-color-brand-on-soft, var(--brand-strong));
-  font-weight: 600;
 }
 
 .fr-material-filter-count {
@@ -774,5 +772,10 @@ defineExpose({
 @media (prefers-reduced-motion: reduce) {
   .fr-material-primary,
   .fr-material-filter-chip { transition: none; }
+}
+
+:root[data-reduced-motion="true"] .fr-material-primary,
+:root[data-reduced-motion="true"] .fr-material-filter-chip {
+  transition: none;
 }
 </style>

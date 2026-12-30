@@ -13,7 +13,7 @@
   "legacyInterFontFiles": [],
   "legacySub11pxMaxByFile": {},
   "legacyRawHexMaxByFile": {
-    "src/features/floating-ball/ui/FloatingBall.vue": 13,
+    "src/features/floating-ball/ui/FloatingBall.vue": 3,
     "src/features/settings/ui/components/InterfaceSkinPreview.vue": 17,
     "src/features/settings/ui/components/PopupPreview.vue": 2,
     "src/features/settings/ui/components/TranslationColorField.vue": 9,
@@ -26,8 +26,8 @@
     "src/features/settings/ui/VideoSubtitleAppearanceSettings.vue": 6,
     "src/features/settings/ui/VideoSubtitleShortcutSettings.vue": 4,
     "src/ui/components/ServiceIcon.vue": 49,
-    "src/ui/styles/interface-skins/popup-skins-base.css": 34,
-    "src/ui/styles/interface-skins/popup-skins-themes.css": 651,
+    "src/ui/styles/interface-skins/popup-skins-base.css": 2,
+    "src/ui/styles/interface-skins/popup-skins-themes.css": 46,
     "src/ui/styles/translation-display.css": 129,
     "src/ui/styles/translation-loading-indicator.css": 57,
     "src/ui/styles/vocabulary-reencounter.css": 2

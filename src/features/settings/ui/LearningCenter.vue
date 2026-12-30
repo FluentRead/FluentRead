@@ -81,7 +81,7 @@
 </template>
 
 <script setup lang="ts">
-import {computed, defineAsyncComponent, h, nextTick, onActivated, onBeforeUnmount, onDeactivated, onMounted, ref, watch, type CSSProperties, type FunctionalComponent} from 'vue'
+import {computed, defineAsyncComponent, h, nextTick, onActivated, onBeforeUnmount, onDeactivated, onMounted, ref, watch, type FunctionalComponent} from 'vue'
 import {ElTooltip} from 'element-plus'
 import * as vocabularyUi from '@/src/features/vocabulary/ui/public'
 import {useUiI18n} from '@/src/ui/i18n'
@@ -124,9 +124,9 @@ const activeTab = ref(resolveTab(props.initialTab) ?? 'saved')
 const tabIndicatorX = ref(0)
 const tabIndicatorWidth = ref(0)
 const tabIndicatorVisible = computed(() => tabIndicatorWidth.value > 0)
-const tabIndicatorStyle = computed<CSSProperties>(() => ({
-  transform: `translate3d(${tabIndicatorX.value}px, 0, 0) scaleX(${tabIndicatorWidth.value / 100})`,
-}))
+const tabIndicatorStyle = computed<string>(() =>
+  `transform: translate3d(${tabIndicatorX.value}px, 0, 0) scaleX(${tabIndicatorWidth.value / 100})`,
+)
 
 function updateTabIndicator(): void {
   const list = tabListElement.value

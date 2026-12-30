@@ -138,7 +138,7 @@ function setupDom() {
     createElement: tag => {
       const el = document.createElement(tag);
       if (!el.focus) el.focus = vi.fn();
-      if (!el.getBoundingClientRect) el.getBoundingClientRect = () => ({left: 10, top: 20, width: 120, height: 48, right: 130, bottom: 68});
+      if (!el.getBoundingClientRect) el.getBoundingClientRect = () => ({x: 10, y: 20, left: 10, top: 20, width: 120, height: 48, right: 130, bottom: 68, toJSON: () => ({})});
       el.contains = (target: any) => {
         let cur = target;
         while (cur) {
@@ -221,18 +221,23 @@ describe('Wave 2 MagicUI Craft enhancements (Popup, Document, Sidepanel)', () =>
   it('DocumentLanding wires dropzone state machine, chip highlight, border beam, shimmer CTA, and theme toggle', async () => {
     const fx = setupDom();
     const unsub = vi.fn();
-    mocks.subscribeConfig.mockReturnValue(unsub);
+    let configCb: (() => void) | undefined;
+    mocks.subscribeConfig.mockImplementation((cb?: () => void) => {
+      configCb = cb;
+      return unsub;
+    });
     const DocumentLanding = (await import('@/src/app/document-translation/DocumentLanding.vue')).default;
     const cfg = vue.reactive(new Config());
     cfg.on = true;
-    cfg.theme = 'light';
+    cfg.theme = '' as any;
+    const openingFile = vue.ref(false);
     const emitted: Array<{event: string; value?: unknown}> = [];
     const app = fx.renderer.createApp({
       render: () => vue.h(DocumentLanding, {
         config: cfg,
         hydrated: true,
         queueBusy: false,
-        openingFile: false,
+        openingFile: openingFile.value,
         downloadingPdf: false,
         importProgress: '',
         importRatio: 0,
@@ -278,6 +283,24 @@ describe('Wave 2 MagicUI Craft enhancements (Popup, Document, Sidepanel)', () =>
     expect(drop.getAttribute('data-drop-state')).toBe('idle');
     expect(fx.document.querySelector('.fr-border-beam')).toBeNull();
 
+    // Drag enter without dataTransfer while idle accepts; while busy stays busy
+    drop.dispatchEvent(Object.assign(new fx.domWindow.Event('dragenter', {bubbles: true, cancelable: true}), {preventDefault: vi.fn()}));
+    await vue.nextTick();
+    expect(drop.getAttribute('data-drop-state')).toBe('drag-accept');
+    const leaveNoDt = Object.assign(new fx.domWindow.Event('dragleave', {bubbles: true, cancelable: true}), {relatedTarget: fx.document.body});
+    drop.dispatchEvent(leaveNoDt);
+    await vue.nextTick();
+    expect(drop.getAttribute('data-drop-state')).toBe('idle');
+
+    openingFile.value = true;
+    await vue.nextTick();
+    drop.dispatchEvent(Object.assign(new fx.domWindow.Event('dragenter', {bubbles: true, cancelable: true}), {preventDefault: vi.fn()}));
+    drop.dispatchEvent(Object.assign(new fx.domWindow.Event('dragover', {bubbles: true, cancelable: true}), {preventDefault: vi.fn()}));
+    await vue.nextTick();
+    expect(drop.getAttribute('data-drop-state')).toBe('busy');
+    openingFile.value = false;
+    await vue.nextTick();
+
     // Drag enter with PDF MIME -> drag-accept + beam + PDF chip highlighted
     const enterPdf = makeDragEvent('dragenter', [{kind: 'file', type: 'application/pdf'}]);
     drop.dispatchEvent(Object.assign(new fx.domWindow.Event('dragenter', {bubbles: true, cancelable: true}), enterPdf));
@@ -286,6 +309,27 @@ describe('Wave 2 MagicUI Craft enhancements (Popup, Document, Sidepanel)', () =>
     expect(fx.document.querySelector('.fr-border-beam')).not.toBeNull();
     const highlightedChips = [...fx.document.querySelectorAll('.doc-landing-chip.is-highlighted')].map(el => el.textContent);
     expect(highlightedChips).toEqual(['PDF']);
+
+    // Drag over with JSON MIME highlights snapshot chip
+    drop.dispatchEvent(Object.assign(new fx.domWindow.Event('dragover', {bubbles: true, cancelable: true}), makeDragEvent('dragover', [{kind: 'file', type: 'application/json'}])));
+    await vue.nextTick();
+    expect([...fx.document.querySelectorAll('.doc-landing-chip.is-highlighted')].map(el => el.textContent)).toEqual(['document.landing.chipSnapshot']);
+
+    // Drag over with non-file / empty-MIME items covers collectDraggedMimes false branch
+    drop.dispatchEvent(Object.assign(new fx.domWindow.Event('dragover', {bubbles: true, cancelable: true}), makeDragEvent('dragover', [{kind: 'string', type: 'text/plain'}, {kind: 'file', type: ''}])));
+    await vue.nextTick();
+
+    // Drag over with EPUB/Office/Markdown/Subtitle MIMEs highlights matching chips
+    for (const [mime, expected] of [
+      ['application/epub+zip', ['EPUB']],
+      ['application/msword', ['Office']],
+      ['text/markdown', ['Markdown']],
+      ['text/vtt', ['document.landing.chipSubtitles']],
+    ] as const) {
+      drop.dispatchEvent(Object.assign(new fx.domWindow.Event('dragover', {bubbles: true, cancelable: true}), makeDragEvent('dragover', [{kind: 'file', type: mime}])));
+      await vue.nextTick();
+      expect([...fx.document.querySelectorAll('.doc-landing-chip.is-highlighted')].map(el => el.textContent)).toEqual(expected);
+    }
 
     // Nested child dragleave does not flicker state back to idle
     const child = fx.document.querySelector('.doc-landing-drop-icon')!;
@@ -323,7 +367,30 @@ describe('Wave 2 MagicUI Craft enhancements (Popup, Document, Sidepanel)', () =>
     await vue.nextTick();
     expect(fx.document.querySelector('.doc-landing-error')).toBeNull();
 
-    // Theme toggle switches config, root dark class, and calls requestConfigPatch
+    // System media change and config subscription sync
+    mocks.mediaMatches = true;
+    for (const fn of mocks.mediaListeners) fn();
+    await vue.nextTick();
+    mocks.runtimeConfig.theme = 'light';
+    configCb?.();
+    await vue.nextTick();
+    mocks.runtimeConfig.theme = undefined;
+    cfg.theme = 'dark';
+    configCb?.();
+    await vue.nextTick();
+    mocks.runtimeConfig.theme = 'sepia';
+    configCb?.();
+    await vue.nextTick();
+    mocks.runtimeConfig.theme = 'auto';
+    configCb?.();
+    await vue.nextTick();
+    mocks.runtimeConfig.theme = 'light';
+    cfg.theme = '' as any;
+    await vue.nextTick();
+    cfg.theme = 'light';
+    await vue.nextTick();
+
+    // Theme toggle switches config, root dark class, handles Shift->auto & reject cleanly
     const themeBtn = fx.document.querySelector('.doc-landing-header .fr-theme-toggle') as HTMLElement;
     expect(themeBtn).not.toBeNull();
     themeBtn.dispatchEvent(new fx.domWindow.Event('click', {bubbles: true}));
@@ -332,6 +399,21 @@ describe('Wave 2 MagicUI Craft enhancements (Popup, Document, Sidepanel)', () =>
     expect(cfg.theme).toBe('dark');
     expect(fx.document.documentElement.classList.contains('dark')).toBe(true);
     expect(mocks.requestConfigPatch).toHaveBeenCalledWith({theme: 'dark'}, expect.any(Function));
+
+    // Shift+click resets to auto (and exercises catch branch on persistence rejection)
+    mocks.requestConfigPatch.mockRejectedValueOnce(new Error('offline'));
+    themeBtn.dispatchEvent(Object.assign(new fx.domWindow.Event('click', {bubbles: true}), {shiftKey: true}));
+    await vue.nextTick();
+    await Promise.resolve();
+    expect(cfg.theme).toBe('auto');
+    expect(fx.document.documentElement.classList.contains('dark')).toBe(true);
+
+    mocks.mediaMatches = false;
+    for (const fn of mocks.mediaListeners) fn();
+    themeBtn.dispatchEvent(Object.assign(new fx.domWindow.Event('click', {bubbles: true}), {shiftKey: true}));
+    await vue.nextTick();
+    await Promise.resolve();
+    expect(fx.document.documentElement.classList.contains('dark')).toBe(false);
 
     app.unmount();
     activeApps.pop();
@@ -342,7 +424,12 @@ describe('Wave 2 MagicUI Craft enhancements (Popup, Document, Sidepanel)', () =>
   it('WorkspaceTopbar shows FrBorderBeam only when running and wires FrThemeToggle persistence', async () => {
     const fx = setupDom();
     const unsub = vi.fn();
-    mocks.subscribeConfig.mockReturnValue(unsub);
+    let configCb: (() => void) | undefined;
+    mocks.runtimeConfig.theme = 'invalid-value';
+    mocks.subscribeConfig.mockImplementation((cb?: () => void) => {
+      configCb = cb;
+      return unsub;
+    });
     const WorkspaceTopbar = (await import('@/src/app/document-translation/components/WorkspaceTopbar.vue')).default;
     const ctaState = vue.ref<'idle' | 'running' | 'complete'>('idle');
     const labels = Object.fromEntries([
@@ -412,6 +499,13 @@ describe('Wave 2 MagicUI Craft enhancements (Popup, Document, Sidepanel)', () =>
     await vue.nextTick();
     expect(fx.document.querySelector('[data-testid="translate-split-button"] .fr-border-beam')).not.toBeNull();
 
+    mocks.mediaMatches = true;
+    for (const fn of mocks.mediaListeners) fn();
+    await vue.nextTick();
+    mocks.runtimeConfig.theme = 'light';
+    configCb?.();
+    await vue.nextTick();
+
     const themeBtn = fx.document.querySelector('.fr-doc-topbar-right .fr-theme-toggle') as HTMLElement;
     expect(themeBtn).not.toBeNull();
     themeBtn.dispatchEvent(new fx.domWindow.Event('click', {bubbles: true}));
@@ -419,6 +513,20 @@ describe('Wave 2 MagicUI Craft enhancements (Popup, Document, Sidepanel)', () =>
     await Promise.resolve();
     expect(mocks.runtimeConfig.theme).toBe('dark');
     expect(mocks.requestConfigPatch).toHaveBeenCalledWith({theme: 'dark'});
+
+    mocks.requestConfigPatch.mockRejectedValueOnce(new Error('offline'));
+    themeBtn.dispatchEvent(Object.assign(new fx.domWindow.Event('click', {bubbles: true}), {shiftKey: true}));
+    await vue.nextTick();
+    await Promise.resolve();
+    expect(mocks.runtimeConfig.theme).toBe('auto');
+    expect(fx.document.documentElement.classList.contains('dark')).toBe(true);
+
+    mocks.mediaMatches = false;
+    for (const fn of mocks.mediaListeners) fn();
+    themeBtn.dispatchEvent(Object.assign(new fx.domWindow.Event('click', {bubbles: true}), {shiftKey: true}));
+    await vue.nextTick();
+    await Promise.resolve();
+    expect(fx.document.documentElement.classList.contains('dark')).toBe(false);
 
     app.unmount();
     activeApps.pop();
@@ -428,6 +536,7 @@ describe('Wave 2 MagicUI Craft enhancements (Popup, Document, Sidepanel)', () =>
 
   it('SidepanelApp renders FrThemeToggle next to settings inside glass header while keeping settings button first', async () => {
     const fx = setupDom();
+    mocks.runtimeConfig.theme = 'invalid-value';
     const SidepanelApp = (await import('@/src/app/sidepanel/SidepanelApp.vue')).default;
     const app = fx.renderer.createApp(SidepanelApp);
     activeApps.push(app);
@@ -441,6 +550,7 @@ describe('Wave 2 MagicUI Craft enhancements (Popup, Document, Sidepanel)', () =>
 
     const themeBtn = header.querySelector('.fr-theme-toggle') as HTMLElement;
     expect(themeBtn).not.toBeNull();
+    mocks.requestConfigPatch.mockRejectedValueOnce(new Error('offline'));
     themeBtn.dispatchEvent(new fx.domWindow.Event('click', {bubbles: true}));
     await vue.nextTick();
     await Promise.resolve();

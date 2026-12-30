@@ -57,7 +57,7 @@
           <strong>选择备份文件</strong>
           <small>{{ t('settings.backup.restoreHint') }}</small>
         </div>
-        <el-button type="primary" :disabled="busy" @click.stop="restoreSourceActions.chooseFile">选择文件</el-button>
+        <el-button type="primary" :disabled="busy" @click="restoreSourceActions.chooseFile">选择文件</el-button>
       </FrFileDropzone>
       <details class="legacy-paste fr-dialog-disclosure">
         <summary>粘贴旧版配置 JSON</summary>
@@ -224,7 +224,7 @@ const restoreSourceActions = computed(() => {
     inputKey: Symbol(),
     setVisible(value: boolean) {if (ownsSource()) restoreSourceVisible.value = value;},
     updateJson(value: string) {if (ownsSource()) pastedJson.value = value;},
-    chooseFile(event?: MouseEvent) {if (ownsSource()) chooseImport(event);},
+    chooseFile(event?: MouseEvent) {event?.stopPropagation(); if (ownsSource()) chooseImport(event);},
     readFile(event: Event) {if (ownsSource()) return readImportFile(event);},
     preview(event?: MouseEvent) {if (ownsSource()) return previewPastedImport(event);},
   };

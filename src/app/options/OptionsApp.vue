@@ -632,7 +632,7 @@ const commandPaletteItems = computed<OptionsPaletteItem[]>(() => {
       actionId: 'toggle-theme',
       label: t('uiCraft.optionsPalette.actionToggleTheme'),
       description: isDarkTheme.value ? t('uiCraft.theme.switchToLight') : t('uiCraft.theme.switchToDark'),
-      keywords: 'theme dark light appearance 主题 深色 浅色 外观',
+      keywords: 'theme dark light appearance',
     },
     {
       id: 'action:modified-settings',
@@ -641,7 +641,7 @@ const commandPaletteItems = computed<OptionsPaletteItem[]>(() => {
       label: t('uiCraft.optionsPalette.actionModifiedSettings'),
       description: t('settingsUx.modified.button'),
       badge: String(modifiedSettingsCount.value),
-      keywords: 'modified changed reset diff 已修改 重置',
+      keywords: 'modified changed reset diff',
     },
   ]
   if (!isUserscript) {
@@ -650,7 +650,7 @@ const commandPaletteItems = computed<OptionsPaletteItem[]>(() => {
       group: 'quick-actions',
       actionId: 'open-document',
       label: t('uiCraft.optionsPalette.actionOpenDocument'),
-      keywords: 'document pdf epub translate 文档 翻译',
+      keywords: 'document pdf epub translate',
     })
   }
   const navLabelById = new Map<string, string>(localizedNavigationItems.value.map(item => [item.id, item.label]))

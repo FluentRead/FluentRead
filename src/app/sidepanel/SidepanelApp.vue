@@ -46,16 +46,12 @@ function applyAppearance() {
   document.documentElement.classList.toggle('dark', isDarkTheme.value);
 }
 async function handleThemeToggle(nextMode: ThemeToggleMode) {
-  if (disposed) return;
   config.theme = nextMode;
   applyAppearance();
-  const patch = (configStore as {requestConfigPatch?: (value: unknown, send?: unknown) => Promise<void>}).requestConfigPatch;
-  if (typeof patch === 'function') {
-    try {
-      await patch({theme: nextMode}, typeof browser.runtime.sendMessage === 'function' ? browser.runtime.sendMessage.bind(browser.runtime) : undefined);
-    } catch {
-      // Keep local appearance synced if config bridge is unavailable.
-    }
+  try {
+    await configStore.requestConfigPatch({theme: nextMode}, browser.runtime.sendMessage.bind(browser.runtime));
+  } catch {
+    // Keep local appearance synced if config bridge is unavailable.
   }
 }
 async function openSettings(section: string, service?: string) {

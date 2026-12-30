@@ -640,10 +640,8 @@ function syncThemeFromConfig(): void {
 async function handleThemeToggle(nextMode: ThemeToggleMode): Promise<void> {
   themeMode.value = nextMode;
   runtimeConfig.theme = nextMode;
-  if (typeof document !== 'undefined') {
-    const dark = nextMode === 'dark' || (nextMode === 'auto' && systemDark.value);
-    document.documentElement.classList.toggle('dark', dark);
-  }
+  const dark = nextMode === 'dark' || (nextMode === 'auto' && systemDark.value);
+  document.documentElement.classList.toggle('dark', dark);
   try {
     await requestConfigPatch({theme: nextMode});
   } catch {
@@ -652,12 +650,8 @@ async function handleThemeToggle(nextMode: ThemeToggleMode): Promise<void> {
 }
 
 onMounted(() => {
-  if (typeof subscribeConfig === 'function') {
-    unsubscribeThemeConfig = subscribeConfig(syncThemeFromConfig);
-  }
-  if (darkMedia && typeof darkMedia.addEventListener === 'function') {
-    darkMedia.addEventListener('change', handleSystemThemeChange);
-  }
+  unsubscribeThemeConfig = subscribeConfig(syncThemeFromConfig);
+  darkMedia?.addEventListener('change', handleSystemThemeChange);
 });
 
 const translateEmphasis = computed<'primary' | 'running' | 'secondary'>(() =>
@@ -719,9 +713,7 @@ watch(openMenu, (menu) => {
 onBeforeUnmount(() => {
   unsubscribeThemeConfig?.();
   unsubscribeThemeConfig = undefined;
-  if (darkMedia && typeof darkMedia.removeEventListener === 'function') {
-    darkMedia.removeEventListener('change', handleSystemThemeChange);
-  }
+  darkMedia?.removeEventListener('change', handleSystemThemeChange);
   window.removeEventListener('pointerdown', handleOutsidePointerDown, true);
 });
 </script>

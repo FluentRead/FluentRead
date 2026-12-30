@@ -606,10 +606,8 @@ async function handleThemeToggle(nextMode: ThemeToggleMode): Promise<void> {
   themeMode.value = nextMode;
   props.config.theme = nextMode;
   runtimeConfig.theme = nextMode;
-  if (typeof document !== 'undefined') {
-    const dark = nextMode === 'dark' || (nextMode === 'auto' && systemDark.value);
-    document.documentElement.classList.toggle('dark', dark);
-  }
+  const dark = nextMode === 'dark' || (nextMode === 'auto' && systemDark.value);
+  document.documentElement.classList.toggle('dark', dark);
   try {
     await requestConfigPatch({theme: nextMode}, browser.runtime.sendMessage.bind(browser.runtime));
   } catch {
@@ -622,20 +620,14 @@ watch(() => props.config.theme, (theme) => {
 });
 
 onMounted(() => {
-  if (typeof subscribeConfig === 'function') {
-    unsubscribeThemeConfig = subscribeConfig(syncThemeFromConfig);
-  }
-  if (darkMedia && typeof darkMedia.addEventListener === 'function') {
-    darkMedia.addEventListener('change', handleSystemThemeChange);
-  }
+  unsubscribeThemeConfig = subscribeConfig(syncThemeFromConfig);
+  darkMedia?.addEventListener('change', handleSystemThemeChange);
 });
 
 onBeforeUnmount(() => {
   unsubscribeThemeConfig?.();
   unsubscribeThemeConfig = undefined;
-  if (darkMedia && typeof darkMedia.removeEventListener === 'function') {
-    darkMedia.removeEventListener('change', handleSystemThemeChange);
-  }
+  darkMedia?.removeEventListener('change', handleSystemThemeChange);
 });
 
 const formatChips = computed(() => [
@@ -658,22 +650,19 @@ function collectDraggedMimes(event: DragEvent): string[] {
   return mimes;
 }
 
+const chipMimeMatchers = computed<Record<string, (mime: string) => boolean>>(() => ({
+  PDF: m => m === 'application/pdf',
+  EPUB: m => m === 'application/epub+zip',
+  Office: m => /(?:wordprocessingml|msword|presentationml|ms-powerpoint|spreadsheetml|ms-excel)/u.test(m),
+  Markdown: m => m.includes('markdown') || m === 'text/plain',
+  [t('document.landing.chipSubtitles')]: m => m === 'text/vtt' || m.includes('subrip') || m.includes('subtitle'),
+  [t('document.landing.chipSnapshot')]: m => m === 'application/json',
+}));
+
 function isChipHighlighted(chip: string): boolean {
   if (dropState.value !== 'drag-accept') return false;
   if (draggedMimes.value.length === 0) return true;
-  if (chip === 'PDF') return draggedMimes.value.some(m => m === 'application/pdf');
-  if (chip === 'EPUB') return draggedMimes.value.some(m => m === 'application/epub+zip');
-  if (chip === 'Office') {
-    return draggedMimes.value.some(m =>
-      /(?:wordprocessingml|msword|presentationml|ms-powerpoint|spreadsheetml|ms-excel)/u.test(m),
-    );
-  }
-  if (chip === 'Markdown') return draggedMimes.value.some(m => m.includes('markdown') || m === 'text/plain');
-  if (chip === t('document.landing.chipSubtitles')) {
-    return draggedMimes.value.some(m => m === 'text/vtt' || m.includes('subrip') || m.includes('subtitle'));
-  }
-  if (chip === t('document.landing.chipSnapshot')) return draggedMimes.value.some(m => m === 'application/json');
-  return false;
+  return draggedMimes.value.some(chipMimeMatchers.value[chip]);
 }
 
 const filterOptions = computed(() => [

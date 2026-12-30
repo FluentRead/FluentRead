@@ -114,5 +114,9 @@
   "workspace.activity.pill.configError": "Configurar",
   "workspace.activity.pill.translationFailed": "Interrumpido",
   "workspace.activity.pill.retrying": "Reintentando",
-  "workspace.activity.pill.exportFailed": "Error al exportar"
+  "workspace.activity.pill.exportFailed": "Error al exportar",
+  "workspace.config.moreTools": "Glosario y herramientas",
+  "workspace.config.scopeAll": "Todo",
+  "workspace.config.scopeCurrent": "Pág. {page}",
+  "workspace.config.scopeRange": "Rango"
 }

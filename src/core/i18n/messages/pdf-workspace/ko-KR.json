@@ -114,5 +114,9 @@
   "workspace.activity.pill.configError": "설정 필요",
   "workspace.activity.pill.translationFailed": "번역 중단",
   "workspace.activity.pill.retrying": "재시도 대기",
-  "workspace.activity.pill.exportFailed": "내보내기 실패"
+  "workspace.activity.pill.exportFailed": "내보내기 실패",
+  "workspace.config.moreTools": "용어집 및 도구",
+  "workspace.config.scopeAll": "전체",
+  "workspace.config.scopeCurrent": "{page}쪽",
+  "workspace.config.scopeRange": "범위"
 }

@@ -589,13 +589,24 @@ describe('DocumentConfigPopover.vue', () => {
     await fx.click(scopeBtns[1]);
     await fx.click(scopeBtns[2]);
 
-    // Valid range summary branch + unsupported AI context branch + custom OpenAI provider
+    // Valid range summary branch + unsupported AI context branch + custom OpenAI provider + non-PDF glossary-only tools
     state.pdfScopeValid = true;
     state.pdfScopeSummary = '3 pages';
     state.documentAIContextSupported = false;
     state.isCustomOpenAIProvider = true;
     state.pdfPageCount = 1;
     await nextTick();
+    state.isPdf = false;
+    state.inWorkspace = false;
+    await nextTick();
+    state.canExtractGlossary = false;
+    await nextTick();
+    state.canExtractGlossary = true;
+    state.inWorkspace = true;
+    state.isPdf = true;
+    state.canEditPdfSource = false;
+    await nextTick();
+    state.canEditPdfSource = true;
     state.pdfPageCount = 5;
     await nextTick();
 
@@ -650,6 +661,37 @@ describe('DocumentConfigPopover.vue', () => {
     expect(events).toContain('sourceEdit');
     expect(events).toContain('ocr');
     expect(events).toContain('global');
+    app.unmount();
+  });
+
+  it('hides the more-tools disclosure when not PDF and without glossary slot or extract action', async () => {
+    const fx = createFixture();
+    const state = reactive({inWorkspace: false, isPdf: false});
+    const app = fx.renderer.createApp({
+      setup: () => () => h(DocumentConfigPopover, {
+        open: true,
+        anchorEl: null,
+        inWorkspace: state.inWorkspace,
+        isPdf: state.isPdf,
+        canExtractGlossary: false,
+        documentUsesModel: false,
+        modelSelection: '',
+        modelOptions: [],
+        defaultModelLabel: 'Default',
+        followDefaultLabel: 'Follow default',
+        serviceOptions: [{value: 'openai', label: 'OpenAI'}],
+        sourceOptions: [{value: 'auto', label: 'Auto'}],
+        targetOptions: [{value: 'zh-CN', label: 'Chinese'}],
+        config: {from: 'auto', to: 'zh-CN', documentService: ''},
+      }),
+    });
+    app.mount(fx.host);
+    await nextTick();
+    expect(fx.find('[data-testid="config-popover-more"]')).toBeNull();
+    state.inWorkspace = true;
+    state.isPdf = true;
+    await nextTick();
+    expect(fx.find('[data-testid="config-popover-more"]')).toBeTruthy();
     app.unmount();
   });
 });

@@ -719,25 +719,38 @@
       @rerecognize-page="configPopoverOpen = false; rerecognizePdfPage()"
     >
       <template v-if="config.glossaryLibraries.length || config.glossaryEnabled" #glossary>
-        <GlossaryLibrarySelect
-          v-model="config.documentGlossaryIds"
-          :libraries="config.glossaryLibraries"
-          :enabled="config.glossaryEnabled"
-          :unsupported="!documentSupportsGlossary"
-          :disabled="queueBusy"
-        >
-          <template #mode-control="{ mode, changeMode }">
-            <UiSelectLite
-              class="document-select"
-              :model-value="mode"
-              :options="glossaryModeOptions"
-              :disabled="queueBusy"
-              :wrap-label="false"
-              :aria-label="t('glossary.mode')"
-              @update:model-value="changeMode($event as 'inherit' | 'none' | 'selected')"
-            />
-          </template>
-        </GlossaryLibrarySelect>
+        <div class="fr-doc-glossary-compact">
+          <span class="fr-doc-field-label">
+            <UiIcon name="glossary" :size="14" />
+            <span>{{ t('glossary.title') }}</span>
+            <span
+              class="fr-doc-help-tip"
+              :title="!config.glossaryEnabled ? t('glossary.disabledHint') : !documentSupportsGlossary ? t('glossary.unsupportedHint') : t('glossary.scopeHint')"
+            >
+              <UiIcon name="help-circle" :size="13" />
+            </span>
+          </span>
+          <GlossaryLibrarySelect
+            v-model="config.documentGlossaryIds"
+            :libraries="config.glossaryLibraries"
+            :enabled="config.glossaryEnabled"
+            :unsupported="!documentSupportsGlossary"
+            :disabled="queueBusy"
+            :show-copy="false"
+          >
+            <template #mode-control="{ mode, changeMode }">
+              <UiSelectLite
+                class="document-select"
+                :model-value="mode"
+                :options="glossaryModeOptions"
+                :disabled="queueBusy"
+                :wrap-label="false"
+                :aria-label="t('glossary.mode')"
+                @update:model-value="changeMode($event as 'inherit' | 'none' | 'selected')"
+              />
+            </template>
+          </GlossaryLibrarySelect>
+        </div>
       </template>
     </DocumentConfigPopover>
 
@@ -881,6 +894,7 @@
 
 <script setup lang="ts">
 import {computed, defineAsyncComponent, defineComponent, h, markRaw, nextTick, onMounted, onUnmounted, ref, shallowRef, toRaw, watch, type PropType} from 'vue';
+import {getReadableTargetLanguageLabel} from '@/src/core/config/catalog/targetLanguageLabels';
 import {normalizeLanguageCode} from '@/src/core/language/codes';
 import {
   buildDelimitedGrid,
@@ -1294,7 +1308,7 @@ function mapLanguageOptions(items: readonly {value: string; label: string}[], ke
     value: item.value,
     label: keepAutoLegacy && item.value === 'auto'
       ? translateLegacy(item.label)
-      : getMultilingualTargetLanguageLabel(item.value, item.label, language.value),
+      : getReadableTargetLanguageLabel(item.value, language.value),
   }));
 }
 const localizedDialogSourceOptions = computed(() => mapLanguageOptions(options.from, true));
@@ -1743,14 +1757,15 @@ const configPopoverLabels = computed<Partial<DocumentConfigPopoverLabels>>(() =>
   inheritGlobal: t('document.requestEvidence.inheritGlobal'),
   extractGlossary: glossaryCopy.value.extract,
   pdfScopeLabel: wsText('pdf.scope.label'),
-  pdfScopeAll: wsText('pdf.scope.all'),
-  pdfScopeCurrent: wsText('pdf.scope.current', {page: pdfPage.value}),
-  pdfScopeRange: wsText('pdf.scope.range'),
+  pdfScopeAll: wsText('workspace.config.scopeAll'),
+  pdfScopeCurrent: wsText('workspace.config.scopeCurrent', {page: pdfPage.value}),
+  pdfScopeRange: wsText('workspace.config.scopeRange'),
   pdfRangePlaceholder: wsText('pdf.scope.rangePlaceholder'),
   pdfRangeInvalid: wsText('pdf.scope.rangeInvalid', {max: pdfPageCount.value}),
   editSource: t('document.sourceEdit.open'),
   rerecognizePage: t('document.sourceEdit.rerecognize', {page: pdfPage.value}),
   globalSettings: wsText('workspace.topbar.globalSettings'),
+  moreTools: wsText('workspace.config.moreTools'),
 }));
 
 const glossaryModeOptions = computed<UiSelectLiteOption[]>(() => [

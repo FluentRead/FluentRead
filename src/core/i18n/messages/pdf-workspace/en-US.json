@@ -114,5 +114,9 @@
   "workspace.activity.pill.configError": "Setup needed",
   "workspace.activity.pill.translationFailed": "Interrupted",
   "workspace.activity.pill.retrying": "Retrying",
-  "workspace.activity.pill.exportFailed": "Export failed"
+  "workspace.activity.pill.exportFailed": "Export failed",
+  "workspace.config.moreTools": "Glossary & tools",
+  "workspace.config.scopeAll": "All",
+  "workspace.config.scopeCurrent": "Page {page}",
+  "workspace.config.scopeRange": "Range"
 }

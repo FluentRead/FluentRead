@@ -33,6 +33,7 @@ import {TranslationRequestError, serializeTranslationError} from '@/src/services
 import {diagnoseFailure} from '@/src/services/diagnostics';
 import {createDocumentMaterialId} from '@/src/core/personal-corrections/public';
 import * as materialPorts from '@/src/features/vocabulary/material/public';
+import * as targetLanguageLabels from '@/src/core/config/catalog/targetLanguageLabels';
 import * as languageCodes from '@/src/core/language/codes';
 import * as glossary from '@/src/core/glossary';
 
@@ -132,6 +133,7 @@ beforeEach(async () => {
     if (id === './downloadCopy') return downloadCopy;
     if (id === './glossaryCopy') return glossaryCopy;
     if (id === './materialResume' || id === '../materialResume') return materialResume;
+    if (id === '@/src/core/config/catalog/targetLanguageLabels') return targetLanguageLabels;
     if (id === '@/src/core/language/codes') return languageCodes;
     if (id === 'webextension-polyfill') return {default: {runtime: {sendMessage: materialTransport.sendMessage}, extension: {inIncognitoContext: false}}, runtime: {sendMessage: materialTransport.sendMessage}, extension: {inIncognitoContext: false}};
     if (id.startsWith('element-plus') || id.endsWith('.css') || id.endsWith('.vue')) return {};

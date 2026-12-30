@@ -114,5 +114,9 @@
   "workspace.activity.pill.configError": "設定が必要",
   "workspace.activity.pill.translationFailed": "翻訳中断",
   "workspace.activity.pill.retrying": "再試行中",
-  "workspace.activity.pill.exportFailed": "出力失敗"
+  "workspace.activity.pill.exportFailed": "出力失敗",
+  "workspace.config.moreTools": "用語集とツール",
+  "workspace.config.scopeAll": "すべて",
+  "workspace.config.scopeCurrent": "{page}ページ",
+  "workspace.config.scopeRange": "範囲"
 }

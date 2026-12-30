@@ -17,7 +17,10 @@
         @pointerdown.stop
       >
         <header class="fr-doc-popover-header">
-          <strong class="fr-doc-popover-title">{{ resolvedLabels.title }}</strong>
+          <strong class="fr-doc-popover-title">
+            <UiIcon name="sliders" :size="15" />
+            <span>{{ resolvedLabels.title }}</span>
+          </strong>
           <button
             type="button"
             class="fr-doc-popover-close"
@@ -30,8 +33,7 @@
 
         <div class="fr-doc-popover-body">
           <div class="fr-doc-config-lang-grid">
-            <label class="fr-doc-popover-field">
-              <span>{{ resolvedLabels.sourceLanguage }}</span>
+            <div class="fr-doc-popover-field">
               <UiSelectLite
                 class="fr-doc-config-select"
                 :model-value="config.from"
@@ -44,10 +46,11 @@
                 :aria-label="resolvedLabels.sourceLanguage"
                 @update:model-value="emit('update:from', $event)"
               />
-            </label>
-            <span class="fr-doc-config-lang-arrow" aria-hidden="true">→</span>
-            <label class="fr-doc-popover-field">
-              <span>{{ resolvedLabels.targetLanguage }}</span>
+            </div>
+            <span class="fr-doc-config-lang-arrow" aria-hidden="true">
+              <UiIcon name="arrow-right" :size="14" />
+            </span>
+            <div class="fr-doc-popover-field">
               <UiSelectLite
                 class="fr-doc-config-select"
                 :model-value="config.to"
@@ -60,11 +63,14 @@
                 :aria-label="resolvedLabels.targetLanguage"
                 @update:model-value="emit('update:to', $event)"
               />
-            </label>
+            </div>
           </div>
 
           <label class="fr-doc-popover-field">
-            <span>{{ resolvedLabels.service }}</span>
+            <span class="fr-doc-field-label">
+              <UiIcon name="plug" :size="14" />
+              <span>{{ resolvedLabels.service }}</span>
+            </span>
             <UiSelectLite
               class="fr-doc-config-select"
               :model-value="config.documentService"
@@ -80,7 +86,10 @@
 
           <div v-if="documentUsesModel" class="fr-doc-popover-field">
             <span class="fr-doc-config-model-head">
-              <span>{{ resolvedLabels.model }}</span>
+              <span class="fr-doc-field-label">
+                <UiIcon name="sparkles" :size="14" />
+                <span>{{ resolvedLabels.model }}</span>
+              </span>
               <button
                 v-if="!isCustomOpenAIProvider"
                 type="button"
@@ -119,13 +128,14 @@
             {{ configSaveError }}
           </p>
 
-          <div class="fr-doc-popover-divider" role="separator" />
-
           <div class="fr-doc-popover-toggles">
             <label v-if="inWorkspace" class="fr-doc-toggle-row">
-              <span class="fr-doc-toggle-copy">
-                <strong>{{ resolvedLabels.batchLabel }}</strong>
-                <small>{{ resolvedLabels.batchHint }}</small>
+              <span class="fr-doc-toggle-main">
+                <UiIcon name="layers" :size="15" class="fr-doc-toggle-icon" />
+                <span class="fr-doc-toggle-label">{{ resolvedLabels.batchLabel }}</span>
+                <span class="fr-doc-help-tip" :title="resolvedLabels.batchHint" :aria-label="resolvedLabels.batchHint">
+                  <UiIcon name="help-circle" :size="13" />
+                </span>
               </span>
               <input
                 type="checkbox"
@@ -137,9 +147,12 @@
             </label>
 
             <label v-if="!inWorkspace || isPdf" class="fr-doc-toggle-row" data-testid="document-translate-images-toggle">
-              <span class="fr-doc-toggle-copy">
-                <strong>{{ resolvedLabels.imagesLabel }}</strong>
-                <small>{{ resolvedLabels.imagesHint }}</small>
+              <span class="fr-doc-toggle-main">
+                <UiIcon name="image" :size="15" class="fr-doc-toggle-icon" />
+                <span class="fr-doc-toggle-label">{{ resolvedLabels.imagesLabel }}</span>
+                <span class="fr-doc-help-tip" :title="resolvedLabels.imagesHint" :aria-label="resolvedLabels.imagesHint">
+                  <UiIcon name="help-circle" :size="13" />
+                </span>
               </span>
               <input
                 type="checkbox"
@@ -150,12 +163,28 @@
               >
             </label>
 
-            <div v-if="inWorkspace" class="fr-doc-toggle-block">
-              <label class="fr-doc-toggle-row" data-testid="document-ai-context-toggle">
-                <span class="fr-doc-toggle-copy">
-                  <strong>{{ resolvedLabels.contextLabel }}</strong>
-                  <small>{{ documentAIContextSupported ? resolvedLabels.contextHint : resolvedLabels.contextUnavailable }}</small>
+            <label v-if="inWorkspace" class="fr-doc-toggle-row" data-testid="document-ai-context-toggle">
+              <span class="fr-doc-toggle-main">
+                <UiIcon name="book" :size="15" class="fr-doc-toggle-icon" />
+                <span class="fr-doc-toggle-label">{{ resolvedLabels.contextLabel }}</span>
+                <span
+                  class="fr-doc-help-tip"
+                  :title="documentAIContextSupported ? resolvedLabels.contextHint : resolvedLabels.contextUnavailable"
+                  :aria-label="documentAIContextSupported ? resolvedLabels.contextHint : resolvedLabels.contextUnavailable"
+                >
+                  <UiIcon name="help-circle" :size="13" />
                 </span>
+              </span>
+              <span class="fr-doc-toggle-controls">
+                <button
+                  v-if="documentAIContextOverride !== null && documentAIContextOverride !== undefined"
+                  type="button"
+                  class="fr-doc-popover-inline-link fr-doc-toggle-reset"
+                  :disabled="disabled"
+                  @click.stop.prevent="emit('inherit-ai-context')"
+                >
+                  {{ resolvedLabels.inheritGlobal }}
+                </button>
                 <input
                   type="checkbox"
                   class="fr-doc-switch-input"
@@ -163,86 +192,94 @@
                   :disabled="disabled || !documentAIContextSupported"
                   @change="emit('update:documentAIContextPreference', ($event.target as HTMLInputElement).checked)"
                 >
-              </label>
+              </span>
+            </label>
+          </div>
+
+          <div v-if="inWorkspace && isPdf && pdfPageCount > 1" class="fr-doc-popover-field fr-doc-popover-scope" data-testid="pdf-translation-scope">
+            <span class="fr-doc-config-model-head">
+              <span class="fr-doc-field-label">
+                <UiIcon name="file-text" :size="14" />
+                <span>{{ resolvedLabels.pdfScopeLabel }}</span>
+              </span>
+              <span v-if="pdfScopeSummary && !(pdfScopeMode === 'range' && !pdfScopeValid)" class="fr-doc-scope-pill">{{ pdfScopeSummary }}</span>
+            </span>
+            <div class="fr-doc-mini-segmented" role="group" :aria-label="resolvedLabels.pdfScopeLabel">
               <button
-                v-if="documentAIContextOverride !== null && documentAIContextOverride !== undefined"
+                v-for="item in pdfScopeChoices"
+                :key="item.value"
                 type="button"
-                class="fr-doc-popover-inline-link"
+                :class="{ selected: pdfScopeMode === item.value }"
+                :aria-pressed="pdfScopeMode === item.value"
                 :disabled="disabled"
-                @click="emit('inherit-ai-context')"
+                @click="emit('update:pdfScopeMode', item.value)"
               >
-                {{ resolvedLabels.inheritGlobal }}
+                {{ item.label }}
               </button>
             </div>
-          </div>
-
-          <div v-if="$slots.glossary" class="fr-doc-popover-slot">
-            <slot name="glossary" />
-          </div>
-
-          <div v-if="canExtractGlossary" class="fr-doc-popover-row">
-            <button
-              type="button"
-              class="fr-doc-popover-secondary-btn"
+            <input
+              v-if="pdfScopeMode === 'range'"
+              type="text"
+              class="fr-doc-popover-input"
+              data-testid="pdf-scope-range-input"
+              :value="pdfScopeRangeInput"
+              :placeholder="resolvedLabels.pdfRangePlaceholder"
+              :aria-label="resolvedLabels.pdfScopeRange"
               :disabled="disabled"
-              @click="emit('extract-glossary')"
+              @input="emit('update:pdfScopeRangeInput', ($event.target as HTMLInputElement).value)"
             >
-              {{ glossaryExtractLabel || resolvedLabels.extractGlossary }}
-            </button>
+            <p v-if="pdfScopeMode === 'range' && !pdfScopeValid" class="fr-doc-popover-alert is-warning" role="alert">
+              {{ resolvedLabels.pdfRangeInvalid }}
+            </p>
           </div>
 
-          <div v-if="inWorkspace && isPdf" class="fr-doc-popover-pdf-section">
-            <div v-if="pdfPageCount > 1" class="fr-doc-popover-field" data-testid="pdf-translation-scope">
-              <span>{{ resolvedLabels.pdfScopeLabel }}</span>
-              <div class="fr-doc-mini-segmented" role="group" :aria-label="resolvedLabels.pdfScopeLabel">
+          <details v-if="$slots.glossary || canExtractGlossary || showPdfActions" class="fr-doc-popover-more" data-testid="config-popover-more">
+            <summary class="fr-doc-popover-more-summary">
+              <span class="fr-doc-field-label">
+                <UiIcon name="glossary" :size="14" />
+                <span>{{ resolvedLabels.moreTools }}</span>
+              </span>
+              <UiIcon name="chevron-down" :size="14" class="fr-doc-more-chevron" />
+            </summary>
+            <div class="fr-doc-popover-more-body">
+              <div v-if="$slots.glossary" class="fr-doc-popover-slot">
+                <slot name="glossary" />
+              </div>
+
+              <div v-if="canExtractGlossary || showPdfActions" class="fr-doc-popover-btn-pair">
                 <button
-                  v-for="item in pdfScopeChoices"
-                  :key="item.value"
+                  v-if="canExtractGlossary"
                   type="button"
-                  :class="{ selected: pdfScopeMode === item.value }"
-                  :aria-pressed="pdfScopeMode === item.value"
+                  class="fr-doc-popover-secondary-btn fr-doc-icon-btn-label"
                   :disabled="disabled"
-                  @click="emit('update:pdfScopeMode', item.value)"
+                  @click="emit('extract-glossary')"
                 >
-                  {{ item.label }}
+                  <UiIcon name="sparkles" :size="13" />
+                  <span>{{ glossaryExtractLabel || resolvedLabels.extractGlossary }}</span>
+                </button>
+                <button
+                  v-if="showPdfActions && canEditPdfSource"
+                  type="button"
+                  class="fr-doc-popover-secondary-btn fr-doc-icon-btn-label"
+                  :disabled="disabled"
+                  @click="emit('open-source-editor')"
+                >
+                  <UiIcon name="pen" :size="13" />
+                  <span>{{ resolvedLabels.editSource }}</span>
+                </button>
+                <button
+                  v-if="showPdfActions"
+                  type="button"
+                  class="fr-doc-popover-secondary-btn fr-doc-icon-btn-label"
+                  :disabled="disabled || !hydrated || !on"
+                  @click="emit('rerecognize-page')"
+                >
+                  <UiIcon name="scan" :size="13" />
+                  <span>{{ resolvedLabels.rerecognizePage }}</span>
                 </button>
               </div>
-              <input
-                v-if="pdfScopeMode === 'range'"
-                type="text"
-                class="fr-doc-popover-input"
-                data-testid="pdf-scope-range-input"
-                :value="pdfScopeRangeInput"
-                :placeholder="resolvedLabels.pdfRangePlaceholder"
-                :aria-label="resolvedLabels.pdfScopeRange"
-                :disabled="disabled"
-                @input="emit('update:pdfScopeRangeInput', ($event.target as HTMLInputElement).value)"
-              >
-              <p v-if="pdfScopeMode === 'range' && !pdfScopeValid" class="fr-doc-popover-alert is-warning" role="alert">
-                {{ resolvedLabels.pdfRangeInvalid }}
-              </p>
-              <p v-else-if="pdfScopeSummary" class="fr-doc-popover-hint">{{ pdfScopeSummary }}</p>
             </div>
-            <div class="fr-doc-popover-btn-pair">
-              <button
-                v-if="canEditPdfSource"
-                type="button"
-                class="fr-doc-popover-secondary-btn"
-                :disabled="disabled"
-                @click="emit('open-source-editor')"
-              >
-                {{ resolvedLabels.editSource }}
-              </button>
-              <button
-                type="button"
-                class="fr-doc-popover-secondary-btn"
-                :disabled="disabled || !hydrated || !on"
-                @click="emit('rerecognize-page')"
-              >
-                {{ resolvedLabels.rerecognizePage }}
-              </button>
-            </div>
-          </div>
+          </details>
 
           <slot name="extra" />
         </div>
@@ -250,11 +287,12 @@
         <footer class="fr-doc-popover-footer">
           <button
             type="button"
-            class="fr-doc-popover-global-link"
+            class="fr-doc-popover-global-link fr-doc-icon-btn-label"
             data-testid="config-popover-global-settings"
             @click="emit('open-global-settings')"
           >
-            {{ resolvedLabels.globalSettings }}
+            <UiIcon name="settings" :size="13" />
+            <span>{{ resolvedLabels.globalSettings }}</span>
           </button>
           <button
             type="button"
@@ -302,6 +340,7 @@ export interface DocumentConfigPopoverLabels {
   editSource: string;
   rerecognizePage: string;
   globalSettings: string;
+  moreTools: string;
 }
 
 const DEFAULT_LABELS: DocumentConfigPopoverLabels = {
@@ -325,14 +364,15 @@ const DEFAULT_LABELS: DocumentConfigPopoverLabels = {
   inheritGlobal: 'Restore global default',
   extractGlossary: 'Extract glossary terms',
   pdfScopeLabel: 'Translation scope',
-  pdfScopeAll: 'All pages',
-  pdfScopeCurrent: 'Current page',
-  pdfScopeRange: 'Custom range',
+  pdfScopeAll: 'All',
+  pdfScopeCurrent: 'Page',
+  pdfScopeRange: 'Range',
   pdfRangePlaceholder: 'e.g. 1-5 or 1,3,7-10',
   pdfRangeInvalid: 'Enter a valid page range',
   editSource: 'Edit source',
   rerecognizePage: 'Re-recognize page',
   globalSettings: 'Open global settings ↗',
+  moreTools: 'Glossary & tools',
 };
 
 const props = withDefaults(defineProps<{
@@ -426,6 +466,7 @@ const canTeleport = typeof document !== 'undefined' && typeof document.querySele
 const popoverRef = ref<HTMLElement | null>(null);
 const coords = ref<{top: number; left: number; maxHeight: number}>({top: 56, left: 16, maxHeight: 520});
 
+const showPdfActions = computed(() => props.inWorkspace && props.isPdf);
 const resolvedLabels = computed<DocumentConfigPopoverLabels>(() => ({
   ...DEFAULT_LABELS,
   ...(props.labels ?? {}),
@@ -542,15 +583,22 @@ onBeforeUnmount(unbindListeners);
   align-items: center;
   justify-content: space-between;
   gap: var(--fr-space-2);
-  padding: var(--fr-space-3) var(--fr-space-4);
+  padding: 8px 14px;
   border-bottom: 1px solid var(--fr-border-subtle);
   flex-shrink: 0;
 }
 
 .fr-doc-popover-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
   font-size: var(--fr-text-base);
   font-weight: 600;
   line-height: var(--fr-leading-tight);
+}
+
+.fr-doc-popover-title .fr-ui-icon {
+  color: var(--fr-color-muted);
 }
 
 .fr-doc-popover-close {
@@ -586,30 +634,49 @@ onBeforeUnmount(unbindListeners);
 .fr-doc-popover-body {
   display: flex;
   flex-direction: column;
-  gap: var(--fr-space-3);
-  padding: var(--fr-space-3) var(--fr-space-4);
+  gap: 8px;
+  padding: 10px 14px;
   overflow-y: auto;
   overscroll-behavior: contain;
+}
+
+.fr-doc-config-popover .fr-doc-config-select .fr-select-lite__trigger {
+  min-height: 32px;
+  height: 32px;
+  padding-top: 0;
+  padding-bottom: 0;
 }
 
 .fr-doc-config-lang-grid {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
-  align-items: end;
-  gap: var(--fr-space-2);
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
 }
 
 .fr-doc-config-lang-arrow {
-  padding-bottom: 10px;
-  font-size: var(--fr-text-sm);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--fr-color-muted);
+}
+
+.fr-doc-field-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: var(--fr-text-xs);
+  font-weight: 500;
   color: var(--fr-color-muted);
 }
 
 .fr-doc-popover-field {
   display: flex;
   flex-direction: column;
-  gap: var(--fr-space-1);
+  gap: 3px;
   min-width: 0;
+  flex-shrink: 0;
 }
 
 .fr-doc-popover-field > span {
@@ -666,49 +733,83 @@ onBeforeUnmount(unbindListeners);
 .fr-doc-popover-toggles {
   display: flex;
   flex-direction: column;
-  gap: var(--fr-space-2);
-}
-
-.fr-doc-toggle-block {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: var(--fr-space-1);
+  flex-shrink: 0;
+  border: 1px solid var(--fr-border-subtle);
+  border-radius: var(--fr-radius-md);
+  background: var(--fr-color-surface-soft);
+  overflow: hidden;
 }
 
 .fr-doc-toggle-row {
   width: 100%;
+  min-height: 32px;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: var(--fr-space-3);
-  padding: var(--fr-space-1) 0;
+  gap: var(--fr-space-2);
+  padding: 4px 10px;
+  box-sizing: border-box;
   cursor: pointer;
 }
 
-.fr-doc-toggle-copy {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  min-width: 0;
+.fr-doc-toggle-row + .fr-doc-toggle-row {
+  border-top: 1px solid var(--fr-border-subtle);
 }
 
-.fr-doc-toggle-copy strong {
+.fr-doc-toggle-main {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.fr-doc-toggle-icon {
+  color: var(--fr-color-muted);
+}
+
+.fr-doc-toggle-label {
   font-size: var(--fr-text-sm);
   font-weight: 500;
   color: var(--fr-color-ink);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
-.fr-doc-toggle-copy small {
-  font-size: var(--fr-text-xs);
+.fr-doc-help-tip {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
   color: var(--fr-color-muted);
-  line-height: var(--fr-leading-ui);
+  cursor: help;
 }
 
-.fr-doc-popover-pdf-section {
-  display: flex;
-  flex-direction: column;
-  gap: var(--fr-space-2);
+.fr-doc-toggle-controls {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.fr-doc-toggle-reset {
+  white-space: nowrap;
+}
+
+.fr-doc-popover-scope {
+  gap: 6px;
+}
+
+.fr-doc-scope-pill {
+  padding: 1px 6px;
+  border-radius: var(--fr-radius-full);
+  background: var(--fr-neutral-badge-bg);
+  color: var(--fr-neutral-badge-ink);
+  font-size: var(--fr-text-xs);
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }
 
 .fr-doc-mini-segmented {
@@ -722,14 +823,19 @@ onBeforeUnmount(unbindListeners);
 }
 
 .fr-doc-mini-segmented button {
-  min-height: 28px;
-  padding: 0 var(--fr-space-2);
+  min-height: 26px;
+  height: 26px;
+  padding: 0 6px;
   border: 0;
   border-radius: var(--fr-radius-xs);
   background: transparent;
   color: var(--fr-color-muted);
   font-size: var(--fr-text-xs);
   font-weight: 500;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-variant-numeric: tabular-nums;
   cursor: pointer;
 }
 
@@ -737,6 +843,65 @@ onBeforeUnmount(unbindListeners);
   background: var(--fr-thumb-bg);
   color: var(--fr-color-ink);
   box-shadow: var(--fr-shadow-thumb);
+}
+
+.fr-doc-popover-more {
+  flex-shrink: 0;
+  border: 1px solid var(--fr-border-subtle);
+  border-radius: var(--fr-radius-md);
+  background: var(--fr-color-surface-soft);
+}
+
+.fr-doc-popover-more-summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--fr-space-2);
+  min-height: 30px;
+  padding: 0 10px;
+  list-style: none;
+  cursor: pointer;
+  user-select: none;
+}
+
+.fr-doc-popover-more-summary::-webkit-details-marker {
+  display: none;
+}
+
+.fr-doc-popover-more-summary:focus-visible {
+  outline: var(--fr-focus-width) solid var(--fr-focus-color);
+  outline-offset: -2px;
+  border-radius: var(--fr-radius-md);
+}
+
+.fr-doc-more-chevron {
+  color: var(--fr-color-muted);
+  transition: transform var(--fr-duration-fast) var(--fr-ease-out);
+}
+
+.fr-doc-popover-more[open] .fr-doc-more-chevron {
+  transform: rotate(180deg);
+}
+
+.fr-doc-popover-more-body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--fr-space-2);
+  padding: 8px 10px 10px;
+  border-top: 1px solid var(--fr-border-subtle);
+}
+
+.fr-doc-glossary-compact {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.fr-doc-icon-btn-label {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
 }
 
 .fr-doc-popover-input {
@@ -761,18 +926,19 @@ onBeforeUnmount(unbindListeners);
 .fr-doc-popover-btn-pair {
   display: flex;
   flex-wrap: wrap;
-  gap: var(--fr-space-2);
+  gap: 6px;
 }
 
 .fr-doc-popover-secondary-btn {
-  min-height: 32px;
-  padding: 0 var(--fr-space-3);
+  min-height: 28px;
+  padding: 0 10px;
   border: 1px solid var(--fr-border-subtle);
   border-radius: var(--fr-radius-sm);
   background: var(--fr-color-surface);
   color: var(--fr-color-ink);
   font-size: var(--fr-text-xs);
   font-weight: 500;
+  white-space: nowrap;
   cursor: pointer;
 }
 
@@ -791,7 +957,7 @@ onBeforeUnmount(unbindListeners);
   align-items: center;
   justify-content: space-between;
   gap: var(--fr-space-2);
-  padding: var(--fr-space-3) var(--fr-space-4);
+  padding: 8px 14px;
   border-top: 1px solid var(--fr-border-subtle);
   flex-shrink: 0;
 }
@@ -811,7 +977,7 @@ onBeforeUnmount(unbindListeners);
 }
 
 .fr-doc-popover-done-btn {
-  min-height: 32px;
+  min-height: 28px;
   padding: 0 var(--fr-space-3);
   border: 0;
   border-radius: var(--fr-radius-sm);
@@ -835,5 +1001,5 @@ onBeforeUnmount(unbindListeners);
   transform-origin: top right;
 }
 :is(.fr-doc-popover-close,.fr-doc-mini-segmented button,.fr-doc-popover-secondary-btn,.fr-doc-popover-global-link,.fr-doc-popover-done-btn){transition:background-color var(--fr-duration-micro) var(--fr-ease-out),border-color var(--fr-duration-micro) var(--fr-ease-out),color var(--fr-duration-micro) var(--fr-ease-out),transform var(--fr-duration-instant) var(--fr-ease-out)}
-@media (prefers-reduced-motion:reduce){.fr-doc-popover,.fr-doc-popover-close,.fr-doc-mini-segmented button,.fr-doc-popover-secondary-btn,.fr-doc-popover-global-link,.fr-doc-popover-done-btn{animation:none!important;transition:none!important}}
+@media (prefers-reduced-motion:reduce){.fr-doc-popover,.fr-doc-popover-close,.fr-doc-mini-segmented button,.fr-doc-popover-secondary-btn,.fr-doc-popover-global-link,.fr-doc-popover-done-btn,.fr-doc-more-chevron{animation:none!important;transition:none!important}}
 </style>

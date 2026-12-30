@@ -509,6 +509,66 @@ describe('renderPlan article typography, badge padding, breathing room, and top 
             measureCtx: ctx,
         });
         expect(nonArticle.textBlocks[0].verticalAlign).toBe('middle');
+
+        // Header inline-continuation above firstBodyY must NOT stretch to columnRightX,
+        // and single-line body paragraph with smaller capHeight grows up in Pass 2 to match multi-line body fontSize.
+        const headerAndGrow = await buildImageRenderPlan({
+            layout: makeArticleIr(800, 390, [
+                makeParagraph(0, {x0: 260, y0: 20, x1: 420, y1: 42}, {
+                    text: 'Header tag',
+                    hasLeftInlineSibling: true,
+                    semanticRole: 'inline-continuation',
+                }),
+                makeParagraph(1, {x0: 60, y0: 80, x1: 740, y1: 184}, {
+                    text: 'First long body paragraph filling two crisp lines across the article column.',
+                    sourceBoxes: [{x0: 60, y0: 80, x1: 740, y1: 118}, {x0: 60, y0: 132, x1: 740, y1: 170}],
+                    baselinePitch: 52,
+                    capHeight: 28,
+                    semanticRole: 'body',
+                }),
+                makeParagraph(2, {x0: 60, y0: 200, x1: 740, y1: 304}, {
+                    text: 'Second long body paragraph filling two crisp lines across the article column.',
+                    sourceBoxes: [{x0: 60, y0: 200, x1: 740, y1: 238}, {x0: 60, y0: 252, x1: 740, y1: 290}],
+                    baselinePitch: 52,
+                    capHeight: 28,
+                    semanticRole: 'body',
+                }),
+                makeParagraph(3, {x0: 60, y0: 326, x1: 740, y1: 346}, {
+                    text: 'You can check it yourself:',
+                    baselinePitch: 0,
+                    capHeight: 19,
+                    semanticRole: 'body',
+                }),
+            ], {bodyBaselinePitch: 52, columnRightX: 740}),
+            repair: {},
+            translations: [
+                '标签文本',
+                '第一段较长正文内容，用于在文章主阅读栏内排布两行清晰的中文文字。',
+                '第二段较长正文内容，用于在文章主阅读栏内排布两行清晰的中文文字。',
+                '你可以自己查看公开目录：',
+            ],
+            measureCtx: ctx,
+        });
+        expect(headerAndGrow.textBlocks.find(b => b.id === 0)!.bbox.x1).toBe(420);
+        const multiSize = headerAndGrow.textBlocks.find(b => b.id === 1)!.fontSize;
+        const singleLeadSize = headerAndGrow.textBlocks.find(b => b.id === 3)!.fontSize;
+        expect(singleLeadSize).toBeGreaterThan(28);
+        expect(Math.abs(singleLeadSize - multiSize)).toBeLessThanOrEqual(1);
+
+        // Article with no 'body' paragraphs (only inline-continuation) covers firstBodyY = Infinity fallback.
+        const noBodyArticle = await buildImageRenderPlan({
+            layout: makeArticleIr(800, 120, [
+                makeParagraph(0, {x0: 200, y0: 20, x1: 420, y1: 42}, {
+                    text: 'Orphan continuation',
+                    hasLeftInlineSibling: true,
+                    semanticRole: 'inline-continuation',
+                }),
+            ], {bodyBaselinePitch: 0, columnRightX: 740}),
+            repair: {},
+            translations: ['孤立续写'],
+            measureCtx: ctx,
+        });
+        expect(noBodyArticle.textBlocks[0].bbox.x1).toBe(420);
     });
 });
 

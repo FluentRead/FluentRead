@@ -313,13 +313,17 @@ function alignArticleColumnBox(
         ...highlightErases.map(span => ({x0: span.x, y0: span.y, x1: span.x + span.width, y1: span.y + span.height})),
         ...texturedBoxes,
     ];
+    const bodyParagraphs = layout.paragraphs.filter(p => p.semanticRole === 'body');
+    const firstBodyY = bodyParagraphs.length > 0
+        ? Math.min(...bodyParagraphs.map(p => p.bbox.y0))
+        : Infinity;
     if (paragraph.semanticRole === 'body' && !paragraph.hasLeftInlineSibling && Math.abs(x0 - article.columnLeftX) <= 6) {
         const targetX0 = Math.max(0, article.columnLeftX);
         const blocked = targetX0 < x0 && obstacles.some(obs =>
             obs.y1 > base.y0 && obs.y0 < base.y1 && obs.x1 > targetX0 - 2 && obs.x0 < x0,
         );
         if (!blocked) x0 = targetX0;
-    } else if (paragraph.semanticRole === 'inline-continuation' && x1 < article.columnRightX) {
+    } else if (paragraph.semanticRole === 'inline-continuation' && base.y0 >= firstBodyY && x1 < article.columnRightX) {
         let safeX1 = Math.min(layout.width, article.columnRightX);
         for (const obs of obstacles) {
             if (obs.y1 > base.y0 && obs.y0 < base.y1 && obs.x0 >= x1) {
@@ -374,7 +378,9 @@ export async function buildImageRenderPlan(
             ? baseBox
             : alignArticleColumnBox(baseBox, paragraph, layout, highlightErases, texturedBoxes);
         const articleBodyPitch = layout.articleLayout?.isArticle ? layout.articleLayout.bodyBaselinePitch : 0;
-        const estimatedBase = estimateInitialFontSize(paragraph, columnBox);
+        const estimatedBase = isArticleBodyRole && rowCount === 1 && paragraph.baselinePitch <= 0 && articleBodyPitch > 0
+            ? Math.max(MIN_LEGIBLE_FONT_SIZE, articleBodyPitch / 1.24)
+            : estimateInitialFontSize(paragraph, columnBox);
         const effectiveBox = isArticleBodyRole && rowCount === 1
             ? expandBodySingleLineVerticalBox(
                 columnBox,
@@ -399,7 +405,9 @@ export async function buildImageRenderPlan(
             baselinePitch: paragraph.baselinePitch > 0 ? paragraph.baselinePitch : undefined,
             fontStyle: paragraph.fontStyle,
             fontWeight: paragraph.fontWeight,
-            estimatedFontSize: estimateInitialFontSize(paragraph, effectiveBox),
+            estimatedFontSize: isArticleBodyRole && rowCount === 1 && paragraph.baselinePitch <= 0 && articleBodyPitch > 0
+                ? Math.max(MIN_LEGIBLE_FONT_SIZE, Math.min((effectiveBox.y1 - effectiveBox.y0) * 1.15, articleBodyPitch / 1.24))
+                : estimateInitialFontSize(paragraph, effectiveBox),
             isHeading: isBadge || (paragraph.fontWeight >= 600 && !isBodyText),
         });
     }
@@ -541,15 +549,15 @@ export async function buildImageRenderPlan(
 
     if (measureCtx && harmonizedBody) {
         for (const item of articleBodyGroup) {
-            const needsRelayout = item.fontSize > harmonizedBody.fontSize + 0.75
+            const needsRelayout = Math.abs(item.fontSize - harmonizedBody.fontSize) > 0.75
                 || Math.abs(item.lineHeight - harmonizedBody.lineHeight) > 0.75;
             if (!needsRelayout) continue;
-            const nextMaxFontSize = Math.min(item.fontSize, harmonizedBody.fontSize);
+            // 允许已扩高但 Pass-1 受 capHeight 估算限制的单行正文与行内续写增长至统一正文字号。
             const relaid = computeTextBlockLayout(measureCtx, {
                 text: item.translated,
                 width: Math.max(1, item.renderBox.x1 - item.renderBox.x0),
                 height: Math.max(1, item.renderBox.y1 - item.renderBox.y0),
-                maxFontSize: nextMaxFontSize,
+                maxFontSize: harmonizedBody.fontSize,
                 fontFamily: item.fontFamily,
                 fontWeight: item.fontWeight,
                 align: item.align,

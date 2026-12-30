@@ -164,7 +164,7 @@ export function analyzeArticleLayout(layout: PageLayoutIR): PageLayoutIR {
     const titleCandidateYs: number[] = [];
     if (bodyXHeight > 0) {
         for (const para of paragraphs) {
-            if (para.isBadgeContainer || para.hasLeftInlineSibling || isMetadataPattern(para.text)) continue;
+            if (para.isBadgeContainer || para.hasLeftInlineSibling || para.preserveSource || isMetadataPattern(para.text)) continue;
             const isLarge = para.xHeight >= bodyXHeight * 1.25
                 || (bodyCapHeight > 0 && para.capHeight >= bodyCapHeight * 1.25);
             if (isLarge && para.fontWeight >= 600 && para.bbox.y0 <= firstBodyY) {
@@ -180,6 +180,8 @@ export function analyzeArticleLayout(layout: PageLayoutIR): PageLayoutIR {
             semanticRole = 'badge';
         } else if (para.hasLeftInlineSibling) {
             semanticRole = 'inline-continuation';
+        } else if (para.preserveSource) {
+            semanticRole = undefined;
         } else if (isMetadataPattern(para.text)) {
             semanticRole = 'metadata';
         } else if (bodyXHeight > 0) {
@@ -189,7 +191,10 @@ export function analyzeArticleLayout(layout: PageLayoutIR): PageLayoutIR {
             const nearColumnLeft = para.bbox.x0 <= columnLeftX + leftEdgeTol;
             if (isLarge && isBold && para.bbox.y0 <= firstBodyY) {
                 semanticRole = 'title';
-            } else if (para.sourceBoxes.length <= 2 && (isLarge || (isBold && nearColumnLeft && !bodyIdSet.has(para.id)))) {
+            } else if (
+                (isBold && para.sourceBoxes.length <= 2 && nearColumnLeft && !bodyIdSet.has(para.id))
+                || (para.sourceBoxes.length === 1 && para.xHeight >= bodyXHeight * 1.35)
+            ) {
                 semanticRole = 'heading';
             } else if (
                 para.bbox.y1 <= headerBoundaryY
@@ -199,7 +204,17 @@ export function analyzeArticleLayout(layout: PageLayoutIR): PageLayoutIR {
                 && !isBold
             ) {
                 semanticRole = 'metadata';
-            } else if (bodyIdSet.has(para.id)) {
+            } else if (
+                bodyIdSet.has(para.id)
+                || (
+                    isArticle
+                    && !isBold
+                    && para.align === 'left'
+                    && nearColumnLeft
+                    && para.sourceBoxes.length >= 2
+                    && para.xHeight <= bodyXHeight * 1.4
+                )
+            ) {
                 semanticRole = 'body';
             }
         }

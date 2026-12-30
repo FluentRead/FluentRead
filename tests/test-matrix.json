@@ -826,7 +826,8 @@
       "tests/imageArticleLayout.test.ts",
       "tests/frMorphIcon.test.ts",
       "tests/imageArticleTypography.test.ts",
-      "tests/imageArticleFidelity.test.ts"
+      "tests/imageArticleFidelity.test.ts",
+      "tests/pdfFigureText.test.ts"
     ],
     "functional": [
       "tests/affectedTests.test.ts",

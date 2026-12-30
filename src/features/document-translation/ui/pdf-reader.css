@@ -128,7 +128,8 @@
 .pdf-page-error button{align-self:center;padding:6px var(--fr-space-3);border-radius:var(--fr-radius-xs);border:1px solid var(--line);background:var(--surface);color:var(--ink);font-weight:500;cursor:pointer;}
 .pdf-source-highlight{position:absolute;z-index:2;border-radius:3px;background:color-mix(in srgb,var(--brand),transparent 88%);outline:1.5px solid color-mix(in srgb,var(--brand),transparent 45%);pointer-events:none;}
 .pdf-translation-layer{position:absolute;top:0;left:0;transform-origin:0 0;z-index:1;pointer-events:auto;user-select:text;-webkit-user-select:text;}
-.pdf-translation-block{position:absolute;pointer-events:auto;user-select:text;-webkit-user-select:text;cursor:text;}
+.pdf-translation-erase-layer{position:absolute;inset:0;z-index:0;pointer-events:none;user-select:none;}
+.pdf-translation-block{position:absolute;z-index:1;pointer-events:auto;user-select:text;-webkit-user-select:text;cursor:text;}
 .pdf-translation-erase{position:absolute;background:var(--pdf-block-background,var(--surface));pointer-events:none;user-select:none;}
 .pdf-translation-text{position:relative;margin:0;max-height:100%;overflow:hidden;white-space:pre;user-select:text;-webkit-user-select:text;font-synthesis:weight;font-kerning:normal;text-rendering:geometricPrecision;}
 .pdf-translation-block.vertical .pdf-translation-text{position:absolute;left:50%;top:50%;display:flex;align-items:center;justify-content:center;text-align:center;overflow:visible;max-height:none;transform-origin:center center;}
@@ -180,6 +181,7 @@
 .pdf-viewer-toolbar .pdf-figure-toolbar-translate{border-color:var(--fr-color-brand-border);color:var(--brand-strong);}
 .pdf-figure-overlay{position:absolute;z-index:0;pointer-events:auto;border-radius:var(--fr-radius-xs);}
 .pdf-figure-overlay.is-translated{z-index:1;}
+.pdf-figure-overlay.is-pending{z-index:2;}
 .pdf-figure-overlay::after{content:"";position:absolute;inset:0;border-radius:inherit;pointer-events:none;box-shadow:0 0 0 1.5px color-mix(in srgb,var(--brand),transparent 45%);opacity:0;transition:opacity var(--fr-duration-fast) var(--fr-ease-out);}
 .pdf-figure-overlay:hover,.pdf-figure-overlay:focus-within{z-index:4;}
 .pdf-figure-overlay:hover::after,.pdf-figure-overlay:focus-within::after,.pdf-figure-overlay.is-pending::after{opacity:1;}
@@ -187,6 +189,8 @@
 .pdf-figure-controls{position:absolute;bottom:calc(100% + 6px);top:auto;right:0;z-index:5;display:flex;flex-wrap:nowrap;align-items:center;gap:var(--fr-space-1);width:max-content;max-width:max-content;padding:3px var(--fr-space-1);border-radius:var(--fr-radius-sm);background:color-mix(in srgb,var(--fr-surface-elevated),transparent 6%);border:1px solid var(--line);box-shadow:var(--fr-shadow-md);backdrop-filter:blur(6px);opacity:0;pointer-events:none;transition:opacity var(--fr-duration-fast) var(--fr-ease-out);}
 .pdf-figure-controls::after{content:"";position:absolute;left:0;right:0;top:100%;height:8px;}
 .pdf-figure-controls.is-near-top{top:6px;bottom:auto;right:6px;}
+.pdf-figure-controls.is-anchor-left{left:0;right:auto;}
+.pdf-figure-controls.is-near-top.is-anchor-left{left:6px;right:auto;}
 .pdf-figure-controls.is-near-top::after{display:none;}
 .pdf-figure-overlay:hover .pdf-figure-controls,.pdf-figure-overlay:focus-within .pdf-figure-controls,.pdf-reading-region:hover .pdf-reading-figure-controls,.pdf-reading-region:focus-within .pdf-reading-figure-controls,.pdf-figure-controls.visible{opacity:1;pointer-events:auto;}
 .pdf-figure-btn{height:22px;padding:0 7px;border:0;border-radius:var(--fr-radius-xs);background:none;color:var(--ink);font-size:var(--fr-text-xs);font-weight:500;line-height:1;white-space:nowrap;cursor:pointer;}

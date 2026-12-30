@@ -203,7 +203,7 @@
                     <i v-if="searchTranslatedHighlight?.pageNumber === layout.page.pageNumber" class="pdf-source-highlight search" :style="searchTranslatedHighlight.style" data-fluentread-pdf-decoration aria-hidden="true" />
                     <div v-for="target in figureTargetsByPage.get(layout.page.pageNumber)" :key="target.key" class="pdf-figure-overlay" :class="{'is-translated': isFigureShowingTranslation(target.key), 'is-pending': isFigurePending(target.key)}" :data-pdf-figure-key="target.key" :style="{left: px(target.rect.x), top: px(target.rect.y), width: px(target.rect.width), height: px(target.rect.height)}" @pointerenter="showFigureHighlight(layout, target)" @dblclick.stop="openFigureLightbox(target)">
                       <img v-if="isFigureShowingTranslation(target.key) && figureUrl(target.key)" class="pdf-figure-image-img" :src="figureUrl(target.key)" alt="" draggable="false" />
-                      <div class="pdf-figure-controls" :class="{visible: isFigurePending(target.key) || Boolean(figureErrors[target.key]), 'is-near-top': shouldPlaceFigureControlsInside(target.rect.y)}" data-fluentread-pdf-decoration @pointerdown.stop>
+                      <div class="pdf-figure-controls" :class="{visible: isFigurePending(target.key) || Boolean(figureErrors[target.key]), 'is-near-top': placeFigureControlsInside(layout.page, target.rect), 'is-anchor-left': anchorFigureControlsLeft(layout.page, target.rect)}" data-fluentread-pdf-decoration @pointerdown.stop>
                         <span v-if="isFigurePending(target.key)" class="pdf-figure-pill is-pending" role="status"><i class="pdf-figure-spinner" aria-hidden="true" />{{ t('document.pdfFigures.translating') }}</span>
                         <template v-else>
                           <span v-if="figureErrors[target.key]" class="pdf-figure-pill is-error" role="alert" :title="figureErrors[target.key]">{{ t('document.pdfFigures.failed') }}</span>
@@ -213,9 +213,15 @@
                         </template>
                       </div>
                     </div>
+                    <div class="pdf-translation-erase-layer" data-fluentread-pdf-decoration aria-hidden="true">
+                      <template v-for="entry in overlayPages.get(layout.page.pageNumber)" :key="entry.id">
+                        <template v-if="entry.translated && !isEntryCoveredByTranslatedFigure(layout.page.pageNumber, entry)">
+                          <i v-for="(rect, index) in entry.eraseStyles" :key="index" class="pdf-translation-erase" :data-pdf-erase-segment="entry.segmentIndex" :data-pdf-erase-id="entry.id" :style="entryEraseStyle(layout.page.pageNumber, entry, rect)" />
+                        </template>
+                      </template>
+                    </div>
                     <template v-for="entry in overlayPages.get(layout.page.pageNumber)" :key="entry.id">
                       <div v-if="entry.translated && !isEntryCoveredByTranslatedFigure(layout.page.pageNumber, entry)" class="pdf-translation-block" :class="{overflowing: entry.overflow, vertical: entry.vertical, heading: entry.role === 'heading', 'selection-expanded': expandedSelectionBlocks.has(entry.id)}" :style="entryBoxStyle(layout.page.pageNumber, entry)" :data-pdf-segment-index="entry.segmentIndex" :data-pdf-source-text="entry.source" :data-pdf-source-id="entry.id" :data-pdf-role="entry.role" data-i18n-ignore @pointerenter="showHighlight(layout, entry)">
-                        <i v-for="(rect, index) in entry.eraseStyles" :key="index" class="pdf-translation-erase" :style="rect" aria-hidden="true" />
                         <p class="pdf-translation-text" :style="entryTextStyle(layout.page.pageNumber, entry)" data-fluentread-pdf-lines><span v-for="(line, index) in entry.lines" :key="index" :class="{justified: line.justified}">{{ line.text }}</span></p>
                         <button v-if="entry.overflow || continuationBySegment.has(entry.segmentIndex)" type="button" class="pdf-full-passage-button" data-fluentread-pdf-decoration :aria-label="t(continuationBySegment.has(entry.segmentIndex) ? 'document.pdfReading.crossPageContext' : 'document.pdfReading.fullPassage')" :title="t(continuationBySegment.has(entry.segmentIndex) ? 'document.pdfReading.crossPageContext' : 'document.pdfReading.fullPassage')" @click.stop="openFullPassage(layout.page.pageNumber, entry.segmentIndex)"><svg viewBox="0 0 20 20" width="16" height="16" fill="none" aria-hidden="true"><path d="M10 5v11M3 4.5c2.4-.8 4.7-.5 7 1.2 2.3-1.7 4.6-2 7-1.2v10c-2.4-.8-4.7-.5-7 1.2-2.3-1.7-4.6-2-7-1.2z" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" /></svg></button>
                       </div>
@@ -310,7 +316,7 @@ import {hasDistinctTranslation} from '@/src/core/translation/result';
 import {findPdfContinuations} from '@/src/features/document-translation/core/pdfContinuations';
 import {matchPdfOutlineCandidate, resolvePdfOutlineTranslation} from '../core/pdfOutlineMatch';
 import type {ParsedDocument, PdfDocumentBlock, PdfDocumentPage} from '@/src/features/document-translation/core/document';
-import {fitPdfBlockText, pdfOverlayBlocks, type PdfBlockFit, type PdfOverlayBlock} from '@/src/features/document-translation/core/pdfBlockFit';
+import {buildBlockEraseRects, fitPdfBlockText, isAcademicSerifFont, isProtectedPdfBlock, pdfOverlayBlocks, type PdfBlockFit, type PdfOverlayBlock} from '@/src/features/document-translation/core/pdfBlockFit';
 import {buildPdfReadingPlan, type PdfReadingPlan, type PdfReadingPresentation, type PdfReadingRegionEntry, type PdfReadingTextEntry} from '@/src/features/document-translation/core/pdfReadingPlan';
 import {sampledPdfBlockColors, acquirePdfDocument, renderPdfFigureImage} from '@/src/features/document-translation/ui/pdfPreview';
 import {collectPdfFigureImageTargets, isBlockCoveredByFigureRect, type PdfFigureImageTarget, type PdfTranslatedFigureImage} from '../core/pdfFigureImages';
@@ -1177,64 +1183,13 @@ function entryBoxStyle(pageNumber: number, entry: OverlayEntry): Record<string, 
   const background = pageBlockColors[pageNumber]?.get(entry.id)?.background;
   return background ? {...entry.boxStyle, '--pdf-block-background': background} : entry.boxStyle;
 }
+function entryEraseStyle(pageNumber: number, entry: OverlayEntry, rect: Record<string, string>): Record<string, string> {
+  const background = pageBlockColors[pageNumber]?.get(entry.id)?.background;
+  return background ? {...rect, '--pdf-block-background': background} : rect;
+}
 function entryTextStyle(pageNumber: number, entry: OverlayEntry): Record<string, string> {
   const foreground = pageBlockColors[pageNumber]?.get(entry.id)?.foreground;
   return foreground ? {...entry.textStyle, color: foreground} : entry.textStyle;
-}
-type EraseRect = {left: number; top: number; right: number; bottom: number};
-type PreservedBox = {x: number; y: number; width: number; height: number; kind?: string};
-function clipEraseAgainstPreserved(rect: EraseRect, preserved: readonly PreservedBox[], unpaddedTop: number, unpaddedBottom: number): EraseRect[] {
-  let pieces: EraseRect[] = [rect];
-  const lineH = Math.max(0, unpaddedBottom - unpaddedTop);
-  for (const region of preserved) {
-    const rLeft = region.x, rTop = region.y, rRight = region.x + region.width, rBottom = region.y + region.height;
-    const overlapY = Math.min(unpaddedBottom, rBottom) - Math.max(unpaddedTop, rTop);
-    if (overlapY < Math.min(lineH, region.height) * 0.35) continue;
-    const next: EraseRect[] = [];
-    for (const piece of pieces) {
-      if (rRight <= piece.left || rLeft >= piece.right || rBottom <= piece.top || rTop >= piece.bottom) {next.push(piece); continue;}
-      if (rLeft <= piece.left && rRight >= piece.right) continue;
-      // 保留区仅横向切分擦除带，避免抹掉行内/旁边的公式与插图。
-      if (rLeft - piece.left > 1.5) next.push({left: piece.left, top: piece.top, right: rLeft, bottom: piece.bottom});
-      if (piece.right - rRight > 1.5) next.push({left: rRight, top: piece.top, right: piece.right, bottom: piece.bottom});
-    }
-    pieces = next;
-    if (!pieces.length) break;
-  }
-  return pieces;
-}
-function buildMergedEraseStyles(block: PdfDocumentBlock, boundary: {x: number; y: number; width: number; height: number} | undefined, preserved: readonly PreservedBox[]): Array<Record<string, string>> {
-  const isFigureText = block.kind === 'figure-text', isTableCell = block.kind === 'table';
-  const cx = block.x + block.width / 2, cy = block.y + block.height / 2;
-  const clipRegions = isFigureText || isTableCell ? [] : preserved.filter(region =>
-    region.kind === 'formula' || (region.kind === 'figure' && !(cx >= region.x && cx <= region.x + region.width && cy >= region.y && cy <= region.y + region.height)));
-  const lines = block.lines?.length ? block.lines : [block];
-  const minLeft = boundary ? boundary.x + 0.5 : -Infinity, minTop = boundary ? boundary.y + 0.5 : -Infinity;
-  const maxRight = boundary ? boundary.x + boundary.width - 0.5 : Infinity, maxBottom = boundary ? boundary.y + boundary.height - 0.5 : Infinity;
-  const clipped: EraseRect[] = [];
-  for (const line of lines) {
-    const lineRects = (isFigureText || isTableCell) && 'runs' in line && line.runs?.length ? line.runs : [line];
-    for (const rect of lineRects) {
-      const base: EraseRect = {left: Math.max(rect.x - 1, minLeft), top: Math.max(rect.y - 1, minTop), right: Math.min(rect.x + rect.width + 1, maxRight), bottom: Math.min(rect.y + rect.height + 2, maxBottom)};
-      if (base.right <= base.left || base.bottom <= base.top) continue;
-      if (!clipRegions.length) clipped.push(base);
-      else clipped.push(...clipEraseAgainstPreserved(base, clipRegions, Math.max(rect.y, minTop), Math.min(rect.y + rect.height, maxBottom)));
-    }
-  }
-  if (!isFigureText && !isTableCell && clipped.length > 1) {
-    clipped.sort((a, b) => a.top - b.top || a.left - b.left);
-    const merged: EraseRect[] = [clipped[0]];
-    for (let i = 1; i < clipped.length; i += 1) {
-      const prev = merged[merged.length - 1], curr = clipped[i];
-      const nextLeft = Math.min(prev.left, curr.left), nextRight = Math.max(prev.right, curr.right), nextBottom = Math.max(prev.bottom, curr.bottom);
-      const hitsClip = clipRegions.length > 0 && clipRegions.some(r => nextLeft < r.x + r.width && nextRight > r.x && prev.top < r.y + r.height && nextBottom > r.y);
-      if (!hitsClip && curr.top <= prev.bottom + 2 && Math.abs(curr.left - prev.left) <= 2 && Math.abs(curr.right - prev.right) <= 2) {
-        prev.left = nextLeft; prev.right = nextRight; prev.bottom = nextBottom;
-      } else merged.push(curr);
-    }
-    return merged.map(r => ({left: px(r.left - block.x), top: px(r.top - block.y), width: px(r.right - r.left), height: px(r.bottom - r.top)}));
-  }
-  return clipped.map(r => ({left: px(r.left - block.x), top: px(r.top - block.y), width: px(r.right - r.left), height: px(r.bottom - r.top)}));
 }
 let lastOverlayPages = new Map<number, OverlayEntry[]>();
 const overlayPages = computed(() => {
@@ -1267,6 +1222,9 @@ const overlayPages = computed(() => {
       }
     }
     const preservedRegions = page.preservedRegions ?? [];
+    const layoutBoundaries = page.layoutBoundaries ?? [];
+    const siblingBlocks = page.blocks.filter(candidate =>
+      isProtectedPdfBlock(candidate) || !hasDistinctTranslation(segments[candidate.segmentIndex]?.source ?? '', translations[candidate.segmentIndex] ?? ''));
     const figureRegions = preservedRegions.filter(region => region.kind === 'figure');
     const entries = blocks.map(geometry => {
       const {block, spaceBelow, spaceRight} = geometry;
@@ -1288,7 +1246,7 @@ const overlayPages = computed(() => {
       if (!translated) return entry;
       const singleLine = block.lineCount <= 1, width = block.width + (singleLine && !vertical ? spaceRight : 0), height = block.height + (vertical ? 0 : spaceBelow);
       const boxWidth = vertical ? Math.max(height, effectiveFontSize * 6) : width, boxHeight = vertical ? Math.max(width, effectiveFontSize * 1.1) : height;
-      const serif = textFont.value === 'auto' ? /serif|roman|times|song|ming/iu.test(block.fontFamily) && !/sans/iu.test(block.fontFamily) : textFont.value === 'serif';
+      const serif = textFont.value === 'auto' ? isAcademicSerifFont(block.fontFamily) : textFont.value === 'serif';
       const family = serif ? SERIF_FAMILY : SANS_FAMILY;
       const minBase = block.kind === 'figure-text' ? 3.2 : block.kind === 'table' || effectiveFontSize <= 8.5 ? 3.8 : 5;
       const minRatio = block.kind === 'figure-text' ? 0.55 : 0.45;
@@ -1296,7 +1254,7 @@ const overlayPages = computed(() => {
       if (!cached || cached.text !== value || cached.style !== styleKey) {
         const measure = measureText(family);
         const fit = fitPdfBlockText({text: value, width: Math.max(1, boxWidth * 0.985), height: boxHeight, fontSize: effectiveFontSize * textScale.value, lineHeight: (singleLine ? effectiveFontSize : effectiveLineHeight) * textScale.value, minFontSize: Math.max(minBase, effectiveFontSize * minRatio), weight: block.fontWeight, minScaleX: 0.84}, measure);
-        const justify = !vertical && !singleLine && block.textAlign === 'left' && block.kind !== 'heading', fitScaleX = fit.scaleX ?? 1;
+        const justify = !vertical && !singleLine && block.textAlign === 'left' && block.kind !== 'heading' && block.kind !== 'caption', fitScaleX = fit.scaleX ?? 1;
         const fittedLines = vertical ? [{text: fit.lines.join(' ').trim(), justified: false}]
           : fit.lines.map((text, at) => ({text, justified: justify && at < fit.lines.length - 1 && Boolean(fit.lines[at + 1]) && measure(text, fit.fontSize, block.fontWeight) * fitScaleX >= width * 0.88}));
         cached = {text: value, style: styleKey, fit, lines: fittedLines};
@@ -1318,7 +1276,13 @@ const overlayPages = computed(() => {
       }
       entry.textStyle = textStyle;
       const figureRegion = block.kind === 'figure-text' ? figureRegions.find(region => {const cx = block.x + block.width / 2, cy = block.y + block.height / 2; return cx >= region.x - 2 && cx <= region.x + region.width + 2 && cy >= region.y - 2 && cy <= region.y + region.height + 2;}) : undefined;
-      entry.eraseStyles = buildMergedEraseStyles(block, block.cellBounds ?? block.panelBounds ?? figureRegion, preservedRegions);
+      entry.eraseStyles = buildBlockEraseRects({
+        block,
+        boundary: block.cellBounds ?? block.panelBounds ?? figureRegion,
+        preservedRegions,
+        layoutBoundaries,
+        siblingBlocks,
+      }).map(r => ({left: px(r.left), top: px(r.top), width: px(r.right - r.left), height: px(r.bottom - r.top)}));
       return entry;
     });
     overlayPageCache.set(page, {document: props.document, styleKey, globalVersion: dirtyGlobalVersion, pageVersion, signature, entries});
@@ -1415,6 +1379,19 @@ function hasTranslatedFigure(key: string): boolean {
 }
 function isFigurePending(key: string): boolean {
   return Boolean(props.figurePendingKeys?.has(key));
+}
+function placeFigureControlsInside(page: PdfDocumentPage, rect: {x: number; y: number; width: number; height: number}): boolean {
+  if (shouldPlaceFigureControlsInside(rect.y)) return true;
+  const bandTop = rect.y - 34;
+  return page.blocks.some(block => {
+    const blockBottom = block.y + block.height;
+    return block.x + block.width > rect.x && block.x < rect.x + rect.width && blockBottom <= rect.y + 1 && blockBottom > bandTop;
+  });
+}
+function anchorFigureControlsLeft(page: PdfDocumentPage, rect: {x: number; y: number; width: number; height: number}): boolean {
+  const quarterTurn = page.rotation === 90 || page.rotation === 270;
+  const contentWidth = quarterTurn ? page.height : page.width;
+  return rect.width < 160 && rect.x + 160 <= contentWidth;
 }
 function isFigureShowingTranslation(key: string): boolean {
   return hasTranslatedFigure(key) && showTranslatedFigures.value && !originalFigureOverrides.value.has(key);

@@ -297,9 +297,13 @@ export function pdfLayoutLines(
         }
     }
     for (const atom of [...associated].sort((a, b) => layoutFont(b) - layoutFont(a))) {
-        if (groupingBases.has(atom) || confirmedRoots.has(atom) || layoutFont(atom) > largestFont * 0.8 || atom.text.length > 24) continue;
+        if (groupingBases.has(atom) || confirmedRoots.has(atom) || layoutFont(atom) > largestFont * 0.82 || atom.text.length > 24) continue;
         const nearby = localBases(atom);
-        const bases = nearby.filter(other => other.x < atom.x && layoutFont(atom) <= layoutFont(other) * 0.8
+        const bases = nearby.filter(other => other.x < atom.x
+            && (layoutFont(atom) <= layoutFont(other) * 0.8
+                || layoutFont(atom) <= layoutFont(other) * 0.82
+                    && atom.text.length <= 3
+                    && Math.abs(atom.baseline - other.baseline) >= layoutFont(other) * 0.2)
             && (atom.text.length <= 5 && atom.width <= layoutFont(other) * 2
                 || /^[\p{L}\d]$/u.test(other.text) && atom.width <= layoutFont(other) * 6 && Math.abs(atom.baseline - other.baseline) <= layoutFont(other) * .5)
             && Math.abs(atom.x - right(other)) <= layoutFont(other) * 0.5
@@ -325,9 +329,17 @@ export function pdfLayoutLines(
     for (const atom of associated.sort((a, b) => groupingBaseline(a) - groupingBaseline(b) || a.x - b.x)) {
         const row = rows.at(-1);
         const baseline = groupingBaseline(atom);
-        const tolerance = row ? Math.max(2, Math.max(row.font, layoutFont(atom)) * 0.5) : 0;
+        const atomFont = layoutFont(atom);
+        // 跨栏大字号正文不能放大远侧小字图内标注/气泡的基线容差；仅在基线已超出小字自身容差时检查水平相邻大字。
+        const ownTolerance = Math.max(1.5, atomFont * 0.5);
+        const smallAgainstLarger = Boolean(row) && atomFont <= row!.font * 0.8 && Math.abs(baseline - row!.baseline) > ownTolerance;
+        const hasNearbyLargerBase = smallAgainstLarger && (groupingBases.has(atom)
+            || row!.runs.some(other => layoutFont(other) > atomFont * 1.15
+                && Math.max(atom.x - right(other), other.x - right(atom)) <= Math.max(atomFont, layoutFont(other)) * 1.5));
+        const effectiveRowFont = smallAgainstLarger && !hasNearbyLargerBase ? atomFont : row?.font ?? atomFont;
+        const tolerance = row ? Math.max(smallAgainstLarger && !hasNearbyLargerBase ? 1.5 : 2, Math.max(effectiveRowFont, atomFont) * 0.5) : 0;
         // 同一行同时含抬高的上标与降低的下标时，二者跨度稍大；下标仍须贴近主行基线，不能单凭早来的上标将它切成下一行。
-        const firstTolerance = row && layoutFont(atom) <= row.font * 0.8 ? Math.max(tolerance, row.font * 0.8) : tolerance;
+        const firstTolerance = row && atomFont <= effectiveRowFont * 0.8 ? Math.max(tolerance, effectiveRowFont * 0.8) : tolerance;
         // 另一栏较高的公式不应切断本栏相邻的正文；只在越过首基线时查已入行的局部正文端点，避免全行扫描。
         const localContinuation = row && baseline - row.first > firstTolerance
             && localBases(atom, right(atom), proseStarts).some(other => rowMembership.get(other) === row

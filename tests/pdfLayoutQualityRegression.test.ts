@@ -10,7 +10,7 @@ import {createRequire} from 'node:module';
 import {PDFDocument, StandardFonts, degrees, rgb} from 'pdf-lib';
 import {describe, expect, it, vi} from 'vitest';
 import {analyzePdfPageLayout, type PdfGraphicsShape, type PdfLayoutAtom} from '@/src/features/document-translation/core/pdfLayoutAnalysis';
-import {extractClippedFormTextPositions} from '@/src/features/document-translation/core/pdfLayoutGeometry';
+import {extractClippedFormTextPositions, joinRuns} from '@/src/features/document-translation/core/pdfLayoutGeometry';
 import {detectRuleTableRegions, inferBooktabsColumnDividers, sideBySideTableDividers} from '@/src/features/document-translation/core/pdfTableStructure';
 import {
     extractVerticalFigureLabels,
@@ -22,6 +22,8 @@ import {
     splitVectorFigureLine,
 } from '@/src/features/document-translation/core/pdfFigureText';
 import {fitPdfBlockText, pdfOverlayBlocks} from '@/src/features/document-translation/core/pdfBlockFit';
+import {enrichStylesWithFontInfo, pdfTextAtoms} from '@/src/features/document-translation/services/pdfParse';
+import {pdfLayoutLines} from '@/src/features/document-translation/core/pdfLineGrouping';
 import {stripPdfContentText} from '@/src/features/document-translation/core/pdfContentStrip';
 import {buildPdfReadingPlan} from '@/src/features/document-translation/core/pdfReadingPlan';
 import type {ParsedDocument, PdfDocumentBlock, PdfDocumentPage} from '@/src/features/document-translation/core/document';
@@ -657,5 +659,225 @@ describe('bibliography hanging-indent, non-interleaving, tight fit and clean 1-t
         );
         expect(clipped).toHaveLength(1);
         expect(clipped[0].text).toBe('Input-Input Layer5');
+    });
+});
+
+describe('arXiv 2312.01454v2 layout, font metrics, figure raster and run-in regressions', () => {
+    it('clamps bogus short ascent metrics for letter and digit glyphs while leaving math brackets untouched', () => {
+        const viewport = {width: 612, height: 792, transform: [1, 0, 0, 1, 0, 0]};
+        const atoms = pdfTextAtoms([
+            {str: 'Database', dir: 'ltr', hasEOL: false, transform: [8.97, 0, 0, 8.97, 53.8, 192.51], width: 35, height: 8.97, fontName: 'body'},
+            {str: 'i', dir: 'ltr', hasEOL: false, transform: [8.97, 0, 0, 8.97, 100, 192.51], width: 3, height: 8.97, fontName: 'mathItalic'},
+            {str: 'Bold', dir: 'ltr', hasEOL: false, transform: [8.97, 0, 0, 8.97, 120, 192.51], width: 18, height: 8.97, fontName: 'bold'},
+            {str: '1', dir: 'ltr', hasEOL: false, transform: [10.91, 0, 0, 10.91, 53.8, 485.43], width: 5.61, height: 10.91, fontName: 'heading'},
+            {str: 'INTRODUCTION', dir: 'ltr', hasEOL: false, transform: [10.91, 0, 0, 10.91, 70.31, 485.43], width: 86.21, height: 10.91, fontName: 'heading'},
+            {str: '[', dir: 'ltr', hasEOL: false, transform: [10, 0, 0, 10, 150, 192.51], width: 4, height: 10, fontName: 'bracket'},
+        ], {
+            body: {ascent: 0.45, descent: 0, fontFamily: 'sans-serif'},
+            mathItalic: {ascent: 0.44, descent: -0.01, fontFamily: 'sans-serif'},
+            bold: {ascent: 0, descent: 0, fontFamily: 'sans-serif'},
+            heading: {ascent: 0.46, descent: 0, fontFamily: 'LinBiolinumTB'},
+            bracket: {ascent: 0.04, descent: -0.6, fontFamily: 'sans-serif'},
+        }, viewport, true);
+        expect(atoms[0].y).toBeCloseTo(192.51 - 8.97 * 0.8, 5);
+        expect(atoms[1].y).toBeCloseTo(192.51 - 8.97 * 0.8, 5);
+        expect(atoms[2].y).toBeCloseTo(192.51 - 8.97 * 0.8, 5);
+        expect(atoms[3].y).toBeCloseTo(atoms[4].y, 5);
+        expect(atoms[3].y).toBeCloseTo(485.43 - 10.91 * 0.8, 5);
+        expect(atoms[5].y).toBeCloseTo(192.51 - 10 * 0.04, 5);
+    });
+
+    it('enriches generic pdfjs styles from commonObjs while preserving monospace and guarding edge inputs', () => {
+        const base = {
+            g_d0_f1: {fontFamily: 'sans-serif', ascent: 0.68, descent: -0.22},
+            g_d0_f2: {fontFamily: 'sans-serif', ascent: 0.68, descent: -0.22},
+            g_d0_f3: {fontFamily: 'sans-serif', ascent: 0.68, descent: -0.22},
+            g_d0_f4: {fontFamily: 'sans-serif', ascent: 0.68, descent: -0.22},
+            g_d0_f5: {fontFamily: 'sans-serif', ascent: 0.68, descent: -0.22},
+            g_d0_f6: {fontFamily: 'sans-serif', ascent: 0.68, descent: -0.22},
+            g_d0_f7: {fontFamily: 'sans-serif', ascent: 0.68, descent: -0.22},
+            g_d0_f8: {fontFamily: 'monospace', ascent: 0.68, descent: -0.22},
+            g_d0_f9: {fontFamily: 'CustomFamily', ascent: 0.68, descent: -0.22},
+            g_d0_f10: {fontFamily: '', ascent: 0.68, descent: -0.22},
+            math: {fontFamily: 'sans-serif', ascent: 0.68, descent: -0.22},
+        };
+        const entries: Record<string, unknown> = {
+            g_d0_f1: {name: 'NTLVIM+LinLibertineT', isSerifFont: true},
+            g_d0_f2: {name: 'DJRLPJ+LinBiolinumTB', isSerifFont: false},
+            g_d0_f3: {name: 'Courier', isMonospace: true},
+            g_d0_f5: {name: '   '},
+            g_d0_f6: {name: 123},
+            g_d0_f7: {name: 'sans-serif', isSerifFont: false},
+            g_d0_f10: {name: 'XQDTLK+Times-Roman', isSerifFont: true},
+        };
+        expect(enrichStylesWithFontInfo(base, undefined)).toBe(base);
+        const enriched = enrichStylesWithFontInfo(base, {
+            has: key => key !== 'math',
+            get: key => {
+                if (key === 'g_d0_f4') throw new Error('unreadable');
+                return entries[key];
+            },
+        });
+        expect(enriched.g_d0_f1.fontFamily).toBe('LinLibertineT, serif');
+        expect(enriched.g_d0_f2.fontFamily).toBe('LinBiolinumTB');
+        expect(enriched.g_d0_f3.fontFamily).toBe('monospace');
+        expect(enriched.g_d0_f4.fontFamily).toBe('sans-serif');
+        expect(enriched.g_d0_f5.fontFamily).toBe('sans-serif');
+        expect(enriched.g_d0_f6.fontFamily).toBe('sans-serif');
+        expect(enriched.g_d0_f7.fontFamily).toBe('sans-serif');
+        expect(enriched.g_d0_f8.fontFamily).toBe('monospace');
+        expect(enriched.g_d0_f9.fontFamily).toBe('CustomFamily');
+        expect(enriched.g_d0_f10.fontFamily).toBe('Times-Roman, serif');
+        expect(enriched.math.fontFamily).toBe('sans-serif');
+        expect(enrichStylesWithFontInfo({g_d0_f1: {fontFamily: 'Body'}}, {has: () => true, get: () => ({name: 'Times'})})).toMatchObject({g_d0_f1: {fontFamily: 'Body'}});
+    });
+
+    it('keeps footnote superscripts attached and prevents cross-column body font from scrambling stacked figure bubbles', () => {
+        const footnoteAtoms: PdfLayoutAtom[] = [
+            atom('left vendor encountered over 900 events', 53.8, 553.92, 240, 8.97),
+            atom('write a diagnosis report', 317.96, 559.91, 236.53, 8.97),
+            atom('1', 554.49, 556.66, 3.38, 7.27),
+            // Large title ensures page largestFont allows 7.27pt superscript binding
+            atom('Paper Title Here', 53.8, 95, 300, 17.22),
+        ];
+        const footnoteLines = pdfLayoutLines(footnoteAtoms);
+        expect(footnoteLines.some(line => line.text === 'write a diagnosis report1')).toBe(true);
+        expect(footnoteLines.some(line => line.text === '1')).toBe(false);
+
+        const bubbleAtoms: PdfLayoutAtom[] = [
+            atom('Abstract prose line opposite right figure column', 53.8, 269.18, 240, 8.97),
+            atom('Ok, I cannot find', 407.41, 267.38, 30.15, 4.2),
+            atom('any more causes. Let’s', 400.66, 272.42, 38.97, 4.2),
+            atom('write the report', 405.72, 277.47, 28.85, 4.2),
+            // Adjacent small script right beside a larger prose run still joins its base row
+            atom('x', 50, 400, 5, 10),
+            atom('i', 56, 403, 3, 7),
+        ];
+        const lines = pdfLayoutLines(bubbleAtoms);
+        expect(lines.map(line => line.text)).toEqual([
+            'Ok, I cannot find',
+            'Abstract prose line opposite right figure column',
+            'any more causes. Let’s',
+            'write the report',
+            'xi',
+        ]);
+    });
+
+    it('classifies multi-affiliation metadata, merges inline numbered run-ins, preserves bold non-headings, and keeps bubbles inside figure', () => {
+        const boldFont = 'LinLibertineTB, serif';
+        const regularFont = 'LinLibertineT, serif';
+        const atoms: PdfLayoutAtom[] = [
+            atom('D-Bot: Database Diagnosis System', 120, 95, 372, 17.22),
+            atom('Xuanhe Zhou1, Guoliang Li1, Zhaoyan Sun1', 180, 121, 252, 11.96),
+            atom('1Tsinghua University 2Pigsty 3ModelBest', 222.68, 146.87, 167.47, 9.96),
+            atom('zhouxuan19@mails.tsinghua.edu.cn', 175.02, 158.82, 262.96, 9.96),
+            // Bold lead-in non-heading block
+            {...atom('PVLDB Artifact Availability:', 53.8, 441.92, 102, 8.97), fontFamily: boldFont},
+            {...atom('   ', 156, 441.92, 2, 8.97), fontFamily: regularFont},
+            // Paragraph ending with ":" followed by "(1) ..."
+            atom('Here we present a simplified example (Figure 1 (c)):', 53.8, 674.47, 240, 8.97),
+            atom('(1) Anomaly Notification. The user reports an alert.', 53.8, 685.43, 240, 8.97),
+            // Paragraph containing "(4) " followed by "(5) ..."
+            atom('Some resource issue. (4) Event Analysis. Slow query', 317.96, 483.2, 240, 8.97),
+            atom('consumed 60% of the CPU time in the cluster views.', 317.96, 494.16, 240, 8.97),
+            atom('(5) Optimization Advice. Add an index on the table.', 317.96, 505.12, 240, 8.97),
+            // Standalone (1) / (2) list must NOT merge
+            atom('Contributions. We make these contributions.', 53.8, 220, 200, 8.97),
+            atom('(1) First standalone contribution item here.', 53.8, 240, 240, 8.97),
+            atom('(2) Second standalone contribution item here.', 53.8, 255, 240, 8.97),
+            // Figure 1: pie chart raster + tiny disjoint icons + (a) label + (b) table + (c) sentence bubble + (d) node
+            atom('Human', 472, 184, 20, 5.88), atom('Classifier', 501, 184, 26, 5.88),
+            atom('Expense', 430, 196.5, 22, 5.64), atom('High', 476, 196.5, 12, 5.88), atom('Low', 509, 196.5, 11, 5.88),
+            atom('(a) Anomaly Events', 340.7, 247.32, 55.76, 6.24),
+            atom('Ok, I cannot find any more causes. Let us write the report.', 395, 272, 50, 4.2),
+            atom('D-Bot', 538, 184, 16, 5.88),
+            atom('1469304832', 469, 276, 23, 4.14),
+            atom('Fixed Numeric Metrics', 476, 261, 66, 6.53),
+            atom('Normalization', 496, 285, 30, 4.92),
+            atom('Classifier (E.g., Decision Tree)', 472, 296, 77, 5.52),
+        ];
+        const graphics: PdfGraphicsShape[] = [
+            // Outer vector figure box
+            {kind: 'path', x: 316.25, y: 173.33, width: 246.74, height: 163.18},
+            // Actual pie chart raster
+            {kind: 'image', x: 333.9, y: 173.35, width: 69.31, height: 65.32},
+            // Tiny disjoint icons in (c)
+            {kind: 'image', x: 320.99, y: 274.82, width: 6.76, height: 6.22},
+            {kind: 'image', x: 382.21, y: 305.06, width: 5.45, height: 7.27},
+            {kind: 'image', x: 435.96, y: 274.07, width: 4.08, height: 4.08},
+        ];
+        const result = analyzePdfPageLayout({atoms, graphics, width: 612, height: 792});
+        const affiliation = result.blocks.find(b => b.source.includes('Tsinghua University'))!;
+        expect(affiliation).toMatchObject({kind: 'metadata', preserveSource: true, textAlign: 'center'});
+        const boldBlock = result.blocks.find(b => b.source === 'PVLDB Artifact Availability:')!;
+        expect(boldBlock.fontWeight).toBe(600);
+        expect(result.blocks.some(b => b.source.includes('Figure 1 (c)):') && b.source.includes('(1) Anomaly Notification.'))).toBe(true);
+        expect(result.blocks.some(b => b.source.includes('(4) Event Analysis.') && b.source.includes('(5) Optimization Advice.'))).toBe(true);
+        expect(result.blocks.filter(b => b.source.includes('standalone contribution item'))).toHaveLength(2);
+
+        const fig = result.preservedRegions.find(r => r.kind === 'figure')!;
+        expect(fig.imageRect).toEqual({x: 333.9, y: 173.35, width: 69.31, height: 65.32});
+        const bubble = result.blocks.find(b => b.source.includes('cannot find any more causes'))!;
+        expect(bubble.kind).toBe('figure-text');
+        expect(result.blocks.find(b => b.source === 'Human')).toMatchObject({kind: 'figure-text', preserveSource: false});
+        expect(result.blocks.find(b => b.source === 'Normalization')).toMatchObject({kind: 'figure-text', preserveSource: false});
+        expect(result.blocks.find(b => b.source === 'D-Bot')).toMatchObject({kind: 'figure-label', preserveSource: true});
+        expect(result.blocks.find(b => b.source === '1469304832')).toMatchObject({kind: 'figure-label', preserveSource: true});
+    });
+
+    it('handles all hybrid figure imageRect clustering branches cleanly', () => {
+        const boxShape = (x: number, y: number, width: number, height: number): PdfGraphicsShape => ({kind: 'path', x, y, width, height});
+        const img = (x: number, y: number, width: number, height: number): PdfGraphicsShape => ({kind: 'image', x, y, width, height});
+        // Single tiny icon -> kept as imageRect
+        const singleTiny = analyzePdfPageLayout({atoms: [], graphics: [boxShape(50, 50, 100, 100), img(60, 60, 10, 10)], width: 612, height: 792});
+        expect(singleTiny.preservedRegions[0].imageRect).toEqual({x: 60, y: 60, width: 10, height: 10});
+        // Multiple scattered tiny icons (< 50% of figure) -> no giant imageRect
+        const scatteredTiny = analyzePdfPageLayout({atoms: [], graphics: [boxShape(50, 50, 200, 200), img(55, 55, 10, 10), img(230, 55, 10, 10)], width: 612, height: 792});
+        expect(scatteredTiny.preservedRegions[0].imageRect).toBeUndefined();
+        // Contiguous large rasters (>= 80% fill of union) -> unioned
+        const contiguous = analyzePdfPageLayout({atoms: [], graphics: [boxShape(50, 50, 200, 100), img(50, 50, 50, 50), img(105, 50, 50, 50)], width: 612, height: 792});
+        expect(contiguous.preservedRegions[0].imageRect).toEqual({x: 50, y: 50, width: 105, height: 50});
+        // Disjoint large rasters (< 80% fill of union) -> largest cluster (covers both first-largest and later-largest)
+        const disjoint = analyzePdfPageLayout({atoms: [], graphics: [boxShape(50, 50, 300, 200), img(50, 50, 60, 60), img(260, 180, 40, 40)], width: 612, height: 792});
+        expect(disjoint.preservedRegions[0].imageRect).toEqual({x: 50, y: 50, width: 60, height: 60});
+        const disjointSecond = analyzePdfPageLayout({atoms: [], graphics: [boxShape(50, 50, 300, 200), img(50, 50, 40, 40), img(240, 160, 60, 60)], width: 612, height: 792});
+        expect(disjointSecond.preservedRegions[0].imageRect).toEqual({x: 240, y: 160, width: 60, height: 60});
+        // Overlapping large rasters -> merged into 1 cluster
+        const overlapping = analyzePdfPageLayout({atoms: [], graphics: [boxShape(50, 50, 200, 100), img(50, 50, 50, 50), img(90, 50, 50, 50)], width: 612, height: 792});
+        expect(overlapping.preservedRegions[0].imageRect).toEqual({x: 50, y: 50, width: 90, height: 50});
+    });
+
+    it('keeps tiny-font run spaces and merges 3-line speech bubbles inside callout boxes despite avatar border on line 1', () => {
+        // Tiny 4.11pt figure text ("adding one" + "index", 1.03pt gap) keeps word space without affecting >=6pt body text
+        expect(joinRuns([
+            atom('adding one', 410.93, 300.6, 20.86, 4.11),
+            atom('index', 432.82, 300.6, 10.16, 4.11),
+        ])).toBe('adding one index');
+        expect(joinRuns([
+            atom('ab', 50, 100, 10, 10),
+            atom('cd', 61.05, 100, 10, 10),
+        ])).toBe('abcd');
+
+        // Speech bubble inside outer rounded rect: L0 has small avatar border path to its left, L1/L2 do not
+        const graphics: PdfGraphicsShape[] = [
+            {kind: 'path', x: 316.25, y: 173.33, width: 246.74, height: 163.18},
+            // Bubble 1 outer box + small path box immediately left of L0
+            {kind: 'path', x: 393.45, y: 260.79, width: 53.55, height: 20.13},
+            {kind: 'path', x: 396.83, y: 259.11, width: 6.76, height: 7.72},
+            // Non-bubble legend item with a swatch on L0 only (no enclosing callout box) -> must stay split
+            {kind: 'path', x: 468, y: 196, width: 8, height: 4},
+        ];
+        const atoms: PdfLayoutAtom[] = [
+            atom('Body text line establishing normal page font size around nine points.', 53.8, 220, 240, 8.97),
+            atom('Ok, I cannot find', 407.41, 267.38, 30.15, 4.2),
+            atom('any more causes. Let’s', 400.66, 272.42, 38.97, 4.2),
+            atom('write the report', 405.72, 277.47, 28.85, 4.2),
+            atom('Legend header', 480, 200, 40, 4.5),
+            atom('Next entry text', 480, 205.5, 40, 4.5),
+        ];
+        const result = analyzePdfPageLayout({atoms, graphics, width: 612, height: 792});
+        expect(result.blocks.some(b => b.source === 'Ok, I cannot find any more causes. Let’s write the report' && b.lineCount === 3)).toBe(true);
+        expect(result.blocks.some(b => b.source === 'Legend header')).toBe(true);
+        expect(result.blocks.some(b => b.source === 'Next entry text')).toBe(true);
     });
 });

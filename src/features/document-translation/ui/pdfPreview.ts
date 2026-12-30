@@ -33,7 +33,7 @@ import {
     type PdfReadingRegionCrop,
 } from '../services/pdf-export/pdfExportPresets';
 import {paginatePdfReadingPlan, type PdfReadingRegionDraw} from '../core/pdfTextLayout';
-import {fitPdfBlockText, pdfOverlayBlocks} from '../core/pdfBlockFit';
+import {buildBlockEraseRects, fitPdfBlockText, isAcademicSerifFont, isProtectedPdfBlock, pdfOverlayBlocks} from '../core/pdfBlockFit';
 import {readPdfScanGraphics, cropPdfScanRegions, type PdfScanRegionImage} from './pdfScanPreview';
 import type {PdfScanGraphic} from '../core/pdfScanGraphics';
 import {isBlockCoveredByFigureRect, type PdfTranslatedFigureImage} from '../core/pdfFigureImages';
@@ -423,7 +423,7 @@ function* paintPdfTranslationSteps(
         // 采样完毕立即释放整页 RGBA 快照（最高约 22 MB），避免驻留到后续排版与编码阶段。
         snapshot = undefined;
 
-        const familyForBlock = (block: PdfDocumentBlock): string => /serif|roman|times|song|ming/iu.test(block.fontFamily) && !/sans/iu.test(block.fontFamily)
+        const familyForBlock = (block: PdfDocumentBlock): string => isAcademicSerifFont(block.fontFamily)
             ? '"Noto Serif CJK SC", "Songti SC", Georgia, "Times New Roman", serif'
             : '"Noto Sans CJK SC", "PingFang SC", "Microsoft YaHei", "Arial Unicode MS", Arial, sans-serif';
 
@@ -487,21 +487,31 @@ function* paintPdfTranslationSteps(
         if (rotation === 90) context.transform(0, 1, -1, 0, canvas.width, 0);
         else if (rotation === 180) context.transform(-1, 0, 0, -1, canvas.width, canvas.height);
         else if (rotation === 270) context.transform(0, -1, 1, 0, 0, canvas.height);
-        // 步骤 2：先统一擦除全部原文字块，避免重叠块把已绘制的译文再次遮住。
-        for (const [index, {block, x, y, padding, background}] of layout.entries()) {
+        // 步骤 2：先统一擦除全部原文字块，避免重叠块把已绘制的译文再次遮住，同时避开保留区、横线与受保护/未译兄弟块。
+        const overlaidSegmentIndexes = new Set(layout.map(({block}) => block.segmentIndex).filter(segmentIndex => segmentIndex >= 0));
+        const siblingBlocks = input.blocks.filter(candidate =>
+            isProtectedPdfBlock(candidate) || !(candidate.segmentIndex >= 0 && overlaidSegmentIndexes.has(candidate.segmentIndex)));
+        for (const [index, {block, background}] of layout.entries()) {
             input.signal?.throwIfAborted();
             context.fillStyle = `rgb(${background[0]}, ${background[1]}, ${background[2]})`;
-            const rectangles = block.lines?.flatMap(line => line.runs?.length ? line.runs : [line]);
-            const erase = rectangles?.length ? rectangles.map(rect => ({x: rect.x * scaleX, y: rect.y * scaleY, width: rect.width * scaleX, height: rect.height * scaleY})) : [{x, y, width: block.width * scaleX, height: block.height * scaleY}];
             const boundary = block.cellBounds ?? block.panelBounds;
-            erase.forEach(rect => {
-                // 擦除向外覆盖整像素，遇到单元格或卡片边界时向内约束。
-                const left = Math.max(0, Math.floor(rect.x - padding), boundary ? Math.ceil((boundary.x + 0.5) * scaleX) : 0);
-                const top = Math.max(0, Math.floor(rect.y - padding), boundary ? Math.ceil((boundary.y + 0.5) * scaleY) : 0);
-                const right = Math.min(virtualWidth, Math.ceil(rect.x + rect.width + padding), boundary ? Math.floor((boundary.x + boundary.width - 0.5) * scaleX) : virtualWidth);
-                const bottom = Math.min(virtualHeight, Math.ceil(rect.y + rect.height + padding), boundary ? Math.floor((boundary.y + boundary.height - 0.5) * scaleY) : virtualHeight);
-                if (right > left && bottom > top) context.fillRect(left, top, right - left, bottom - top);
+            const eraseRects = buildBlockEraseRects({
+                block,
+                boundary,
+                preservedRegions: input.preservedRegions,
+                layoutBoundaries: input.layoutBoundaries,
+                siblingBlocks,
+                ...(block.kind === 'figure-text'
+                    ? {padding: {x: Math.min(0.6, block.fontSize * 0.14), top: Math.min(0.4, block.fontSize * 0.1), bottom: Math.min(0.8, block.fontSize * 0.18)}}
+                    : {}),
             });
+            for (const rect of eraseRects) {
+                const left = Math.max(0, Math.floor(rect.left * scaleX), boundary ? Math.ceil((boundary.x + 0.5) * scaleX) : 0);
+                const top = Math.max(0, Math.floor(rect.top * scaleY), boundary ? Math.ceil((boundary.y + 0.5) * scaleY) : 0);
+                const right = Math.min(virtualWidth, Math.ceil(rect.right * scaleX), boundary ? Math.floor((boundary.x + boundary.width - 0.5) * scaleX) : virtualWidth);
+                const bottom = Math.min(virtualHeight, Math.ceil(rect.bottom * scaleY), boundary ? Math.floor((boundary.y + boundary.height - 0.5) * scaleY) : virtualHeight);
+                if (right > left && bottom > top) context.fillRect(left, top, right - left, bottom - top);
+            }
             if ((index + 1) % 16 === 0) yield;
         }
 
@@ -790,7 +800,7 @@ export const rasterizePdfBlockPatch: PdfBlockRasterizer = async (input) => {
             context.fillStyle = `rgb(${r}, ${g}, ${b})`;
             context.fillRect(0, 0, pixelWidth, pixelHeight);
         }
-        const family = /serif|roman|times|song|ming/iu.test(input.fontFamily) && !/sans/iu.test(input.fontFamily)
+        const family = isAcademicSerifFont(input.fontFamily)
             ? '"Noto Serif CJK SC", "Songti SC", Georgia, "Times New Roman", serif'
             : '"Noto Sans CJK SC", "PingFang SC", "Microsoft YaHei", "Arial Unicode MS", Arial, sans-serif';
         const vertical = input.textAngle === -90 || input.textAngle === 90;

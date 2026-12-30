@@ -45,13 +45,17 @@ vi.mock('webextension-polyfill', () => ({
   },
 }));
 
-vi.mock('@/src/services/config/store', () => ({
-  config: mocks.runtimeConfig,
-  configReady: Promise.resolve(),
-  getConfigRevision: () => 0,
-  subscribeConfig: (...args: unknown[]) => mocks.subscribeConfig(...(args as [])),
-  requestConfigPatch: (...args: unknown[]) => mocks.requestConfigPatch(...(args as [])),
-}));
+vi.mock('@/src/services/config/store', async () => {
+  const {reactive} = await import('vue');
+  mocks.runtimeConfig = reactive(mocks.runtimeConfig);
+  return {
+    config: mocks.runtimeConfig,
+    configReady: Promise.resolve(),
+    getConfigRevision: () => 0,
+    subscribeConfig: (...args: unknown[]) => mocks.subscribeConfig(...(args as [])),
+    requestConfigPatch: (...args: unknown[]) => mocks.requestConfigPatch(...(args as [])),
+  };
+});
 
 vi.mock('@/src/ui/i18n', () => ({
   useUiI18n: () => ({
@@ -220,12 +224,6 @@ afterEach(() => {
 describe('Wave 2 MagicUI Craft enhancements (Popup, Document, Sidepanel)', () => {
   it('DocumentLanding wires dropzone state machine, chip highlight, border beam, shimmer CTA, and theme toggle', async () => {
     const fx = setupDom();
-    const unsub = vi.fn();
-    let configCb: (() => void) | undefined;
-    mocks.subscribeConfig.mockImplementation((cb?: () => void) => {
-      configCb = cb;
-      return unsub;
-    });
     const DocumentLanding = (await import('@/src/app/document-translation/DocumentLanding.vue')).default;
     const cfg = vue.reactive(new Config());
     cfg.on = true;
@@ -371,18 +369,13 @@ describe('Wave 2 MagicUI Craft enhancements (Popup, Document, Sidepanel)', () =>
     mocks.mediaMatches = true;
     for (const fn of mocks.mediaListeners) fn();
     await vue.nextTick();
-    mocks.runtimeConfig.theme = 'light';
-    configCb?.();
+    cfg.theme = 'light';
     await vue.nextTick();
-    mocks.runtimeConfig.theme = undefined;
     cfg.theme = 'dark';
-    configCb?.();
     await vue.nextTick();
-    mocks.runtimeConfig.theme = 'sepia';
-    configCb?.();
+    cfg.theme = 'sepia';
     await vue.nextTick();
-    mocks.runtimeConfig.theme = 'auto';
-    configCb?.();
+    cfg.theme = 'auto';
     await vue.nextTick();
     mocks.runtimeConfig.theme = 'light';
     cfg.theme = '' as any;
@@ -417,19 +410,12 @@ describe('Wave 2 MagicUI Craft enhancements (Popup, Document, Sidepanel)', () =>
 
     app.unmount();
     activeApps.pop();
-    expect(unsub).toHaveBeenCalledOnce();
     expect(mocks.mediaListeners.size).toBe(0);
   });
 
   it('WorkspaceTopbar shows FrBorderBeam only when running and wires FrThemeToggle persistence', async () => {
     const fx = setupDom();
-    const unsub = vi.fn();
-    let configCb: (() => void) | undefined;
     mocks.runtimeConfig.theme = 'invalid-value';
-    mocks.subscribeConfig.mockImplementation((cb?: () => void) => {
-      configCb = cb;
-      return unsub;
-    });
     const WorkspaceTopbar = (await import('@/src/app/document-translation/components/WorkspaceTopbar.vue')).default;
     const ctaState = vue.ref<'idle' | 'running' | 'complete'>('idle');
     const labels = Object.fromEntries([
@@ -503,7 +489,8 @@ describe('Wave 2 MagicUI Craft enhancements (Popup, Document, Sidepanel)', () =>
     for (const fn of mocks.mediaListeners) fn();
     await vue.nextTick();
     mocks.runtimeConfig.theme = 'light';
-    configCb?.();
+    await vue.nextTick();
+    mocks.runtimeConfig.theme = '';
     await vue.nextTick();
 
     const themeBtn = fx.document.querySelector('.fr-doc-topbar-right .fr-theme-toggle') as HTMLElement;
@@ -530,7 +517,6 @@ describe('Wave 2 MagicUI Craft enhancements (Popup, Document, Sidepanel)', () =>
 
     app.unmount();
     activeApps.pop();
-    expect(unsub).toHaveBeenCalledOnce();
     expect(mocks.mediaListeners.size).toBe(0);
   });
 

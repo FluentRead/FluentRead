@@ -483,7 +483,7 @@ import {computed, nextTick, onBeforeUnmount, onMounted, ref, watch} from 'vue';
 import FrBorderBeam from '@/src/ui/components/FrBorderBeam.vue';
 import FrThemeToggle, {type ThemeToggleMode} from '@/src/ui/components/FrThemeToggle.vue';
 import UiIcon from '@/src/ui/components/UiIcon.vue';
-import {config as runtimeConfig, requestConfigPatch, subscribeConfig} from '@/src/services/config/store';
+import {config as runtimeConfig, requestConfigPatch} from '@/src/services/config/store';
 import DocumentExportMenu, {type DocumentExportMenuLabels} from './DocumentExportMenu.vue';
 
 export interface WorkspaceTopbarLabels {
@@ -627,15 +627,14 @@ const darkMedia = typeof window !== 'undefined' && typeof window.matchMedia === 
 const systemDark = ref(Boolean(darkMedia?.matches));
 const themeMode = ref<ThemeToggleMode>(normalizeThemeMode(runtimeConfig.theme));
 const isDarkTheme = computed(() => themeMode.value === 'dark' || (themeMode.value === 'auto' && systemDark.value));
-let unsubscribeThemeConfig: (() => void) | undefined;
 
 function handleSystemThemeChange(): void {
   systemDark.value = Boolean(darkMedia?.matches);
 }
 
-function syncThemeFromConfig(): void {
-  themeMode.value = normalizeThemeMode(runtimeConfig.theme);
-}
+watch(() => runtimeConfig.theme, (theme) => {
+  if (theme) themeMode.value = normalizeThemeMode(theme);
+});
 
 async function handleThemeToggle(nextMode: ThemeToggleMode): Promise<void> {
   themeMode.value = nextMode;
@@ -650,7 +649,6 @@ async function handleThemeToggle(nextMode: ThemeToggleMode): Promise<void> {
 }
 
 onMounted(() => {
-  unsubscribeThemeConfig = subscribeConfig(syncThemeFromConfig);
   darkMedia?.addEventListener('change', handleSystemThemeChange);
 });
 
@@ -711,8 +709,6 @@ watch(openMenu, (menu) => {
 });
 
 onBeforeUnmount(() => {
-  unsubscribeThemeConfig?.();
-  unsubscribeThemeConfig = undefined;
   darkMedia?.removeEventListener('change', handleSystemThemeChange);
   window.removeEventListener('pointerdown', handleOutsidePointerDown, true);
 });

@@ -421,7 +421,6 @@ import {
   GlossaryLibrarySelect,
   requestConfigPatch,
   runtimeConfig,
-  subscribeConfig,
   UiIcon,
   useUiI18n,
   type Config,
@@ -592,14 +591,9 @@ const darkMedia = typeof window !== 'undefined' && typeof window.matchMedia === 
 const systemDark = ref(Boolean(darkMedia?.matches));
 const themeMode = ref<ThemeToggleMode>(normalizeThemeMode(props.config.theme || runtimeConfig.theme));
 const isDarkTheme = computed(() => themeMode.value === 'dark' || (themeMode.value === 'auto' && systemDark.value));
-let unsubscribeThemeConfig: (() => void) | undefined;
 
 function handleSystemThemeChange(): void {
   systemDark.value = Boolean(darkMedia?.matches);
-}
-
-function syncThemeFromConfig(): void {
-  themeMode.value = normalizeThemeMode(runtimeConfig.theme ?? props.config.theme);
 }
 
 async function handleThemeToggle(nextMode: ThemeToggleMode): Promise<void> {
@@ -620,13 +614,10 @@ watch(() => props.config.theme, (theme) => {
 });
 
 onMounted(() => {
-  unsubscribeThemeConfig = subscribeConfig(syncThemeFromConfig);
   darkMedia?.addEventListener('change', handleSystemThemeChange);
 });
 
 onBeforeUnmount(() => {
-  unsubscribeThemeConfig?.();
-  unsubscribeThemeConfig = undefined;
   darkMedia?.removeEventListener('change', handleSystemThemeChange);
 });
 

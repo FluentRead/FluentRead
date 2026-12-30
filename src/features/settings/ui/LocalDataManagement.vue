@@ -224,7 +224,7 @@ const restoreSourceActions = computed(() => {
     inputKey: Symbol(),
     setVisible(value: boolean) {if (ownsSource()) restoreSourceVisible.value = value;},
     updateJson(value: string) {if (ownsSource()) pastedJson.value = value;},
-    chooseFile(event?: MouseEvent) {event?.stopPropagation(); if (ownsSource()) chooseImport(event);},
+    chooseFile(event?: MouseEvent) {event?.stopPropagation?.(); if (ownsSource()) chooseImport(event);},
     readFile(event: Event) {if (ownsSource()) return readImportFile(event);},
     preview(event?: MouseEvent) {if (ownsSource()) return previewPastedImport(event);},
   };

@@ -137,6 +137,9 @@ function resolveOpenAICatalogPlan(
     }
     if (resolved.exactEndpoint) return null;
     const url = new URL(`${resolved.baseURL}/models`);
+    if (url.hostname === 'opencode.ai') {
+        url.pathname = url.pathname.replace(/^\/inference(\/go)?\/openai\/v1\/models$/u, '/inference$1/v1/models');
+    }
     if (resolved.queryParams) {
         for (const [key, value] of Object.entries(resolved.queryParams)) {
             url.searchParams.set(key, value);

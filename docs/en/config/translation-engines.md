@@ -90,7 +90,7 @@ Open **System and data → Advanced & Privacy → Edge AI Resource Hub** to chec
 | `https://api.example.com/v1` | Appends `/chat/completions` |
 | Full endpoint or proxy URL | Sent as-is without modification |
 
-For example, [OpenCode Zen](https://opencode.ai/docs/zen/) uses `https://opencode.ai/zen/v1` with the model ID minus the `opencode/` prefix. Endpoints speaking only `/responses`, `/messages`, or native Gemini protocols cannot be used as OpenAI-compatible URLs.
+**OpenCode Zen**, **OpenCode Go**, **Command Code**, and **OpenDesign** are built into the platform catalog (automatically attaching required session headers on direct official endpoints). When configuring a custom OpenAI-compatible endpoint (such as `https://opencode.ai/inference/openai/v1` or the legacy alias `https://opencode.ai/zen/v1`), use the model ID without the `opencode/` prefix. Endpoints speaking only `/responses`, `/messages`, or native Gemini protocols cannot be used as OpenAI-compatible URLs.
 
 ### Headers & proxies
 

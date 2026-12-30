@@ -4,7 +4,7 @@
  * 主要内容：规范化端点、请求头、Chat Completions 自定义生成参数与输出上限、思考开关和智谱签名，计算模型输入指纹，并对供应商错误中的凭据与网址参数脱敏。
  * 模块边界：只处理配置与错误值，不初始化 AI SDK、不发送网络请求；具体传输和密钥轮换由各运行环境的生成适配器负责。
  */
-import {signZhipuJwt} from '@/src/services/llm/auth';
+import {appendVendorSessionHeaders, signZhipuJwt} from '@/src/services/llm/auth';
 import type {Config} from '@/src/core/config/model';
 import {currentModelIds, services} from '@/src/core/config/catalog';
 import {tongyiTokenPlanUrl, urls} from '@/src/core/config/constants';
@@ -45,13 +45,14 @@ export function endpointFor(config: Config, service: string, model: string): Res
   return resolveOpenAICompatibleEndpoint(service, config);
 }
 
-export function serviceHeaders(service: string, apiKey: string): Record<string, string> | undefined {
+export function serviceHeaders(service: string, apiKey: string, endpointUrl: string): Record<string, string> | undefined {
   const headers: Record<string, string> = {};
   if (service === services.azureOpenai && apiKey) headers['api-key'] = apiKey;
   if (service === services.openrouter) {
     headers['HTTP-Referer'] = 'https://read.thinkstu.com';
     headers['X-Title'] = 'FluentRead Harness';
   }
+  appendVendorSessionHeaders(headers, service, endpointUrl);
   return Object.keys(headers).length ? headers : undefined;
 }
 

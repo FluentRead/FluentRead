@@ -177,7 +177,7 @@ function prepare(config: Config, service: string, model: string, tools: readonly
     const url = new URL(endpoint.exactEndpoint || `${endpoint.baseURL.replace(/\/$/u, '')}/chat/completions`);
     if (!endpoint.exactEndpoint && endpoint.queryParams) url.search = new URLSearchParams(endpoint.queryParams).toString();
     if (key && service !== services.azureOpenai) headers.set('authorization', `Bearer ${service === services.zhipu ? zhipuBearer(key) : key}`);
-    Object.entries(serviceHeaders(service, key) ?? {}).forEach(([name, value]) => headers.set(name, value));
+    Object.entries(serviceHeaders(service, key, url.toString()) ?? {}).forEach(([name, value]) => headers.set(name, value));
     const customHeaders = parseCustomHeaders(isCustomOpenAIProviderId(service) ? config.customHeaders[service] : undefined);
     if (!customHeaders) throw new Error('自定义请求头必须是有效的 JSON 对象，头名称和值必须符合 HTTP 格式。');
     return {url: url.toString(), headers: mergeCustomHeaders(headers, customHeaders), body: transformBody(service, config, model, {

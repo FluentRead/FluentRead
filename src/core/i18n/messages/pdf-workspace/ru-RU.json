@@ -118,5 +118,15 @@
   "workspace.config.moreTools": "Глоссарий и инструменты",
   "workspace.config.scopeAll": "Все",
   "workspace.config.scopeCurrent": "Стр. {page}",
-  "workspace.config.scopeRange": "Диапазон"
+  "workspace.config.scopeRange": "Диапазон",
+  "workspace.langShort.auto": "AUTO",
+  "workspace.langShort.zh-hans": "ZH",
+  "workspace.langShort.zh-hant": "ZH-TW",
+  "workspace.langShort.en": "EN",
+  "workspace.langShort.ja": "JA",
+  "workspace.langShort.ko": "KO",
+  "workspace.langShort.fr": "FR",
+  "workspace.langShort.de": "DE",
+  "workspace.langShort.es": "ES",
+  "workspace.langShort.ru": "RU"
 }

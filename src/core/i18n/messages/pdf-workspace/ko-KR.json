@@ -118,5 +118,15 @@
   "workspace.config.moreTools": "용어집 및 도구",
   "workspace.config.scopeAll": "전체",
   "workspace.config.scopeCurrent": "{page}쪽",
-  "workspace.config.scopeRange": "범위"
+  "workspace.config.scopeRange": "범위",
+  "workspace.langShort.auto": "AUTO",
+  "workspace.langShort.zh-hans": "ZH",
+  "workspace.langShort.zh-hant": "ZH-TW",
+  "workspace.langShort.en": "EN",
+  "workspace.langShort.ja": "JA",
+  "workspace.langShort.ko": "KO",
+  "workspace.langShort.fr": "FR",
+  "workspace.langShort.de": "DE",
+  "workspace.langShort.es": "ES",
+  "workspace.langShort.ru": "RU"
 }

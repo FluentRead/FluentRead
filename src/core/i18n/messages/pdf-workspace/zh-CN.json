@@ -118,5 +118,15 @@
   "workspace.cta.start": "开始翻译",
   "workspace.cta.retranslate": "重新翻译",
   "workspace.cta.retranslateWithSettings": "按新设置翻译",
-  "workspace.cta.exportShort": "导出"
+  "workspace.cta.exportShort": "导出",
+  "workspace.langShort.auto": "自动",
+  "workspace.langShort.zh-hans": "简中",
+  "workspace.langShort.zh-hant": "繁中",
+  "workspace.langShort.en": "英",
+  "workspace.langShort.ja": "日",
+  "workspace.langShort.ko": "韩",
+  "workspace.langShort.fr": "法",
+  "workspace.langShort.de": "德",
+  "workspace.langShort.es": "西",
+  "workspace.langShort.ru": "俄"
 }

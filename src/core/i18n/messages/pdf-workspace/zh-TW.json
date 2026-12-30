@@ -118,5 +118,15 @@
   "workspace.config.moreTools": "術語與頁面工具",
   "workspace.config.scopeAll": "全部",
   "workspace.config.scopeCurrent": "第 {page} 頁",
-  "workspace.config.scopeRange": "自訂"
+  "workspace.config.scopeRange": "自訂",
+  "workspace.langShort.auto": "自動",
+  "workspace.langShort.zh-hans": "簡中",
+  "workspace.langShort.zh-hant": "繁中",
+  "workspace.langShort.en": "英",
+  "workspace.langShort.ja": "日",
+  "workspace.langShort.ko": "韓",
+  "workspace.langShort.fr": "法",
+  "workspace.langShort.de": "德",
+  "workspace.langShort.es": "西",
+  "workspace.langShort.ru": "俄"
 }

@@ -1321,9 +1321,14 @@ describe('DocumentWorkspace.vue complete workflow coverage', () => {
     mocks.docSupportsGlossaryRef.value = true;
     config.glossaryEnabled = true;
     const prevFrom = config.from;
+    const prevTo = config.to;
     config.from = 'custom_lang';
+    config.to = '';
+    await nextTick();
+    config.from = 'auto';
     await nextTick();
     config.from = prevFrom;
+    config.to = prevTo;
     await nextTick();
 
     // Exercise downloadDialog details toggle & SegmentedControl buttons

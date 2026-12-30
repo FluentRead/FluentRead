@@ -1316,41 +1316,24 @@ const localizedDialogTargetOptions = computed(() => mapLanguageOptions(options.t
 const presetStatus = computed<'ready' | 'warning' | 'paused'>(() =>
   !props.config.on ? 'paused' : credentialWarning.value ? 'warning' : 'ready',
 );
-const COMPACT_LANG_ZH_CN: Record<string, string> = {
-  'zh-hans': '简中',
-  'zh-cn': '简中',
-  zh: '简中',
-  'zh-hant': '繁中',
-  'zh-tw': '繁中',
-  'zh-hk': '繁中',
-  en: '英',
-  ja: '日',
-  ko: '韩',
-  fr: '法',
-  de: '德',
-  es: '西',
-  ru: '俄',
+const COMPACT_LANG_KEYS: Readonly<Record<string, PdfWorkspaceMessageKey>> = {
+  'zh-hans': 'workspace.langShort.zh-hans',
+  'zh-hant': 'workspace.langShort.zh-hant',
+  en: 'workspace.langShort.en',
+  ja: 'workspace.langShort.ja',
+  ko: 'workspace.langShort.ko',
+  fr: 'workspace.langShort.fr',
+  de: 'workspace.langShort.de',
+  es: 'workspace.langShort.es',
+  ru: 'workspace.langShort.ru',
 };
-const COMPACT_LANG_ZH_TW: Record<string, string> = {
-  ...COMPACT_LANG_ZH_CN,
-  'zh-hans': '簡中',
-  'zh-cn': '簡中',
-  zh: '簡中',
-  ko: '韓',
-};
-function formatCompactLanguageTag(raw: string, uiLang: string): string {
+function formatCompactLanguageTag(raw: string): string {
   const trimmed = raw.trim();
   if (!trimmed || trimmed.toLowerCase() === 'auto') return '';
   const normalized = normalizeLanguageCode(trimmed) || trimmed;
   const lower = normalized.toLowerCase();
-  const base = lower.split('-')[0];
-  if (uiLang.toLowerCase().startsWith('zh')) {
-    const table = /^zh-(?:tw|hk|hant)/iu.test(uiLang) ? COMPACT_LANG_ZH_TW : COMPACT_LANG_ZH_CN;
-    return table[lower] || table[base] || base.toUpperCase();
-  }
-  if (lower === 'zh-hans' || lower === 'zh-cn' || lower === 'zh') return 'ZH';
-  if (lower === 'zh-hant' || lower === 'zh-tw' || lower === 'zh-hk') return 'ZH-TW';
-  return base.toUpperCase();
+  const key = COMPACT_LANG_KEYS[lower];
+  return key ? wsText(key) : lower.split('-')[0].toUpperCase();
 }
 const presetServiceCompact = computed(() =>
   serviceOptions.value.find(item => item.value === effectiveDocumentService.value)?.label
@@ -1366,9 +1349,8 @@ const presetLanguageDisplay = computed(() => {
   return `${fromOpt ? translateLegacy(fromOpt.label) : props.config.from} → ${toOpt ? translateLegacy(toOpt.label) : props.config.to}`;
 });
 const presetLanguageCompact = computed(() => {
-  const isZh = language.value.toLowerCase().startsWith('zh');
-  const target = formatCompactLanguageTag(props.config.to, language.value) || (isZh ? '自动' : 'AUTO');
-  const source = formatCompactLanguageTag(props.config.from, language.value);
+  const target = formatCompactLanguageTag(props.config.to) || wsText('workspace.langShort.auto');
+  const source = formatCompactLanguageTag(props.config.from);
   return source ? `${source} → ${target}` : `→ ${target}`;
 });
 const presetTooltip = computed(() => `${presetServiceDisplay.value} · ${presetLanguageDisplay.value}`);

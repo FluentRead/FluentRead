@@ -118,5 +118,15 @@
   "workspace.config.moreTools": "Glossary & tools",
   "workspace.config.scopeAll": "All",
   "workspace.config.scopeCurrent": "Page {page}",
-  "workspace.config.scopeRange": "Range"
+  "workspace.config.scopeRange": "Range",
+  "workspace.langShort.auto": "AUTO",
+  "workspace.langShort.zh-hans": "ZH",
+  "workspace.langShort.zh-hant": "ZH-TW",
+  "workspace.langShort.en": "EN",
+  "workspace.langShort.ja": "JA",
+  "workspace.langShort.ko": "KO",
+  "workspace.langShort.fr": "FR",
+  "workspace.langShort.de": "DE",
+  "workspace.langShort.es": "ES",
+  "workspace.langShort.ru": "RU"
 }

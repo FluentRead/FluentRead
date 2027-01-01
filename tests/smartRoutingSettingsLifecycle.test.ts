@@ -133,6 +133,20 @@ async function mountSettings(overrides: Partial<Config> = {}): Promise<void> {
 }
 
 describe('SmartRoutingSettings Vue lifecycle and live preview', () => {
+    it('previews routing to a custom-script service selected as fastService', async () => {
+        const scriptId = 'custom-script:demo';
+        await mountSettings({
+            customScriptProviders: [{
+                id: scriptId, name: '脚本', endpoint: 'https://api.example.com/translate',
+                buildRequestScript: 'return {url: input.endpoint};', parseResponseScript: 'return input.json.text;', timeoutMs: 15_000,
+            }],
+            smartRouting: {...new Config().smartRouting, enabled: true, mode: 'tiered-service', fastService: scriptId},
+        });
+        events.get(root.querySelector('[data-sample-preset="simple"]')!)?.onClick?.();
+        await settle();
+        expect(root.querySelector('[data-testid="smart-routing-preview-result"]')?.textContent).toContain(scriptId);
+    });
+
     it('stays collapsed and compact when disabled, expands controls on opt-in, filters composite services, and updates config + live preview', async () => {
         await mountSettings();
         const disclosure = root.querySelector('[data-testid="smart-routing-settings"]')!;

@@ -449,7 +449,7 @@ const previewPlan = computed(() => {
     primaryService: props.config.service,
     origin: sampleText.value,
     resolveSelectedModel: (service) => resolveConfiguredModel(props.config.model[service], props.config.customModel[service]),
-    isServiceSupported: (service) => servicesType.machine.has(service) || servicesType.isAI(service),
+    isServiceSupported: (service) => servicesType.isMachine(service) || servicesType.isAI(service),
     getMissingCredentialMessage: (service, cfg) => getMissingCredentialMessage(service, cfg),
   });
 });

@@ -2525,6 +2525,20 @@ describe('translation broker', () => {
         expect(translationCacheIdentities().at(-1)!.endpoint).not.toBe(identity.endpoint);
     });
 
+    it('接受显式指定的 custom-script:* 服务，无需把动态 ID 登记为内置机器翻译', async () => {
+        const scriptProvider = {
+            id: 'custom-script:explicit', name: '脚本', endpoint: 'https://api.example.com/translate',
+            buildRequestScript: 'return {url: input.endpoint};', parseResponseScript: 'return input.json.text;', timeoutMs: 15_000,
+        };
+        installBroker(undefined, Promise.resolve(), true, undefined, {...mocks.config, customScriptProviders: [scriptProvider]});
+
+        await expect(translateWithCache({
+            origin: 'Explicit script',
+            serviceOverride: scriptProvider.id,
+        })).resolves.toBe('默认译文');
+        expect(mocks.service).toHaveBeenCalledWith(expect.objectContaining({serviceOverride: scriptProvider.id}));
+    });
+
     it('passes modelOverride through credential checks, cache identity, and provider calls', async () => {
         mocks.service.mockResolvedValue('覆盖模型译文');
 

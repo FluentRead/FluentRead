@@ -41,6 +41,19 @@ const CHROME_ON_DEVICE_BATCH_MAX_CHARACTERS = 16_000;
 const LOCAL_ON_DEVICE_BATCH_MAX_CHARACTERS = 10_000;
 export const AI_PROGRESSIVE_INITIAL_WAVE_CAPS = [2, 2, 2, 2] as const;
 const AI_BATCH_COLLECTION_MS = 32;
+/**
+ * 视口模式依赖 IntersectionObserver 逐段回调，相邻正文可能落在连续几帧的滚动相交中；
+ * 32ms 只覆盖单个任务内的异步准备，整页模式可同轮入队，而视口模式会把相邻段落拆成单段请求。
+ * 固定保持约 5 帧的收集窗口，让窗口内的邻段并入同一批；较慢滚动仍按到达顺序发送，
+ * 孤立可见段落也能在窗口结束时及时发出。
+ */
+const AI_VIEWPORT_BATCH_COLLECTION_MS = 80;
+
+function getAIBatchCollectionMs(session: FullPageTranslationSessionCache): number {
+    return session.translationMode === 'viewport'
+        ? AI_VIEWPORT_BATCH_COLLECTION_MS
+        : AI_BATCH_COLLECTION_MS;
+}
 /** 限流冷却期间单次延后冲刷的上限；到期后重新查询冷却提示，让未满批次继续吸收新段落。 */
 const AI_BACKPRESSURE_MAX_DELAY_MS = 1_000;
 /** 未满批次因背压保持的总上限，防止冷却提示异常时候选永远不发送。 */
@@ -163,6 +176,7 @@ interface TranslationBatchQueue {
     disabledAIKeys: Set<string>;
     nativeBatchWave: number;
     aiBatchWave: number;
+    collectionMs: number;
     backpressure: DispatchBackpressureTracker;
 }
 
@@ -570,7 +584,7 @@ function partitionByBackpressure(
         const decision = resolveBackpressureHold({
             etaMs,
             ageMs: now - oldest,
-            batchDelayMs: AI_BATCH_COLLECTION_MS,
+            batchDelayMs: queue.collectionMs,
             maxBackpressureDelayMs: AI_BACKPRESSURE_MAX_DELAY_MS,
             maxHoldMs: AI_BACKPRESSURE_MAX_HOLD_MS,
         });
@@ -635,7 +649,8 @@ export function enqueueTranslationBatchTask(
     if (!queue) {
         queue = {
             pending: [], activePendingCount: 0, flushScheduled: false, disabledAIKeys: new Set(),
-            nativeBatchWave: 0, aiBatchWave: 0, backpressure: createDispatchBackpressureTracker(),
+            nativeBatchWave: 0, aiBatchWave: 0, collectionMs: getAIBatchCollectionMs(session),
+            backpressure: createDispatchBackpressureTracker(),
         };
         queues.set(session, queue);
     }
@@ -694,7 +709,7 @@ export function enqueueTranslationBatchTask(
             } else {
                 // 富文本校订查询、语言预检及全文 8ms 分片会跨微任务/浏览器任务完成。
                 // 从首个候选开始固定计时，后续入队不续期，孤立段落也能及时发出。
-                queue!.flushTimer = setTimeout(() => flushTranslationBatchQueue(queue!, false), AI_BATCH_COLLECTION_MS);
+                queue!.flushTimer = setTimeout(() => flushTranslationBatchQueue(queue!, false), queue!.collectionMs);
             }
         }
     });

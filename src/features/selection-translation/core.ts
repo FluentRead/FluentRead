@@ -57,6 +57,7 @@ export {
     createMouseSelectionGestureTracker,
     shouldAutoTriggerMouseSelection,
     isKeyboardSelectionKeydown,
+    isSameSelectionIdentity,
     type PureModifierSelectionShortcut,
     type ModifierKeyEventInput,
     type PendingModifierShortcutTracker,
@@ -65,6 +66,7 @@ export {
     type MouseSelectionGesture,
     type MouseSelectionDecisionOptions,
     type MouseSelectionGestureTracker,
+    type SelectionGestureIdentity,
 } from './domain/selectionGesture';
 
 export {

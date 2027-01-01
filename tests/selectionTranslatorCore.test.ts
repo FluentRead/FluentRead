@@ -1928,6 +1928,10 @@ describe('开放 Shadow DOM 选区解析与跨边界过滤', () => {
 
         // 无 createTreeWalker / 无 createRange 的极简文档不会抛错
         expect(resolveActiveSelection({getSelection: () => null} as unknown as Window, {} as Document)).toBeNull();
+        const createTreeWalker = vi.fn(() => ({nextNode: () => null}));
+        const scanGuardDoc = Object.assign(Object.create(doc), {createTreeWalker}) as Document;
+        expect(resolveActiveSelection({getSelection: () => null} as unknown as Window, scanGuardDoc, {scanDocument: false})).toBeNull();
+        expect(createTreeWalker).not.toHaveBeenCalled();
         const docWithoutCreateRange = Object.assign(Object.create(doc), {createRange: undefined}) as Document;
         Object.assign(doc, {createRange: undefined});
         expect(resolveActiveSelection({getSelection: () => standardSelection} as unknown as Window, doc, {shadowRoots: [shadow]})).toBeNull();

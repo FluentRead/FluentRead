@@ -5,6 +5,8 @@
  * 模块边界：不修改文本、选区、焦点或宿主属性，不注册事件、不调用翻译、不创建 UI；传入的交互路径由组件维护。
  */
 import {getComposedParent, getElementTagName, maxComposedAncestorDepth} from '@/src/core/translation/dom';
+import {resolveActiveSelection} from '../domain/shadowSelection';
+import type {SelectionGestureIdentity} from '../domain/selectionGesture';
 
 export type SelectionTextControl = HTMLInputElement | HTMLTextAreaElement;
 export interface TextControlSelection {
@@ -76,4 +78,81 @@ export function readNativeSelection(view: Pick<Window, 'getSelection'>, document
         } catch { /* 根已失效时继续读取当前文档的原生选区。 */ }
     }
     return view.getSelection();
+}
+
+export function toSelectionGestureIdentity(source: {
+    control?: Pick<TextControlSelection, 'element' | 'start' | 'end' | 'value'>;
+    range: Pick<Range, 'startContainer' | 'startOffset' | 'endContainer' | 'endOffset'>;
+    nativeText: string;
+}): SelectionGestureIdentity {
+    if (source.control) {
+        return {
+            kind: 'control',
+            element: source.control.element,
+            start: source.control.start,
+            end: source.control.end,
+            value: source.control.value,
+        };
+    }
+    return {
+        kind: 'range',
+        startContainer: source.range.startContainer,
+        startOffset: source.range.startOffset,
+        endContainer: source.range.endContainer,
+        endOffset: source.range.endOffset,
+        nativeText: source.nativeText,
+    };
+}
+
+/** 读取零布局的轻量划词手势身份（不调用 getClientRects、getBoundingClientRect、shouldIgnoreSelection 或文档树扫描）。 */
+export function readSelectionGestureIdentity(options: {
+    view: Window;
+    document: Document;
+    event?: Event;
+    shadowRoots?: Iterable<ShadowRoot>;
+    isIgnoredSelection?: (selection: Selection) => boolean;
+    allowTextControl?: boolean;
+}): SelectionGestureIdentity | null {
+    try {
+        const {view, document, event, shadowRoots, isIgnoredSelection, allowTextControl = true} = options;
+        const active = getSelectionActiveElement(document);
+        const eventTargetsActive = Boolean(
+            event && active && (typeof event.composedPath === 'function'
+                ? event.composedPath().includes(active)
+                : event.target === active),
+        );
+        if (allowTextControl && isSelectionTextControl(active) && (!event || eventTargetsActive)) {
+            const control = readTextControlSelection(active);
+            if (control === null && eventTargetsActive) return null;
+            if (control) {
+                return {
+                    kind: 'control',
+                    element: control.element,
+                    start: control.start,
+                    end: control.end,
+                    value: control.value,
+                };
+            }
+        }
+        const resolved = resolveActiveSelection(view, document, {
+            shadowRoots,
+            isIgnoredSelection,
+            scanDocument: false,
+        });
+        if (!resolved) return null;
+        const {range} = resolved;
+        if (!range.startContainer.isConnected || !range.endContainer.isConnected
+            || range.startContainer.ownerDocument !== document || range.endContainer.ownerDocument !== document
+            || range.collapsed) return null;
+        return {
+            kind: 'range',
+            startContainer: range.startContainer,
+            startOffset: range.startOffset,
+            endContainer: range.endContainer,
+            endOffset: range.endOffset,
+            nativeText: resolved.nativeText,
+        };
+    } catch {
+        return null;
+    }
 }

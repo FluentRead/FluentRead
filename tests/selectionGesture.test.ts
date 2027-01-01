@@ -4,6 +4,7 @@ import {
     createPendingModifierShortcutTracker,
     isKeyboardSelectionKeydown,
     isPureModifierSelectionShortcut,
+    isSameSelectionIdentity,
     MIN_MOUSE_SELECTION_DRAG_PX,
     MOUSE_DOWN_CORRELATION_WINDOW_MS,
     MULTI_CLICK_MAX_DISTANCE_PX,
@@ -336,5 +337,34 @@ describe('selectionGesture domain state machine', () => {
             expect(isKeyboardSelectionKeydown({key, shiftKey: true})).toBe(false);
             expect(isKeyboardSelectionKeydown({key, shiftKey: false})).toBe(false);
         }
+    });
+
+    it('compares lightweight selection gesture identities for ranges and text controls', () => {
+        const nodeA = {} as Node;
+        const nodeB = {} as Node;
+        const controlA = {} as Element;
+        const controlB = {} as Element;
+
+        const rangeA = {kind: 'range' as const, startContainer: nodeA, startOffset: 0, endContainer: nodeA, endOffset: 5, nativeText: 'hello'};
+        const rangeSame = {kind: 'range' as const, startContainer: nodeA, startOffset: 0, endContainer: nodeA, endOffset: 5, nativeText: 'hello'};
+        const rangeDiffOffset = {kind: 'range' as const, startContainer: nodeA, startOffset: 1, endContainer: nodeA, endOffset: 5, nativeText: 'hello'};
+        const rangeDiffEndNode = {kind: 'range' as const, startContainer: nodeA, startOffset: 0, endContainer: nodeB, endOffset: 5, nativeText: 'hello'};
+        const rangeDiffText = {kind: 'range' as const, startContainer: nodeA, startOffset: 0, endContainer: nodeA, endOffset: 5, nativeText: 'world'};
+        const controlId = {kind: 'control' as const, element: controlA, start: 0, end: 5, value: 'hello'};
+        const controlSame = {kind: 'control' as const, element: controlA, start: 0, end: 5, value: 'hello'};
+        const controlDiffEl = {kind: 'control' as const, element: controlB, start: 0, end: 5, value: 'hello'};
+        const controlDiffRange = {kind: 'control' as const, element: controlA, start: 0, end: 4, value: 'hello'};
+        const controlDiffVal = {kind: 'control' as const, element: controlA, start: 0, end: 5, value: 'hello!'};
+
+        expect(isSameSelectionIdentity(null, rangeA)).toBe(false);
+        expect(isSameSelectionIdentity(rangeA, controlId)).toBe(false);
+        expect(isSameSelectionIdentity(rangeA, rangeSame)).toBe(true);
+        expect(isSameSelectionIdentity(rangeA, rangeDiffOffset)).toBe(false);
+        expect(isSameSelectionIdentity(rangeA, rangeDiffEndNode)).toBe(false);
+        expect(isSameSelectionIdentity(rangeA, rangeDiffText)).toBe(false);
+        expect(isSameSelectionIdentity(controlId, controlSame)).toBe(true);
+        expect(isSameSelectionIdentity(controlId, controlDiffEl)).toBe(false);
+        expect(isSameSelectionIdentity(controlId, controlDiffRange)).toBe(false);
+        expect(isSameSelectionIdentity(controlId, controlDiffVal)).toBe(false);
     });
 });

@@ -716,4 +716,79 @@ describe('reading UI registry bindings', () => {
         expect(mocks.syncMountedSelection).toHaveBeenLastCalledWith({shortcutTriggered: false, pointerAnchor: {x: 80, y: 80}});
         selection.unmount?.();
     });
+
+    it('guards lazy getComposedRanges errors (with Safari varargs fallback) and non-array returns during cold-start selection detection', async () => {
+        const listeners = new Map<string, Set<(event: Record<string, unknown>) => void>>();
+        const pageHost = {nodeType: 1, isConnected: true, id: 'shadow-host', hasAttribute: () => false};
+        const pageParagraph = {tagName: 'P', getAttribute: () => null, closest: () => null};
+        const pageShadow: Record<string, unknown> = {nodeType: 11, host: pageHost};
+        const rootA = {};
+        const validRange = {collapsed: false, startContainer: {text: 'safari varargs word', getRootNode: () => rootA}, startOffset: 0, endContainer: {getRootNode: () => rootA}, endOffset: 19};
+        let getComposedRangesImpl: (...args: unknown[]) => unknown = () => { throw new Error('detached shadow root'); };
+        vi.stubGlobal('window', {
+            addEventListener: vi.fn(),
+            removeEventListener: vi.fn(),
+            getSelection: () => ({
+                toString: () => '',
+                rangeCount: 0,
+                getRangeAt: () => ({}),
+                getComposedRanges: (...args: unknown[]) => getComposedRangesImpl(...args),
+            }),
+        });
+        vi.stubGlobal('document', {
+            addEventListener: (type: string, cb: (event: Record<string, unknown>) => void) => {
+                if (!listeners.has(type)) listeners.set(type, new Set());
+                listeners.get(type)!.add(cb);
+            },
+            getElementById: () => null,
+            activeElement: null,
+            createRange: () => {
+                let current = '';
+                return {
+                    setStart: (node: {text?: string}) => { current = node.text ?? ''; },
+                    setEnd: () => {},
+                    toString: () => current,
+                };
+            },
+        });
+        mocks.createMouseSelectionGestureTracker.mockImplementation(() => createMouseSelectionGestureTracker());
+        mocks.createPendingModifierShortcutTracker.mockImplementation(() => createPendingModifierShortcutTracker());
+        mocks.isKeyboardSelectionKeydown.mockImplementation((event: Pick<KeyboardEvent, 'key' | 'shiftKey'>) => isKeyboardSelectionKeydown(event));
+        mocks.isPureModifierSelectionShortcut.mockImplementation((shortcut: string) => isPureModifierSelectionShortcut(shortcut));
+        mocks.mountSelectionTranslator.mockResolvedValue(undefined);
+
+        const config = Object.assign(preferences(), {selectionTranslatorTrigger: 'icon', selectionTranslatorMultiClick: true});
+        const features = createReaderContentFeatures(ctx, config);
+        const selection = features.find(f => f.id === 'selection-translator')!;
+        const runtime = {ctx, signal: new AbortController().signal, isCurrent: () => true};
+        const fire = (type: string, event: Record<string, unknown>) => {
+            for (const cb of [...(listeners.get(type) ?? [])]) cb(event);
+        };
+        const triggerDoubleClick = (x: number, y: number) => {
+            fire('pointerdown', {isTrusted: true, button: 0, pointerType: 'mouse', clientX: x, clientY: y, composedPath: () => [pageParagraph, pageShadow]});
+            fire('mousedown', {isTrusted: true, button: 0, detail: 2, clientX: x, clientY: y});
+            fire('selectionchange', {isTrusted: true});
+            fire('pointerup', {isTrusted: true, button: 0, pointerType: 'mouse', clientX: x, clientY: y, composedPath: () => [pageParagraph, pageShadow]});
+        };
+
+        selection.mount(runtime);
+        // 1. Both object and varargs forms throw -> safely ignored without throwing
+        expect(() => triggerDoubleClick(20, 20)).not.toThrow();
+        expect(mocks.mountSelectionTranslator).not.toHaveBeenCalled();
+
+        // 2. Non-array return value -> safely ignored
+        getComposedRangesImpl = () => ({invalid: true});
+        expect(() => triggerDoubleClick(30, 30)).not.toThrow();
+        expect(mocks.mountSelectionTranslator).not.toHaveBeenCalled();
+
+        // 3. Object form throws, Safari varargs fallback succeeds -> mounts selection translator
+        getComposedRangesImpl = (first: unknown) => {
+            if (first && typeof first === 'object' && 'shadowRoots' in first) throw new TypeError('legacy varargs');
+            return [validRange];
+        };
+        triggerDoubleClick(40, 40);
+        await vi.waitFor(() => expect(mocks.mountSelectionTranslator).toHaveBeenCalledTimes(1));
+        expect(mocks.syncMountedSelection).toHaveBeenLastCalledWith({shortcutTriggered: false, pointerAnchor: {x: 40, y: 40}});
+        selection.unmount?.();
+    });
 });

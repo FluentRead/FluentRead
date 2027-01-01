@@ -455,6 +455,7 @@ export const esESMessages: Record<keyof typeof enUSMessages, string> = {
     "settings.services.library.saved": "Guardado",
     "settings.services.library.empty": "No hay servicios de traducción coincidentes",
     "settings.services.library.defaultBadge": "Predeterminado",
+    "settings.services.library.recommendedBadge": "Recomendado",
     "settings.services.library.favorite": "Añadir {service} a favoritos",
     "settings.services.library.unfavorite": "Quitar {service} de favoritos",
     "settings.services.freeWeights.mode": "Aceleración inteligente",

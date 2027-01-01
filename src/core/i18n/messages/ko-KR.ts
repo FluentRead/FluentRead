@@ -455,6 +455,7 @@ export const koKRMessages: Record<keyof typeof enUSMessages, string> = {
     "settings.services.library.saved": "저장됨",
     "settings.services.library.empty": "일치하는 번역 서비스가 없습니다",
     "settings.services.library.defaultBadge": "기본값",
+    "settings.services.library.recommendedBadge": "권장",
     "settings.services.library.favorite": "{service} 즐겨찾기 추가",
     "settings.services.library.unfavorite": "{service} 즐겨찾기 해제",
     "settings.services.freeWeights.mode": "스마트 가속",

@@ -455,6 +455,7 @@ export const ruRUMessages: Record<keyof typeof enUSMessages, string> = {
     "settings.services.library.saved": "Сохранено",
     "settings.services.library.empty": "Подходящие сервисы перевода не найдены",
     "settings.services.library.defaultBadge": "По умолчанию",
+    "settings.services.library.recommendedBadge": "Рекомендуется",
     "settings.services.library.favorite": "Добавить {service} в избранное",
     "settings.services.library.unfavorite": "Убрать {service} из избранного",
     "settings.services.freeWeights.mode": "Умное ускорение",

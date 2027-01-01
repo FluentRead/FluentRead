@@ -68,6 +68,7 @@ export const defaultModelIds = {
     [services.grok]: "grok-4.3",
     [services.doubao]: "doubao-seed-2-1-lite-260915",
     [services.siliconCloud]: "deepseek-ai/DeepSeek-V4.1-Flash",
+    [services.api88]: "gpt-6-sol",
     [services.groq]: currentModelIds.groqSmall,
     [services.openrouter]: "google/gemini-3.5-flash-lite",
     // 兼容平台默认选择各家的低延迟档，翻译场景优先响应速度。
@@ -116,6 +117,7 @@ export const models = new Map<string, Array<string>>([
     [services.doubao, [defaultModelIds[services.doubao], "doubao-seed-2-1-pro-260915", "doubao-seed-2-1-turbo-260628", "doubao-seed-evolving", DOUBAO_SEED_TRANSLATION_MODEL_ID, customModelString]],
 
     // 混合模型。
+    [services.api88, [defaultModelIds[services.api88], "gpt-6.1-sol", "claude-haiku-5-5", "deepseek-v4.1-flash", customModelString]],
     [services.siliconCloud, [defaultModelIds[services.siliconCloud], "Qwen/Qwen3.8-27B", "deepseek-ai/DeepSeek-V4-Pro", "zai-org/GLM-5.2", "deepseek-ai/DeepSeek-V4-Flash", customModelString]],
 
     // 旧 Qwen 仅对部分企业账户继续可用，保留以免破坏已保存的选择。

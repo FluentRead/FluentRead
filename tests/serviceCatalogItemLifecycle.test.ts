@@ -224,4 +224,15 @@ describe('服务性质徽章实际客户端模板', () => {
         locale.value = 'fr-FR'; await settle();
         expectBadge('[data-service-nature-badge="composite:personal"]', translate('settings.services.composite.badge', 'fr-FR'));
     });
+
+    it('88API 展示推荐标签，随语言切换且不携带默认样式', async () => {
+        const props = Vue.reactive({service: 'api88'});
+        const component = loadClient('src/features/settings/ui/services/ServiceNatureBadge.vue');
+        await mount(component, props);
+        const badge = expectBadge('[data-service-nature-badge="api88"]', '推荐', false);
+        expect(badge.classList.contains('service-badge--recommended')).toBe(true);
+        locale.value = 'en-US'; await settle();
+        expectBadge('[data-service-nature-badge="api88"]', 'Recommended', false);
+        expect(root.querySelector('[data-service-nature-badge="api88"]')!.classList.contains('service-badge--recommended')).toBe(true);
+    });
 });

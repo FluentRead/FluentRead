@@ -100,7 +100,7 @@ const tone = computed(() => {
   if (isCustomOpenAIService.value) return 'violet'
   if (isCustomScriptService.value) return 'blue'
   if (['openai', 'chatgptPlan', 'azureOpenai', 'newapi'].includes(props.service)) return 'violet'
-  if (['deepseek', 'deepL', 'deeplx', 'microsoft', 'freeTranslation', 'myMemory', 'iflyrecFree', 'lindatFree', 'tartuNlpFree'].includes(props.service)) return 'blue'
+  if (['api88', 'deepseek', 'deepL', 'deeplx', 'microsoft', 'freeTranslation', 'myMemory', 'iflyrecFree', 'lindatFree', 'tartuNlpFree'].includes(props.service)) return 'blue'
   if (['gemini', 'google', 'chromeTranslator', 'localTranslation', 'ollama', 'rapidmlx', 'googleCloudTranslation', 'glosbeFree'].includes(props.service)) return 'green'
   if (['azureTranslator', 'tencent', 'baiduTranslation'].includes(props.service)) return 'blue'
   if (['mistral', 'cohere', 'cerebras', 'togetherai', 'fireworks', 'deepinfra', 'perplexity', 'runcrate', 'cloudgpu', 'cheaperinference', 'cheapaimodel', 'opencodeZen', 'opencodeGo', 'commandcode', 'opendesign'].includes(props.service)) return 'violet'

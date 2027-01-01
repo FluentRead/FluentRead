@@ -1074,8 +1074,9 @@ describe('options UI composition architecture', () => {
       expect(displayCss, className).toMatch(new RegExp(`\\.${className}[\\s\\[:>{]`, 'u'))
       if (line.includes('inlineText: true')) expect(displayCss, className).toContain(`.${className} > .fluent-read-translation-text`)
     }
-    // 新预设的线条与底色跟随网页文字颜色，不能写死只适合浅色网页的配色。
-    expect(displayCss).toContain('color-mix(in srgb, currentColor')
+    // 新预设的线条与底色经自有变量跟随网页文字颜色，避开 Chromium currentColor 缓存失效且不写死浅色网页配色。
+    expect(displayCss).toContain('--fluent-read-translation-inherited-color: currentColor;')
+    expect(displayCss).toContain('color-mix(in srgb, var(--fluent-read-translation-inherited-color)')
     expect(popup).toContain("appearance: 'settings-interface'")
   })
 

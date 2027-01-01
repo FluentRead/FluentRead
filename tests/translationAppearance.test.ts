@@ -396,26 +396,192 @@ describe('译文外观声明与页面样式表', () => {
 
 // 直接校验内容脚本与设置预览共同读取的真实 CSS；以下颜色计算只属于回归夹具，不新增生产实现。
 describe('共享颜色预设在代表网页配色中的正文对比度', () => {
-    const scenarios = [
-        {name: '浅色网页深蓝文字', background: '#ffffff', parent: '#172033'},
-        {name: '浅色网页中性文字', background: '#ffffff', parent: '#1f2328'},
-        {name: '深色网页浅色文字', background: '#17191e', parent: '#e5e7eb'},
-    ];
+    const lightScenarios = [
+        {name: '纯白网页', background: '#ffffff', parent: '#1f2328', dark: false},
+        {name: '截图灰白网页', background: '#f5f6f7', parent: '#111111', dark: false},
+        {name: '暖纸网页', background: '#fff1d6', parent: '#593e27', dark: false},
+    ] as const;
+    const darkScenarios = [
+        {name: '深黑网页', background: '#111318', parent: '#e8eaed', dark: true},
+        {name: '深灰网页', background: '#1f242c', parent: '#e2e8f0', dark: true},
+        {name: '深紫网页', background: '#27203f', parent: '#ece8fa', dark: true},
+    ] as const;
+    const scenarios = [...lightScenarios, ...darkScenarios];
+
+    const expectedSolidPairs: Record<number, {light: string; dark: string; swatchId?: string}> = {
+        49: {light: '#147853', dark: '#38d397', swatchId: 'forest'},
+        50: {light: '#1c5cbd', dark: '#7ab8fc', swatchId: 'navy'},
+        51: {light: '#6d2ed3', dark: '#c4a5ff', swatchId: 'violet'},
+        52: {light: '#ac4a09', dark: '#fba355', swatchId: 'amber'},
+        53: {light: '#037673', dark: '#2cd3cb', swatchId: 'teal'},
+        54: {light: '#b72d6b', dark: '#f786af'},
+        55: {light: '#b7162d', dark: '#f97f81', swatchId: 'rose'},
+        56: {light: '#915e01', dark: '#f1c86a'},
+        57: {light: '#4b5563', dark: '#a8b3c4', swatchId: 'slate'},
+    };
+
+    const DISCRETE_SWITCH = 'clamp(0, round(nearest, calc(l - 0.1), 1), 1)';
 
     async function sharedCss(): Promise<string> {
         const {readFileSync} = await import('node:fs');
         return readFileSync(new URL('../src/ui/styles/translation-display.css', import.meta.url), 'utf8');
     }
 
+    function escapeRegExp(value: string): string {
+        return value.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&');
+    }
+
+    function topLevelRules(css: string): {base: string; supports: Array<{condition: string; body: string}>} {
+        const supports: Array<{condition: string; body: string}> = [];
+        let base = '';
+        let cursor = 0;
+        while (cursor < css.length) {
+            const start = css.indexOf('@supports', cursor);
+            if (start === -1) {
+                base += css.slice(cursor);
+                break;
+            }
+            base += css.slice(cursor, start);
+            const open = css.indexOf('{', start);
+            const condition = css.slice(start + '@supports'.length, open).trim();
+            let depth = 1;
+            let index = open + 1;
+            while (index < css.length && depth > 0) {
+                if (css[index] === '{') depth += 1;
+                else if (css[index] === '}') depth -= 1;
+                index += 1;
+            }
+            supports.push({condition, body: css.slice(open + 1, index - 1)});
+            cursor = index;
+        }
+        return {base, supports};
+    }
+
     function ruleBody(css: string, selector: string): string {
-        const escaped = selector.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&');
-        const match = new RegExp(`${escaped}\\s*\\{([^}]*)\\}`, 'u').exec(css);
+        const match = new RegExp(`(?:^|[}\\s])${escapeRegExp(selector)}\\s*\\{([^}]*)\\}`, 'u').exec(css);
         expect(match, `缺少共享样式规则 ${selector}`).not.toBeNull();
         return match![1];
     }
 
+    function srgbToLinear(channel: number): number {
+        return channel <= 0.04045 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4;
+    }
+
+    function linearToSrgb(channel: number): number {
+        return channel <= 0.0031308 ? 12.92 * channel : 1.055 * (channel ** (1 / 2.4)) - 0.055;
+    }
+
     function rgb(hex: string): number[] {
         return [1, 3, 5].map(index => Number.parseInt(hex.slice(index, index + 2), 16) / 255);
+    }
+
+    function toHex(color: readonly number[]): string {
+        return `#${color.map(channel => Math.round(Math.min(1, Math.max(0, channel)) * 255).toString(16).padStart(2, '0')).join('')}`;
+    }
+
+    function srgbToOklch(color: readonly number[]): [number, number, number] {
+        const [r, g, b] = color.map(srgbToLinear);
+        const l = Math.cbrt(0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b);
+        const m = Math.cbrt(0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b);
+        const s = Math.cbrt(0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b);
+        const L = 0.2104542553 * l + 0.7936177850 * m - 0.0040720468 * s;
+        const A = 1.9779984951 * l - 2.4285922050 * m + 0.4505937099 * s;
+        const B = 0.0259040371 * l + 0.7827717662 * m - 0.8086757660 * s;
+        const C = Math.hypot(A, B);
+        const H = (Math.atan2(B, A) * 180 / Math.PI + 360) % 360;
+        return [L, C, H];
+    }
+
+    function oklchToLinearSrgb(L: number, C: number, H: number): number[] {
+        const rad = H * Math.PI / 180;
+        const a = C * Math.cos(rad);
+        const b = C * Math.sin(rad);
+        const l = (L + 0.3963377774 * a + 0.2158037573 * b) ** 3;
+        const m = (L - 0.1055613458 * a - 0.0638541728 * b) ** 3;
+        const s = (L - 0.0894841775 * a - 1.2914855480 * b) ** 3;
+        return [
+            4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s,
+            -1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s,
+            -0.0041960863 * l - 0.7034186147 * m + 1.7076147010 * s,
+        ];
+    }
+
+    function oklchToSrgb(L: number, C: number, H: number, label: string): number[] {
+        const linear = oklchToLinearSrgb(L, C, H);
+        const srgb = linear.map(linearToSrgb);
+        for (const channel of srgb) {
+            expect(channel, `${label} 超出 sRGB 色域: ${srgb.join(', ')}`).toBeGreaterThanOrEqual(-1e-3);
+            expect(channel, `${label} 超出 sRGB 色域: ${srgb.join(', ')}`).toBeLessThanOrEqual(1 + 1e-3);
+        }
+        return srgb.map(channel => Math.min(1, Math.max(0, channel)));
+    }
+
+    function discreteSwitch(lightness: number): number {
+        return Math.min(1, Math.max(0, Math.round(lightness - 0.1)));
+    }
+
+    function evalOklchChannel(expression: string, d: number): number {
+        const trimmed = expression.trim();
+        if (/^-?\d+(?:\.\d+)?$/u.test(trimmed)) return Number(trimmed);
+        const match = new RegExp(`^calc\\(\\s*(\\d+(?:\\.\\d+)?)\\s*([+-])\\s*(\\d+(?:\\.\\d+)?)\\s*\\*\\s*${escapeRegExp(DISCRETE_SWITCH)}\\s*\\)$`, 'u').exec(trimmed);
+        expect(match, `无法解析离散 OKLCH 通道表达式: ${trimmed}`).not.toBeNull();
+        const [, base, op, delta] = match!;
+        return op === '+' ? Number(base) + Number(delta) * d : Number(base) - Number(delta) * d;
+    }
+
+    function splitTopLevelTokens(input: string): string[] {
+        const tokens: string[] = [];
+        let depth = 0;
+        let current = '';
+        for (const char of input.trim()) {
+            if (char === '(') depth += 1;
+            else if (char === ')') depth -= 1;
+            if (depth === 0 && /\s/u.test(char)) {
+                if (current) tokens.push(current);
+                current = '';
+            } else {
+                current += char;
+            }
+        }
+        if (current) tokens.push(current);
+        return tokens;
+    }
+
+    function extractOklchCalls(source: string): string[] {
+        const calls: string[] = [];
+        const marker = 'oklch(from var(--fluent-read-translation-inherited-color)';
+        let cursor = 0;
+        while (cursor < source.length) {
+            const start = source.indexOf(marker, cursor);
+            if (start === -1) break;
+            const open = source.indexOf('(', start);
+            let depth = 1;
+            let index = open + 1;
+            while (index < source.length && depth > 0) {
+                if (source[index] === '(') depth += 1;
+                else if (source[index] === ')') depth -= 1;
+                index += 1;
+            }
+            calls.push(source.slice(start, index));
+            cursor = index;
+        }
+        return calls;
+    }
+
+    function evalOklchCall(call: string, parentLightness: number, label: string): {rgb: number[]; alpha: number} {
+        const prefix = 'oklch(from var(--fluent-read-translation-inherited-color)';
+        expect(call.startsWith(prefix) && call.endsWith(')'), `${label} 必须经自有变量读取父级颜色`).toBe(true);
+        const inner = call.slice(prefix.length, -1).trim();
+        const slashIndex = inner.lastIndexOf('/');
+        expect(slashIndex, `${label} 必须显式指定 alpha`).toBeGreaterThan(0);
+        const channels = splitTopLevelTokens(inner.slice(0, slashIndex));
+        expect(channels, `${label} 应包含 L C H 三通道`).toHaveLength(3);
+        const d = discreteSwitch(parentLightness);
+        const L = evalOklchChannel(channels[0], d);
+        const C = evalOklchChannel(channels[1], d);
+        const H = evalOklchChannel(channels[2], d);
+        const alpha = evalOklchChannel(inner.slice(slashIndex + 1), d);
+        return {rgb: oklchToSrgb(L, C, H, label), alpha};
     }
 
     function mix(base: readonly number[], parent: readonly number[], weight: number): number[] {
@@ -423,7 +589,7 @@ describe('共享颜色预设在代表网页配色中的正文对比度', () => {
     }
 
     function luminance(color: readonly number[]): number {
-        const linear = color.map(channel => channel <= 0.04045 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4);
+        const linear = color.map(srgbToLinear);
         return linear[0] * 0.2126 + linear[1] * 0.7152 + linear[2] * 0.0722;
     }
 
@@ -433,7 +599,7 @@ describe('共享颜色预设在代表网页配色中的正文对比度', () => {
     }
 
     function colorMixStops(rule: string): Array<{base: number[]; weight: number}> {
-        return [...rule.matchAll(/color-mix\(\s*in\s+srgb,\s*(#[\da-f]{6})\s+(\d+(?:\.\d+)?)%,\s*(?:currentColor|var\(--fluent-read-translation-inherited-color\))\s*\)/giu)]
+        return [...rule.matchAll(/color-mix\(\s*in\s+srgb,\s*(#[\da-f]{6})\s+(\d+(?:\.\d+)?)%,\s*var\(--fluent-read-translation-inherited-color\)\s*\)/giu)]
             .map(match => ({base: rgb(match[1]), weight: Number(match[2]) / 100}));
     }
 
@@ -441,59 +607,263 @@ describe('共享颜色预设在代表网页配色中的正文对比度', () => {
         return stops.slice(1).flatMap((stop, index) => Array.from({length: 257}, (_, sample) => mix(stop, stops[index], sample / 256)));
     }
 
-    it('九种纯色读取真实的基色与混合比例，在浅深网页上均达到 4.5 正文对比度', async () => {
+    function hexDistance(a: string, b: string): number {
+        const ra = rgb(a), rb = rgb(b);
+        return Math.max(...ra.map((channel, index) => Math.abs(Math.round(channel * 255) - Math.round(rb[index] * 255))));
+    }
+
+    it('离散明暗开关在代表场景、边界与半透明前景色上严格切换且不依赖直接 currentColor', () => {
+        for (const scenario of scenarios) {
+            const [l] = srgbToOklch(rgb(scenario.parent));
+            expect(discreteSwitch(l), scenario.name).toBe(scenario.dark ? 1 : 0);
+        }
+        expect(discreteSwitch(0.59)).toBe(0);
+        expect(discreteSwitch(0.60)).toBe(1);
+        expect(discreteSwitch(0.61)).toBe(1);
+        expect(discreteSwitch(srgbToOklch([240 / 255, 240 / 255, 240 / 255])[0])).toBe(1);
+    });
+
+    it('色板与九种纯色浅色基色对齐，并保留品牌粉、深浅专用色', () => {
+        expect(TRANSLATION_TEXT_COLOR_SWATCHES.find(({id}) => id === 'brand')?.value).toBe('#ef4776');
+        expect(TRANSLATION_TEXT_COLOR_SWATCHES.find(({id}) => id === 'ink')?.value).toBe('#1f2937');
+        expect(TRANSLATION_TEXT_COLOR_SWATCHES.find(({id}) => id === 'snow')?.value).toBe('#f1f5f9');
+        expect(TRANSLATION_TEXT_COLOR_SWATCHES.find(({id}) => id === 'gold')?.value).toBe('#fde68a');
+        for (const pair of Object.values(expectedSolidPairs)) {
+            if (!pair.swatchId) continue;
+            expect(TRANSLATION_TEXT_COLOR_SWATCHES.find(({id}) => id === pair.swatchId)?.value).toBe(pair.light);
+        }
+    });
+
+    it('九种纯色使用离散 OKLCH 亮/暗配对与纯色回退，六种场景全部达标且浅色不混黑', async () => {
         const css = await sharedCss();
-        expect(ruleBody(css, '.fluent-read-bilingual-content')).toContain('--fluent-read-translation-inherited-color: currentColor;');
+        const {base, supports} = topLevelRules(css);
+        expect(ruleBody(base, '.fluent-read-bilingual-content')).toContain('--fluent-read-translation-inherited-color: currentColor;');
+        const relativeBlock = supports.find(block => block.body.includes('.fluent-display-text-green'));
+        expect(relativeBlock, '缺少九种纯色的相对色 @supports 块').toBeDefined();
+        expect(relativeBlock!.condition).toContain('oklch(from currentColor');
+        expect(relativeBlock!.condition).not.toContain('var(');
+
         const solids = TRANSLATION_STYLE_PRESETS.filter(({value}) => value >= 49 && value <= 57);
         expect(solids.map(({value}) => value)).toEqual([49, 50, 51, 52, 53, 54, 55, 56, 57]);
+        const lightOutputs = new Set<string>();
+        const darkOutputs = new Set<string>();
+
         for (const preset of solids) {
-            const body = ruleBody(css, `.fluent-read-bilingual-content.${preset.className}`);
-            expect(body).toContain('var(--fluent-read-translation-inherited-color)');
-            const stops = colorMixStops(body);
-            expect(stops, preset.label).toHaveLength(1);
-            expect(stops[0].weight, preset.label).toBe(0.6);
+            const pair = expectedSolidPairs[preset.value];
+            const selector = `.fluent-read-bilingual-content.${preset.className}`;
+            const fallbackBody = ruleBody(base, selector);
+            const fallbackMatch = /color:\s*(#[\da-f]{6})\s*;/iu.exec(fallbackBody);
+            expect(fallbackMatch, `${preset.label} 应提供纯色回退`).not.toBeNull();
+            expect(fallbackMatch![1].toLowerCase()).toBe(pair.light);
+            expect(fallbackBody).not.toContain('color-mix(');
+            for (const scenario of lightScenarios) {
+                expect(contrast(rgb(pair.light), rgb(scenario.background)), `${preset.label} 回退 / ${scenario.name}`).toBeGreaterThanOrEqual(4.8);
+            }
+
+            const oklchBody = ruleBody(relativeBlock!.body, selector);
+            const calls = extractOklchCalls(oklchBody);
+            expect(calls, preset.label).toHaveLength(1);
+            const lightColor = evalOklchCall(calls[0], srgbToOklch(rgb('#1f2328'))[0], `${preset.label} 亮`);
+            const darkColor = evalOklchCall(calls[0], srgbToOklch(rgb('#e8eaed'))[0], `${preset.label} 暗`);
+            expect(lightColor.alpha, `${preset.label} 亮色不透明`).toBe(1);
+            expect(darkColor.alpha, `${preset.label} 暗色不透明`).toBe(1);
+            expect(hexDistance(toHex(lightColor.rgb), pair.light), `${preset.label} 亮色对齐`).toBeLessThanOrEqual(1);
+            expect(hexDistance(toHex(darkColor.rgb), pair.dark), `${preset.label} 暗色对齐`).toBeLessThanOrEqual(1);
+            lightOutputs.add(toHex(lightColor.rgb));
+            darkOutputs.add(toHex(darkColor.rgb));
+
             for (const scenario of scenarios) {
-                const foreground = mix(stops[0].base, rgb(scenario.parent), stops[0].weight);
-                expect(contrast(foreground, rgb(scenario.background)), `${preset.label} / ${scenario.name}`).toBeGreaterThanOrEqual(4.5);
+                const evaluated = evalOklchCall(calls[0], srgbToOklch(rgb(scenario.parent))[0], `${preset.label} / ${scenario.name}`);
+                expect(evaluated.alpha).toBe(1);
+                // 亮色不混入父级黑色、暗色不混入父级文字：同一极性下跨 3 种背景输出完全一致。
+                expect(evaluated.rgb).toEqual(scenario.dark ? darkColor.rgb : lightColor.rgb);
+                const cr = contrast(evaluated.rgb, rgb(scenario.background));
+                expect(cr, `${preset.label} / ${scenario.name}`).toBeGreaterThanOrEqual(4.5);
+                if (!scenario.dark) expect(cr, `${preset.label} / ${scenario.name}`).toBeGreaterThanOrEqual(4.8);
+                else if (scenario.background === '#111318') expect(cr, `${preset.label} / ${scenario.name}`).toBeGreaterThanOrEqual(7.0);
+                else expect(cr, `${preset.label} / ${scenario.name}`).toBeGreaterThanOrEqual(5.5);
+            }
+            // 半透明浅前景仍输出不透明暗底配对色。
+            const translucent = evalOklchCall(calls[0], srgbToOklch([240 / 255, 240 / 255, 240 / 255])[0], `${preset.label} 半透明`);
+            expect(translucent.alpha).toBe(1);
+            expect(translucent.rgb).toEqual(darkColor.rgb);
+        }
+        expect(lightOutputs.size).toBe(9);
+        expect(darkOutputs.size).toBe(9);
+    });
+
+    it('渐变文字的 color-mix 回退与离散 OKLCH 主规则在全停靠点与插值段均达到 4.5', async () => {
+        const {supports} = topLevelRules(await sharedCss());
+        const fallbackBlock = supports.find(block => block.condition.includes('color-mix(') && block.body.includes('.fluent-display-gradient-text'));
+        const oklchBlock = supports.find(block => block.condition.includes('oklch(from currentColor') && block.body.includes('.fluent-display-gradient-text'));
+        expect(fallbackBlock).toBeDefined();
+        expect(oklchBlock).toBeDefined();
+
+        const fallbackBody = ruleBody(fallbackBlock!.body, '.fluent-display-gradient-text');
+        const mixStops = colorMixStops(fallbackBody);
+        expect(mixStops).toHaveLength(3);
+        expect(mixStops.map(({weight}) => weight)).toEqual([0.6, 0.6, 0.6]);
+        expect(fallbackBody).toContain('-webkit-text-fill-color: transparent;');
+        for (const scenario of scenarios) {
+            const colors = mixStops.map(({base, weight}) => mix(base, rgb(scenario.parent), weight));
+            const minimum = Math.min(...gradientSamples(colors).map(color => contrast(color, rgb(scenario.background))));
+            expect(minimum, `渐变文字回退 / ${scenario.name}`).toBeGreaterThanOrEqual(4.5);
+        }
+
+        const oklchBody = ruleBody(oklchBlock!.body, '.fluent-display-gradient-text');
+        const calls = extractOklchCalls(oklchBody);
+        expect(calls).toHaveLength(3);
+        expect(oklchBody).toMatch(/(?:-webkit-)?background-clip:\s*text/u);
+        expect(oklchBody).toContain('-webkit-text-fill-color: transparent;');
+        for (const scenario of scenarios) {
+            const colors = calls.map(call => {
+                const evaluated = evalOklchCall(call, srgbToOklch(rgb(scenario.parent))[0], `渐变文字 / ${scenario.name}`);
+                expect(evaluated.alpha).toBe(1);
+                return evaluated.rgb;
+            });
+            const minimum = Math.min(...gradientSamples(colors).map(color => contrast(color, rgb(scenario.background))));
+            expect(minimum, `渐变文字 OKLCH / ${scenario.name}`).toBeGreaterThanOrEqual(4.5);
+        }
+    });
+
+    it('霓虹微光与彩虹荧光保留可读文字并在六种场景合成后均达到 4.5', async () => {
+        const {base, supports} = topLevelRules(await sharedCss());
+        expect(ruleBody(base, '.fluent-read-bilingual-content')).toMatch(/^\s*color:\s*inherit\s*;/mu);
+        const foregroundOverride = /(?:^|;)\s*(?:color|-webkit-text-fill-color|opacity|filter)\s*:/u;
+
+        const neonFallback = ruleBody(base, '.fluent-display-neon');
+        expect(neonFallback).not.toMatch(foregroundOverride);
+        const fallbackShadows = [...neonFallback.matchAll(/rgba\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)\s*,\s*(0?\.\d+|1)\s*\)/gu)]
+            .map(match => ({color: match.slice(1, 4).map(channel => Number(channel) / 255), alpha: Number(match[4])}));
+        expect(fallbackShadows).toHaveLength(2);
+        for (const scenario of lightScenarios) {
+            for (const shadow of fallbackShadows) {
+                const composited = mix(shadow.color, rgb(scenario.background), shadow.alpha);
+                expect(contrast(rgb(scenario.parent), composited), `霓虹回退 / ${scenario.name}`).toBeGreaterThanOrEqual(4.5);
             }
         }
-    });
 
-    it('渐变文字读取真实三色停靠点并检查中间段，避免只检查端点漏掉深色网页的对比度下降', async () => {
-        const body = ruleBody(await sharedCss(), '.fluent-display-gradient-text');
-        const stops = colorMixStops(body);
-        expect(stops).toHaveLength(3);
-        expect(stops.map(({weight}) => weight)).toEqual([0.72, 0.72, 0.72]);
-        expect(body).toMatch(/(?:-webkit-)?background-clip:\s*text/u);
-        expect(body).toContain('-webkit-text-fill-color: transparent;');
+        const alphaBlock = supports.find(block => block.body.includes('.fluent-display-neon'));
+        expect(alphaBlock).toBeDefined();
+        const neonBody = ruleBody(alphaBlock!.body, '.fluent-display-neon');
+        expect(neonBody).not.toMatch(foregroundOverride);
+        const neonCalls = extractOklchCalls(neonBody);
+        expect(neonCalls).toHaveLength(2);
         for (const scenario of scenarios) {
-            const colors = stops.map(({base, weight}) => mix(base, rgb(scenario.parent), weight));
-            const minimum = Math.min(...gradientSamples(colors).map(color => contrast(color, rgb(scenario.background))));
-            expect(minimum, `渐变文字 / ${scenario.name}`).toBeGreaterThanOrEqual(4.5);
+            for (const call of neonCalls) {
+                const evaluated = evalOklchCall(call, srgbToOklch(rgb(scenario.parent))[0], `霓虹 OKLCH / ${scenario.name}`);
+                const composited = mix(evaluated.rgb, rgb(scenario.background), evaluated.alpha);
+                expect(contrast(rgb(scenario.parent), composited), `霓虹 OKLCH / ${scenario.name}`).toBeGreaterThanOrEqual(4.5);
+            }
         }
-    });
 
-    it('霓虹微光沿用可读的网页文字，彩虹荧光在真实半透明渐变背景合成后仍达到 4.5', async () => {
-        const css = await sharedCss();
-        expect(ruleBody(css, '.fluent-read-bilingual-content')).toMatch(/^\s*color:\s*inherit\s*;/mu);
-        const neon = ruleBody(css, '.fluent-display-neon');
-        const marker = ruleBody(css, '.fluent-display-rainbow-marker');
-        const inlineMarker = ruleBody(css, '.fluent-display-rainbow-marker > .fluent-read-translation-text');
-        const foregroundOverride = /(?:^|;)\s*(?:color|-webkit-text-fill-color|opacity|filter)\s*:/u;
-        expect(neon).toContain('text-shadow:');
-        for (const body of [neon, marker, inlineMarker]) expect(body).not.toMatch(foregroundOverride);
+        const marker = ruleBody(base, '.fluent-display-rainbow-marker');
+        const inlineMarker = ruleBody(base, '.fluent-display-rainbow-marker > .fluent-read-translation-text');
+        for (const body of [marker, inlineMarker]) expect(body).not.toMatch(foregroundOverride);
         expect(marker).toContain('background: transparent;');
-        expect(inlineMarker).toContain('background: linear-gradient(');
         const stops = [...inlineMarker.matchAll(/rgba\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)\s*,\s*(0?\.\d+|1)\s*\)/gu)]
             .map(match => ({color: match.slice(1, 4).map(channel => Number(channel) / 255), alpha: Number(match[4])}));
         expect(stops).toHaveLength(5);
+        expect(stops.map(({alpha}) => alpha)).toEqual([0.22, 0.22, 0.22, 0.22, 0.22]);
         for (const scenario of scenarios) {
             const foreground = rgb(scenario.parent), background = rgb(scenario.background);
-            expect(contrast(foreground, background), `霓虹文字 / ${scenario.name}`).toBeGreaterThanOrEqual(4.5);
-            // 先按真实 alpha 与页面合成停靠点，再采样相邻段；同一页面背景下等价于预乘 alpha 插值后合成。
             const backgrounds = stops.map(({color, alpha}) => mix(color, background, alpha));
             const minimum = Math.min(...gradientSamples(backgrounds).map(color => contrast(foreground, color)));
             expect(minimum, `彩虹荧光 / ${scenario.name}`).toBeGreaterThanOrEqual(4.5);
         }
+        // 非纸面预设链接色跟随当前正文并保留下划线，避免宿主亮暗切换或局部混排时保留失配骨架蓝。
+        const linkInheritMatch = /([^{}]*\.fluent-display-text-green a[^{}]*)\{([^}]*)\}/u.exec(base);
+        expect(linkInheritMatch, '缺少非纸面预设链接继承规则').not.toBeNull();
+        const linkSelectors = linkInheritMatch![1];
+        const linkBody = linkInheritMatch![2];
+        expect(linkBody).toContain('color: inherit !important;');
+        expect(linkBody).toContain('text-decoration: underline;');
+        for (const cls of [
+            'fluent-display-text-green', 'fluent-display-text-blue', 'fluent-display-text-purple',
+            'fluent-display-text-orange', 'fluent-display-text-teal', 'fluent-display-text-brand',
+            'fluent-display-text-berry', 'fluent-display-text-gold', 'fluent-display-text-graphite',
+            'fluent-display-text-shadow', 'fluent-display-learning-mode', 'fluent-display-marker',
+            'fluent-display-lightyellow', 'fluent-display-lightblue', 'fluent-display-lightgray',
+            'fluent-display-border', 'fluent-display-clean', 'fluent-display-dashed-border',
+            'fluent-display-thick-underline', 'fluent-display-neon', 'fluent-display-rainbow-marker',
+        ]) {
+            expect(linkSelectors, `${cls} 应声明链接继承`).toContain(`.${cls} a`);
+        }
+        const gradientLinkBody = ruleBody(base, '.fluent-display-gradient-text a');
+        expect(gradientLinkBody).toContain('color: inherit !important;');
+        expect(gradientLinkBody).toContain('-webkit-text-fill-color: var(--fluent-read-translation-inherited-color) !important;');
+        expect(gradientLinkBody).toContain('text-decoration: underline;');
+    });
+
+    it('修复的 text/line/mark/card 规则在六种场景与变量覆盖下保持清晰且无直接 currentColor 混色', async () => {
+        const {base, supports} = topLevelRules(await sharedCss());
+        // 规则声明内禁止 color-mix(..., currentColor ...)（排除 @supports 条件字面量）。
+        expect(base).not.toMatch(/color-mix\([^;]*\bcurrentColor\b/iu);
+        for (const block of supports) expect(block.body).not.toMatch(/color-mix\([^;]*\bcurrentColor\b/iu);
+
+        // 3 立体阴影
+        expect(ruleBody(base, '.fluent-display-text-shadow')).toContain('rgba(0, 0, 0, 0.18)');
+        const alphaBlock = supports.find(block => block.body.includes('.fluent-display-learning-mode > .fluent-read-translation-text'));
+        expect(alphaBlock).toBeDefined();
+        expect(extractOklchCalls(ruleBody(alphaBlock!.body, '.fluent-display-text-shadow'))).toHaveLength(1);
+
+        // 19 简约底线 / 17 轻巧边框 / 27 虚线边框 / 33 粗底划线 / 34 / 35
+        const clean = ruleBody(base, '.fluent-display-clean');
+        expect(clean).toContain('#94a3b8');
+        expect(clean).not.toContain('#e4e7ed');
+        expect(clean).toContain('color-mix(in srgb, var(--fluent-read-translation-inherited-color) 35%, transparent)');
+        expect(ruleBody(base, '.fluent-display-border')).toContain('padding: 4px 10px;');
+        expect(ruleBody(base, '.fluent-display-dashed-border')).toContain('padding: 5px 10px;');
+
+        const thick = ruleBody(base, '.fluent-display-thick-underline');
+        expect(thick).toContain('text-decoration-thickness: 0.28em;');
+        expect(thick).toContain('text-underline-offset: -0.12em;');
+        expect(thick).toContain('rgba(64, 158, 255, 0.35)');
+        const thickCalls = extractOklchCalls(ruleBody(alphaBlock!.body, '.fluent-display-thick-underline'));
+        expect(thickCalls).toHaveLength(1);
+        for (const scenario of scenarios) {
+            const evaluated = evalOklchCall(thickCalls[0], srgbToOklch(rgb(scenario.parent))[0], `粗底划线 / ${scenario.name}`);
+            const composited = mix(evaluated.rgb, rgb(scenario.background), evaluated.alpha);
+            expect(contrast(rgb(scenario.parent), composited), `粗底划线 / ${scenario.name}`).toBeGreaterThanOrEqual(4.5);
+        }
+        expect(ruleBody(base, '.fluent-display-top-divider')).toContain('var(--fluent-read-translation-inherited-color)');
+        expect(ruleBody(base, '.fluent-display-arrow-guide::before')).toContain('var(--fluent-read-translation-inherited-color)');
+
+        // 10 学习标记 / 11 荧光标记 / 13 温暖黄底 / 14 清新蓝底 / 15 素雅灰底 / 37 / 38
+        for (const selector of ['.fluent-display-learning-mode > .fluent-read-translation-text', '.fluent-display-marker > .fluent-read-translation-text']) {
+            expect(ruleBody(base, selector)).toContain('rgba(255, 214, 75, 0.38)');
+            const calls = extractOklchCalls(ruleBody(alphaBlock!.body, selector));
+            expect(calls).toHaveLength(1);
+            for (const scenario of scenarios) {
+                const evaluated = evalOklchCall(calls[0], srgbToOklch(rgb(scenario.parent))[0], `${selector} / ${scenario.name}`);
+                const composited = mix(evaluated.rgb, rgb(scenario.background), evaluated.alpha);
+                expect(contrast(rgb(scenario.parent), composited), `${selector} / ${scenario.name}`).toBeGreaterThanOrEqual(4.5);
+            }
+        }
+        for (const selector of ['.fluent-display-lightyellow', '.fluent-display-lightblue', '.fluent-display-lightgray']) {
+            const body = ruleBody(base, selector);
+            expect(body, selector).toContain('padding: 4px 10px;');
+            expect(body, selector).toContain('border-radius: 6px;');
+        }
+        expect(ruleBody(base, '.fluent-display-lightyellow')).toContain('rgba(255, 235, 59, 0.24)');
+        const yellowCalls = extractOklchCalls(ruleBody(alphaBlock!.body, '.fluent-display-lightyellow'));
+        expect(yellowCalls).toHaveLength(1);
+        for (const scenario of scenarios) {
+            const evaluated = evalOklchCall(yellowCalls[0], srgbToOklch(rgb(scenario.parent))[0], `温暖黄底 / ${scenario.name}`);
+            const composited = mix(evaluated.rgb, rgb(scenario.background), evaluated.alpha);
+            expect(contrast(rgb(scenario.parent), composited), `温暖黄底 / ${scenario.name}`).toBeGreaterThanOrEqual(4.5);
+        }
+        expect(ruleBody(base, '.fluent-display-lightblue')).toContain('rgba(64, 158, 255, 0.12)');
+        expect(ruleBody(base, '.fluent-display-lightgray')).toContain('color-mix(in srgb, var(--fluent-read-translation-inherited-color) 8%, transparent)');
+        expect(ruleBody(base, '.fluent-display-adaptive-tint')).toContain('var(--fluent-read-translation-inherited-color)');
+        expect(ruleBody(base, '.fluent-display-line-pill > .fluent-read-translation-text')).toContain('var(--fluent-read-translation-inherited-color)');
+
+        // 61 折角卡片 / 63 叠层卡片
+        expect(ruleBody(base, '.fluent-display-card-folded')).toContain('border: 1px solid var(--fluent-read-translation-line, var(--fluent-read-preset-edge, #efd692));');
+        const stackedShadow = ruleBody(base, '.fluent-display-card-stacked');
+        expect(stackedShadow).toContain('var(--fluent-read-translation-surface, var(--fluent-read-preset-paper, #fffaf2))');
+        expect(stackedShadow).toContain('var(--fluent-read-translation-surface-deep, var(--fluent-read-preset-paper-deep, #fff3e3))');
+        expect(stackedShadow).toContain('var(--fluent-read-translation-line, var(--fluent-read-preset-edge, #e8c5a0))');
+        expect(stackedShadow).toContain('var(--fluent-read-translation-line, var(--fluent-read-preset-edge, #ecd3b7))');
     });
 });

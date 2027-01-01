@@ -986,7 +986,7 @@ async function recordSourceTypography(context,popup,worker,action){
         await click('翻译');
         await wait(()=>ui("return this.querySelector('.fr-image-controls')?.dataset.phase==='error'"));
         const languageFailure = await ui("return this.querySelector('.fr-image-status')?.textContent");
-        assert.match(languageFailure,/图片文字已识别.*语言方向/);
+        assert.match(languageFailure,/本地模型不支持此语言方向/);
         assert.doesNotMatch(languageFailure,/第 \d+ 段/);
         assert.equal(await ui("return this.querySelector('.fr-image-model-settings')?.hidden"),false);
         assert.equal(await ui("return this.querySelector('.fr-image-service-settings')?.hidden"),false);
@@ -996,7 +996,7 @@ async function recordSourceTypography(context,popup,worker,action){
 
         currentCase = 'model settings navigation';
         const modelPagePromise = context.waitForEvent('page');
-        await click('调整本地模型');
+        await click('调整模型');
         const modelPage = await modelPagePromise;
         await modelPage.waitForURL('**/options.html?service=localTranslation#settings-services');
         await modelPage.locator('[data-local-translation-models]').waitFor({state:'visible'});
@@ -1011,7 +1011,7 @@ async function recordSourceTypography(context,popup,worker,action){
 
         currentCase = 'image service settings navigation and retry';
         const servicePagePromise = context.waitForEvent('page');
-        await click('切换图片翻译服务');
+        await click('切换服务');
         const servicePage = await servicePagePromise;
         await servicePage.waitForURL('**/options.html#settings-image-translation');
         await servicePage.close();

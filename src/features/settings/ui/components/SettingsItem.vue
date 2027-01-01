@@ -52,7 +52,7 @@ const props = withDefaults(defineProps<{
   gap: var(--fr-settings-row-gap, 24px);
   min-height: var(--fr-settings-row-min-height, 66px);
   padding: var(--fr-settings-row-padding-block, 14px) var(--fr-card-padding-inline, 20px);
-  transition: background-color var(--fr-duration-micro, 90ms) var(--fr-ease-out, ease);
+  transition: background-color var(--fr-duration-instant, 120ms) var(--fr-ease-out, cubic-bezier(0.23, 1, 0.32, 1));
 }
 
 .settings-item:not(.disabled):hover { background: var(--fr-nav-hover, var(--fr-color-surface-hover)); }
@@ -168,4 +168,7 @@ const props = withDefaults(defineProps<{
   .settings-item { transition: none; }
 }
 :global(:root[data-reduced-motion="true"]) .settings-item { transition: none; }
+@media (forced-colors: active) {
+  .settings-item:not(.disabled):hover { background: Canvas; }
+}
 </style>

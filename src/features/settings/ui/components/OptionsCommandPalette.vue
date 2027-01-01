@@ -5,12 +5,13 @@
  * 模块边界：仅负责命令面板的展示、过滤交互与键盘导航，不直接修改配置存储或路由状态；选项执行与最近记录持久化由宿主组件通过 select 事件完成。
  -->
 <template>
-  <div
-    v-if="modelValue"
-    class="fr-options-palette-backdrop"
-    data-testid="options-command-palette-backdrop"
-    @click.self="close"
-  >
+  <Transition name="fr-options-palette" :css="supportsCssTransition">
+    <div
+      v-if="modelValue"
+      class="fr-options-palette-backdrop"
+      data-testid="options-command-palette-backdrop"
+      @click.self="close"
+    >
     <div
       ref="dialogRef"
       class="fr-options-palette-panel fr-glass-surface"
@@ -139,7 +140,8 @@
         </span>
       </footer>
     </div>
-  </div>
+    </div>
+  </Transition>
 </template>
 
 <script setup lang="ts">
@@ -156,6 +158,7 @@ import { useUiI18n } from '@/src/ui/i18n/useUiI18n';
 import { useModalFocusTrap } from '@/src/ui/useModalFocusTrap';
 
 let instanceCounter = 0;
+const supportsCssTransition = typeof requestAnimationFrame === 'function';
 
 interface IndexedPaletteEntry {
   readonly domId: string;
@@ -315,6 +318,8 @@ const handleInputKeydown = (event: KeyboardEvent) => {
 
 <style scoped>
 .fr-options-palette-backdrop {
+  --fr-palette-specular: rgba(255, 255, 255, 0.72);
+  --fr-palette-key-bevel: rgba(15, 23, 42, 0.08);
   position: fixed;
   inset: 0;
   z-index: 2100;
@@ -323,9 +328,13 @@ const handleInputKeydown = (event: KeyboardEvent) => {
   justify-content: center;
   padding: min(14vh, 112px) 16px 24px;
   background-color: color-mix(in srgb, var(--fr-color-ink) 32%, transparent);
-  backdrop-filter: blur(6px);
-  -webkit-backdrop-filter: blur(6px);
-  animation: fr-palette-fade var(--fr-duration-fast, 160ms) var(--fr-ease-out, cubic-bezier(0.23, 1, 0.32, 1));
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+}
+
+:global(:root.dark) .fr-options-palette-backdrop {
+  --fr-palette-specular: rgba(255, 255, 255, 0.10);
+  --fr-palette-key-bevel: rgba(0, 0, 0, 0.34);
 }
 
 .fr-options-palette-panel {
@@ -333,16 +342,44 @@ const handleInputKeydown = (event: KeyboardEvent) => {
   display: flex;
   flex-direction: column;
   width: min(620px, 100%);
-  max-height: min(560px, calc(100dvh - 140px));
+  max-height: min(588px, calc(100dvh - 120px));
   overflow: hidden;
   border-radius: var(--fr-radius-xl, 16px);
   border: 1px solid var(--fr-glass-border, var(--fr-color-line));
   background-color: color-mix(in srgb, var(--fr-color-surface) 95%, transparent);
   backdrop-filter: blur(18px) saturate(1.4);
   -webkit-backdrop-filter: blur(18px) saturate(1.4);
-  box-shadow: var(--fr-shadow-lg);
+  box-shadow: inset 0 1px 0 var(--fr-palette-specular), var(--fr-shadow-lg);
   color: var(--fr-color-ink);
-  animation: fr-palette-enter var(--fr-duration-normal, 220ms) var(--fr-ease-spring, cubic-bezier(0.22, 1, 0.36, 1));
+  transform-origin: top center;
+}
+
+.fr-options-palette-enter-active,
+.fr-options-palette-leave-active {
+  transition: opacity 180ms var(--fr-ease-out, cubic-bezier(0.23, 1, 0.32, 1));
+}
+
+.fr-options-palette-enter-active .fr-options-palette-panel {
+  transition:
+    opacity 180ms var(--fr-ease-spring, cubic-bezier(0.22, 1, 0.36, 1)),
+    transform 180ms var(--fr-ease-spring, cubic-bezier(0.22, 1, 0.36, 1));
+}
+
+.fr-options-palette-leave-active .fr-options-palette-panel {
+  transition:
+    opacity 140ms var(--fr-ease-out, cubic-bezier(0.23, 1, 0.32, 1)),
+    transform 140ms var(--fr-ease-out, cubic-bezier(0.23, 1, 0.32, 1));
+}
+
+.fr-options-palette-enter-from,
+.fr-options-palette-leave-to {
+  opacity: 0;
+}
+
+.fr-options-palette-enter-from .fr-options-palette-panel,
+.fr-options-palette-leave-to .fr-options-palette-panel {
+  opacity: 0;
+  transform: translate3d(0, -6px, 0) scale(0.97);
 }
 
 .fr-options-palette-header {
@@ -396,6 +433,7 @@ const handleInputKeydown = (event: KeyboardEvent) => {
   border: 1px solid var(--fr-border-subtle, var(--fr-color-line));
   border-radius: var(--fr-radius-xs, 6px);
   background-color: var(--fr-color-surface-soft);
+  box-shadow: inset 0 -1px 0 var(--fr-palette-key-bevel);
   color: var(--fr-color-muted);
   font: inherit;
   font-size: var(--fr-text-xs, 11px);
@@ -404,13 +442,18 @@ const handleInputKeydown = (event: KeyboardEvent) => {
   transition:
     background-color var(--fr-duration-instant, 120ms) var(--fr-ease-out, ease),
     border-color var(--fr-duration-instant, 120ms) var(--fr-ease-out, ease),
-    color var(--fr-duration-instant, 120ms) var(--fr-ease-out, ease);
+    color var(--fr-duration-instant, 120ms) var(--fr-ease-out, ease),
+    transform var(--fr-duration-micro, 90ms) var(--fr-ease-out, ease);
 }
 
 .fr-options-palette-close:hover {
   background-color: var(--fr-color-surface-hover);
   border-color: var(--fr-color-line-strong);
   color: var(--fr-color-ink);
+}
+
+.fr-options-palette-close:active {
+  transform: scale(0.96);
 }
 
 .fr-options-palette-close:focus-visible {
@@ -428,10 +471,13 @@ const handleInputKeydown = (event: KeyboardEvent) => {
 }
 
 .fr-options-palette-list {
+  position: relative;
+  z-index: 0;
   flex: 1 1 auto;
   min-height: 0;
   overflow-y: auto;
-  padding: 6px;
+  padding: 8px 8px 14px;
+  scroll-padding-block: 8px 14px;
   overscroll-behavior: contain;
 }
 
@@ -452,14 +498,15 @@ const handleInputKeydown = (event: KeyboardEvent) => {
 }
 
 .fr-options-palette-option {
+  position: relative;
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 12px;
   width: 100%;
   min-height: 42px;
-  padding: 8px 10px;
-  border: 0;
+  padding: 8px 10px 8px 13px;
+  border: 1px solid transparent;
   border-radius: var(--fr-radius-sm, 8px);
   background-color: transparent;
   color: var(--fr-color-ink);
@@ -468,13 +515,45 @@ const handleInputKeydown = (event: KeyboardEvent) => {
   cursor: pointer;
   transition:
     background-color var(--fr-duration-micro, 90ms) var(--fr-ease-out, ease),
-    color var(--fr-duration-micro, 90ms) var(--fr-ease-out, ease);
+    border-color var(--fr-duration-micro, 90ms) var(--fr-ease-out, ease),
+    color var(--fr-duration-micro, 90ms) var(--fr-ease-out, ease),
+    transform var(--fr-duration-micro, 90ms) var(--fr-ease-out, ease);
 }
 
-.fr-options-palette-option.is-active,
+.fr-options-palette-option::before {
+  content: "";
+  position: absolute;
+  left: 3px;
+  top: 7px;
+  bottom: 7px;
+  width: 2.5px;
+  border-radius: var(--fr-radius-full, 9999px);
+  background: var(--fr-color-brand-strong);
+  opacity: 0;
+  transform: scaleY(0.4);
+  transform-origin: center;
+  transition:
+    opacity var(--fr-duration-instant, 120ms) var(--fr-ease-out, cubic-bezier(0.23, 1, 0.32, 1)),
+    transform var(--fr-duration-fast, 160ms) var(--fr-ease-spring, cubic-bezier(0.22, 1, 0.36, 1));
+}
+
 .fr-options-palette-option:hover {
+  background-color: var(--fr-color-surface-hover);
+}
+
+.fr-options-palette-option.is-active {
+  border-color: var(--fr-color-brand-border);
   background-color: var(--fr-color-brand-soft);
   color: var(--fr-color-brand-strong);
+}
+
+.fr-options-palette-option.is-active::before {
+  opacity: 1;
+  transform: scaleY(1);
+}
+
+.fr-options-palette-option:active {
+  transform: scale(0.992);
 }
 
 .fr-options-palette-option:focus-visible {
@@ -540,17 +619,23 @@ const handleInputKeydown = (event: KeyboardEvent) => {
   border: 1px solid var(--fr-border-subtle, var(--fr-color-line));
   border-radius: var(--fr-radius-xs, 6px);
   background-color: var(--fr-color-surface-soft);
+  box-shadow: inset 0 -1px 0 var(--fr-palette-key-bevel);
   color: var(--fr-color-muted);
 }
 
 .fr-options-palette-arrow {
   color: var(--fr-color-muted);
   opacity: 0.72;
+  transition:
+    color var(--fr-duration-micro, 90ms) var(--fr-ease-out, ease),
+    opacity var(--fr-duration-micro, 90ms) var(--fr-ease-out, ease),
+    transform var(--fr-duration-micro, 90ms) var(--fr-ease-out, ease);
 }
 
 .fr-options-palette-option.is-active .fr-options-palette-arrow {
   color: var(--fr-color-brand-strong);
   opacity: 1;
+  transform: translate3d(2px, 0, 0);
 }
 
 .fr-options-palette-empty {
@@ -562,14 +647,17 @@ const handleInputKeydown = (event: KeyboardEvent) => {
 }
 
 .fr-options-palette-footer {
+  position: relative;
+  z-index: 2;
   display: flex;
   flex: none;
   align-items: center;
   flex-wrap: wrap;
   gap: 14px;
-  padding: 9px 14px;
-  border-top: 1px solid var(--fr-border-subtle, var(--fr-color-line));
-  background-color: color-mix(in srgb, var(--fr-color-surface-soft) 96%, transparent);
+  min-height: 40px;
+  padding: 10px 14px;
+  border-top: 1px solid var(--fr-color-line);
+  background-color: var(--fr-color-surface-soft);
   color: var(--fr-color-muted);
   font-size: var(--fr-text-xs, 11px);
 }
@@ -590,27 +678,8 @@ const handleInputKeydown = (event: KeyboardEvent) => {
   border: 1px solid var(--fr-border-subtle, var(--fr-color-line));
   border-radius: 4px;
   background-color: var(--fr-color-surface);
+  box-shadow: inset 0 -1px 0 var(--fr-palette-key-bevel);
   color: var(--fr-color-ink);
-}
-
-@keyframes fr-palette-fade {
-  from {
-    opacity: 0;
-  }
-  to {
-    opacity: 1;
-  }
-}
-
-@keyframes fr-palette-enter {
-  from {
-    opacity: 0;
-    transform: translate3d(0, -6px, 0) scale(0.985);
-  }
-  to {
-    opacity: 1;
-    transform: translate3d(0, 0, 0) scale(1);
-  }
 }
 
 @media (any-pointer: coarse) {
@@ -631,6 +700,7 @@ const handleInputKeydown = (event: KeyboardEvent) => {
   .fr-options-palette-panel {
     background-color: Canvas;
     border-color: CanvasText;
+    box-shadow: none;
     backdrop-filter: none;
     -webkit-backdrop-filter: none;
   }
@@ -639,6 +709,9 @@ const handleInputKeydown = (event: KeyboardEvent) => {
     background-color: Highlight;
     color: HighlightText;
   }
+  .fr-options-palette-option.is-active::before {
+    background: HighlightText;
+  }
   .fr-options-palette-mark {
     background-color: Highlight;
     color: HighlightText;
@@ -646,30 +719,45 @@ const handleInputKeydown = (event: KeyboardEvent) => {
   .fr-options-palette-close {
     border-color: ButtonText;
     background-color: ButtonFace;
+    box-shadow: none;
     color: ButtonText;
   }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .fr-options-palette-backdrop,
-  .fr-options-palette-panel {
-    animation: none;
-  }
+  .fr-options-palette-enter-active,
+  .fr-options-palette-leave-active,
+  .fr-options-palette-enter-active .fr-options-palette-panel,
+  .fr-options-palette-leave-active .fr-options-palette-panel,
   .fr-options-palette-header,
   .fr-options-palette-close,
-  .fr-options-palette-option {
+  .fr-options-palette-option,
+  .fr-options-palette-option::before,
+  .fr-options-palette-arrow {
     transition: none;
+  }
+  .fr-options-palette-close:active,
+  .fr-options-palette-option:active,
+  .fr-options-palette-option.is-active .fr-options-palette-arrow {
+    transform: none;
   }
 }
 
-:root[data-reduced-motion="true"] .fr-options-palette-backdrop,
-:root[data-reduced-motion="true"] .fr-options-palette-panel {
-  animation: none;
+:global(:root[data-reduced-motion="true"]) .fr-options-palette-enter-active,
+:global(:root[data-reduced-motion="true"]) .fr-options-palette-leave-active,
+:global(:root[data-reduced-motion="true"]) .fr-options-palette-enter-active .fr-options-palette-panel,
+:global(:root[data-reduced-motion="true"]) .fr-options-palette-leave-active .fr-options-palette-panel,
+:global(:root[data-reduced-motion="true"]) .fr-options-palette-header,
+:global(:root[data-reduced-motion="true"]) .fr-options-palette-close,
+:global(:root[data-reduced-motion="true"]) .fr-options-palette-option,
+:global(:root[data-reduced-motion="true"]) .fr-options-palette-option::before,
+:global(:root[data-reduced-motion="true"]) .fr-options-palette-arrow {
+  transition: none;
 }
 
-:root[data-reduced-motion="true"] .fr-options-palette-header,
-:root[data-reduced-motion="true"] .fr-options-palette-close,
-:root[data-reduced-motion="true"] .fr-options-palette-option {
-  transition: none;
+:global(:root[data-reduced-motion="true"]) .fr-options-palette-close:active,
+:global(:root[data-reduced-motion="true"]) .fr-options-palette-option:active,
+:global(:root[data-reduced-motion="true"]) .fr-options-palette-option.is-active .fr-options-palette-arrow {
+  transform: none;
 }
 </style>

@@ -66,6 +66,7 @@
           />
         </strong>
         <span class="fr-stats-donut-center-label">{{ centerLabel }}</span>
+        <span v-if="centerShare" class="fr-stats-donut-center-share">{{ centerShare }}</span>
       </div>
     </div>
 
@@ -190,6 +191,7 @@ const focusedArc = computed(() => renderedArcs.value.find((arc) => arc.key === e
 
 const centerValue = computed(() => focusedArc.value ? focusedArc.value.value : totalValue.value)
 const centerLabel = computed(() => focusedArc.value ? focusedArc.value.label : (props.totalLabel || t('uiCraft.stats.donutTotal')))
+const centerShare = computed(() => focusedArc.value ? focusedArc.value.displayShare : '')
 const centerFormat = (value: number): string => props.formatValue(value)
 const centerAriaLabel = computed(() => focusedArc.value
   ? `${focusedArc.value.label}: ${focusedArc.value.displayValue} (${focusedArc.value.displayShare})`

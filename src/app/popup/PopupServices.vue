@@ -414,7 +414,11 @@ const panelActions = computed(() => {
 .service-view-forward-leave-to { opacity: 0; transform: translateX(-10px); }
 .service-view-back-enter-from { opacity: 0; transform: translateX(-10px); }
 .service-view-back-leave-to { opacity: 0; transform: translateX(10px); }
-.popup-service-toolbar { position: sticky; top: 0; z-index: 1; display: flex; align-items: center; justify-content: space-between; gap: 8px; min-width: 0; margin-bottom: 10px; background: var(--surface); }
+.popup-service-toolbar {
+  position: sticky; top: 0; z-index: 1; display: flex; align-items: center; justify-content: space-between; gap: 8px; min-width: 0; margin-bottom: 10px; padding-bottom: 8px;
+  border-bottom: 1px solid color-mix(in srgb, var(--fr-border-subtle, var(--line)) 72%, transparent);
+  background: transparent;
+}
 .service-overview-title { flex: 1; min-width: 0; margin: 0; color: var(--ink); font-size: var(--fr-text-md, 14px); font-weight: 600; line-height: var(--fr-leading-heading, 1.3); letter-spacing: var(--fr-tracking-heading, -0.015em); text-wrap: balance; overflow-wrap: anywhere; }
 .service-panel-close {
   display: grid; place-items: center; flex: none; width: 28px; height: 28px; padding: 0; border: 0; border-radius: var(--fr-control-radius, 8px);
@@ -432,16 +436,27 @@ const panelActions = computed(() => {
 .default-assignment-item {
   margin-bottom: 6px; border: 0; border-radius: var(--fr-radius-md, 10px);
   background: var(--fr-field-bg, var(--surface-soft));
-  box-shadow: var(--fr-shadow-ring, 0 0 0 0.5px color-mix(in srgb, var(--ink) 10%, transparent));
+  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--fr-on-brand) 60%, transparent), var(--fr-shadow-ring, 0 0 0 0.5px color-mix(in srgb, var(--ink) 10%, transparent));
   overflow: hidden;
   transition: background-color var(--fr-duration-micro, 90ms) var(--fr-ease-out, ease);
 }
+:global(:root.dark) .default-assignment-item {
+  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--fr-color-ink) 8%, transparent), var(--fr-shadow-ring, 0 0 0 0.5px color-mix(in srgb, var(--ink) 10%, transparent));
+}
 .default-assignment-item:hover { background: var(--fr-field-hover, var(--fr-color-surface-hover, var(--surface-soft))); }
 .service-assignment {
+  position: relative;
   display: grid; grid-template-columns: auto minmax(0, 1fr) 8px; align-items: center; gap: 6px; width: 100%; min-width: 0; min-height: 38px;
   padding: 7px 8px; border: 0; border-radius: var(--fr-control-radius, 8px); background: transparent; color: var(--ink); text-align: left; cursor: pointer;
   transition: background-color var(--fr-duration-micro, 90ms) var(--fr-ease-out, ease), transform var(--fr-duration-instant, 120ms) var(--fr-ease-out, ease);
 }
+.service-assignment:not(.default-assignment)::before {
+  content: ""; position: absolute; left: 2px; top: 8px; bottom: 8px; width: 2px; border-radius: var(--fr-radius-full, 9999px);
+  background: var(--brand); opacity: 0; transform: scaleY(0.4); pointer-events: none;
+  transition: opacity var(--fr-duration-micro, 90ms) var(--fr-ease-out, ease), transform var(--fr-duration-fast, 160ms) var(--fr-ease-out, ease);
+}
+.service-assignment:not(.default-assignment):hover::before,
+.service-assignment:not(.default-assignment):focus-visible::before { opacity: 0.72; transform: scaleY(1); }
 .service-assignment:hover { background: var(--fr-nav-hover, var(--surface-soft)); }
 .service-assignment:active { transform: scale(.985); }
 .service-assignment:focus-visible { outline: var(--fr-focus-width, 2px) solid var(--fr-focus-color, var(--brand-strong)); outline-offset: -2px; }
@@ -467,15 +482,18 @@ const panelActions = computed(() => {
 .assignment-service :deep(.service-brand-icon) { width: 17px; height: 17px; border-radius: var(--fr-radius-xs, 6px); flex: none; }
 .assignment-service > span:last-child { min-width: 0; overflow: hidden; line-height: 1.35; text-overflow: ellipsis; white-space: nowrap; }
 .assignment-follow {
-  flex: none; padding: 0 5px; border-radius: var(--fr-radius-xs, 6px); background: var(--fr-neutral-badge-bg, var(--surface-soft));
-  color: var(--fr-neutral-badge-ink, var(--muted)); font-size: var(--fr-text-xs, 11px); line-height: 1.45; white-space: nowrap;
+  flex: none; padding: 0 5px; border: 1px solid var(--fr-border-subtle, var(--line)); border-radius: var(--fr-radius-xs, 6px); background: var(--fr-neutral-badge-bg, var(--surface-soft));
+  color: var(--fr-neutral-badge-ink, var(--muted)); font-size: var(--fr-text-xs, 11px); font-weight: 500; line-height: 1.4; font-variant-numeric: tabular-nums; white-space: nowrap;
 }
 .assignment-inherited .assignment-service { color: var(--muted); }
 .assignment-details > small { grid-column: 2; max-width: 100%; overflow: hidden; color: var(--muted); font-size: var(--fr-text-xs, 11px); line-height: 1.35; font-variant-numeric: tabular-nums; text-overflow: ellipsis; white-space: nowrap; }
 .assignment-warning { grid-column: 1; grid-row: 1; display: grid; place-items: center; width: 16px; height: 16px; border-radius: var(--fr-radius-full, 9999px); background: var(--brand-soft); color: var(--brand-strong); font-size: var(--fr-text-xs, 11px); font-weight: 600; font-variant-numeric: tabular-nums; }
 .assignment-ai-only-note { color: var(--brand-strong) !important; font-weight: 500; }
 .assignment-chevron { color: var(--muted); font-size: 15px; line-height: 1; }
-.service-picker-heading { position: sticky; top: 0; z-index: 1; display: flex; align-items: center; gap: 8px; padding-bottom: 10px; background: var(--surface); }
+.service-picker-heading {
+  position: sticky; top: 0; z-index: 2; display: flex; align-items: center; gap: 8px; padding-bottom: 10px;
+  background: transparent;
+}
 .service-picker-heading > strong { min-width: 0; flex: 1; font-size: var(--fr-text-sm, 12px); font-weight: 600; line-height: var(--fr-leading-heading, 1.3); text-wrap: balance; }
 .service-picker-heading > small { max-width: 100px; color: var(--muted); font-size: var(--fr-text-xs, 11px); line-height: 1.35; }
 .service-picker-back {
@@ -512,14 +530,21 @@ const panelActions = computed(() => {
 .service-choice-grid.compact .service-choice-copy small { overflow: hidden; line-height: 1.35; text-overflow: ellipsis; white-space: nowrap; }
 .service-choice-group-label { display: block; padding: 8px 4px 5px; color: var(--muted); font-size: var(--fr-text-xs, 11px); font-weight: 500; line-height: 1.35; letter-spacing: var(--fr-tracking-label, 0.06em); }
 .service-choice {
+  position: relative;
   display: flex; align-items: center; gap: 8px; width: 100%; min-height: 38px; padding: 6px 8px;
   border: 1px solid transparent; border-radius: var(--fr-control-radius, 8px); background: transparent; color: var(--ink); text-align: left; cursor: pointer;
   transition: background-color var(--fr-duration-micro, 90ms) var(--fr-ease-out, ease), border-color var(--fr-duration-micro, 90ms) var(--fr-ease-out, ease), color var(--fr-duration-micro, 90ms) var(--fr-ease-out, ease), transform var(--fr-duration-instant, 120ms) var(--fr-ease-out, ease);
 }
-.service-choice:hover:not(:disabled) { background: var(--fr-nav-hover, var(--surface-soft)); }
+.service-choice::before {
+  content: ""; position: absolute; left: 2px; top: 8px; bottom: 8px; width: 2.5px; border-radius: var(--fr-radius-full, 9999px);
+  background: var(--brand-strong); opacity: 0; transform: scaleY(0.35); pointer-events: none;
+  transition: opacity var(--fr-duration-micro, 90ms) var(--fr-ease-out, ease), transform var(--fr-duration-fast, 160ms) var(--fr-ease-out, ease);
+}
+.service-choice:hover:not(:disabled) { background: var(--fr-nav-hover, var(--surface-soft)); border-color: var(--fr-border-subtle, transparent); }
 .service-choice:active:not(:disabled) { transform: scale(.98); }
 .service-choice:focus-visible { outline: var(--fr-focus-width, 2px) solid var(--fr-focus-color, var(--brand-strong)); outline-offset: -2px; }
-.service-choice[aria-selected="true"] { border-color: color-mix(in srgb, var(--brand) 24%, transparent); background: var(--brand-soft); color: var(--brand-strong); }
+.service-choice[aria-selected="true"] { border-color: color-mix(in srgb, var(--brand) 28%, transparent); background: var(--brand-soft); color: var(--brand-strong); }
+.service-choice[aria-selected="true"]::before { opacity: 1; transform: scaleY(1); }
 .service-choice:disabled { opacity: .6; cursor: not-allowed; }
 .service-choice-copy { display: grid; gap: 2px; min-width: 0; flex: 1; }
 .service-choice-copy strong { font-size: var(--fr-text-sm, 12px); font-weight: 500; line-height: 1.35; }
@@ -535,12 +560,19 @@ const panelActions = computed(() => {
 }
 .service-picker-more:hover { background: var(--fr-field-hover, var(--fr-color-surface-hover, var(--surface-soft))); }
 .service-picker-more:active { transform: scale(.985); }
-.service-picker-more small { margin-left: 4px; color: var(--muted); font-size: var(--fr-text-xs, 11px); font-variant-numeric: tabular-nums; }
+.service-picker-more small {
+  display: inline-flex; align-items: center; margin-left: 6px; padding: 0 6px;
+  border-radius: var(--fr-radius-full, 9999px); background: var(--fr-neutral-badge-bg, var(--surface));
+  color: var(--fr-neutral-badge-ink, var(--muted)); font-size: var(--fr-text-xs, 11px); font-weight: 500; line-height: 1.45; font-variant-numeric: tabular-nums;
+}
 .service-picker-more-arrow { color: var(--muted); font-size: var(--fr-text-md, 14px); line-height: 1; transition: transform var(--fr-duration-fast, 160ms) var(--fr-ease-out, cubic-bezier(0.23, 1, 0.32, 1)); transform: rotate(90deg); }
 .service-picker-more[aria-expanded="true"] .service-picker-more-arrow { transform: rotate(-90deg); }
 .service-picker-empty { padding: 15px 4px; color: var(--muted); font-size: var(--fr-text-xs, 11px); line-height: var(--fr-leading-ui, 1.45); text-align: center; }
 .service-picker-warning-bar { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 10px; }
 .service-picker-warning { margin: 0; flex: 1; min-width: 0; color: var(--muted); font-size: var(--fr-text-xs, 11px); line-height: var(--fr-leading-body, 1.6); overflow-wrap: anywhere; }
+@media (prefers-reduced-transparency: reduce) {
+  .popup-service-toolbar, .service-picker-heading { background: var(--surface); }
+}
 @media (prefers-reduced-motion: reduce) {
   .service-view-forward-enter-active,
   .service-view-forward-leave-active,
@@ -549,10 +581,12 @@ const panelActions = computed(() => {
   .service-panel-close,
   .default-assignment-item,
   .service-assignment,
+  .service-assignment:not(.default-assignment)::before,
   .service-configure-link,
   .service-picker-back,
   .service-choice-configure,
   .service-choice,
+  .service-choice::before,
   .service-picker-more,
   .service-picker-more-arrow { transition: none; }
   .service-view-forward-enter-from,
@@ -574,10 +608,12 @@ const panelActions = computed(() => {
 :global(:root[data-reduced-motion="true"]) .service-panel-close,
 :global(:root[data-reduced-motion="true"]) .default-assignment-item,
 :global(:root[data-reduced-motion="true"]) .service-assignment,
+:global(:root[data-reduced-motion="true"]) .service-assignment:not(.default-assignment)::before,
 :global(:root[data-reduced-motion="true"]) .service-configure-link,
 :global(:root[data-reduced-motion="true"]) .service-picker-back,
 :global(:root[data-reduced-motion="true"]) .service-choice-configure,
 :global(:root[data-reduced-motion="true"]) .service-choice,
+:global(:root[data-reduced-motion="true"]) .service-choice::before,
 :global(:root[data-reduced-motion="true"]) .service-picker-more,
 :global(:root[data-reduced-motion="true"]) .service-picker-more-arrow { transition: none; }
 :global(:root[data-reduced-motion="true"]) .service-view-forward-enter-from,

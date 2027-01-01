@@ -1479,6 +1479,7 @@ export default defineConfig({
                 'src/services/config/remoteConfigSyncOperations.ts',
                 'src/services/config/remoteConfigSyncTypes.ts',
                 'src/features/image-translation/content/controlsDom.ts',
+                'src/features/image-translation/content/errorPresentation.ts',
                 'src/features/image-translation/content/mangaCanvasLayout.ts',
                 'src/features/image-translation/content/mangaCanvasStyle.ts',
                 'src/features/image-translation/content/mangaReaderDiscovery.ts',

@@ -6,6 +6,7 @@ import {IMAGE_PROGRESS_MESSAGE_TYPE, imageLoadingProgress, isImageTranslationSta
 import {createOpenOptionsPageHandler} from '@/src/features/settings/background';
 import {IMAGE_LOCAL_FAILURES, imageLocalFailureMessage, imageTranslationFailureCode, imageTranslationFailureResponse, createImageTranslationFailure} from '@/src/features/image-translation/failure';
 import {createImageControls, IMAGE_CONTROLS_CSS} from '@/src/features/image-translation/content/controls';
+import {resolveImageErrorPresentation} from '@/src/features/image-translation/content/errorPresentation';
 import {IMAGE_READER_CSS} from '@/src/features/image-translation/content/textReader';
 import {sendCancellableImageOperation, prepareImageOcrLanguages} from '@/src/features/image-translation/runtime/content/client';
 import {imageTranslationProgressTransport} from '@/src/features/image-translation/background/offscreenAdapter';
@@ -559,7 +560,7 @@ describe('图片翻译流程优化',()=>{
         ui.update('error', '翻译失败', {quiet:true});
         expect(ui.feedback.hidden).toBe(false);expect(ui.element.hidden).toBe(true);
         expect(ui.button.parentElement!.parentElement).toBe(ui.feedback);expect(ui.button.textContent).toBe('重试');
-        expect(ui.feedback.querySelector<HTMLElement>('.fr-image-feedback-title')!.hidden).toBe(true);
+        expect(ui.feedback.querySelector('.fr-image-feedback-title')).toBeNull();
         ui.setLines([{text:'译文'}]);ui.update('translated', '查看译图', {quiet:true});expect(ui.element.hidden).toBe(true);expect(ui.feedback.hidden).toBe(true);
         ui.update('idle','查看译图',{quiet:true});expect(ui.feedback.hidden).toBe(true);expect(ui.element.hidden).toBe(true);
         ui.update('loading', '翻译中…', {progress:22, showPercent:false});
@@ -583,22 +584,123 @@ describe('图片翻译流程优化',()=>{
     });
 
     it.each([
-        {options: {prepare: true, modelSettings: true, serviceSettings: true}, primary: 'fr-image-prepare'},
-        {options: {modelSettings: true, serviceSettings: true}, primary: 'fr-image-model-settings'},
-        {options: {serviceSettings: true}, primary: 'fr-image-service-settings'},
-        {options: {serviceSettings: true, preferRetry: true}, primary: 'fluent-read-image-translation-button'},
-        {options: {}, primary: 'fluent-read-image-translation-button'},
-    ])('只突出当前恢复操作 $primary，其余动作按需展开并在恢复加载后归位', ({options, primary}) => {
+        {options: {prepare: true, modelSettings: true, serviceSettings: true}, primary: 'fr-image-prepare', visible: ['fr-image-prepare', 'fluent-read-image-translation-button', 'fr-image-service-settings', 'fr-image-model-settings']},
+        {options: {modelSettings: true, serviceSettings: true}, primary: 'fr-image-model-settings', visible: ['fr-image-model-settings', 'fluent-read-image-translation-button', 'fr-image-service-settings']},
+        {options: {serviceSettings: true}, primary: 'fr-image-service-settings', visible: ['fr-image-service-settings', 'fluent-read-image-translation-button']},
+        {options: {serviceSettings: true, primaryAction: 'retry' as const}, primary: 'fluent-read-image-translation-button', visible: ['fluent-read-image-translation-button', 'fr-image-service-settings']},
+        {options: {modelSettings: true, serviceSettings: true, primaryAction: 'model' as const}, primary: 'fr-image-model-settings', visible: ['fr-image-model-settings', 'fluent-read-image-translation-button', 'fr-image-service-settings']},
+        {options: {serviceSettings: true, primaryAction: 'service' as const}, primary: 'fr-image-service-settings', visible: ['fr-image-service-settings', 'fluent-read-image-translation-button']},
+        {options: {prepare: true, serviceSettings: true, primaryAction: 'prepare' as const}, primary: 'fr-image-prepare', visible: ['fr-image-prepare', 'fluent-read-image-translation-button', 'fr-image-service-settings']},
+        {options: {}, primary: 'fluent-read-image-translation-button', visible: ['fluent-read-image-translation-button']},
+    ])('错误态直接平铺主操作 $primary 与必要次操作，关闭移入标题栏且在恢复加载后归位', ({options, primary, visible}) => {
         const {document}=parseHTML('<html><body></body></html>');vi.stubGlobal('document',document);
         const ui=createImageControls({onAction(){},onPrepare(){}});
         ui.update('error','需要恢复',options);
         const row=ui.feedback.querySelector('.fr-image-actions')!,more=ui.feedback.querySelector<HTMLDetailsElement>('.fr-image-more')!;
-        const visible=Array.from(row.children).filter(n=>n.tagName==='BUTTON'&&!(n as HTMLButtonElement).hidden);
-        expect(visible.map(n=>n.className)).toEqual([primary]);expect(more.open).toBe(false);
-        more.open=true;ui.refreshLanguage();expect(more.open).toBe(true);
-        ui.update('loading','翻译中…');expect(more.hidden).toBe(true);expect(ui.button.parentElement).toBe(row);
+        const shown=Array.from(row.children).filter(n=>n.tagName==='BUTTON'&&!(n as HTMLButtonElement).hidden) as HTMLButtonElement[];
+        expect(shown.map(n=>n.className)).toEqual(visible);
+        expect(shown[0].className).toBe(primary);
+        expect(shown[0].dataset.primary).toBe('true');
+        expect(shown.slice(1).every(n=>n.dataset.primary===undefined)).toBe(true);
+        expect(more.hidden).toBe(true);expect(more.open).toBe(false);
+        expect(ui.feedback.querySelector('.fr-image-feedback-header')).toBeNull();
+        expect(ui.dismiss.parentElement).toBe(ui.feedback);
+        expect(ui.dismiss.hidden).toBe(Boolean(options.prepare));
+        ui.update('loading','翻译中…');
+        expect(more.hidden).toBe(true);
+        expect(ui.button.parentElement).toBe(row);expect(ui.dismiss.parentElement).toBe(row);
         expect(row.parentElement).toBe(ui.feedback);expect(row.firstElementChild).toBe(ui.button);
         ui.update('idle','翻译图片');expect(row.parentElement).toBe(ui.element);ui.dispose();
+    });
+
+    it('错误卡片支持顶部关闭按钮和 Escape 关闭，短文案保留完整可访问名称', () => {
+        const {document,window}=parseHTML('<html><body></body></html>');vi.stubGlobal('document',document);
+        const onDismiss=vi.fn();
+        const ui=createImageControls({onAction(){},onPrepare(){},onDismiss,translate:source=>translateLegacyText(source,'en-US')});
+        document.body.append(ui.feedback,ui.element);
+        ui.update('error','无法连接翻译服务',{modelSettings:true,serviceSettings:true,primaryAction:'retry',errorDetails:'detail'});
+        expect(ui.feedback.querySelector('.fr-image-model-settings')!.textContent).toBe('Local model');
+        expect(ui.feedback.querySelector('.fr-image-model-settings')!.getAttribute('aria-label')).toBe('Adjust local model');
+        expect(ui.feedback.querySelector('.fr-image-service-settings')!.textContent).toBe('Switch service');
+        expect(ui.feedback.querySelector('.fr-image-service-settings')!.getAttribute('aria-label')).toBe('Change image translation service');
+        const errorSummary=ui.feedback.querySelector<HTMLElement>('.fr-image-error-details > summary')!;
+        expect(errorSummary.textContent).toBe('Details');
+        expect(errorSummary.title).toBe('View error details');
+        expect(errorSummary.getAttribute('aria-label')).toBe('View error details');
+        const moreSummary=ui.feedback.querySelector<HTMLElement>('.fr-image-more > summary')!;
+        expect(moreSummary.title).toBe(translateLegacyText('更多操作','en-US'));
+        expect(moreSummary.getAttribute('aria-label')).toBe(moreSummary.title);
+        const click=new window.Event('click',{bubbles:true});Object.defineProperty(click,'isTrusted',{value:true});
+        ui.dismiss.dispatchEvent(click);expect(onDismiss).toHaveBeenCalledOnce();
+        const hostKey=vi.fn();document.body.addEventListener('keydown',hostKey);
+        const synthEsc=new window.Event('keydown',{bubbles:true,cancelable:true});Object.defineProperty(synthEsc,'key',{value:'Escape'});Object.defineProperty(synthEsc,'isTrusted',{value:false});
+        ui.feedback.dispatchEvent(synthEsc);expect(onDismiss).toHaveBeenCalledOnce();expect(hostKey).not.toHaveBeenCalled();
+        const enterKey=new window.Event('keydown',{bubbles:true,cancelable:true});Object.defineProperty(enterKey,'key',{value:'Enter'});Object.defineProperty(enterKey,'isTrusted',{value:true});
+        ui.feedback.dispatchEvent(enterKey);expect(onDismiss).toHaveBeenCalledOnce();
+        const esc=new window.Event('keydown',{bubbles:true,cancelable:true});Object.defineProperty(esc,'key',{value:'Escape'});Object.defineProperty(esc,'isTrusted',{value:true});
+        ui.feedback.dispatchEvent(esc);expect(onDismiss).toHaveBeenCalledTimes(2);expect(esc.defaultPrevented).toBe(true);expect(hostKey).not.toHaveBeenCalled();
+        const rowEsc=new window.Event('keydown',{bubbles:true,cancelable:true});Object.defineProperty(rowEsc,'key',{value:'Escape'});Object.defineProperty(rowEsc,'isTrusted',{value:true});
+        ui.feedback.querySelector('.fr-image-service-settings')!.dispatchEvent(rowEsc);expect(onDismiss).toHaveBeenCalledTimes(3);expect(rowEsc.defaultPrevented).toBe(true);expect(hostKey).not.toHaveBeenCalled();
+        const dismissEsc=new window.Event('keydown',{bubbles:true,cancelable:true});Object.defineProperty(dismissEsc,'key',{value:'Escape'});Object.defineProperty(dismissEsc,'isTrusted',{value:true});
+        ui.dismiss.dispatchEvent(dismissEsc);expect(onDismiss).toHaveBeenCalledTimes(4);expect(dismissEsc.defaultPrevented).toBe(true);expect(hostKey).not.toHaveBeenCalled();
+        ui.dispose();
+    });
+
+    it('resolveImageErrorPresentation 准确区分本地模型、无文字、本地图片阶段与服务诊断错误', () => {
+        for (const code of IMAGE_LOCAL_FAILURES) {
+            const summary = imageLocalFailureMessage(code);
+            expect(resolveImageErrorPresentation(Object.assign(new Error('raw local detail'), {errorCode: code}))).toEqual({
+                kind: 'error', message: summary, localFailure: code, primaryAction: 'model', showServiceSettings: true, errorDetails: 'raw local detail',
+            });
+            expect(resolveImageErrorPresentation(Object.assign(new Error(summary), {errorCode: code}))).toEqual({
+                kind: 'error', message: summary, localFailure: code, primaryAction: 'model', showServiceSettings: true,
+            });
+        }
+        expect(resolveImageErrorPresentation(new Error('没有识别到图片文字'))).toEqual({kind: 'no-text'});
+        expect(resolveImageErrorPresentation(new Error('图片翻译失败：图片中没有可翻译文字'))).toEqual({kind: 'no-text'});
+        expect(resolveImageErrorPresentation(new Error('图片加载超时'))).toEqual({
+            kind: 'error', message: '图片加载超时', primaryAction: 'retry', showServiceSettings: false,
+        });
+        expect(resolveImageErrorPresentation(new Error('图片翻译失败：翻译设置已更改，请重试'))).toEqual({
+            kind: 'error', message: '翻译设置已更改，请重试', primaryAction: 'retry', showServiceSettings: false, errorDetails: '图片翻译失败：翻译设置已更改，请重试',
+        });
+        expect(resolveImageErrorPresentation(new Error('Failed to fetch'), {online: true, locale: 'zh-CN'})).toMatchObject({
+            kind: 'error', message: '无法连接翻译服务', primaryAction: 'retry', showServiceSettings: true,
+        });
+        expect(resolveImageErrorPresentation(new Error('Failed to fetch'), {online: true, locale: 'zh-CN'})).toMatchObject({
+            errorDetails: expect.stringContaining('Failed to fetch'),
+        });
+        expect(resolveImageErrorPresentation(new Error('图片文字批量翻译失败：HTTP 401 Unauthorized'), {locale: 'zh-CN'})).toMatchObject({
+            kind: 'error', message: '服务凭据或权限有问题', primaryAction: 'service', showServiceSettings: true,
+        });
+        expect(resolveImageErrorPresentation(Object.assign(new Error('图片第 1 段文字翻译失败：bad request'), {statusCode: 400, kind: 'bad-request', code: 'invalid_req', retryAfterMs: 1000, status: 400, name: 'ApiError'}), {locale: 'zh-CN'})).toMatchObject({
+            kind: 'error', primaryAction: 'service', showServiceSettings: true,
+        });
+        expect(resolveImageErrorPresentation(new Error('当前图片翻译服务模型不支持 AI 视觉识图'), {locale: 'zh-CN'})).toMatchObject({
+            kind: 'error', message: '当前图片翻译服务模型不支持 AI 视觉识图', primaryAction: 'service', showServiceSettings: true,
+        });
+        expect(resolveImageErrorPresentation('图片翻译失败：未知供应商异常', {locale: 'zh-CN'})).toEqual({
+            kind: 'error', message: '未知供应商异常', primaryAction: 'retry', showServiceSettings: true, errorDetails: '图片翻译失败：未知供应商异常',
+        });
+        expect(resolveImageErrorPresentation('图片翻译失败：', {locale: 'zh-CN'})).toMatchObject({
+            kind: 'error', primaryAction: 'retry', showServiceSettings: true,
+        });
+        expect(resolveImageErrorPresentation('服务临时不可用', {locale: 'zh-CN'})).toMatchObject({
+            kind: 'error', message: '服务暂时无法完成翻译', primaryAction: 'retry', showServiceSettings: true,
+        });
+        expect(resolveImageErrorPresentation(new Error('图片文字批量翻译失败：网络连接失败：Failed to fetch'), {online: true, locale: 'zh-CN'})).toMatchObject({
+            kind: 'error', message: '无法连接翻译服务', primaryAction: 'retry', showServiceSettings: true,
+            errorDetails: expect.stringContaining('Failed to fetch'),
+        });
+        expect(resolveImageErrorPresentation(new Error('当前翻译服务的 API Key 无效、已过期或没有模型访问权限（HTTP 401）。请检查服务配置。'), {locale: 'zh-CN'})).toMatchObject({
+            kind: 'error', message: '服务凭据或权限有问题', primaryAction: 'service', showServiceSettings: true,
+        });
+        expect(resolveImageErrorPresentation(new Error('completely opaque error'), {locale: 'zh-CN'})).toEqual({
+            kind: 'error', message: '翻译未完成', primaryAction: 'retry', showServiceSettings: true, errorDetails: 'completely opaque error',
+        });
+        expect(resolveImageErrorPresentation({message: '图片翻译失败：upstream failure'}, {locale: 'zh-CN'})).toEqual({
+            kind: 'error', message: '翻译未完成', primaryAction: 'retry', showServiceSettings: true, errorDetails: '图片翻译失败：upstream failure',
+        });
     });
 
     it('漫画错误恢复保留详情、键盘和设置入口，拒绝合成动作且不触发宿主翻页快捷键', () => {
@@ -635,7 +737,7 @@ describe('图片翻译流程优化',()=>{
             .toBeLessThan(Array.from(ui.feedback.children).indexOf(details));
         recoveryBeforeDetails();details.open=true;ui.refreshLanguage();
         expect(details.open).toBe(true);expect(details.querySelector('p')!.textContent).toBe(longDetail);
-        expect(ui.button.closest('.fr-image-more')).not.toBeNull();expect(ui.dismiss.parentElement).toBe(ui.button.parentElement);expect(row.parentElement).toBe(ui.feedback);
+        expect(ui.button.parentElement).toBe(row);expect(ui.dismiss.parentElement).toBe(ui.feedback);expect(row.parentElement).toBe(ui.feedback);
         recoveryBeforeDetails();
         ui.update('loading','翻译中…',{quiet});expect(details.hidden).toBe(true);expect(details.open).toBe(false);
         expect(row.parentElement).toBe(quiet ? ui.element : ui.feedback);
@@ -1087,7 +1189,7 @@ describe('图片控件界面语言', () => {
         try {
             const brand = translate('common.brand', language);
             expect(translateLegacyText('流畅阅读', language)).toBe(brand);
-            expect(ui.feedback.querySelector('.fr-image-feedback-title')!.textContent).toBe(`${brand} · ${translateLegacyText('图片翻译', language)}`);
+            expect(ui.feedback.querySelector('.fr-image-feedback-title')).toBeNull();
             expect(ui.button.title).toBe(`${brand} · ${translateLegacyText('翻译图片', language)}`);
             expect(ui.button.getAttribute('aria-label')).toBe(ui.button.title);
             ui.update('loading', '正在识别图片文字…', {progress: 42});
@@ -1842,5 +1944,185 @@ describe('图片翻译半成功（部分未译）左下角微提示与多语契�
             expect(translated, `${language}: ${source}`).not.toBe(source);
             expect(translated.trim()).not.toBe('');
         }
+    });
+
+    it('单图错误指令胶囊锚定底部居中、暗色主按钮保持白字渐变高光，阅读面板消除布局过渡', () => {
+        expect(IMAGE_CONTROLS_CSS).toContain('.fr-image-feedback[data-phase=error]:not([data-manga=true]) {top:auto;bottom:10px;left:50%;transform:translateX(-50%);display:flex;flex-direction:row;flex-wrap:wrap;align-items:center;column-gap:6px;row-gap:6px;width:max-content;max-width:calc(100% - 16px);');
+        expect(IMAGE_CONTROLS_CSS).toContain('--fr-image-cta-ink:#ffffff;');
+        expect(IMAGE_CONTROLS_CSS).toContain('--fr-image-cta-gradient:var(--fr-color-brand-action-gradient,');
+        expect(IMAGE_CONTROLS_CSS).toContain('animation:fr-image-dock-in');
+        expect(IMAGE_CONTROLS_CSS).toContain('animation:fr-image-popover-in');
+        expect(IMAGE_CONTROLS_CSS).toContain('.fr-image-feedback[data-animations=false][data-phase=error]:not([data-manga=true])');
+        expect(IMAGE_CONTROLS_CSS).toContain('.fr-image-controls[data-phase=translated][data-animations=false] .fr-image-more[open] > div');
+        expect(IMAGE_CONTROLS_CSS).toContain('[data-reduced-motion="true"]');
+        expect(IMAGE_CONTROLS_CSS).toContain('backdrop-filter:blur(16px) saturate(160%)');
+        // 暗色模式下主错误操作必须使用不变纯白文字变量，不得回退到会翻黑的 --fr-image-on-brand
+        expect(IMAGE_CONTROLS_CSS).not.toContain('.fr-image-feedback[data-theme=dark][data-phase=error] .fr-image-actions > button[data-primary=true] {color:var(--fr-image-on-brand);}');
+        expect(IMAGE_CONTROLS_CSS).not.toContain('.fr-image-feedback:not([data-theme=light])[data-phase=error] .fr-image-actions > button[data-primary=true] {color:var(--fr-image-on-brand);}');
+        expect(IMAGE_CONTROLS_CSS).toContain('.fr-image-feedback[data-theme=dark][data-phase=error] .fr-image-actions > button[data-primary=true] {color:var(--fr-image-cta-ink);}');
+        expect(IMAGE_CONTROLS_CSS).toContain('.fr-image-feedback:not([data-theme=light])[data-phase=error] .fr-image-actions > button[data-primary=true] {color:var(--fr-image-cta-ink);}');
+        expect(IMAGE_READER_CSS).toContain('animation:fr-image-reader-in');
+        expect(IMAGE_READER_CSS).not.toContain('padding-right 140ms');
+    });
+
+    it('三级响应式错误反馈支持 wide / compact / popover 切换、徽章开关、外部点击与 Escape 收起及清理', () => {
+        const {document, window} = parseHTML('<html><body><button id="outside">外部</button></body></html>');
+        vi.stubGlobal('document', document);
+        const onDismiss = vi.fn();
+        const onLayoutChange = vi.fn();
+        const outside = document.getElementById('outside')!;
+        const ui = createImageControls({onAction() {}, onPrepare() {}, onDismiss, onLayoutChange});
+        document.body.append(ui.element, ui.errorBadge, ui.feedback);
+
+        // 非错误态下 setErrorLayout 不显示徽章
+        ui.setErrorLayout('popover');
+        expect(ui.errorBadge.hidden).toBe(true);
+        expect(ui.feedback.dataset.errorLayout).toBeUndefined();
+
+        // 进入错误态后默认展开 tiny popover
+        ui.update('error', '无法连接翻译服务', {serviceSettings: true, errorDetails: 'detail'});
+        expect(ui.errorBadge.title).toContain('无法连接翻译服务');
+        ui.setErrorLayout('popover');
+        expect(ui.feedback.dataset.errorLayout).toBe('popover');
+        expect(ui.errorBadge.hidden).toBe(false);
+        expect(ui.errorBadge.getAttribute('aria-expanded')).toBe('true');
+        expect(ui.feedback.hidden).toBe(false);
+
+        // 重复设置 popover 幂等，不重复绑定监听；错误态内刷新 update 保持收起状态
+        const firePointerDown = (target: Element) => {
+            const ev = new window.Event('pointerdown', {bubbles: true, cancelable: true});
+            Object.defineProperty(ev, 'composedPath', {value: () => [target, document.body]});
+            document.dispatchEvent(ev);
+        };
+        // 点击 feedback 或 badge 内部不收起
+        firePointerDown(ui.feedback);
+        firePointerDown(ui.errorBadge);
+        expect(ui.feedback.hidden).toBe(false);
+
+        // 点击外部收起 popover
+        firePointerDown(outside);
+        expect(ui.feedback.hidden).toBe(true);
+        expect(ui.errorBadge.getAttribute('aria-expanded')).toBe('false');
+        ui.update('error', '仍无法连接', {serviceSettings: true});
+        expect(ui.feedback.hidden).toBe(true);
+
+        // 非可信点击 badge 被忽略；可信点击 badge 切换展开并通知 onLayoutChange
+        const click = (target: Element, trusted = true) => {
+            const ev = new window.Event('click', {bubbles: true});
+            Object.defineProperty(ev, 'isTrusted', {value: trusted});
+            target.dispatchEvent(ev);
+        };
+        click(ui.errorBadge, false);
+        expect(ui.feedback.hidden).toBe(true);
+        expect(onLayoutChange).not.toHaveBeenCalled();
+        click(ui.errorBadge, true);
+        expect(ui.feedback.hidden).toBe(false);
+        expect(ui.errorBadge.getAttribute('aria-expanded')).toBe('true');
+        expect(onLayoutChange).toHaveBeenCalledOnce();
+
+        // popover 态按 Escape 只收起并聚焦 badge，不调用 onDismiss；点击 × 仍彻底关闭
+        const badgeFocus = vi.spyOn(ui.errorBadge, 'focus');
+        const esc = new window.Event('keydown', {bubbles: true, cancelable: true});
+        Object.defineProperties(esc, {isTrusted: {value: true}, key: {value: 'Escape'}});
+        ui.feedback.dispatchEvent(esc);
+        expect(esc.defaultPrevented).toBe(true);
+        expect(ui.feedback.hidden).toBe(true);
+        expect(badgeFocus).toHaveBeenCalledOnce();
+        expect(onDismiss).not.toHaveBeenCalled();
+
+        click(ui.errorBadge, true);
+        click(ui.dismiss, true);
+        expect(onDismiss).toHaveBeenCalledOnce();
+
+        // 切回 compact / wide 隐藏 badge 并保持 feedback 可见
+        ui.setErrorLayout('compact');
+        expect(ui.errorBadge.hidden).toBe(true);
+        expect(ui.feedback.dataset.errorLayout).toBe('compact');
+        expect(ui.feedback.hidden).toBe(false);
+        ui.setErrorLayout('wide');
+        expect(ui.feedback.dataset.errorLayout).toBe('wide');
+        expect(ui.feedback.hidden).toBe(false);
+
+        // 在非 popover 态点击 badge 被忽略
+        click(ui.errorBadge, true);
+        expect(ui.feedback.hidden).toBe(false);
+
+        // setErrorLayout(null) 清除布局与 placement 属性
+        ui.feedback.dataset.placement = 'top';
+        ui.setErrorLayout(null);
+        expect(ui.feedback.dataset.errorLayout).toBeUndefined();
+        expect(ui.feedback.dataset.placement).toBeUndefined();
+
+        // 离开错误态重置 tinyPopoverOpen 与布局；dispose 移除 badge 与外部监听
+        ui.setErrorLayout('popover');
+        ui.update('loading', '重试中…');
+        expect(ui.errorBadge.hidden).toBe(true);
+        expect(ui.feedback.dataset.errorLayout).toBeUndefined();
+        ui.update('error', '再次失败');
+        ui.setErrorLayout('popover');
+        expect(ui.feedback.hidden).toBe(false);
+        ui.dispose();
+        expect(ui.errorBadge.isConnected).toBe(false);
+        click(ui.errorBadge, true);
+        firePointerDown(outside);
+
+        // 验证三级样式契约与无障碍守卫
+        expect(IMAGE_CONTROLS_CSS).toContain('[data-error-layout="compact"]');
+        expect(IMAGE_CONTROLS_CSS).toContain('[data-error-layout="popover"]');
+        expect(IMAGE_CONTROLS_CSS).toContain('[data-placement="bottom"]');
+        expect(IMAGE_CONTROLS_CSS).toContain('[data-placement="top"]');
+        expect(IMAGE_CONTROLS_CSS).toContain('[data-placement="right"]');
+        expect(IMAGE_CONTROLS_CSS).toContain('[data-placement="left"]');
+        expect(IMAGE_CONTROLS_CSS).toContain('.fr-image-error-badge');
+        expect(IMAGE_CONTROLS_CSS).toContain('.fr-image-error-badge[data-theme=dark]');
+        expect(IMAGE_CONTROLS_CSS).toContain('.fr-image-error-badge:not([data-theme=light])');
+        expect(IMAGE_CONTROLS_CSS).toContain('grid-column:1/-1;margin-left:0;justify-self:start;border-left:0;padding-left:0;');
+        expect(IMAGE_CONTROLS_CSS).toContain('background:color-mix(in srgb,var(--fr-image-danger) 12%,var(--fr-image-pill-bg));');
+    });
+
+    it('closed Shadow DOM 内点击 popover / 徽章不误收起，点击同根其他元素或宿主页外部均正确收起', () => {
+        const {document, window} = parseHTML('<html><body><div id="host"></div><button id="page">页面</button></body></html>');
+        vi.stubGlobal('document', document);
+        const host = document.getElementById('host')!;
+        const page = document.getElementById('page')!;
+        const shadow = host.attachShadow({mode: 'closed'});
+        const sibling = document.createElement('button');
+        const ui = createImageControls({onAction() {}, onPrepare() {}});
+        shadow.append(ui.element, ui.errorBadge, ui.feedback, sibling);
+        ui.update('error', '无法连接翻译服务', {serviceSettings: true});
+        ui.setErrorLayout('popover');
+        expect(ui.feedback.hidden).toBe(false);
+
+        // 模拟 closed shadow 下 document.pointerdown 的 composedPath 在 host 处被截断
+        const dispatchClosedPointerDown = (internalPath: EventTarget[], hitHost: boolean) => {
+            if (hitHost) {
+                const shadowEvent = new window.Event('pointerdown', {bubbles: true, cancelable: true});
+                Object.defineProperty(shadowEvent, 'composedPath', {value: () => [...internalPath, shadow, host, document.body]});
+                shadow.dispatchEvent(shadowEvent);
+            }
+            const docEvent = new window.Event('pointerdown', {bubbles: true, cancelable: true});
+            Object.defineProperty(docEvent, 'composedPath', {value: () => hitHost ? [host, document.body] : [page, document.body]});
+            document.dispatchEvent(docEvent);
+        };
+
+        // 点击 popover 或 badge 内部保持展开
+        dispatchClosedPointerDown([ui.button, ui.feedback], true);
+        expect(ui.feedback.hidden).toBe(false);
+        dispatchClosedPointerDown([ui.errorBadge], true);
+        expect(ui.feedback.hidden).toBe(false);
+
+        // 点击同一 shadow root 内其他控件收起
+        dispatchClosedPointerDown([sibling], true);
+        expect(ui.feedback.hidden).toBe(true);
+        expect(ui.errorBadge.getAttribute('aria-expanded')).toBe('false');
+
+        // 重新展开后点击宿主页外部也收起
+        const click = new window.Event('click', {bubbles: true});
+        Object.defineProperty(click, 'isTrusted', {value: true});
+        ui.errorBadge.dispatchEvent(click);
+        expect(ui.feedback.hidden).toBe(false);
+        dispatchClosedPointerDown([], false);
+        expect(ui.feedback.hidden).toBe(true);
+        ui.dispose();
     });
 });

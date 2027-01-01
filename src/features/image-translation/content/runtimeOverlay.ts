@@ -295,8 +295,51 @@ function placeLocalBitmap(
     return true;
 }
 
+export type SingleImageErrorLayout = 'wide' | 'compact' | 'popover';
+export interface ErrorPopoverPlacement {
+    placement: 'bottom' | 'top' | 'right' | 'left';
+    left: number;
+    top?: number;
+    bottom?: number;
+}
+
+export function resolveSingleImageErrorLayout(visibleWidth: number, visibleHeight: number): SingleImageErrorLayout {
+    if (visibleWidth < 220 || visibleHeight < 88) return 'popover';
+    if (visibleWidth < 380) return 'compact';
+    return 'wide';
+}
+
+export function computeErrorPopoverPlacement(
+    bounds: {left: number; top: number; right: number; bottom: number},
+    viewport: {width: number; height: number},
+    popoverSize: {width: number; height: number},
+): ErrorPopoverPlacement {
+    const gap = 8;
+    const margin = 8;
+    const clampX = (x: number) => Math.max(margin, Math.min(viewport.width - margin - popoverSize.width, x));
+    const clampY = (y: number) => Math.max(margin, Math.min(viewport.height - margin - popoverSize.height, y));
+    const centeredX = clampX((bounds.left + bounds.right - popoverSize.width) / 2);
+    const centeredY = clampY((bounds.top + bounds.bottom - popoverSize.height) / 2);
+    if (bounds.bottom + gap + popoverSize.height <= viewport.height - margin) {
+        return {placement: 'bottom', left: centeredX, top: bounds.bottom + gap};
+    }
+    if (bounds.top - gap - popoverSize.height >= margin) {
+        return {placement: 'top', left: centeredX, bottom: viewport.height - (bounds.top - gap)};
+    }
+    if (bounds.right + gap + popoverSize.width <= viewport.width - margin) {
+        return {placement: 'right', left: bounds.right + gap, top: centeredY};
+    }
+    if (bounds.left - gap - popoverSize.width >= margin) {
+        return {placement: 'left', left: bounds.left - gap - popoverSize.width, top: centeredY};
+    }
+    return {placement: 'bottom', left: centeredX, top: clampY(bounds.bottom + gap)};
+}
+
 export function hideImageOverlay(state: ImageTranslationState, keepLocal = false): void {
     updateImageStyle(state.overlay.style, 'display', 'none');
+    if (state.controls.feedback.parentElement !== state.overlay) {
+        updateImageStyle(state.controls.feedback.style, 'display', 'none');
+    }
     if (keepLocal) return;
     getOverlayHybridCompositor(state)?.setVisible(false);
     if (state.localBitmapHost && state.translatedImage) updateImageStyle(state.translatedImage.style, 'visibility', 'hidden');
@@ -449,10 +492,57 @@ function applyVisibleOverlayAndBitmap(
     updateImageStyle(controlStyle, 'left', `${(left - rect.left + 8) / hostScaleX}px`, 'important');
     updateImageStyle(controlStyle, 'bottom', `${(rect.bottom - bottom + 8) / hostScaleY}px`, 'important');
     const edgeFeedback = (state.manga && (state.phase === 'loading' || state.phase === 'error')) || feedback.dataset.warning === 'true';
-    updateImageStyle(feedbackStyle, 'left', `${(edgeFeedback ? left - rect.left + 8 : (left + right) / 2 - rect.left) / hostScaleX}px`);
-    updateImageStyle(feedbackStyle, 'top', `${(edgeFeedback ? top - rect.top + 8 : (top + bottom) / 2 - rect.top) / hostScaleY}px`);
-    updateImageStyle(feedbackStyle, 'max-height', `${Math.max(0, bottom - top - 16) / hostScaleY}px`);
-    updateImageStyle(feedbackStyle, 'max-width', `${Math.max(0, right - left - 16) / hostScaleX}px`);
+    const bottomFeedback = !state.manga && state.phase === 'error' && feedback.dataset.warning !== 'true';
+    if (bottomFeedback) {
+        const layout = resolveSingleImageErrorLayout(right - left, bottom - top);
+        state.controls.setErrorLayout(layout);
+        if (layout === 'popover') {
+            const root = runtimeStore.hooks.ensureImageOverlayRoot();
+            if (feedback.parentElement !== root) root.append(feedback);
+            updateImageStyle(feedbackStyle, 'display', '');
+            updateImageStyle(state.controls.errorBadge.style, 'left', `${(left - rect.left + 8) / hostScaleX}px`);
+            updateImageStyle(state.controls.errorBadge.style, 'bottom', `${(rect.bottom - bottom + 8) / hostScaleY}px`);
+            const hostLeft = hostRect?.left ?? 0, hostTop = hostRect?.top ?? 0;
+            const viewportW = (hostRect ? hostRect.width : window.innerWidth) / hostScaleX;
+            const viewportH = (hostRect ? hostRect.height : window.innerHeight) / hostScaleY;
+            const popoverW = Math.min(312, Math.max(200, viewportW - 16));
+            const popoverH = feedback.offsetHeight || 96;
+            const placed = computeErrorPopoverPlacement(
+                {
+                    left: (left - hostLeft) / hostScaleX,
+                    top: (top - hostTop) / hostScaleY,
+                    right: (right - hostLeft) / hostScaleX,
+                    bottom: (bottom - hostTop) / hostScaleY,
+                },
+                {width: viewportW, height: viewportH},
+                {width: popoverW, height: popoverH},
+            );
+            feedback.dataset.placement = placed.placement;
+            updateImageStyle(feedbackStyle, 'left', `${placed.left}px`);
+            updateImageStyle(feedbackStyle, 'top', placed.top !== undefined ? `${placed.top}px` : '');
+            updateImageStyle(feedbackStyle, 'bottom', placed.bottom !== undefined ? `${placed.bottom}px` : '');
+            updateImageStyle(feedbackStyle, 'max-width', `${popoverW}px`);
+            updateImageStyle(feedbackStyle, 'max-height', `${Math.max(0, viewportH - 16)}px`);
+        } else {
+            if (feedback.parentElement !== state.overlay) state.overlay.insertBefore(feedback, state.controls.element);
+            updateImageStyle(feedbackStyle, 'display', '');
+            delete feedback.dataset.placement;
+            updateImageStyle(feedbackStyle, 'left', `${((left + right) / 2 - rect.left) / hostScaleX}px`);
+            updateImageStyle(feedbackStyle, 'top', '');
+            updateImageStyle(feedbackStyle, 'bottom', `${(rect.bottom - bottom + 10) / hostScaleY}px`);
+            updateImageStyle(feedbackStyle, 'max-height', `${Math.max(0, bottom - top - 16) / hostScaleY}px`);
+            updateImageStyle(feedbackStyle, 'max-width', `${Math.max(0, right - left - 16) / hostScaleX}px`);
+        }
+    } else {
+        state.controls.setErrorLayout(null);
+        if (feedback.parentElement !== state.overlay) state.overlay.insertBefore(feedback, state.controls.element);
+        updateImageStyle(feedbackStyle, 'display', '');
+        updateImageStyle(feedbackStyle, 'left', `${(edgeFeedback ? left - rect.left + 8 : (left + right) / 2 - rect.left) / hostScaleX}px`);
+        updateImageStyle(feedbackStyle, 'top', `${(edgeFeedback ? top - rect.top + 8 : (top + bottom) / 2 - rect.top) / hostScaleY}px`);
+        updateImageStyle(feedbackStyle, 'bottom', '');
+        updateImageStyle(feedbackStyle, 'max-height', `${Math.max(0, bottom - top - 16) / hostScaleY}px`);
+        updateImageStyle(feedbackStyle, 'max-width', `${Math.max(0, right - left - 16) / hostScaleX}px`);
+    }
     const compositor = state.phase === 'translated' ? getOverlayHybridCompositor(state) : undefined;
     if (compositor) {
         const peeking = (state.manga && (runtimeStore.mangaPeekingOriginal || state.mangaOriginalShown))
@@ -560,6 +650,7 @@ export function updateOverlayPosition(state: ImageTranslationState, scrollOnly =
     if (state.controls.reader.dataset.theme !== theme) state.controls.reader.dataset.theme = theme;
     if (state.controls.element.dataset.theme !== theme) state.controls.element.dataset.theme = theme;
     if (state.controls.feedback.dataset.theme !== theme) state.controls.feedback.dataset.theme = theme;
+    if (state.controls.errorBadge.dataset.theme !== theme) state.controls.errorBadge.dataset.theme = theme;
     runtimeStore.hooks.syncImageSource(state);
     if (!presentationMatchesSource(state.image, state.presentation)) runtimeStore.hooks.invalidateSource(state);
     if (state.hoverEntry && state.phase === 'idle' && !isImageHoverEligible(state.image)) {runtimeStore.hooks.removeState(state); return;}

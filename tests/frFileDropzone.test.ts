@@ -113,6 +113,10 @@ describe('src/ui/components/FrFileDropzone.vue', () => {
       dispatchKey(zone, ' ');
       expect(clickSpy).toHaveBeenCalledTimes(3);
 
+      // Synthetic clicks on the hidden file input must not bubble back into openPicker()
+      input.dispatchEvent(new domWindow.Event('click', { bubbles: true }));
+      expect(clickSpy).toHaveBeenCalledTimes(3);
+
       // Drag enter with accepted MIME shows beam & accept label
       dispatchDrag(zone, 'dragenter', {
         items: [{ kind: 'file', type: 'application/json' }],

@@ -69,7 +69,7 @@
           aria-haspopup="dialog"
           @click="openModifiedSettingsSummary"
         >
-          <UiIcon name="sliders" :size="14" />
+          <UiIcon name="sliders" :size="16" />
           <span>{{ t('settingsUx.modified.button') }}</span>
           <span class="modified-summary-badge" data-testid="modified-settings-badge">{{ modifiedSettingsCount }}</span>
         </button>

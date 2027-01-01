@@ -9,7 +9,7 @@ import {compressMangaPage, createMangaLightCache, type MangaCompressedPage} from
 import {encodeImageCanvas} from '../core/imageEncoding';
 import {composeMangaPage} from './mangaCompositor';
 import {createImageControls} from './controls';
-import {imageLocalFailureMessage, imageTranslationFailureCode} from '../failure';
+import {resolveImageErrorPresentation} from './errorPresentation';
 import type {ImageViewport} from '@/src/shared/image/types';
 import {
     anchorElement,
@@ -106,6 +106,10 @@ function showCanvasFailure<T extends object>(
     clearLoading(state);
     const recovery = runtime.ports.recovery;
     if (!recovery) return;
+    const resolved = resolveImageErrorPresentation(error, {
+        online: typeof navigator === 'undefined' ? undefined : navigator.onLine,
+    });
+    if (resolved.kind === 'no-text') return;
     const current = () => !runtime.disposed && state.showing && runtime.states.get(canvas) === state
         && anchorElement(runtime, canvas).isConnected && runtime.ports.enabled() && resolveCanvasIdentity(runtime, canvas) === state.identity;
     const retry = () => {if (current() && recovery.retry(canvas)) controls.button.disabled = true;};
@@ -120,15 +124,19 @@ function showCanvasFailure<T extends object>(
             }).catch((cause) => {
                 if (current() && state.recovery === controls) {
                     controls.update('error', '无法打开设置，请从扩展菜单打开设置后重试',
-                        {quiet: true, errorDetails: cause instanceof Error ? cause.message : String(cause)});
+                        {quiet: true, primaryAction: 'retry', errorDetails: cause instanceof Error ? cause.message : String(cause)});
                     updateMangaCanvasLayouts(runtime);
                 }
             });
         },
     });
-    const message = error instanceof Error ? error.message : String(error), local = imageTranslationFailureCode(error);
-    controls.update('error', local ? imageLocalFailureMessage(local) : `图片翻译失败：${message}`,
-        {quiet: true, modelSettings: !!local, serviceSettings: true, errorDetails: message});
+    controls.update('error', resolved.message, {
+        quiet: true,
+        modelSettings: Boolean(resolved.localFailure),
+        serviceSettings: resolved.showServiceSettings,
+        primaryAction: resolved.primaryAction,
+        errorDetails: resolved.errorDetails,
+    });
     syncFeedbackTheme(runtime, controls.feedback);
     ensureCanvasShadowRoot(runtime).append(controls.feedback);
     updateMangaCanvasLayouts(runtime);

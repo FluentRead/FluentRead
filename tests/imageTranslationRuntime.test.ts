@@ -301,7 +301,8 @@ describe('图片翻译前台交互与生命周期', () => {
         if(action==='revision'){
             expect(env.roots[0].querySelector('[role="status"]')!.textContent).toBe('翻译设置已更改，请重试');
             expect(env.button().closest('.fr-image-more')).toBeNull();
-            expect(env.roots[0].querySelector('.fr-image-service-settings')!.closest('.fr-image-more')).not.toBeNull();
+            expect(env.button().dataset.primary).toBe('true');
+            expect(env.roots[0].querySelector<HTMLButtonElement>('.fr-image-service-settings')!.hidden).toBe(true);
         }
     });
     it.each([['ordinary','ready'],['ordinary','absent'],['ordinary','error'],['global','ready'],['global','absent'],['global','error']] as const)('缺CTD探测期间关闭%s后迟到%s不启动或重显普通图结果',async(mode,reply)=>{
@@ -857,7 +858,7 @@ describe('图片翻译前台交互与生命周期', () => {
         client.translate.mockRejectedValueOnce(createImageTranslationFailure('图片第 2 段文字翻译失败：旧文案',{errorCode:'language'}));
         const env=setup();env.hover();env.click();await flush();
         const feedback = env.roots[0].querySelector<HTMLElement>('.fr-image-feedback')!;
-        expect(feedback.querySelector('[role=status]')!.textContent).toContain('图片文字已识别');
+        expect(feedback.querySelector('[role=status]')!.textContent).toBe('本地模型不支持此语言方向');
         expect(feedback.querySelector('[role=status]')!.textContent).not.toContain('第 2 段');
         env.dispatch(feedback.querySelector('.fr-image-model-settings')!,'click');await flush();
         expect(client.settings).toHaveBeenLastCalledWith({type:'openOptionsPage',section:'settings-services',service:'localTranslation'});
@@ -1469,7 +1470,8 @@ describe('图片翻译前台交互与生命周期', () => {
         client.translate.mockRejectedValueOnce(new Error('服务临时不可用'));
         const env = setup(); env.hover(); env.click(); await flush(); vi.advanceTimersByTime(4000);
         expect(env.button().dataset.phase).toBe('error');
-        expect(env.roots[0].querySelector('[role="status"]')!.textContent).toContain('服务临时不可用');
+        expect(env.roots[0].querySelector('[role="status"]')!.textContent).toBe('服务暂时无法完成翻译');
+        expect(env.roots[0].querySelector('.fr-image-error-details p')!.textContent).toContain('服务临时不可用');
         env.click(); await flush(); expect(env.button().dataset.phase).toBe('translated');
         env.click(); client.translate.mockRejectedValueOnce(new Error('请求失败')); settings.useCache = false;
         env.click(); await flush(); env.dispatch(env.image, 'pointerout'); vi.advanceTimersByTime(200);
@@ -1559,7 +1561,8 @@ describe('图片翻译前台交互与生命周期', () => {
         env.click(); await flush();
         expect(prepare.hidden).toBe(true);
         expect(env.button().textContent).toBe('重试');
-        expect(env.roots[0].querySelector('[role="status"]')!.textContent).toContain('翻译服务暂不可用');
+        expect(env.roots[0].querySelector('[role="status"]')!.textContent).toBe('服务暂时无法完成翻译');
+        expect(env.roots[0].querySelector('.fr-image-error-details p')!.textContent).toContain('翻译服务暂不可用');
         env.click(); await flush();
         expect(client.prepare).not.toHaveBeenCalled();
         expect(env.button().dataset.phase).toBe('translated');
@@ -4637,8 +4640,8 @@ describe('Group E 性能与运行时卫生回归', () => {
         }
     });
 
-    it('错误 CTA 层级：设置变更与瞬态超时/网络错误优先突出“重试”，服务/鉴权失败保持“切换图片翻译服务”为主操作', async () => {
-        // 1. 在途配置变更（watcher 路径与 post-await 路径）：主操作为“重试”，“切换图片翻译服务”保留在更多操作，无冗余 errorDetails
+    it('错误 CTA 层级：设置变更与瞬态超时/网络错误优先突出“重试”，服务/鉴权失败保持“切换服务”为主操作', async () => {
+        // 1. 在途配置变更（watcher 路径与 post-await 路径）：主操作为“重试”，隐藏无关“切换服务”，无冗余 errorDetails
         const pendingWatch = deferred<typeof result>();
         client.translate.mockReturnValueOnce(pendingWatch.promise);
         const env = setup();
@@ -4650,8 +4653,8 @@ describe('Group E 性能与运行时卫生回归', () => {
         const feedback = env.roots[0].querySelector<HTMLElement>('.fr-image-feedback')!;
         expect(feedback.querySelector('[role="status"]')!.textContent).toBe('翻译设置已更改，请重试');
         expect(env.button().closest('.fr-image-more')).toBeNull();
-        expect(feedback.querySelector<HTMLButtonElement>('.fr-image-service-settings')!.hidden).toBe(false);
-        expect(feedback.querySelector('.fr-image-service-settings')!.closest('.fr-image-more')).not.toBeNull();
+        expect(env.button().dataset.primary).toBe('true');
+        expect(feedback.querySelector<HTMLButtonElement>('.fr-image-service-settings')!.hidden).toBe(true);
         expect(feedback.querySelector<HTMLDetailsElement>('.fr-image-error-details')!.hidden).toBe(true);
 
         // post-await configurationIdentity 变化路径同样走一致的 settings-changed 语义
@@ -4664,24 +4667,31 @@ describe('Group E 性能与运行时卫生回归', () => {
         await flush();
         expect(feedback.querySelector('[role="status"]')!.textContent).toBe('翻译设置已更改，请重试');
         expect(env.button().closest('.fr-image-more')).toBeNull();
-        expect(feedback.querySelector('.fr-image-service-settings')!.closest('.fr-image-more')).not.toBeNull();
+        expect(env.button().dataset.primary).toBe('true');
+        expect(feedback.querySelector<HTMLButtonElement>('.fr-image-service-settings')!.hidden).toBe(true);
         expect(feedback.querySelector<HTMLDetailsElement>('.fr-image-error-details')!.hidden).toBe(true);
 
-        // 2. 瞬态网络/超时失败优先突出“重试”
+        // 2. 瞬态网络/超时失败优先突出“重试”，次要平铺“切换服务”
         client.translate.mockRejectedValueOnce(new Error('Failed to fetch'));
         env.click();
         await flush();
         expect(env.button().dataset.phase).toBe('error');
+        expect(env.button().dataset.primary).toBe('true');
         expect(env.button().closest('.fr-image-more')).toBeNull();
-        expect(feedback.querySelector('.fr-image-service-settings')!.closest('.fr-image-more')).not.toBeNull();
+        const serviceBtn = feedback.querySelector<HTMLButtonElement>('.fr-image-service-settings')!;
+        expect(serviceBtn.hidden).toBe(false);
+        expect(serviceBtn.dataset.primary).toBeUndefined();
+        expect(feedback.querySelector<HTMLDetailsElement>('.fr-image-more')!.hidden).toBe(true);
 
-        // 3. 真实服务/鉴权失败继续以“切换图片翻译服务”为主操作，“重试”收进更多操作
+        // 3. 真实服务/鉴权失败以“切换服务”为主操作，次要平铺“重试”
         client.translate.mockRejectedValueOnce(new Error('401 unauthorized invalid api key'));
         env.click();
         await flush();
         expect(env.button().dataset.phase).toBe('error');
-        expect(feedback.querySelector('.fr-image-service-settings')!.closest('.fr-image-more')).toBeNull();
-        expect(env.button().closest('.fr-image-more')).not.toBeNull();
+        expect(serviceBtn.hidden).toBe(false);
+        expect(serviceBtn.dataset.primary).toBe('true');
+        expect(env.button().dataset.primary).toBeUndefined();
+        expect(feedback.querySelector<HTMLDetailsElement>('.fr-image-more')!.hidden).toBe(true);
     });
 
     it('切换 OCR 引擎、模型视觉覆盖或隐私保护开关立即失效缓存，修改无关模型 thinking 不误判配置变化', async () => {

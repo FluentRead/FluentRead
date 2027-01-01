@@ -420,7 +420,7 @@ describe('公开可读漫画画布的任务与显示所有权', () => {
         const retry=feedback.querySelector<HTMLButtonElement>('.fluent-read-image-translation-button')!;
         const click=(target:Element,trusted=true)=>{const event=new f.window.Event('click',{bubbles:true});Object.defineProperty(event,'isTrusted',{value:trusted});target.dispatchEvent(event);};
         expect(feedback.hidden).toBe(false);expect(feedback.style.left).toBe('108px');expect(feedback.style.top).toBe('58px');
-        expect(feedback.textContent).toContain('本地化:图片文字已识别');expect(feedback.querySelector('.fr-image-error-details')!.textContent).toContain('provider detail');
+        expect(feedback.textContent).toContain('本地化:本地模型不支持此语言方向');expect(feedback.querySelector('.fr-image-error-details')!.textContent).toContain('provider detail');
         click(retry,false);expect(recovery.retry).not.toHaveBeenCalled();click(retry);expect(recovery.retry).toHaveBeenCalledWith(f.canvas);expect(retry.disabled).toBe(false);
         recovery.retry.mockReturnValue(true);click(retry);expect(retry.disabled).toBe(true);
         click(feedback.querySelector('.fr-image-model-settings')!);await flush();expect(recovery.openSettings).toHaveBeenCalledWith('settings-services');
@@ -430,6 +430,29 @@ describe('公开可读漫画画布的任务与显示所有权', () => {
         expect(root.querySelector('.fr-image-feedback')).toBeNull();expect(f.ports.translate).toHaveBeenCalledOnce();
         await f.runtime.translate(f.canvas);expect(f.ports.translate).toHaveBeenCalledTimes(2);expect(f.runtime.failed(f.canvas)).toBe(false);
         expect(root.querySelectorAll('style')).toHaveLength(1);f.runtime.refreshLanguage();f.runtime.dispose();
+    });
+    it('漫画画布收到无文字错误时不挂载错误恢复卡片', async () => {
+        const prevNav=globalThis.navigator;vi.stubGlobal('navigator',undefined);
+        const f=fixture({retry:vi.fn(()=>false),openSettings:async()=>{}});
+        try {
+            f.ports.translate.mockRejectedValueOnce(new Error('没有识别到图片文字'));
+            await expect(f.runtime.translate(f.canvas)).rejects.toThrow('没有识别到图片文字');
+            expect(f.roots).toHaveLength(0);
+        } finally {
+            vi.stubGlobal('navigator',prevNav);
+            f.runtime.dispose();
+        }
+    });
+    it('翻译请求返回前画布运行时已释放时丢弃迟到结果', async () => {
+        const pending=deferred<typeof result>();
+        const f=fixture();
+        f.ports.translate.mockReturnValueOnce(pending.promise);
+        const task=f.runtime.translate(f.canvas);
+        await vi.waitFor(()=>expect(f.ports.translate).toHaveBeenCalledOnce());
+        f.runtime.dispose();
+        pending.resolve(result);
+        await expect(task).resolves.toBeUndefined();
+        expect(f.document.querySelectorAll('canvas[data-fluent-read-manga-overlay="true"]')).toHaveLength(0);
     });
     it('共享错误恢复跟随可见裁切，离屏、隐藏和宿主遮挡时撤下，不能把自己当作宿主遮挡', async () => {
         const f=fixture({retry:vi.fn(()=>false),openSettings:async()=>{}});f.ports.translate.mockRejectedValueOnce('offline');

@@ -531,7 +531,7 @@
 <script lang="ts" setup>
 import UiTooltip, {type UiTooltipInstance} from '@/src/ui/components/UiTooltip.vue';
 import FrBorderBeam from '@/src/ui/components/FrBorderBeam.vue';
-import {isReducedMotionActive} from '@/src/ui/motion';
+import {createMagicSpotlightController, isReducedMotionActive, type MagicSpotlightController} from '@/src/ui/motion';
 import PopupLanguageSelect from './PopupLanguageSelect.vue';
 import {diagnoseFailure, normalizeDiagnostic, type Diagnostic, type DiagnosticAction} from '@/src/services/diagnostics';
 import {normalizeTranslationToolbarStatus, type TranslationToolbarStatus} from '@/src/features/full-page-translation/toolbarStatus';
@@ -1232,10 +1232,7 @@ const languageSwapContext = useSettingsActionContext(() => popupContext.active.v
 const popupShellRef = shallowRef<HTMLElement | null>(null);
 const isSwapping = ref(false);
 let swapTimer: ReturnType<typeof setTimeout> | undefined;
-let spotlightFrameId: number | null = null;
-let spotlightTarget: HTMLElement | null = null;
-let spotlightPendingX = 0;
-let spotlightPendingY = 0;
+const spotlightControllers = new Map<HTMLElement, MagicSpotlightController>();
 
 function clearSwapTimer(): void {
   if (swapTimer !== undefined) {
@@ -1257,53 +1254,40 @@ function triggerSwapAnimation(): void {
   }, 220);
 }
 
-function clearSpotlight(): void {
-  if (spotlightFrameId !== null && typeof cancelAnimationFrame === 'function') {
-    cancelAnimationFrame(spotlightFrameId);
-    spotlightFrameId = null;
+function syncSpotlightControllers(): void {
+  const root = popupShellRef.value;
+  const cards = new Set<HTMLElement>(
+    root && typeof root.querySelectorAll === 'function'
+      ? Array.from(root.querySelectorAll<HTMLElement>('.fr-magic-card'))
+      : [],
+  );
+  for (const [el, controller] of spotlightControllers) {
+    if (!cards.has(el)) {
+      controller.dispose();
+      spotlightControllers.delete(el);
+    }
   }
-  spotlightTarget?.removeAttribute('data-spot-active');
-  spotlightTarget = null;
+  for (const el of cards) {
+    if (!spotlightControllers.has(el)) {
+      spotlightControllers.set(el, createMagicSpotlightController(el));
+    }
+  }
 }
 
-function flushSpotlight(): void {
-  spotlightFrameId = null;
-  const el = spotlightTarget;
-  if (!el) return;
-  const rect = el.getBoundingClientRect();
-  el.style.setProperty('--fr-spot-x', `${Math.round(spotlightPendingX - rect.left)}px`);
-  el.style.setProperty('--fr-spot-y', `${Math.round(spotlightPendingY - rect.top)}px`);
-  el.setAttribute('data-spot-active', 'true');
+function disposeSpotlightControllers(): void {
+  for (const controller of spotlightControllers.values()) {
+    controller.dispose();
+  }
+  spotlightControllers.clear();
 }
 
-function isCoarsePointerDevice(): boolean {
-  return typeof window !== 'undefined'
-    && typeof window.matchMedia === 'function'
-    && window.matchMedia('(any-pointer: coarse)')?.matches === true;
-}
-
-function handleShellPointerMove(event: PointerEvent): void {
-  if (isCoarsePointerDevice()) return;
-  const target = event.target as Element | null;
-  const card = target?.closest?.('.fr-magic-card') as HTMLElement | null;
-  if (!card || config.value.animations === false || isReducedMotionActive(card)) {
-    clearSpotlight();
-    return;
-  }
-  if (spotlightTarget && spotlightTarget !== card) {
-    spotlightTarget.removeAttribute('data-spot-active');
-  }
-  spotlightTarget = card;
-  spotlightPendingX = event.clientX;
-  spotlightPendingY = event.clientY;
-  if (typeof requestAnimationFrame !== 'function') {
-    flushSpotlight();
-    return;
-  }
-  if (spotlightFrameId === null) {
-    spotlightFrameId = requestAnimationFrame(flushSpotlight);
-  }
-}
+watch(
+  [popupShellRef, visiblePopupModuleOrder, visiblePopupQuickFeatureIds, hydrated, showLanguageOnboarding],
+  () => {
+    syncSpotlightControllers();
+  },
+  {flush: 'post'},
+);
 
 const languageSwapButton = computed(() => {
   const current = languageSwapContext.capture();
@@ -1692,8 +1676,7 @@ function cancelBrandIconsPrefetch(): void {
   brandIconsIdleHandle = undefined;
 }
 onMounted(() => {
-  popupShellRef.value?.addEventListener('pointermove', handleShellPointerMove, {passive: true});
-  popupShellRef.value?.addEventListener('pointerleave', clearSpotlight, {passive: true});
+  syncSpotlightControllers();
   browser.runtime.onMessage.addListener(handlePageResultMessage);
   document.addEventListener('keydown', handlePopupKeydown);
   browser.tabs.onUpdated.addListener(handleTabUpdated);
@@ -1718,9 +1701,7 @@ onMounted(() => {
   }
 });
 onUnmounted(() => {
-  popupShellRef.value?.removeEventListener('pointermove', handleShellPointerMove);
-  popupShellRef.value?.removeEventListener('pointerleave', clearSpotlight);
-  clearSpotlight();
+  disposeSpotlightControllers();
   clearSwapTimer();
   isSwapping.value = false;
   cancelBrandIconsPrefetch();

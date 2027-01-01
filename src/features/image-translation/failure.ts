@@ -31,11 +31,11 @@ export function imageTranslationFailureResponse(error: unknown) {
 
 export function imageLocalFailureMessage(code: ImageLocalFailure): string {
     switch (code) {
-        case 'language': return '图片文字已识别，但当前本地模型无法翻译这个语言方向。短词或混合语言也可能影响自动检测。请确认原语言和目标语言，选择支持该方向的本地模型，或切换图片翻译服务。';
-        case 'notDownloaded': case 'removed': return '图片文字已识别，但所选本地翻译模型尚未准备好。请在翻译服务设置中完成模型下载，或切换图片翻译服务，再回来重试。';
-        case 'browser': return '图片文字已识别，但当前浏览器无法运行所选本地模型。请改用轻量本地模型或其他图片翻译服务，再回来重试。';
-        case 'timeout': return '图片文字已识别，但本地模型翻译超时。请关闭占用内存的页面后重试，或改用轻量模型、其他图片翻译服务。';
-        case 'repetition': return '图片文字已识别，但本地模型未生成完整可靠的译文。请尝试其他本地模型或图片翻译服务，再回来重试。';
-        case 'failed': return '图片文字已识别，但本地模型翻译失败。请检查模型是否下载完成，尝试其他本地模型或图片翻译服务，再回来重试。';
+        case 'language': return '本地模型不支持此语言方向';
+        case 'notDownloaded': case 'removed': return '本地翻译模型尚未准备好';
+        case 'browser': return '当前浏览器不支持本地模型';
+        case 'timeout': return '本地模型翻译超时';
+        case 'repetition': return '本地模型输出异常';
+        case 'failed': return '本地模型翻译失败';
     }
 }

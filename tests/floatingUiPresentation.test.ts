@@ -51,8 +51,9 @@ describe('低干扰悬浮 UI', () => {
 
     const imageControlsCss = source('src/features/image-translation/ui/image-controls.css');
     expect(imageControlsCss).toContain('--fr-image-on-brand:#14171c;');
-    expect(imageControlsCss).toContain('.fr-image-feedback[data-theme=dark][data-phase=error] .fr-image-actions > button {color:var(--fr-image-on-brand);}');
-    expect(imageControlsCss).toContain('.fr-image-feedback:not([data-theme=light])[data-phase=error] .fr-image-actions > button {color:var(--fr-image-on-brand);}');
+    expect(imageControlsCss).toContain('--fr-image-cta-ink:#ffffff;');
+    expect(imageControlsCss).toContain('.fr-image-feedback[data-theme=dark][data-phase=error] .fr-image-actions > button[data-primary=true] {color:var(--fr-image-cta-ink);}');
+    expect(imageControlsCss).toContain('.fr-image-feedback:not([data-theme=light])[data-phase=error] .fr-image-actions > button[data-primary=true] {color:var(--fr-image-cta-ink);}');
   });
 
   it('进度面板使用半透明背景，并由活动请求而非离屏候选决定显隐', () => {

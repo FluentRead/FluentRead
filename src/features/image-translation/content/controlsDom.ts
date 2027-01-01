@@ -7,6 +7,7 @@
 import {normalizeImageProgress} from '../progress';
 
 export type ImageControlPhase = 'idle' | 'loading' | 'translated' | 'error';
+export type ImageErrorLayout = 'wide' | 'compact' | 'popover';
 export type ImageSettingsSection = 'settings-services' | 'settings-image-translation';
 
 export interface ImageControlsActions {
@@ -19,6 +20,7 @@ export interface ImageControlsActions {
     onDismiss?(): void;
     onInspect?(): void;
     onSettings?(section: ImageSettingsSection): void;
+    onLayoutChange?(): void;
     translate?(source: string): string;
     onWarning?(event: MouseEvent): boolean | void;
 }
@@ -35,7 +37,7 @@ export interface ImageControlsUpdateOptions {
     queued?: boolean;
     modelSettings?: boolean;
     serviceSettings?: boolean;
-    preferRetry?: boolean;
+    primaryAction?: 'retry' | 'service' | 'model' | 'prepare';
     errorDetails?: string;
     retainedReading?: boolean;
     mangaActions?: boolean;
@@ -48,7 +50,6 @@ export interface ImageControlsUpdateOptions {
 export interface ControlsDomRefs {
     element: HTMLDivElement;
     feedback: HTMLDivElement;
-    heading: HTMLElement;
     status: HTMLDivElement;
     spinner: HTMLSpanElement;
     statusText: HTMLSpanElement;
@@ -68,6 +69,7 @@ export interface ControlsDomRefs {
     errorText: HTMLParagraphElement;
     inspect: HTMLButtonElement;
     dismiss: HTMLButtonElement;
+    errorBadge: HTMLButtonElement;
     retranslate: HTMLButtonElement;
     partialFailure: HTMLButtonElement;
     exportImage: HTMLButtonElement;
@@ -94,6 +96,8 @@ export interface ControlsRuntimeState {
     peekTimer: ReturnType<typeof setTimeout> | null;
     copyFeedback: 'idle' | 'copied' | 'failed';
     copyTimer: ReturnType<typeof setTimeout> | null;
+    errorLayout: ImageErrorLayout | null;
+    tinyPopoverOpen: boolean;
 }
 
 export const ISOLATED_CONTROL_EVENTS = [
@@ -134,8 +138,6 @@ export function createControlsDom(): ControlsDomRefs {
     element.className = 'fr-image-controls';
     const feedback = document.createElement('div');
     feedback.className = 'fr-image-feedback';
-    const heading = document.createElement('strong');
-    heading.className = 'fr-image-feedback-title';
     const status = document.createElement('div');
     status.className = 'fr-image-status';
     status.setAttribute('role', 'status');
@@ -174,6 +176,10 @@ export function createControlsDom(): ControlsDomRefs {
     inspect.setAttribute('aria-label', '查看完整译文');
     inspect.setAttribute('aria-expanded', 'false');
     const dismiss = createControlButton('fr-image-dismiss', '关闭');
+    const errorBadge = createControlButton('fr-image-error-badge');
+    errorBadge.hidden = true;
+    errorBadge.setAttribute('aria-haspopup', 'dialog');
+    errorBadge.setAttribute('aria-expanded', 'false');
     const retranslate = createControlButton('fr-image-retranslate');
     retranslate.hidden = true;
     const partialFailure = createControlButton('fr-image-partial-failure');
@@ -184,10 +190,10 @@ export function createControlsDom(): ControlsDomRefs {
     copyImage.hidden = true;
     const actionButtons = [button, prepare, inspect, dismiss, modelSettings, serviceSettings];
     return {
-        element, feedback, heading, status, spinner, statusText, warningButton,
+        element, feedback, status, spinner, statusText, warningButton,
         progressBar, progressFill, row, more, moreSummary, moreActions, button,
         prepare, modelSettings, serviceSettings, errorDetails, errorSummary,
-        errorText, inspect, dismiss, retranslate, partialFailure, exportImage, copyImage, actionButtons,
+        errorText, inspect, dismiss, errorBadge, retranslate, partialFailure, exportImage, copyImage, actionButtons,
     };
 }
 
@@ -198,12 +204,19 @@ export function refreshControlsLanguage(
     refreshReaderLanguage: () => void,
 ): void {
     const brand = localize('流畅阅读');
-    dom.heading.textContent = `${brand} · ${localize('图片翻译')}`;
     dom.prepare.textContent = localize('下载语言包并翻译');
-    dom.modelSettings.textContent = localize('调整本地模型');
-    dom.serviceSettings.textContent = localize('切换图片翻译服务');
-    dom.errorSummary.textContent = localize('查看错误详情');
+    dom.modelSettings.textContent = localize('调整模型');
+    dom.modelSettings.title = localize('调整本地模型');
+    dom.modelSettings.setAttribute('aria-label', dom.modelSettings.title);
+    dom.serviceSettings.textContent = localize('切换服务');
+    dom.serviceSettings.title = localize('切换图片翻译服务');
+    dom.serviceSettings.setAttribute('aria-label', dom.serviceSettings.title);
+    dom.errorSummary.textContent = localize('详情');
+    dom.errorSummary.title = localize('查看错误详情');
+    dom.errorSummary.setAttribute('aria-label', dom.errorSummary.title);
     dom.moreSummary.textContent = localize('更多操作');
+    dom.moreSummary.title = localize('更多操作');
+    dom.moreSummary.setAttribute('aria-label', dom.moreSummary.title);
     dom.inspect.textContent = localize('文字');
     dom.inspect.title = localize('查看完整译文');
     dom.inspect.setAttribute('aria-label', dom.inspect.title);
@@ -244,7 +257,11 @@ export function refreshControlsLanguage(
     dom.copyImage.setAttribute('aria-label', dom.copyImage.title);
     dom.copyImage.dataset.copyState = state.copyFeedback;
     const localizedMessage = localize(state.sourceMessage);
+    const badgeTitle = `${brand} · ${localizedMessage}`;
+    dom.errorBadge.title = badgeTitle;
+    dom.errorBadge.setAttribute('aria-label', badgeTitle);
     dom.warningButton.textContent = manga ? localize('未绘制') : originalRetained ? dom.inspect.textContent : '!';
+    dom.warningButton.dataset.warningKind = originalRetained ? 'text' : 'alert';
     dom.warningButton.title = manga || state.sourceMessage === '部分译文未绘制，请查看图片文字'
         ? localizedMessage : `${localizedMessage} · ${localize('查看图片文字')}`;
     dom.warningButton.setAttribute('aria-label', dom.warningButton.title);
@@ -279,29 +296,39 @@ function layoutControlsActions(
     dom.copyImage.hidden = !showExport;
     if (dom.retranslate.hidden) dom.retranslate.remove();
     if (dom.partialFailure.hidden) dom.partialFailure.remove();
+    for (const control of dom.actionButtons) {
+        delete control.dataset.primary;
+    }
     if (next === 'error') {
         dom.exportImage.remove();
         dom.copyImage.remove();
-        const primary = !dom.prepare.hidden
-            ? dom.prepare
-            : !dom.modelSettings.hidden
-                ? dom.modelSettings
-                : options.preferRetry === true
-                    ? dom.button
-                    : !dom.serviceSettings.hidden
-                        ? dom.serviceSettings
-                        : dom.button;
-        for (const control of dom.actionButtons) {
-            const owner = control === primary || (control === dom.inspect && readable) ? dom.row : dom.moreActions;
-            if (control.parentElement !== owner) owner.append(control);
-        }
-        dom.more.hidden = !dom.actionButtons.some((control) => control !== primary && !control.hidden);
+        dom.more.hidden = true;
         dom.more.open = false;
-        dom.row.insertBefore(primary, dom.more);
-        if (readable) dom.row.insertBefore(dom.inspect, dom.more);
+        if (dom.dismiss.parentElement !== dom.feedback) dom.feedback.insertBefore(dom.dismiss, dom.progressBar);
+        const requestedPrimary = options.primaryAction === 'prepare' ? dom.prepare
+            : options.primaryAction === 'model' ? dom.modelSettings
+            : options.primaryAction === 'service' ? dom.serviceSettings
+            : options.primaryAction === 'retry' ? dom.button
+            : undefined;
+        const primary = requestedPrimary && !requestedPrimary.hidden
+            ? requestedPrimary
+            : !dom.prepare.hidden ? dom.prepare
+            : !dom.modelSettings.hidden ? dom.modelSettings
+            : !dom.serviceSettings.hidden ? dom.serviceSettings
+            : dom.button;
+        primary.dataset.primary = 'true';
+        const ordered: HTMLButtonElement[] = [primary];
+        if (readable && !ordered.includes(dom.inspect)) ordered.push(dom.inspect);
+        for (const control of [dom.button, dom.serviceSettings, dom.modelSettings, dom.prepare, dom.inspect]) {
+            if (!ordered.includes(control)) ordered.push(control);
+        }
+        for (const control of ordered) {
+            dom.row.insertBefore(control, dom.more);
+        }
     } else {
         const expectedFirst = dom.partialFailure.hidden ? dom.button : dom.partialFailure;
-        if (dom.actionButtons.some((control) => control.parentElement !== dom.row) || dom.row.firstElementChild !== expectedFirst) {
+        const dismissDetached = dom.dismiss.parentElement !== dom.row;
+        if (dismissDetached || dom.actionButtons.some((control) => control.parentElement !== dom.row) || dom.row.firstElementChild !== expectedFirst) {
             for (const control of dom.actionButtons) dom.row.insertBefore(control, dom.more);
         }
         if (!dom.retranslate.hidden && dom.retranslate.nextElementSibling !== dom.more) {
@@ -358,7 +385,6 @@ export function applyControlsUpdate(
     dom.feedback.dataset.queued = String(next === 'loading' && options.queued === true);
     dom.feedback.dataset.warning = String(next === 'translated' && options.warning === true);
     dom.feedback.dataset.warningAction = String(options.warningAction === true);
-    dom.heading.hidden = next !== 'error' || options.quiet === true;
     dom.feedback.dataset.preparation = String(next === 'error' && options.prepare === true);
     dom.element.dataset.preparation = dom.feedback.dataset.preparation;
     // 加载旋转属于任务状态反馈，独立于装饰动效开关；系统减少动态效果偏好由 CSS 保留。

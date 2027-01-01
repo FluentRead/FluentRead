@@ -430,17 +430,23 @@ footer > button { justify-self: end; }
   border: 1px solid var(--fr-card-border, var(--fr-border-subtle, var(--line)));
   border-radius: var(--fr-radius-sheet, 14px);
   background: var(--fr-color-surface, var(--surface));
-  box-shadow: var(--fr-card-shadow, var(--fr-shadow-xs));
+  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--fr-on-brand) 78%, transparent), var(--fr-card-shadow, var(--fr-shadow-xs));
 }
 .popup-shell[data-interface-skin="default"] .feature-card {
   border: 1px solid var(--fr-card-border, var(--fr-border-subtle, var(--line)));
   border-radius: var(--fr-radius-lg, 12px);
   background: var(--fr-color-surface, var(--surface));
-  box-shadow: var(--fr-shadow-xs);
+  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--fr-on-brand) 72%, transparent), var(--fr-shadow-xs);
 }
 .popup-shell[data-interface-skin="default"] .feature-card:hover:not(:disabled) {
   border-color: color-mix(in srgb, var(--brand) 32%, var(--fr-card-border, var(--line)));
   background: var(--fr-color-surface, var(--surface));
+}
+.popup-shell[data-interface-skin="default"] .translate-button:not(.translated) {
+  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--fr-on-brand) 22%, transparent), var(--fr-shadow-brand-action, none);
+}
+.popup-shell[data-interface-skin="default"] .translate-button:not(.translated):hover:not(:disabled) {
+  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--fr-on-brand) 26%, transparent), var(--fr-shadow-brand-action-hover, var(--fr-shadow-brand-action, none));
 }
 .popup-shell[data-interface-skin="default"] :is(.sidebar-translation-entry, .donation-button, .settings-button) {
   border-color: var(--fr-card-border, var(--fr-border-subtle, var(--line)));
@@ -464,7 +470,10 @@ footer > button { justify-self: end; }
 .popup-shell[data-interface-skin="default"] .provider-summary {
   border-color: var(--fr-card-border, var(--fr-border-subtle, var(--line)));
   background: var(--fr-color-surface-soft, var(--surface-soft));
-  box-shadow: none;
+  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--fr-on-brand) 54%, transparent);
+}
+:root.dark .popup-shell[data-interface-skin="default"] .provider-summary {
+  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--fr-color-ink) 6%, transparent);
 }
 .popup-shell[data-interface-skin="default"] .provider-summary:hover,
 .popup-shell[data-interface-skin="default"] .provider-summary[aria-expanded="true"] {
@@ -518,7 +527,11 @@ footer > button { justify-self: end; }
   border-top-color: var(--fr-border-subtle, var(--line));
 }
 :root.dark .popup-shell[data-interface-skin="default"] .hero-card,
-:root.dark .popup-shell[data-interface-skin="default"] .feature-card,
+:root.dark .popup-shell[data-interface-skin="default"] .feature-card {
+  border-color: var(--fr-border-subtle);
+  background: var(--fr-color-surface);
+  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--fr-color-ink) 8%, transparent);
+}
 :root.dark .popup-shell[data-interface-skin="default"] :is(.sidebar-translation-entry, .donation-button, .settings-button),
 :root.dark .popup-shell[data-interface-skin="default"] .opensource-link {
   border-color: var(--fr-border-subtle);
@@ -731,7 +744,15 @@ footer > button { justify-self: end; }
 :where(.display-mode-slot[data-tool-count="3"]) .display-mode-button { width: 22px; padding: 1px; }
 .page-font-entry { flex: none; }
 .page-font-entry.is-browser-default { border-color: var(--brand); background: var(--brand-soft); }
-.page-font-error { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 3px 8px; margin-top: 8px; padding: 5px 8px; border-radius: 8px; color: var(--fr-danger); background: var(--fr-danger-soft); font-size: 12px; line-height: 1.4; text-align: center; }
+.page-font-error { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 3px 8px; margin-top: 8px; padding: 5px 8px; border-radius: var(--fr-radius-sm, 8px); color: var(--fr-danger); background: var(--fr-danger-soft); font-size: var(--fr-text-sm, 12px); line-height: 1.4; text-align: center; animation: fr-popup-notice-in var(--fr-duration-fast, 160ms) var(--fr-ease-spring, cubic-bezier(0.22, 1, 0.36, 1)) both; }
+@keyframes fr-popup-notice-in {
+  from { opacity: 0; transform: translate3d(0, 4px, 0); }
+  to { opacity: 1; transform: translate3d(0, 0, 0); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .page-font-error, .plugin-disabled-banner { animation: none; }
+}
+:root[data-reduced-motion="true"] :is(.page-font-error, .plugin-disabled-banner) { animation: none; }
 .page-font-error-copy { display: inline-flex; align-items: center; justify-content: center; gap: 5px; min-width: 0; }
 .page-font-error-copy svg { width: 14px; height: 14px; flex: none; }
 .page-font-error-copy span { min-width: 0; overflow-wrap: anywhere; }
@@ -804,6 +825,7 @@ footer > button { justify-self: end; }
   color: var(--ink);
   background: color-mix(in srgb, var(--fr-warning-soft) 45%, var(--surface));
   font-size: var(--fr-text-xs, 11px); line-height: 1.4;
+  animation: fr-popup-notice-in var(--fr-duration-fast, 160ms) var(--fr-ease-spring, cubic-bezier(0.22, 1, 0.36, 1)) both;
 }
 .plugin-disabled-banner-copy { display: inline-flex; align-items: center; gap: 6px; min-width: 0; flex: 1 1 auto; }
 .plugin-disabled-banner-icon { width: 14px; height: 14px; flex: none; color: var(--fr-warning); }

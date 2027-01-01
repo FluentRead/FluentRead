@@ -29,6 +29,7 @@ defineProps<{
 
 <style scoped>
 .settings-group {
+  --fr-sg-specular: rgba(255, 255, 255, 0.72);
   box-sizing: border-box;
   width: min(100%, 1080px);
   min-width: 0;
@@ -36,7 +37,11 @@ defineProps<{
   border: 1px solid var(--fr-card-border, var(--line));
   border-radius: var(--fr-card-radius, var(--fr-radius-lg, 12px));
   background: var(--fr-card-background, var(--surface));
-  box-shadow: var(--fr-card-shadow, var(--fr-shadow-xs));
+  box-shadow: inset 0 1px 0 var(--fr-sg-specular), var(--fr-card-shadow, var(--fr-shadow-xs));
+}
+
+:global(:root.dark) .settings-group {
+  --fr-sg-specular: rgba(255, 255, 255, 0.08);
 }
 
 .settings-group + .settings-group {
@@ -116,6 +121,7 @@ defineProps<{
 @media (forced-colors: active) {
   .settings-group {
     border: 1px solid CanvasText;
+    box-shadow: none;
   }
   .settings-group-heading::after,
   .settings-group-body :deep(:is(.settings-item, .el-row) + :is(.settings-item, .el-row))::before {

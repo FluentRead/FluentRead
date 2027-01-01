@@ -129,8 +129,11 @@ import {
 } from '@/src/features/image-translation/content/runtimeImageData';
 import {
     attachHybridCompositorToOverlay,
+    computeErrorPopoverPlacement,
     getOverlayHybridCompositor,
+    hideImageOverlay,
     ignorePreviewInputLayer,
+    resolveSingleImageErrorLayout,
     updateOverlayPosition,
 } from '@/src/features/image-translation/content/runtimeOverlay';
 import {HYBRID_COMPOSITOR_HOST_ATTR, type HybridCompositorHandle} from '@/src/features/image-translation/content/hybridCompositor';
@@ -475,11 +478,19 @@ describe('runtimeCache edge branches', () => {
         state.resultIdentity = null;
         await warmMangaPage(img);
         expect(state.phase).toBe('error');
+        expect(state.errorPrimaryAction).toBe('retry');
+        expect(state.errorShowServiceSettings).toBe(false);
+        expect(state.errorDetails).toBeUndefined();
+        expect(state.localFailure).toBeUndefined();
 
         mocks.composeManga.mockRejectedValueOnce('raw compose failure');
         saveLightResult(state, {width: 10, height: 10, patches: [{x: 0, y: 0, width: 1, height: 1, bytes: new Uint8Array([1])}], lines: []}, identity);
         await warmMangaPage(img);
         expect(state.phase).toBe('error');
+        expect(state.errorPrimaryAction).toBe('retry');
+        expect(state.errorShowServiceSettings).toBe(false);
+        expect(state.errorDetails).toBeUndefined();
+        expect(state.localFailure).toBeUndefined();
 
         mocks.composeManga.mockRejectedValueOnce(new Error('no state error'));
         saveLightResult(state, {width: 10, height: 10, patches: [{x: 0, y: 0, width: 1, height: 1, bytes: new Uint8Array([1])}], lines: []}, identity);
@@ -2863,7 +2874,7 @@ describe('Wave A1 hybrid overlay sync, safe interaction, lightbox synthesis & ex
         }
     });
 
-    it('routes non-local image translation failures through diagnoseFailure while preserving raw errorDetails', async () => {
+    it('routes non-local image translation failures through resolveImageErrorPresentation and silently handles no-text', async () => {
         const {document} = setupDom('<html><body></body></html>');
         const prevBrowser = (globalThis as unknown as Record<string, unknown>).browser;
         (globalThis as unknown as Record<string, unknown>).browser = {
@@ -2883,8 +2894,11 @@ describe('Wave A1 hybrid overlay sync, safe interaction, lightbox synthesis & ex
                 mocks.translate.mockRejectedValueOnce(new Error('HTTP 401 Unauthorized from vendor'));
                 await translateImage(state);
                 expect(state.phase).toBe('error');
-                expect(state.errorDetails).toBe('HTTP 401 Unauthorized from vendor');
-                expect(state.controls.status.textContent || state.controls.element.textContent).not.toContain('图片翻译失败：HTTP 401');
+                expect(state.errorPrimaryAction).toBe('service');
+                expect(state.errorShowServiceSettings).toBe(true);
+                expect(state.errorDetails).toContain('HTTP 401 Unauthorized from vendor');
+                expect(state.controls.status.textContent).toBe('服务凭据或权限有问题');
+                expect(state.controls.feedback.querySelector<HTMLButtonElement>('.fr-image-service-settings')!.dataset.primary).toBe('true');
 
                 state.phase = 'idle';
                 const prevNav = globalThis.navigator;
@@ -2893,8 +2907,38 @@ describe('Wave A1 hybrid overlay sync, safe interaction, lightbox synthesis & ex
                 await translateImage(state);
                 vi.stubGlobal('navigator', prevNav);
                 expect(state.phase).toBe('error');
-                expect(state.errorDetails).toBe('服务临时不可用');
-                expect(state.controls.status.textContent || state.controls.element.textContent).toContain('服务临时不可用 · ');
+                expect(state.errorPrimaryAction).toBe('retry');
+                expect(state.errorShowServiceSettings).toBe(true);
+                expect(state.errorDetails).toBe('请稍后重试，或在服务设置中选择其他服务。\n服务临时不可用');
+                expect(state.controls.status.textContent).toBe('服务暂时无法完成翻译');
+                expect(state.controls.button.dataset.primary).toBe('true');
+
+                state.phase = 'idle';
+                mocks.translate.mockRejectedValueOnce(new Error('图片加载超时'));
+                await translateImage(state);
+                expect(state.phase).toBe('error');
+                expect(state.errorPrimaryAction).toBe('retry');
+                expect(state.errorShowServiceSettings).toBe(false);
+                expect(state.errorDetails).toBeUndefined();
+                expect(state.controls.feedback.querySelector<HTMLButtonElement>('.fr-image-service-settings')!.hidden).toBe(true);
+                expect(state.controls.feedback.querySelector<HTMLDetailsElement>('.fr-image-error-details')!.hidden).toBe(true);
+
+                state.phase = 'idle';
+                mocks.translate.mockRejectedValueOnce(new Error('没有识别到图片文字'));
+                await translateImage(state);
+                expect(state.phase).toBe('translated');
+                expect(state.imageUnchanged).toBe(true);
+                expect(state.lines).toEqual([]);
+                expect(state.errorDetails).toBeUndefined();
+                expect(state.controls.feedback.hidden).toBe(true);
+
+                state.phase = 'idle';
+                state.manga = true;
+                mocks.translate.mockRejectedValueOnce(new Error('没有识别到图片文字'));
+                await translateImage(state);
+                expect(state.phase).toBe('translated');
+                expect(state.lines).toEqual([]);
+                expect(state.controls.feedback.hidden).toBe(true);
             } finally {
                 rawConfig.useCache = origUseCache;
             }
@@ -3727,5 +3771,123 @@ describe('Wave A1 hybrid overlay sync, safe interaction, lightbox synthesis & ex
         expect(snap5.l3Key).not.toBe(snap4.l3Key);
         expect(snap5.identity).not.toContain('sk-secret-beta');
         expect(snap5.identity).toContain('composite-v1:');
+    });
+
+    it('resolves 3-tier single-image error layout and 4-side popover placement fallback', () => {
+        expect(resolveSingleImageErrorLayout(500, 200)).toBe('wide');
+        expect(resolveSingleImageErrorLayout(380, 88)).toBe('wide');
+        expect(resolveSingleImageErrorLayout(379, 120)).toBe('compact');
+        expect(resolveSingleImageErrorLayout(220, 88)).toBe('compact');
+        expect(resolveSingleImageErrorLayout(219, 200)).toBe('popover');
+        expect(resolveSingleImageErrorLayout(400, 87)).toBe('popover');
+
+        const vw = {width: 800, height: 600};
+        const size = {width: 300, height: 100};
+        expect(computeErrorPopoverPlacement({left: 200, top: 100, right: 320, bottom: 180}, vw, size))
+            .toEqual({placement: 'bottom', left: 110, top: 188});
+        expect(computeErrorPopoverPlacement({left: 200, top: 440, right: 320, bottom: 520}, vw, size))
+            .toEqual({placement: 'top', left: 110, bottom: 168});
+        expect(computeErrorPopoverPlacement({left: 40, top: 60, right: 160, bottom: 540}, vw, size))
+            .toEqual({placement: 'right', left: 168, top: 250});
+        expect(computeErrorPopoverPlacement({left: 640, top: 60, right: 760, bottom: 540}, vw, size))
+            .toEqual({placement: 'left', left: 332, top: 250});
+        expect(computeErrorPopoverPlacement({left: 100, top: 40, right: 220, bottom: 560}, {width: 340, height: 580}, size))
+            .toEqual({placement: 'bottom', left: 10, top: 472});
+    });
+
+    it('portals tiny single-image error feedback, hides it when offscreen, and restores it for wide/loading states', () => {
+        const {document} = setupDom('<html><body></body></html>');
+        const domWindow = globalThis.window;
+        Object.defineProperty(domWindow, 'innerWidth', {value: 800, configurable: true});
+        Object.defineProperty(domWindow, 'innerHeight', {value: 600, configurable: true});
+        const img = makeImg(document, 'https://example.test/tiny-err.png', 160, 70);
+        document.body.appendChild(img);
+        let rect = makeRect(200, 100, 160, 70);
+        img.getBoundingClientRect = () => rect;
+
+        const state = makeFakeState(img);
+        expect(state.controls.errorBadge.parentElement).toBe(state.overlay);
+        state.phase = 'error';
+        state.controls.update('error', '无法连接翻译服务', {serviceSettings: true});
+        updateOverlayPosition(state);
+
+        // Tiny image -> popover portaled to image overlay root (bottom placement)
+        const root = runtimeStore.imageOverlayContainer!;
+        expect(state.controls.feedback.parentElement).toBe(root);
+        expect(state.controls.feedback.dataset.errorLayout).toBe('popover');
+        expect(state.controls.feedback.dataset.placement).toBe('bottom');
+        expect(state.controls.errorBadge.hidden).toBe(false);
+        expect(state.controls.errorBadge.dataset.theme).toBe('light');
+
+        // Re-updating while already portaled keeps feedback in root and switches to top placement
+        rect = makeRect(200, 480, 160, 70);
+        Object.defineProperty(state.controls.feedback, 'offsetHeight', {value: 90, configurable: true});
+        updateOverlayPosition(state);
+        expect(state.controls.feedback.parentElement).toBe(root);
+        expect(state.controls.feedback.dataset.placement).toBe('top');
+        expect(state.controls.feedback.style.bottom).not.toBe('');
+        expect(state.controls.feedback.style.top).toBe('');
+
+        // Triggering onLayoutChange via trusted badge click schedules viewport layout cleanly
+        const badgeClick = new domWindow.Event('click', {bubbles: true});
+        Object.defineProperty(badgeClick, 'isTrusted', {value: true});
+        state.controls.errorBadge.dispatchEvent(badgeClick);
+
+        // hideImageOverlay hides portaled feedback too
+        hideImageOverlay(state);
+        expect(state.controls.feedback.style.display).toBe('none');
+
+        // Growing to wide returns feedback back into state.overlay and clears placement/display
+        rect = makeRect(40, 40, 480, 240);
+        updateOverlayPosition(state);
+        expect(state.controls.feedback.parentElement).toBe(state.overlay);
+        expect(state.controls.feedback.dataset.errorLayout).toBe('wide');
+        expect(state.controls.feedback.dataset.placement).toBeUndefined();
+        expect(state.controls.feedback.style.display).toBe('');
+
+        // Shrinking to compact stays inside overlay
+        rect = makeRect(40, 40, 300, 160);
+        updateOverlayPosition(state);
+        expect(state.controls.feedback.parentElement).toBe(state.overlay);
+        expect(state.controls.feedback.dataset.errorLayout).toBe('compact');
+
+        // Leaving error from a portaled popover returns feedback back to overlay cleanly
+        rect = makeRect(200, 100, 160, 70);
+        updateOverlayPosition(state);
+        expect(state.controls.feedback.parentElement).toBe(root);
+        state.phase = 'loading';
+        state.controls.update('loading', '重试中…');
+        updateOverlayPosition(state);
+        expect(state.controls.feedback.parentElement).toBe(state.overlay);
+        expect(state.controls.feedback.dataset.errorLayout).toBeUndefined();
+        expect(state.controls.feedback.style.display).toBe('');
+
+        // Transformed localHost branch coverage for popover coordinate scaling
+        const modal = document.createElement('dialog');
+        modal.setAttribute('open', '');
+        modal.matches = ((sel: string): boolean => sel === ':modal') as typeof modal.matches;
+        Object.defineProperty(modal, 'offsetWidth', {value: 400, configurable: true});
+        Object.defineProperty(modal, 'offsetHeight', {value: 300, configurable: true});
+        modal.getBoundingClientRect = () => makeRect(20, 30, 800, 600);
+        document.body.appendChild(modal);
+        const origHost = runtimeStore.imageOverlayHost!;
+        modal.appendChild(origHost);
+        modal.appendChild(img);
+        runtimeStore.imagePreview = {
+            viewer: modal, state, resource: {url: img.src, width: 160, height: 70},
+            bitmap: img, revision: runtimeStore.configurationRevision, declaredSrc: img.src, variantLoading: false,
+        };
+        state.phase = 'error';
+        state.controls.update('error', '无法连接翻译服务', {serviceSettings: true});
+        rect = makeRect(100, 100, 160, 70);
+        updateOverlayPosition(state);
+        expect(state.controls.feedback.dataset.errorLayout).toBe('popover');
+        expect(state.controls.feedback.parentElement).toBe(root);
+        runtimeStore.imagePreview = null;
+        document.documentElement.appendChild(origHost);
+        document.body.appendChild(img);
+        modal.remove();
+
+        runtimeStore.hooks.removeState(state);
     });
 });

@@ -17,15 +17,15 @@ const TRANSLATION = '阅读应该轻松、自然。颜色和线条应当贴合�
 const DEFAULT_APPEARANCE = {textColor: '', backgroundColor: '', lineColor: '', fillColor: '', fontScale: 100, fontWeight: 'default', fontFamily: 'default', opacity: 100, customCss: ''};
 const EXPECTED_CATEGORY_COUNTS = {文字: 12, 颜色: 12, 线条: 14, 标记: 9, 卡片: 12, 趣味: 12};
 const TEXT_COLOR_PRESETS = [
-  {value: 49, label: '森林绿', hex: '#15803d'},
-  {value: 50, label: '澄澈蓝', hex: '#1d4ed8'},
-  {value: 51, label: '优雅紫', hex: '#6d28d9'},
-  {value: 52, label: '暖橙', hex: '#b45309'},
-  {value: 53, label: '青碧', hex: '#0f766e'},
-  {value: 54, label: 'FluentRead 粉', hex: '#ef4776'},
-  {value: 55, label: '莓果红', hex: '#be123c'},
-  {value: 56, label: '暖金', hex: '#a16207'},
-  {value: 57, label: '石墨灰', hex: '#475569'},
+  {value: 49, label: '森林绿', lightHex: '#147853', darkHex: '#38d397'},
+  {value: 50, label: '澄澈蓝', lightHex: '#1c5cbd', darkHex: '#7ab8fc'},
+  {value: 51, label: '优雅紫', lightHex: '#6d2ed3', darkHex: '#c4a5ff'},
+  {value: 52, label: '暖橙', lightHex: '#ac4a09', darkHex: '#fba355'},
+  {value: 53, label: '青碧', lightHex: '#037673', darkHex: '#2cd3cb'},
+  {value: 54, label: 'FluentRead 粉', lightHex: '#b72d6b', darkHex: '#f786af'},
+  {value: 55, label: '莓果红', lightHex: '#b7162d', darkHex: '#f97f81'},
+  {value: 56, label: '暖金', lightHex: '#915e01', darkHex: '#f1c86a'},
+  {value: 57, label: '石墨灰', lightHex: '#4b5563', darkHex: '#a8b3c4'},
   {value: 40, label: '渐变文字'},
   {value: 41, label: '霓虹微光'},
   {value: 42, label: '彩虹荧光'},
@@ -44,7 +44,23 @@ async function checkTextColors({options, page, group, preview, readConfig, patch
     const background = layers.reduce((result, layer) => blend(layer, result), [255, 255, 255]);
     const style = getComputedStyle(element);
     const inner = element.querySelector('.fluent-read-translation-text');
-    const stops = image => [...image.matchAll(/(?:rgba?|color)\([^)]*\)/gu)].map(match => rgba(match[0]));
+    const stops = image => {
+      const found = []; const pattern = /(?:oklch|oklab|rgba?|hsla?|color)\(/gu; let match;
+      while ((match = pattern.exec(image))) {
+        let depth = 1, end = pattern.lastIndex;
+        for (; end < image.length && depth; end++) {if (image[end] === '(') depth++; if (image[end] === ')') depth--;}
+        found.push(rgba(image.slice(match.index, end))); pattern.lastIndex = end;
+      }
+      return found;
+    };
+    const isDarkParent = channels => {
+      const lin = channels.map(v => {const c = v / 255; return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;});
+      const l = Math.cbrt(0.4122214708 * lin[0] + 0.5363325363 * lin[1] + 0.0514459929 * lin[2]);
+      const m = Math.cbrt(0.2119034982 * lin[0] + 0.6806995451 * lin[1] + 0.1073969566 * lin[2]);
+      const s = Math.cbrt(0.0883024619 * lin[0] + 0.2817188376 * lin[1] + 0.6299787005 * lin[2]);
+      const lightness = 0.2104542553 * l + 0.7936177850 * m - 0.0040720468 * s;
+      return Math.min(1, Math.max(0, Math.round(lightness - 0.1))) === 1;
+    };
     const foregroundStops = style.webkitTextFillColor === 'rgba(0, 0, 0, 0)' ? stops(style.backgroundImage) : [rgba(style.color)];
     const markerStops = inner ? stops(getComputedStyle(inner).backgroundImage) : [];
     const backgrounds = markerStops.length ? markerStops.map(stop => blend(stop, background)) : [background];
@@ -54,17 +70,18 @@ async function checkTextColors({options, page, group, preview, readConfig, patch
       .reduce((result, value, index) => result + value * [0.2126, 0.7152, 0.0722][index], 0);
     const contrast = (foreground, background) => {const a = luminance(foreground), b = luminance(background); return (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);};
     const contrasts = interpolate(foregroundStops).flatMap(foreground => interpolate(backgrounds).map(background => contrast(foreground, background)));
-    return {color: style.color, rgb: rgb(style.color), parentRgb: rgb(getComputedStyle(element.parentElement).color), className: element.className,
+    const parentRgb = rgb(getComputedStyle(element.parentElement).color);
+    return {color: style.color, rgb: rgb(style.color), colorAlpha: rgba(style.color)[3], parentRgb, parentIsDark: isDarkParent(parentRgb), className: element.className,
       backgroundRgb: background, backgroundImage: style.backgroundImage, textFillColor: style.webkitTextFillColor, textShadow: style.textShadow,
       markerBackgroundImage: inner ? getComputedStyle(inner).backgroundImage : 'none',
       foregroundStops, markerStops, minimumContrast: Math.min(...contrasts)};
   });
   const assertColor = async (locator, preset, label) => {
     const actual = await readColor(locator);
-    if (preset.hex) {
-      const base = preset.hex.slice(1).match(/../gu).map(value => Number.parseInt(value, 16));
-      const expected = base.map((value, index) => Math.round(value * 0.6 + actual.parentRgb[index] * 0.4));
-      const matches = actual.rgb.every((value, index) => Math.abs(value - expected[index]) <= 1);
+    if (preset.lightHex) {
+      const hex = actual.parentIsDark ? preset.darkHex : preset.lightHex;
+      const expected = hex.slice(1).match(/../gu).map(value => Number.parseInt(value, 16));
+      const matches = actual.colorAlpha === 255 && actual.rgb.every((value, index) => Math.abs(value - expected[index]) <= 2);
       if (!matches) {report.metrics.failedColor = {label, expected, actual}; await shot(group, `failure-${label.replace(/[^a-z0-9]+/giu, '-')}`);}
       assert(matches, `${label}: ${JSON.stringify(actual)} vs ${expected}`);
     } else if (preset.value === 40) {
@@ -100,7 +117,7 @@ async function checkTextColors({options, page, group, preview, readConfig, patch
   report.metrics.categoryCounts = {文字: 12, 颜色: 12};
   const independentCards = {};
   for (const preset of TEXT_COLOR_PRESETS) independentCards[preset.value] = await assertColor(card(preset.value).locator('.fluent-read-bilingual-content'), preset, `independent card ${preset.value}`);
-  assert.equal(new Set(TEXT_COLOR_PRESETS.filter(preset => preset.hex).map(preset => independentCards[preset.value].rgb.join(','))).size, 9, 'nine solid cards must keep their own colors under a pink override');
+  assert.equal(new Set(TEXT_COLOR_PRESETS.filter(preset => preset.lightHex).map(preset => independentCards[preset.value].rgb.join(','))).size, 9, 'nine solid cards must keep their own colors under a pink override');
   report.metrics.independentCards = independentCards;
   await shot(group, 'colors-01b-pink-config-independent-cards');
   await card(49).click();
@@ -450,7 +467,7 @@ async function main() {
     await textField.getByRole('radio', {name: '默认', exact: true}).focus();
     await options.keyboard.press('ArrowRight');
     await untilConfig(config => config.translationAppearance?.textColor === '#1f2937', 'keyboard text color');
-    await textField.locator('button[data-color="#1d4ed8"]').click();
+    await textField.locator('button[data-color="#1c5cbd"]').click();
     await options.locator('[data-color-field="translation-line-color"] button[data-color="#ef4776"]').click();
     await options.locator('[data-color-field="translation-fill-color"] button[data-color="#4ade80"]').click();
     const ranges = options.locator('.translation-appearance-range input[type="range"]');
@@ -661,8 +678,14 @@ async function main() {
     await activateExtensionTabWithoutForeground(context, page, 30000);
     await page.locator('#primary').hover(); await page.keyboard.down('Control'); await page.keyboard.up('Control');
     await translated.waitFor({state: 'attached'});
-    const cardBackground = await translated.evaluate(element => getComputedStyle(element).backgroundColor);
-    assert.equal(cardBackground, 'rgba(64, 158, 255, 0.1)');
+    const cardSurface = await translated.evaluate(element => {
+      const canvas = document.createElement('canvas'); canvas.width = canvas.height = 1;
+      const drawing = canvas.getContext('2d', {willReadFrequently: true});
+      const toRgba = color => {drawing.clearRect(0, 0, 1, 1); drawing.fillStyle = color; drawing.fillRect(0, 0, 1, 1); return [...drawing.getImageData(0, 0, 1, 1).data];};
+      return {actual: toRgba(getComputedStyle(element).backgroundColor), expected: toRgba('oklch(0.96 0.025 250)')};
+    });
+    assert.equal(cardSurface.actual[3], 255, 'card preset paper should stay opaque');
+    assert(cardSurface.actual.slice(0, 3).every((value, index) => Math.abs(value - cardSurface.expected[index]) <= 2), JSON.stringify(cardSurface));
     await shot(page, '09-page-card-background');
     report.checks.push('card preset background renders on real pages');
 

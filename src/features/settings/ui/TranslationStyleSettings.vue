@@ -960,7 +960,7 @@ function resetAppearance(): void {
   .translation-appearance-content { padding: 12px; }
 }
 /* 样式本身就是信息：单层卡片保留真实缩略效果，不再叠放装饰性内框。 */
-.translation-style-card-sample { border: 0; border-radius: 4px; padding: 8px 2px; box-shadow: none; }
+.translation-style-card-sample { border: 0; border-radius: 4px; padding: 8px 6px; box-shadow: none; }
 .translation-style-card-name { padding-left: 0; font-size: var(--fr-text-xs, 11px); font-weight: 500; line-height: var(--fr-leading-ui, 1.45); color: var(--muted); }
 .translation-style-card.selected .translation-style-card-name { color: var(--brand-strong); font-weight: 600; }
 .translation-style-card-check { right: 9px; bottom: 9px; }

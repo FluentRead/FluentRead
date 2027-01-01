@@ -18,6 +18,7 @@ import {
 import {config, requestConfigPatch, subscribeConfig} from '@/src/services/config/store';
 import {sendRuntimeMessage} from '@/src/platform/browser/runtimeMessages';
 import {dismissSameLanguageNotice, notifySameLanguageSkipped} from '@/src/features/page-notice/public';
+import {getPageSourceTitle} from '@/src/features/full-page-translation/public';
 import {watch} from 'vue';
 import {fetchImageInExtension, translateImageInExtension, type ImagePageContextPayload} from '@/src/features/image-translation/runtime/content/client';
 import type {ImageRenderPlan} from '../core/sceneIr';
@@ -34,6 +35,7 @@ import {
     configurationIdentity,
     createImageAbortError,
     IMAGE_READ_TIMEOUT_MS,
+    IMAGE_SETTINGS_CHANGED_MESSAGE,
     IMAGE_TRANSLATION_TIMEOUT_MS,
     imageTranslationAllowed,
     invalidateTranslationTask,
@@ -89,8 +91,8 @@ function sanitizeContextField(raw: string | null | undefined, maxCodePoints: num
 }
 
 /** 提取并裁剪供翻译提示词使用的可读元数据（标题、img.alt、figcaption）。 */
-export function collectImagePageContext(image: HTMLImageElement): ImagePageContextPayload | undefined {
-    const title = sanitizeContextField(document.title, 200);
+export function collectImagePageContext(image: HTMLImageElement, pageTitle = getPageSourceTitle()): ImagePageContextPayload | undefined {
+    const title = sanitizeContextField(pageTitle, 200);
     const imgAlt = sanitizeContextField(image.alt || image.getAttribute?.('alt'), 300);
     const figure = image.closest?.('figure');
     const figcaption = sanitizeContextField(figure?.querySelector?.('figcaption')?.textContent, 400);
@@ -100,6 +102,22 @@ export function collectImagePageContext(image: HTMLImageElement): ImagePageConte
         ...(imgAlt ? {imgAlt} : {}),
         ...(figcaption ? {figcaption} : {}),
     };
+}
+
+const RETRY_PRIMARY_DIAGNOSTIC_CODES = new Set(['timeout', 'network', 'offline']);
+const TRANSIENT_LOCAL_IMAGE_ERROR_RE = /^(?:图片加载|图片读取|译图加载|图片数据无法解码|图片尚未加载|图片分割模型状态读取|图片翻译连接中断)/u;
+
+function clearStateErrorFields(state: ImageTranslationState): void {
+    state.localFailure = undefined;
+    state.errorDetails = undefined;
+    state.retryPrimary = undefined;
+}
+
+function setSettingsChangedError(state: ImageTranslationState): void {
+    state.localFailure = undefined;
+    state.errorDetails = undefined;
+    state.retryPrimary = true;
+    setButtonState(state, 'error', IMAGE_SETTINGS_CHANGED_MESSAGE);
 }
 
 function isLegacyMissingImageError(error: unknown): boolean {
@@ -176,7 +194,9 @@ export function setButtonState(
         queued: phase === 'loading' && Boolean(state.queuedTranslation),
         retainedReading: state.manga !== true && state.retryWhenSegmentationReady === true,
         modelSettings: phase === 'error' && Boolean(state.localFailure),
-        serviceSettings: phase === 'error', errorDetails: state.errorDetails,
+        serviceSettings: phase === 'error',
+        preferRetry: phase === 'error' && state.retryPrimary === true,
+        errorDetails: state.errorDetails,
     });
     // 状态改变本身未必触发下一帧布局；仅阶段切换时布置边角/居中提示，进度百分比不重复测量图片。
     if (phaseChanged && (phase === 'loading' || phase === 'error')) updateOverlayPosition(state);
@@ -192,31 +212,30 @@ const SINGLE_IMAGE_SAME_LANGUAGE_ATTEMPT_THRESHOLD = 2;
 const SINGLE_IMAGE_SAME_LANGUAGE_ATTEMPT_WINDOW_MS = 20_000;
 const IMAGE_SAME_LANGUAGE_NOTICE_DURATION_MS = 3500;
 
-let singleImageSameLanguageAttempt: {targetLanguage: string; count: number; lastAttemptAt: number} | null = null;
-
 function recordSingleImageSameLanguageAttempt(targetLanguage: string): number {
     const now = Date.now();
+    const previous = runtimeStore.singleImageSameLanguageAttempt;
     if (
-        !singleImageSameLanguageAttempt
-        || singleImageSameLanguageAttempt.targetLanguage !== targetLanguage
-        || now - singleImageSameLanguageAttempt.lastAttemptAt > SINGLE_IMAGE_SAME_LANGUAGE_ATTEMPT_WINDOW_MS
+        !previous
+        || previous.targetLanguage !== targetLanguage
+        || now - previous.lastAttemptAt > SINGLE_IMAGE_SAME_LANGUAGE_ATTEMPT_WINDOW_MS
     ) {
-        singleImageSameLanguageAttempt = {targetLanguage, count: 1, lastAttemptAt: now};
+        runtimeStore.singleImageSameLanguageAttempt = {targetLanguage, count: 1, lastAttemptAt: now};
         return 1;
     }
-    singleImageSameLanguageAttempt = {
+    runtimeStore.singleImageSameLanguageAttempt = {
         targetLanguage,
-        count: singleImageSameLanguageAttempt.count + 1,
+        count: previous.count + 1,
         lastAttemptAt: now,
     };
-    return singleImageSameLanguageAttempt.count;
+    return runtimeStore.singleImageSameLanguageAttempt.count;
 }
 
 function syncSameLanguageImageNotice(state: ImageTranslationState): void {
     if (state.translatedImage
         || getHybridCompositor(state)
         || state.lines.some((line) => line.sourceText !== undefined && line.text !== line.sourceText)) {
-        singleImageSameLanguageAttempt = null;
+        runtimeStore.singleImageSameLanguageAttempt = null;
         dismissSameLanguageNotice('image');
         return;
     }
@@ -227,7 +246,7 @@ function syncSameLanguageImageNotice(state: ImageTranslationState): void {
         runtimeStore.mangaSameLanguageNotifiedTarget = targetLanguage;
     } else {
         if (recordSingleImageSameLanguageAttempt(targetLanguage) < SINGLE_IMAGE_SAME_LANGUAGE_ATTEMPT_THRESHOLD) return;
-        singleImageSameLanguageAttempt = null;
+        runtimeStore.singleImageSameLanguageAttempt = null;
     }
     notifySameLanguageSkipped({
         scene: 'image',
@@ -283,6 +302,7 @@ export function restoreImageTranslation(state: ImageTranslationState): void {
     state.mangaQueuedRetry = false;
     state.peekingOriginal = false;
     state.retryWhenSegmentationReady = undefined;
+    clearStateErrorFields(state);
     runtimeStore.warming.get(state.image)?.controller.abort();
     state.abortController?.abort();
     invalidateTranslationTask(state);
@@ -358,6 +378,7 @@ async function probeRetainedSegmentation(
     // 恢复原图已清空活动文字，探测失败或等待时仍保留缓存中的完整阅读译文。
     state.lines = retained.lines;
     state.retryWhenSegmentationReady = true;
+    clearStateErrorFields(state);
     setImageReaderLines(state);
     const controller = new AbortController();
     state.abortController = controller;
@@ -369,11 +390,19 @@ async function probeRetainedSegmentation(
             throw error;
         });
         if (!requestIsCurrent(state, controller)) return 'abort';
-        if (configurationIdentity(state.manga) !== identity) throw new Error('翻译设置已更改，请重试');
+        if (configurationIdentity(state.manga) !== identity) throw new Error(IMAGE_SETTINGS_CHANGED_MESSAGE);
         return retryWithResource ? 'retry' : 'reuse';
     } catch (error) {
         if (!requestIsCurrent(state, controller)) return 'abort';
-        setButtonState(state, 'error', `图片翻译失败：${error instanceof Error ? error.message : String(error)}`);
+        const message = error instanceof Error ? error.message : String(error);
+        if (message === IMAGE_SETTINGS_CHANGED_MESSAGE) {
+            setSettingsChangedError(state);
+        } else {
+            state.localFailure = undefined;
+            state.errorDetails = message;
+            state.retryPrimary = true;
+            setButtonState(state, 'error', `图片翻译失败：${message}`);
+        }
         return 'abort';
     } finally {
         if (state.abortController === controller) state.abortController = null;
@@ -520,7 +549,7 @@ async function mountHybridRenderPlan(
     }
     if (configurationIdentity(state.manga) !== identity) {
         compositor.destroy();
-        throw new Error('翻译设置已更改，请重试');
+        throw new Error(IMAGE_SETTINGS_CHANGED_MESSAGE);
     }
     return compositor;
 }
@@ -545,7 +574,7 @@ function finalizeTranslatedImageState(
     if (configurationIdentity(state.manga) !== identity) {
         hybridCompositor?.destroy();
         if (translatedImage?.tagName === 'CANVAS') {(translatedImage as HTMLCanvasElement).width = 0; (translatedImage as HTMLCanvasElement).height = 0;}
-        throw new Error('翻译设置已更改，请重试');
+        throw new Error(IMAGE_SETTINGS_CHANGED_MESSAGE);
     }
     state.resultIdentity = identity;
     if (hybridCompositor) {
@@ -614,6 +643,7 @@ async function reuseCachedRenderPlan(
     identity: string,
     sourceUrl: string,
 ): Promise<void> {
+    clearStateErrorFields(state);
     const controller = new AbortController();
     state.abortController = controller;
     setButtonState(state, 'loading', IMAGE_LOADING_MESSAGE, imageLoadingProgress('rendering'), 'rendering', false);
@@ -630,13 +660,20 @@ function handleTranslationError(state: ImageTranslationState, controller: AbortC
     if (!requestIsCurrent(state, controller)) return;
     controller.abort();
     const message = error instanceof Error ? error.message : String(error);
+    if (message === IMAGE_SETTINGS_CHANGED_MESSAGE) {
+        setSettingsChangedError(state);
+        runtimeStore.hooks.scheduleIdleStateRemoval(state);
+        return;
+    }
     state.localFailure = imageTranslationFailureCode(error);
     state.errorDetails = message;
     if (state.localFailure) {
+        state.retryPrimary = undefined;
         setButtonState(state, 'error', imageLocalFailureMessage(state.localFailure));
     } else {
         const diagnostic = diagnoseFailure(error, {online: typeof navigator === 'undefined' ? undefined : navigator.onLine});
         const isLocalImageStage = /^(?:图片|译图)/u.test(message);
+        state.retryPrimary = RETRY_PRIMARY_DIAGNOSTIC_CODES.has(diagnostic.code) || TRANSIENT_LOCAL_IMAGE_ERROR_RE.test(message);
         if (diagnostic.code !== 'unknown' && !isLocalImageStage) {
             const copy = getDiagnosticText(diagnostic, config.uiLanguage);
             const heading = /[\u4e00-\u9fff]/u.test(message) ? message : copy.title;
@@ -698,7 +735,7 @@ async function performImageTranslation(state: ImageTranslationState): Promise<vo
     deleteCachedResult(state.image);
     state.imageUnchanged = false; state.unchangedReason = undefined; state.retryWhenSegmentationReady = undefined;
     const sourceLanguage = state.manga ? mangaSourceLanguage() : config.from;
-    state.localFailure = undefined; state.errorDetails = undefined;
+    clearStateErrorFields(state);
     const controller = new AbortController();
     state.abortController = controller;
     const tracker = createTranslationProgressTracker(state, controller);
@@ -713,11 +750,11 @@ async function performImageTranslation(state: ImageTranslationState): Promise<vo
         if (!state.manga && !forceRetranslate && !retryWithResource && config.useCache !== false) {
             let persistentPlan = await lookupPersistentRenderPlan(activeSourceUrl, identity);
             if (!requestIsCurrent(state, controller)) return;
-            if (configurationIdentity(state.manga) !== identity) throw new Error('翻译设置已更改，请重试');
+            if (configurationIdentity(state.manga) !== identity) throw new Error(IMAGE_SETTINGS_CHANGED_MESSAGE);
             if (persistentPlan?.retryWhenSegmentationReady) {
                 const ready = await probeOptionalSegmentationReady(controller.signal).catch(() => false);
                 if (!requestIsCurrent(state, controller)) return;
-                if (configurationIdentity(state.manga) !== identity) throw new Error('翻译设置已更改，请重试');
+                if (configurationIdentity(state.manga) !== identity) throw new Error(IMAGE_SETTINGS_CHANGED_MESSAGE);
                 if (ready) persistentPlan = undefined;
             }
             if (persistentPlan) {
@@ -726,7 +763,8 @@ async function performImageTranslation(state: ImageTranslationState): Promise<vo
                 return;
             }
         }
-        const pageContext = collectImagePageContext(state.image);
+        const pageTitle = getPageSourceTitle();
+        const pageContext = collectImagePageContext(state.image, pageTitle);
         const translateOptions = {
             ...(state.manga ? {manga: true} : {preferRenderPlan: true}),
             ...(pageContext ? {pageContext} : {}),
@@ -739,7 +777,7 @@ async function performImageTranslation(state: ImageTranslationState): Promise<vo
         if (shouldBypassCanvasForCrossOrigin(state.image)) {
             result = await withImageSourceAuthorization(state.image, activeSourceUrl, controller.signal, async (sourceAuth) => {
                 try {
-                    return await translateImageInExtension('', sourceLanguage, document.title, {
+                    return await translateImageInExtension('', sourceLanguage, pageTitle, {
                         ...translateOptions,
                         srcUrl: activeSourceUrl,
                         sourceAuth,
@@ -752,7 +790,7 @@ async function performImageTranslation(state: ImageTranslationState): Promise<vo
                         IMAGE_READ_TIMEOUT_MS, '图片读取超时', controller.signal,
                     );
                     if (!requestIsCurrent(state, controller)) throw createImageAbortError();
-                    return translateImageInExtension(fetched, sourceLanguage, document.title, translateOptions);
+                    return translateImageInExtension(fetched, sourceLanguage, pageTitle, translateOptions);
                 }
             });
         } else {
@@ -761,7 +799,7 @@ async function performImageTranslation(state: ImageTranslationState): Promise<vo
                 IMAGE_READ_TIMEOUT_MS, '图片读取超时', controller.signal,
             );
             if (!requestIsCurrent(state, controller)) return;
-            result = await translateImageInExtension(imageData, sourceLanguage, document.title, translateOptions);
+            result = await translateImageInExtension(imageData, sourceLanguage, pageTitle, translateOptions);
         }
         tracker.clearPreparingReveal();
         if (!requestIsCurrent(state, controller)) return;
@@ -857,7 +895,7 @@ export async function translateMangaImage(image: HTMLImageElement): Promise<void
         if (!sameMangaResume && runtimeStore.mangaReader === reader) reader?.deferForRefresh();
         return 'deferred';
     }
-    if (!state.manga && state.translatedImage) restoreImageTranslation(state);
+    if (!state.manga && (state.translatedImage || getHybridCompositor(state))) restoreImageTranslation(state);
     state.manga = true;
     state.mangaOriginalShown = false;
     if (state.mangaQueuedRetry && !state.abortController) {state.mangaQueuedRetry = false; state.phase = 'idle';}
@@ -907,7 +945,7 @@ export function watchTranslationConfiguration(): () => void {
         if (nextFingerprint === lastFingerprint) return;
         lastFingerprint = nextFingerprint;
         runtimeStore.configurationRevision += 1;
-        singleImageSameLanguageAttempt = null;
+        runtimeStore.singleImageSameLanguageAttempt = null;
         dismissSameLanguageNotice('image');
         clearMangaCache();
         void clearPersistentRenderPlanCache();
@@ -917,7 +955,7 @@ export function watchTranslationConfiguration(): () => void {
             invalidateTranslationTask(state);
             state.abortController = null;
             state.waitingForImage = false;
-            setButtonState(state, 'error', '翻译设置已更改，请重试');
+            setSettingsChangedError(state);
         }
         runtimeStore.mangaReader?.schedule();
     };

@@ -14,15 +14,26 @@ function modelKey(language: string): string {
 function withModelStore(mode: IDBTransactionMode, failure: string, operate: (store: IDBObjectStore) => void): Promise<void> {
     return new Promise((resolve, reject) => {
         const request = indexedDB.open(DATABASE_NAME);
-        request.onupgradeneeded = () => request.result.createObjectStore(STORE_NAME);
+        request.onupgradeneeded = () => {
+            if (!request.result.objectStoreNames.contains(STORE_NAME)) {
+                request.result.createObjectStore(STORE_NAME);
+            }
+        };
         request.onerror = () => reject(request.error);
         request.onsuccess = () => {
             const database = request.result;
             if (!database.objectStoreNames.contains(STORE_NAME)) { database.close(); resolve(); return; }
-            const transaction = database.transaction(STORE_NAME, mode);
-            transaction.oncomplete = () => { database.close(); resolve(); };
-            transaction.onabort = () => { database.close(); reject(transaction.error || new Error(failure)); };
-            operate(transaction.objectStore(STORE_NAME));
+            try {
+                const transaction = database.transaction(STORE_NAME, mode);
+                const fail = () => { database.close(); reject(transaction.error || new Error(failure)); };
+                transaction.oncomplete = () => { database.close(); resolve(); };
+                transaction.onabort = fail;
+                transaction.onerror = fail;
+                operate(transaction.objectStore(STORE_NAME));
+            } catch (error) {
+                database.close();
+                reject(error);
+            }
         };
     });
 }

@@ -827,7 +827,11 @@
       "tests/frMorphIcon.test.ts",
       "tests/imageArticleTypography.test.ts",
       "tests/imageArticleFidelity.test.ts",
-      "tests/pdfFigureText.test.ts"
+      "tests/pdfFigureText.test.ts",
+      "tests/imageTranslationBackendAudit.test.ts",
+      "tests/inpaintingPipelineAudit.test.ts",
+      "tests/layoutRenderingAudit.test.ts",
+      "tests/ocrPipelineAudit.test.ts"
     ],
     "functional": [
       "tests/affectedTests.test.ts",

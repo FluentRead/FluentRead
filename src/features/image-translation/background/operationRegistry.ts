@@ -34,6 +34,7 @@ export interface ImageOperationMessage {
 export interface ImageOperationRegistry {
     run<T>(message: ImageOperationMessage, operation: (options: ImageOperationOptions) => Promise<T>): Promise<T>;
     cancel(requestId: unknown): {success: true; cancelled: boolean; requestId: string};
+    clearCancellation(requestId: string): void;
 }
 
 let supportedOcrLanguages: ReadonlySet<ImageOcrLanguageCode> | undefined;
@@ -90,14 +91,15 @@ export function imageAbortError(timedOut: boolean): Error {
 export function createImageOperationRegistry(legacyPrefix = 'image'): ImageOperationRegistry {
     const activeOperations = new Map<string, AbortController>();
     const cancelledBeforeStart = new Set<string>();
+    const recentlySettled = new Set<string>();
     let legacyRequestSequence = 0;
 
-    const rememberCancellation = (requestId: string) => {
-        if (cancelledBeforeStart.has(requestId)) return;
-        cancelledBeforeStart.add(requestId);
-        // Set 只保留未消费的取消及其插入顺序，避免已消费 ID 的旧队列项误删后续取消。
-        if (cancelledBeforeStart.size > 512) {
-            cancelledBeforeStart.delete(cancelledBeforeStart.values().next().value!);
+    const rememberBounded = (set: Set<string>, requestId: string) => {
+        if (set.has(requestId)) return;
+        set.add(requestId);
+        // Set 只保留有限插入顺序，避免已消费 ID 或已结束请求的迟到取消误杀后续同 ID 重试。
+        if (set.size > 512) {
+            set.delete(set.values().next().value!);
         }
     };
 
@@ -111,6 +113,7 @@ export function createImageOperationRegistry(legacyPrefix = 'image'): ImageOpera
                 : parseRequestId(message.requestId);
             if (cancelledBeforeStart.delete(requestId)) throw imageAbortError(false);
             if (activeOperations.has(requestId)) throw new Error('图片 OCR requestId 正在执行');
+            recentlySettled.delete(requestId);
             const timeoutMs = parseTimeoutMs(message.timeoutMs);
             const controller = new AbortController();
             activeOperations.set(requestId, controller);
@@ -146,14 +149,18 @@ export function createImageOperationRegistry(legacyPrefix = 'image'): ImageOpera
                 clearTimeout(timer);
                 // 重复身份在准入时拒绝；取消只abort，本次run退出并释放身份后，重试才能成为新的owner。
                 activeOperations.delete(requestId);
+                rememberBounded(recentlySettled, requestId);
             }
         },
         cancel(requestIdValue) {
             const requestId = parseRequestId(requestIdValue);
             const controller = activeOperations.get(requestId);
             if (controller) controller.abort();
-            else rememberCancellation(requestId);
+            else if (!recentlySettled.has(requestId)) rememberBounded(cancelledBeforeStart, requestId);
             return {success: true, cancelled: Boolean(controller), requestId};
+        },
+        clearCancellation(requestId) {
+            cancelledBeforeStart.delete(requestId);
         },
     };
 }

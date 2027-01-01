@@ -129,6 +129,7 @@ function createFakeIndexedDb(initialOptions: FakeDbOptions = {}) {
     } | null = null;
     let lastOpenedName: string | undefined;
     let lastOpenedVersion: number | undefined;
+    const txModes: string[] = [];
 
     const schedule = (fn: () => void) => queueMicrotask(fn);
 
@@ -349,7 +350,10 @@ function createFakeIndexedDb(initialOptions: FakeDbOptions = {}) {
                         storeNames.add(storeName);
                         return upgradeStore;
                     },
-                    transaction: (storeName: string) => makeTx(storeName),
+                    transaction: (storeName: string, mode = 'readonly') => {
+                        txModes.push(mode);
+                        return makeTx(storeName);
+                    },
                     close: () => {
                         closeCount += 1;
                     },
@@ -370,7 +374,7 @@ function createFakeIndexedDb(initialOptions: FakeDbOptions = {}) {
         factory,
         records,
         options,
-        stats: () => ({openedDbCount, closeCount, lastDb, lastOpenedName, lastOpenedVersion}),
+        stats: () => ({openedDbCount, closeCount, lastDb, lastOpenedName, lastOpenedVersion, txModes: [...txModes]}),
     };
 }
 
@@ -460,6 +464,7 @@ describe('persistentRenderCache core', () => {
         expect(await cache.put('', smallPayload)).toBe(false);
         expect(await cache.delete('')).toBe(false);
         expect(await cache.get('missing')).toBeUndefined();
+        expect(fake.stats().txModes).toEqual(['readonly']);
 
         expect(await cache.put('k1', smallPayload)).toBe(true);
         clock += 10;

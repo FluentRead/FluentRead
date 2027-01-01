@@ -567,6 +567,7 @@ export function createHybridCompositor(
     let currentDpr = normalizeDpr(getDpr());
     let drawCount = 0;
     let currentPlan: HybridImageRenderPlan | null = null;
+    let cachedDrawableBlocks: HybridRenderTextBlock[] | null = null;
     let activePatches: DecodedPatch[] = [];
     let activeController: AbortController | null = null;
     let generation = 0;
@@ -576,6 +577,23 @@ export function createHybridCompositor(
     let currentStageWidth = 0;
     let currentStageHeight = 0;
     let currentBoxStyle: HybridContentBoxStyle = {};
+    let hitRegionsDirty = false;
+    let lastPresentation: {
+        left: string; top: string; width: string; height: string; display: string;
+        clipPath: string; opacity: string; borderRadius: string; filter: string; imageClipPath: string;
+        stageInset: string; stageLeft: string; stageTop: string; stageWidth: string; stageHeight: string;
+        transformOrigin: string; transform: string; translate: string; rotate: string; scale: string;
+    } | null = null;
+
+    const setStyleIfChanged = (
+        target: CSSStyleDeclaration,
+        prop: 'left' | 'top' | 'width' | 'height' | 'display' | 'clipPath' | 'opacity' | 'borderRadius' | 'filter' | 'inset' | 'transformOrigin' | 'transform' | 'translate' | 'rotate' | 'scale',
+        prev: string | undefined,
+        next: string,
+    ): string => {
+        if (prev !== next) target[prop] = next;
+        return next;
+    };
 
     const syncSelectMode = (active: boolean) => {
         if (active) hitLayer?.setAttribute('data-fr-select-active', 'true');
@@ -625,7 +643,10 @@ export function createHybridCompositor(
     };
 
     const positionHitRegions = (plan: HybridImageRenderPlan) => {
-        if (hitRegions.length === 0 || plan.width <= 0 || plan.height <= 0) return;
+        if (hitRegions.length === 0 || plan.width <= 0 || plan.height <= 0) {
+            hitRegionsDirty = false;
+            return;
+        }
         const stageW = currentStageWidth > 0 ? currentStageWidth : currentBoxWidth;
         const stageH = currentStageHeight > 0 ? currentStageHeight : currentBoxHeight;
         const content = computeCurrentContentRect(plan);
@@ -647,6 +668,7 @@ export function createHybridCompositor(
             region.style.fontSize = `${scaledFontSize.toFixed(2)}px`;
             region.style.lineHeight = `${(rawLineHeight * scaleY).toFixed(2)}px`;
         }
+        hitRegionsDirty = stageW <= 0 || stageH <= 0;
     };
 
     const showTooltipForRegion = (
@@ -766,19 +788,22 @@ export function createHybridCompositor(
         }
 
         // 4. 原生 DPR 矢量译文（复用 rendering/textBlockDraw，与导出画布零偏差）
-        const drawableBlocks: HybridRenderTextBlock[] = [];
-        for (const block of currentPlan.textBlocks) {
-            if (!block.text) continue;
-            if (block.lines && block.lines.length > 0) {
-                drawableBlocks.push(block);
-                continue;
+        if (!cachedDrawableBlocks) {
+            const drawableBlocks: HybridRenderTextBlock[] = [];
+            for (const block of currentPlan.textBlocks) {
+                if (!block.text) continue;
+                if (block.lines && block.lines.length > 0) {
+                    drawableBlocks.push(block);
+                    continue;
+                }
+                const boxWidth = Math.max(1, block.bbox.x1 - block.bbox.x0);
+                const fontFamily = block.fontFamily ?? resolveImageFontFamily(block.fontStyle);
+                ctx.font = `${block.fontWeight} ${block.fontSize}px ${fontFamily}`;
+                drawableBlocks.push({...block, lines: wrapBlockLines(ctx, block, boxWidth)});
             }
-            const boxWidth = Math.max(1, block.bbox.x1 - block.bbox.x0);
-            const fontFamily = block.fontFamily ?? resolveImageFontFamily(block.fontStyle);
-            ctx.font = `${block.fontWeight} ${block.fontSize}px ${fontFamily}`;
-            drawableBlocks.push({...block, lines: wrapBlockLines(ctx, block, boxWidth)});
+            cachedDrawableBlocks = drawableBlocks;
         }
-        drawRenderTextBlocks(ctx, drawableBlocks);
+        drawRenderTextBlocks(ctx, cachedDrawableBlocks);
         ctx.restore();
 
         drawCount += 1;
@@ -825,6 +850,8 @@ export function createHybridCompositor(
         closePatches(activePatches);
         activePatches = [];
         currentPlan = null;
+        cachedDrawableBlocks = null;
+        lastPresentation = null;
         canvas.width = 0;
         canvas.height = 0;
         host.remove();
@@ -877,11 +904,14 @@ export function createHybridCompositor(
         }
 
         const hasBox = input.width > 0 && input.height > 0;
+        const prevStageWidth = currentStageWidth;
+        const prevStageHeight = currentStageHeight;
         currentBoxWidth = Math.max(0, input.width);
         currentBoxHeight = Math.max(0, input.height);
         const hasCustomStage = Boolean(input.stageWidth && input.stageWidth > 0 && input.stageHeight && input.stageHeight > 0);
         currentStageWidth = hasCustomStage ? input.stageWidth! : currentBoxWidth;
         currentStageHeight = hasCustomStage ? input.stageHeight! : currentBoxHeight;
+        const stageSizeChanged = currentStageWidth !== prevStageWidth || currentStageHeight !== prevStageHeight;
 
         const nextStyle: HybridContentBoxStyle = {
             objectFit: input.objectFit,
@@ -914,43 +944,32 @@ export function createHybridCompositor(
         visible = input.visible;
         host.setAttribute('data-fr-hybrid-visible', String(visible));
         if (!visible && tooltip) tooltip.hidden = true;
-        host.style.left = `${input.left}px`;
-        host.style.top = `${input.top}px`;
-        host.style.width = `${currentBoxWidth}px`;
-        host.style.height = `${currentBoxHeight}px`;
-        host.style.display = visible && hasBox && currentPlan !== null ? 'block' : 'none';
-
-        clipLayer.style.clipPath = input.clipPath;
-        stage.style.opacity = String(input.opacity);
-        stage.style.borderRadius = input.borderRadius ?? '';
-        stage.style.filter = input.filter ?? '';
-        stage.style.clipPath = input.imageClipPath ?? '';
-        if (hasCustomStage) {
-            stage.style.inset = 'auto';
-            stage.style.left = `${(currentBoxWidth - currentStageWidth) * 0.5}px`;
-            stage.style.top = `${(currentBoxHeight - currentStageHeight) * 0.5}px`;
-            stage.style.width = `${currentStageWidth}px`;
-            stage.style.height = `${currentStageHeight}px`;
-            stage.style.transformOrigin = '50% 50%';
-            stage.style.transform = input.transform ?? '';
-            stage.style.translate = input.translate ?? '';
-            stage.style.rotate = input.rotate ?? '';
-            stage.style.scale = input.scale ?? '';
-        } else {
-            stage.style.inset = '0';
-            stage.style.left = '';
-            stage.style.top = '';
-            stage.style.width = '';
-            stage.style.height = '';
-            stage.style.transformOrigin = '';
-            stage.style.transform = '';
-            stage.style.translate = '';
-            stage.style.rotate = '';
-            stage.style.scale = '';
-        }
+        const prev = lastPresentation;
+        lastPresentation = {
+            left: setStyleIfChanged(host.style, 'left', prev?.left, `${input.left}px`),
+            top: setStyleIfChanged(host.style, 'top', prev?.top, `${input.top}px`),
+            width: setStyleIfChanged(host.style, 'width', prev?.width, `${currentBoxWidth}px`),
+            height: setStyleIfChanged(host.style, 'height', prev?.height, `${currentBoxHeight}px`),
+            display: setStyleIfChanged(host.style, 'display', prev?.display, visible && hasBox && currentPlan !== null ? 'block' : 'none'),
+            clipPath: setStyleIfChanged(clipLayer.style, 'clipPath', prev?.clipPath, input.clipPath),
+            opacity: setStyleIfChanged(stage.style, 'opacity', prev?.opacity, String(input.opacity)),
+            borderRadius: setStyleIfChanged(stage.style, 'borderRadius', prev?.borderRadius, input.borderRadius ?? ''),
+            filter: setStyleIfChanged(stage.style, 'filter', prev?.filter, input.filter ?? ''),
+            imageClipPath: setStyleIfChanged(stage.style, 'clipPath', prev?.imageClipPath, input.imageClipPath ?? ''),
+            stageInset: setStyleIfChanged(stage.style, 'inset', prev?.stageInset, hasCustomStage ? 'auto' : '0'),
+            stageLeft: setStyleIfChanged(stage.style, 'left', prev?.stageLeft, hasCustomStage ? `${(currentBoxWidth - currentStageWidth) * 0.5}px` : ''),
+            stageTop: setStyleIfChanged(stage.style, 'top', prev?.stageTop, hasCustomStage ? `${(currentBoxHeight - currentStageHeight) * 0.5}px` : ''),
+            stageWidth: setStyleIfChanged(stage.style, 'width', prev?.stageWidth, hasCustomStage ? `${currentStageWidth}px` : ''),
+            stageHeight: setStyleIfChanged(stage.style, 'height', prev?.stageHeight, hasCustomStage ? `${currentStageHeight}px` : ''),
+            transformOrigin: setStyleIfChanged(stage.style, 'transformOrigin', prev?.transformOrigin, hasCustomStage ? '50% 50%' : ''),
+            transform: setStyleIfChanged(stage.style, 'transform', prev?.transform, hasCustomStage ? (input.transform ?? '') : ''),
+            translate: setStyleIfChanged(stage.style, 'translate', prev?.translate, hasCustomStage ? (input.translate ?? '') : ''),
+            rotate: setStyleIfChanged(stage.style, 'rotate', prev?.rotate, hasCustomStage ? (input.rotate ?? '') : ''),
+            scale: setStyleIfChanged(stage.style, 'scale', prev?.scale, hasCustomStage ? (input.scale ?? '') : ''),
+        };
 
         if (!hasBox) return;
-        if (currentPlan) positionHitRegions(currentPlan);
+        if (currentPlan && (hitRegionsDirty || stageSizeChanged || styleChanged)) positionHitRegions(currentPlan);
         const redrew = resizeAndDraw(currentStageWidth, currentStageHeight);
         if (styleChanged && !redrew && canvas.width > 0 && canvas.height > 0) draw();
     };
@@ -1035,8 +1054,10 @@ export function createHybridCompositor(
         const previousPatches = activePatches;
         activePatches = nextPatches;
         currentPlan = stripPatchBase64(plan);
+        cachedDrawableBlocks = null;
         activeController = null;
         closePatches(previousPatches);
+        hitRegionsDirty = true;
         rebuildHitLayer(currentPlan);
         const redrew = managedByRuntime
             ? resizeAndDraw(currentStageWidth, currentStageHeight)
@@ -1050,7 +1071,9 @@ export function createHybridCompositor(
         host.setAttribute('data-fr-hybrid-visible', String(visible));
         if (!visible && tooltip) tooltip.hidden = true;
         if (managedByRuntime) {
-            host.style.display = visible && currentBoxWidth > 0 && currentBoxHeight > 0 && currentPlan !== null ? 'block' : 'none';
+            const nextDisplay = visible && currentBoxWidth > 0 && currentBoxHeight > 0 && currentPlan !== null ? 'block' : 'none';
+            host.style.display = nextDisplay;
+            if (lastPresentation) lastPresentation.display = nextDisplay;
             return;
         }
         syncLayout();

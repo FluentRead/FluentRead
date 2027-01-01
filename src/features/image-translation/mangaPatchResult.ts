@@ -32,6 +32,11 @@ export function setMangaMaskClamp(region: MangaRegion, clamp: OcrLine['bbox']): 
     mangaMaskClamps.set(region, clamp);
 }
 
+/** 读取漫画区域已登记的清字蒙版夹紧范围，供邻近区域合并前核验归属隔离。 */
+export function getMangaMaskClamp(region: MangaRegion): OcrLine['bbox'] | undefined {
+    return mangaMaskClamps.get(region);
+}
+
 /** 与修补蒙版共用边界，直接判断单框相交而不分配整组蒙版。 */
 export function mangaMaskBoxIntersects(box: OcrLine['bbox'], fontSize: number, width: number, height: number, target: OcrLine['bbox'], clamp?: OcrLine['bbox']): boolean {
     const margin = Math.max(2, Math.min(14, Math.ceil(fontSize * .2)));

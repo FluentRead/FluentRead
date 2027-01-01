@@ -182,7 +182,19 @@ function buildPersistentRenderPlanKey(
             config.modelThinking?.[service]?.[featureModel],
             config.modelThinking?.[service]?.[config.model?.[service]],
             config.modelThinking?.[service]?.[config.customModel?.[service]],
+            config.modelVision?.[service]?.[featureModel],
+            config.modelVision?.[service]?.[config.model?.[service]],
+            config.modelVision?.[service]?.[config.customModel?.[service]],
             config.enableAIContext,
+            config.deepseekApiType,
+            config.deepseekThinkingMode,
+            config.minimaxBillingPlan,
+            config.minimaxRegion,
+            config.mimoBillingPlan,
+            config.mimoRegion,
+            config.serviceRegion?.[service],
+            Boolean(config.privacyProtection?.enabled),
+            config.imageTranslationOcrEngine,
             config.imageTranslationInferenceBackend,
             getCompositeTranslationConfigFingerprint(config, service),
         ])).slice(5);
@@ -285,14 +297,27 @@ export function clearWarmTasks(): void {
     runtimeStore.warming.clear();
 }
 
+function matchesSurfaceOrBlobUrl(
+    candidate: TranslatedSurface | null | undefined,
+    target: TranslatedSurface,
+    blobUrl: string,
+): boolean {
+    if (!candidate) return false;
+    if (candidate === target) return true;
+    return Boolean(blobUrl) && candidate.tagName === 'IMG' && (candidate as HTMLImageElement).src === blobUrl;
+}
+
 export function isSurfaceReferenced(surface: TranslatedSurface | null | undefined): boolean {
     if (!surface) return false;
-    if (runtimeStore.pendingPreview?.bitmap === surface || runtimeStore.imagePreview?.bitmap === surface) return true;
+    const rawSrc = surface.tagName === 'IMG' ? (surface as HTMLImageElement).src : '';
+    const blobUrl = typeof rawSrc === 'string' && rawSrc.startsWith('blob:') ? rawSrc : '';
+    if (matchesSurfaceOrBlobUrl(runtimeStore.pendingPreview?.bitmap, surface, blobUrl)
+        || matchesSurfaceOrBlobUrl(runtimeStore.imagePreview?.bitmap, surface, blobUrl)) return true;
     for (const state of runtimeStore.activeStates) {
-        if (state.translatedImage === surface) return true;
+        if (matchesSurfaceOrBlobUrl(state.translatedImage, surface, blobUrl)) return true;
     }
     for (const cached of runtimeStore.resultCache.values()) {
-        if (cached.translatedImage === surface) return true;
+        if (matchesSurfaceOrBlobUrl(cached.translatedImage, surface, blobUrl)) return true;
     }
     return false;
 }
@@ -311,6 +336,7 @@ export function deleteCachedResult(image: HTMLImageElement): void {
 export function clearMangaCache(): void {
     clearWarmTasks();
     runtimeStore.mangaSameLanguageNotifiedTarget = null;
+    runtimeStore.singleImageSameLanguageAttempt = null;
     runtimeStore.lightCache.clear();
     runtimeStore.lightKeys = new WeakMap();
     renderPlanCache.clear();
@@ -327,10 +353,10 @@ export function forgetLightResult(image: HTMLImageElement): void {
     runtimeStore.warming.get(image)?.controller.abort();
 }
 
-export function lightResult(image: HTMLImageElement): MangaCompressedPage | undefined {
+export function lightResult(image: HTMLImageElement, identity = configurationIdentity(true)): MangaCompressedPage | undefined {
     if (!config.useCache) return;
     const key = runtimeStore.lightKeys.get(image);
-    if (!key || key.source !== sourceIdentity(image) || key.identity !== configurationIdentity(true)) return;
+    if (!key || key.source !== sourceIdentity(image) || key.identity !== identity) return;
     return runtimeStore.lightCache.get(key.key);
 }
 
@@ -368,10 +394,14 @@ export function pruneDisconnectedCacheEntries(): void {
 
 export function trimFastCache(): void {
     pruneDisconnectedCacheEntries();
-    const manga = Array.from(runtimeStore.resultCache.values()).some((cached) => cached.manga);
+    let manga = false;
+    let pixels = 0;
+    for (const cached of runtimeStore.resultCache.values()) {
+        manga ||= cached.manga;
+        pixels += cached.pixels;
+    }
     const capacity = manga ? normalizeMangaCachePages(config.imageTranslationMangaCachePages) : MAX_CACHED_IMAGES;
     const budget = manga ? mangaCachePixelBudget(config.imageTranslationMangaCachePages) : MAX_CACHED_PIXELS;
-    let pixels = Array.from(runtimeStore.resultCache.values()).reduce((sum, cached) => sum + cached.pixels, 0);
     while (runtimeStore.resultCache.size > capacity || pixels > budget) {
         const oldest = runtimeStore.resultCache.keys().next().value!;
         pixels -= runtimeStore.resultCache.get(oldest)!.pixels;
@@ -457,7 +487,13 @@ export function warmMangaPage(image: HTMLImageElement, options?: {readonly allow
             if (!controller.signal.aborted) {
                 forgetLightResult(image);
                 const current = runtimeStore.states.get(image);
-                if (current) runtimeStore.hooks.setButtonState(current, 'error', `图片翻译失败：${error instanceof Error ? error.message : String(error)}`);
+                if (current) {
+                    const message = error instanceof Error ? error.message : String(error);
+                    current.localFailure = undefined;
+                    current.errorDetails = message;
+                    current.retryPrimary = true;
+                    runtimeStore.hooks.setButtonState(current, 'error', `图片翻译失败：${message}`);
+                }
             }
         }
     }).finally(() => {if (runtimeStore.warming.get(image) === task) runtimeStore.warming.delete(image);});
@@ -470,11 +506,13 @@ export function prepareMangaCachedImages(images: HTMLImageElement[]): void {
     if (!runtimeStore.mangaStatus.active || document.hidden || !config.useCache) {clearWarmTasks(); return;}
     const nearby = new Set(images);
     runtimeStore.warming.forEach((task, image) => {if (!nearby.has(image)) task.controller.abort();});
+    const identity = configurationIdentity(true);
+    const pixelBudget = mangaCachePixelBudget(config.imageTranslationMangaCachePages);
     for (const image of images) {
-        const page = lightResult(image);
+        const page = lightResult(image, identity);
         if (!runtimeStore.resultCache.has(image) && runtimeStore.states.get(image)?.phase !== 'loading'
-            && runtimeStore.states.get(image)?.resultIdentity !== configurationIdentity(true) && page
-            && page.width * page.height <= mangaCachePixelBudget(config.imageTranslationMangaCachePages)) {
+            && runtimeStore.states.get(image)?.resultIdentity !== identity && page
+            && page.width * page.height <= pixelBudget) {
             void warmMangaPage(image);
         }
     }

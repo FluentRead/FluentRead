@@ -118,7 +118,7 @@ function imageAtPointer(event: Pick<MouseEvent, 'target' | 'clientX' | 'clientY'
         && !target.closest('button, [role="button"], [role="dialog"]')) {
         for (const element of document.elementsFromPoint(event.clientX, event.clientY)) {
             if (element.matches?.('[role="dialog"]')) break;
-            if (!(element instanceof HTMLImageElement)) continue;
+            if (!(element instanceof HTMLImageElement) || pointerHits.has(element)) continue;
             const rect = element.getBoundingClientRect();
             if (rect.width < MIN_IMAGE_WIDTH || rect.height < MIN_IMAGE_HEIGHT) continue;
             const style = getComputedStyle(element);
@@ -135,6 +135,7 @@ function pointerInImageCornerZone(image: HTMLImageElement, x: number, y: number,
     if (!Number.isFinite(x) || !Number.isFinite(y)) return true;
     if (state && (pointInVisibleControl(state.controls.element, x, y) || pointInVisibleControl(state.controls.reader, x, y))) return true;
     const rect = image.getBoundingClientRect();
+    if (x < rect.left || x > rect.right || y < rect.top || y > rect.bottom) return false;
     const {left: visibleLeft, top: visibleTop, right: visibleRight, bottom: visibleBottom} = clipVisibleRectToAncestors(image, rect);
     if (visibleRight <= visibleLeft || visibleBottom <= visibleTop) return false;
     const visibleWidth = visibleRight - visibleLeft, visibleHeight = visibleBottom - visibleTop;
@@ -146,7 +147,7 @@ function pointerInImageCornerZone(image: HTMLImageElement, x: number, y: number,
 function hasInteractiveMangaState(): boolean {
     if (!imageTranslationAllowed(true)) return false;
     for (const state of runtimeStore.activeStates) {
-        if (state.manga && state.phase === 'translated' && state.translatedImage) return true;
+        if (state.manga && state.phase === 'translated' && (state.translatedImage || getOverlayHybridCompositor(state))) return true;
     }
     return false;
 }
@@ -169,7 +170,8 @@ export function handlePointerOver(event: PointerHitEvent): void {
     const image = rawImage && pointerInImageCornerZone(rawImage, event.clientX, event.clientY, event.target) ? rawImage : null;
     // 在安排计时器之前过滤；明确发起的翻译仍保留进度、取消和恢复入口。
     const existing = image && runtimeStore.states.get(image);
-    const mangaActionHover = Boolean(existing?.manga && existing.phase === 'translated' && existing.translatedImage && imageTranslationAllowed(true));
+    const mangaActionHover = Boolean(existing?.manga && existing.phase === 'translated'
+        && (existing.translatedImage || getOverlayHybridCompositor(existing)) && imageTranslationAllowed(true));
     if (!ordinaryHover) {
         clearPointerRevealTimer();
         const next = mangaActionHover ? image : null;
@@ -240,6 +242,9 @@ export function handlePointerMove(event: PointerEvent): void {
     if (!event.isTrusted || event.pointerType === 'touch') return;
     const ordinaryHover = imageTranslationAllowed(false) && config.imageTranslationHoverEnabled !== false;
     if (!ordinaryHover && !hasInteractiveMangaState()) {cancelPointerMoveFrame(); return;}
+    const target = event.target as Element | null;
+    if (!runtimeStore.pointerImage && runtimeStore.pointerRevealTimer === null && runtimeStore.activeStates.size === 0
+        && target && target.childElementCount === 0 && NON_OVERLAY_LEAF_TAGS.has(target.tagName)) return;
     runtimeStore.pendingPointerMove = {
         target: event.target,
         clientX: event.clientX,

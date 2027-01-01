@@ -1,5 +1,5 @@
 import {describe, it, expect, vi} from 'vitest';
-import {parseMangaPatchPacket, mangaPatchRects, mangaMaskBoxes, mangaMaskBoxIntersects, createMangaMaskFontResolver, setMangaMaskClamp, compressMangaPage, createMangaLightCache} from '@/src/features/image-translation/mangaPatchResult';
+import {parseMangaPatchPacket, mangaPatchRects, mangaMaskBoxes, mangaMaskBoxIntersects, createMangaMaskFontResolver, setMangaMaskClamp, getMangaMaskClamp, compressMangaPage, createMangaLightCache} from '@/src/features/image-translation/mangaPatchResult';
 import {normalizeMangaCachePages, mangaCachePixelBudget} from '@/src/core/config/manga';
 const region = (x0=10,y0=10,x1=20,y1=20,fontSize=10) => ({text:'Hello',bbox:{x0,y0,x1,y1},fontSize});
 const packet = () => ({width:100,height:100,patches:[{x:1,y:2,width:10,height:20,image:'data:image/png;base64,AQID'}]});
@@ -99,5 +99,12 @@ describe('漫画局部结果与有界轻量缓存',()=>{
         const limited=createMangaLightCache(100,one*2-1);limited.put('a',page);limited.put('b',page);expect(limited.get('a')).toBeUndefined();expect(limited.stats().bytes).toBe(one);
         expect(createMangaLightCache(100,one-1).put('a',page)).toBe(false);expect(createMangaLightCache(0).put('a',page)).toBe(false);
         expect(createMangaLightCache().put('a',page)).toBe(true);
+    });
+    it('setMangaMaskClamp 与 getMangaMaskClamp 保持按区域引用的读写隔离',()=>{
+        const clamped=region(10,10,40,30,16),other=region(10,10,40,30,16);
+        expect(getMangaMaskClamp(clamped)).toBeUndefined();
+        setMangaMaskClamp(clamped,{x0:12,y0:12,x1:38,y1:28});
+        expect(getMangaMaskClamp(clamped)).toEqual({x0:12,y0:12,x1:38,y1:28});
+        expect(getMangaMaskClamp(other)).toBeUndefined();
     });
 });

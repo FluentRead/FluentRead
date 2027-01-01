@@ -98,13 +98,28 @@ export function shouldSkipMangaBubbleReOcr(
     const ix0 = Math.max(0, Math.floor(bbox.x0) + 2), iy0 = Math.max(0, Math.floor(bbox.y0) + 2);
     const ix1 = Math.min(pageWidth, Math.ceil(bbox.x1) - 2), iy1 = Math.min(pageHeight, Math.ceil(bbox.y1) - 2);
     const covered = inside.map(({box}) => ({x0: box.x - 4, y0: box.y - 4, x1: box.x + box.width + 4, y1: box.y + box.height + 4}));
+    const rowCovered: Array<{x0: number; x1: number}> = [];
     const threshold = inside.length ? 12 : 6;
     let inkPixels = 0;
-    for (let y = iy0; y < iy1; y++) for (let x = ix0; x < ix1; x++) {
-        const offset = (y * pageWidth + x) * 4;
-        if (pixels[offset + 3] < 128 || Math.min(pixels[offset], pixels[offset + 1], pixels[offset + 2]) >= 180) continue;
-        if (covered.some(box => x >= box.x0 && x < box.x1 && y >= box.y0 && y < box.y1)) continue;
-        if (++inkPixels >= threshold) return false;
+    for (let y = iy0; y < iy1; y++) {
+        rowCovered.length = 0;
+        for (let i = 0; i < covered.length; i++) {
+            const box = covered[i];
+            if (y >= box.y0 && y < box.y1) rowCovered.push(box);
+        }
+        const activeCount = rowCovered.length;
+        const rowBase = y * pageWidth;
+        for (let x = ix0; x < ix1; x++) {
+            const offset = (rowBase + x) * 4;
+            if (pixels[offset + 3] < 128 || Math.min(pixels[offset], pixels[offset + 1], pixels[offset + 2]) >= 180) continue;
+            let isCovered = false;
+            for (let i = 0; i < activeCount; i++) {
+                const box = rowCovered[i];
+                if (x >= box.x0 && x < box.x1) { isCovered = true; break; }
+            }
+            if (isCovered) continue;
+            if (++inkPixels >= threshold) return false;
+        }
     }
     return true;
 }
@@ -402,21 +417,22 @@ export function extractDbnetRegionsFromProbabilityMap(
 ): Array<{bbox: {x0: number; y0: number; x1: number; y1: number}; area: number}> {
     const total = width * height;
     const visited = new Uint8Array(total);
-    const stack = new Int32Array(total);
+    let stack = new Int32Array(Math.min(total, 16384));
     const regions: Array<{bbox: {x0: number; y0: number; x1: number; y1: number}; area: number}> = [];
     for (let start = 0; start < total; start++) {
         if (visited[start] || !(probabilities[start] >= DBNET_MIN_PROB)) continue;
         visited[start] = 1;
         let top = 0;
         stack[top++] = start;
-        let minX = start % width, maxX = minX;
         const minY = (start / width) | 0;
+        let minX = start - minY * width, maxX = minX;
         let maxY = minY;
         let area = 0;
         while (top > 0) {
             const flat = stack[--top];
             area++;
-            const x = flat % width, y = (flat / width) | 0;
+            const y = (flat / width) | 0;
+            const x = flat - y * width;
             if (x < minX) minX = x;
             else if (x > maxX) maxX = x;
             if (y > maxY) maxY = y;
@@ -426,8 +442,13 @@ export function extractDbnetRegionsFromProbabilityMap(
                 const row = ny * width;
                 for (let nx = nx0; nx <= nx1; nx++) {
                     const next = row + nx;
-                    if (visited[next] || !(probabilities[next] >= DBNET_MIN_PROB)) continue;
+                    if (next === flat || visited[next] || !(probabilities[next] >= DBNET_MIN_PROB)) continue;
                     visited[next] = 1;
+                    if (top === stack.length) {
+                        const grown = new Int32Array(Math.min(total, stack.length * 2));
+                        grown.set(stack);
+                        stack = grown;
+                    }
                     stack[top++] = next;
                 }
             }
@@ -844,7 +865,7 @@ export async function runMangaRetryAndDeskewPass(ports: MangaRetryPassPorts): Pr
             if (!trim) continue;
             trimmed.width = trim.width;
             trimmed.height = trim.height;
-            const tc = getOcr2dContext(trimmed);
+            const tc = getOcr2dContext(trimmed, {willReadFrequently: true});
             if (!tc) throw new Error('浏览器不支持图片处理');
             tc.fillStyle = 'white';
             tc.fillRect(0, 0, trim.width, trim.height);
@@ -905,11 +926,12 @@ export async function runBubbleReOcrPass(
     }> = [];
     for (const bbox of boxes) {
         assertMangaOcrActive(signal);
+        const width = bbox.x1 - bbox.x0, height = bbox.y1 - bbox.y0;
+        if (![bbox.x0, bbox.y0, bbox.x1, bbox.y1].every(Number.isFinite) || width <= 0 || height <= 0) continue;
         if (shouldSkipMangaBubbleReOcr(bbox, page.results, pixels, canvas.width, canvas.height)) {
             if (insideMangaBubbleItems(bbox, page.results).length) bubbles.push({bbox, results: []});
             continue;
         }
-        const width = bbox.x1 - bbox.x0, height = bbox.y1 - bbox.y0;
         const scale = Math.min(3, 1536 / Math.max(width, height));
         pending.push({
             bbox,
@@ -931,24 +953,30 @@ export async function runBubbleReOcrPass(
         while (index < pending.length) {
             assertMangaOcrActive(signal);
             const packed: Array<{entry: typeof pending[number]; x: number; y: number}> = [];
-            let curX = 0, curY = 0, rowH = 0, maxX = 0;
+            let curX = 0, curY = 0, rowH = 0, maxX = 0, maxY = 0;
             while (index < pending.length) {
                 const entry = pending[index]!;
-                const nextW = packed.length === 0 ? entry.scaledW : entry.scaledW;
-                if (packed.length > 0 && curX + nextW > ATLAS_MAX_SIDE) {
-                    curX = 0;
-                    curY += rowH + ATLAS_GAP;
-                    rowH = 0;
+                let nextX = curX;
+                let nextY = curY;
+                let nextRowH = rowH;
+                if (packed.length > 0 && nextX + entry.scaledW > ATLAS_MAX_SIDE) {
+                    nextX = 0;
+                    nextY += rowH + ATLAS_GAP;
+                    nextRowH = 0;
                 }
-                if (packed.length > 0 && curY + entry.scaledH > ATLAS_MAX_SIDE) break;
-                packed.push({entry, x: curX, y: curY});
-                curX += entry.scaledW + ATLAS_GAP;
-                if (curX - ATLAS_GAP > maxX) maxX = curX - ATLAS_GAP;
-                if (entry.scaledH > rowH) rowH = entry.scaledH;
+                if (packed.length > 0 && nextY + entry.scaledH > ATLAS_MAX_SIDE) break;
+                packed.push({entry, x: nextX, y: nextY});
+                curX = nextX + entry.scaledW + ATLAS_GAP;
+                curY = nextY;
+                rowH = Math.max(nextRowH, entry.scaledH);
+                const right = nextX + entry.scaledW;
+                const bottom = nextY + entry.scaledH;
+                if (right > maxX) maxX = right;
+                if (bottom > maxY) maxY = bottom;
                 index++;
             }
             const atlasW = Math.max(1, maxX);
-            const atlasH = Math.max(1, curY + rowH);
+            const atlasH = Math.max(1, maxY);
             if (!atlasCanvas) {
                 atlasCanvas = createOcrCanvas();
                 atlasCtx = getOcr2dContext(atlasCanvas, {willReadFrequently: true});
@@ -1093,8 +1121,8 @@ export function readOcrSourceRegion(
 ): Uint8ClampedArray | undefined {
     if (!source) return;
     const {left, top, width, height} = region, image = source.image;
-    const actualWidth = 'naturalWidth' in image ? image.naturalWidth : image.width;
-    const actualHeight = 'naturalHeight' in image ? image.naturalHeight : image.height;
+    const actualWidth = 'naturalWidth' in image ? (image.naturalWidth || image.width) : image.width;
+    const actualHeight = 'naturalHeight' in image ? (image.naturalHeight || image.height) : image.height;
     const sameIdentity = !source.identity || ('naturalWidth' in image && image.src === source.identity.src && image.currentSrc === source.identity.currentSrc);
     if (![left, top, width, height, maxPixels].every(Number.isSafeInteger) || left < 0 || top < 0 || width <= 0 || height <= 0 || maxPixels <= 0 || maxPixels > 131072
         || left + width > source.width || top + height > source.height || width * height > maxPixels || width * height > budget.remainingPreprocessingPixels

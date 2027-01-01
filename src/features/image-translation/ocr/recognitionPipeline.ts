@@ -163,12 +163,15 @@ export function parseVisionOcrResponse(
         .map(line => line.trim())
         .filter(Boolean);
     const bandHeight = height / rawLines.length;
+    const maxY0 = Math.max(0, height - 1);
     return rawLines.map((text, index) => {
+        const y0 = Math.min(maxY0, Math.round(index * bandHeight));
+        const y1 = Math.min(height, Math.max(y0 + 1, Math.round((index + 1) * bandHeight)));
         const bbox: OcrLine['bbox'] = {
             x0: 0,
-            y0: Math.round(index * bandHeight),
+            y0,
             x1: width,
-            y1: Math.max(Math.round(index * bandHeight) + 1, Math.round((index + 1) * bandHeight)),
+            y1,
         };
         const metrics = isDocument ? estimateDocumentLineMetrics(text, bbox, false) : undefined;
         return {

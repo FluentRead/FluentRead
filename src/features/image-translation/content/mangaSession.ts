@@ -149,8 +149,12 @@ export function createMangaSession<T = HTMLImageElement>(ports: {
         suspended = snapshot.suspended === true;
         schedulingDeferred = snapshot.deferNewWork === true;
         if (!available) reset();
-        const current = new Map(snapshot.pages.map(page => [page.image, page]));
-        const selected = new Map(snapshot.pages.filter(page => page.visible || page.prefetch || page.retain).map(page => [page.image, page]));
+        const current = new Map<T, MangaPageSnapshot<T>>();
+        const selected = new Map<T, MangaPageSnapshot<T>>();
+        for (const page of snapshot.pages) {
+            current.set(page.image, page);
+            if (page.visible || page.prefetch || page.retain) selected.set(page.image, page);
+        }
         pages.forEach((page, image) => {
             const next = selected.get(image);
             if (next?.identity === page.identity) {page.ordinal=next.ordinal;page.visible = next.visible;page.retained = true;page.scheduled = next.visible || next.prefetch === true;page.ahead = next.prefetch === true;return;}
@@ -170,12 +174,17 @@ export function createMangaSession<T = HTMLImageElement>(ports: {
             }
         });
         // 停稳后的远距离跳页才取消无保留价值的旧识别；缓存返页不抢占，取消完成前仍占用并发槽。
-        if (active && !suspended && !schedulingDeferred && running.size > 0
-            && Array.from(pages.values()).some(page => page.visible && page.scheduled && !page.attempted)) {
-            for (const task of running) {
-                if (!task.page.retained && pages.get(task.image) === task.page) {
-                    ports.release(task.image);
-                    pages.delete(task.image);
+        if (active && !suspended && !schedulingDeferred && running.size > 0) {
+            let hasPendingVisible = false;
+            for (const page of pages.values()) {
+                if (page.visible && page.scheduled && !page.attempted) {hasPendingVisible = true; break;}
+            }
+            if (hasPendingVisible) {
+                for (const task of running) {
+                    if (!task.page.retained && pages.get(task.image) === task.page) {
+                        ports.release(task.image);
+                        pages.delete(task.image);
+                    }
                 }
             }
         }

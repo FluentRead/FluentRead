@@ -215,26 +215,22 @@ function sampleBackgroundModel(
         }
     }
 
-    let isTransparentBg = false;
-    if (transparentCount > 0) {
-        if (total === 0) {
-            isTransparentBg = true;
-        } else if (transparentCount > total) {
-            // 仅当 ROI 外周也以透明像素为主时才视作透明底文字，避免把不透明白底上的大块透明挖空误判为透明底。
-            let perimTotal = 0;
-            let perimTransparent = 0;
-            for (let x = rx0; x < rx1; x += stepX) {
-                perimTotal += 2;
-                if (pixels[(ry0 * width + x) * 4 + 3] < 32) perimTransparent += 1;
-                if (pixels[((ry1 - 1) * width + x) * 4 + 3] < 32) perimTransparent += 1;
-            }
-            for (let y = ry0; y < ry1; y += stepY) {
-                perimTotal += 2;
-                if (pixels[(y * width + rx0) * 4 + 3] < 32) perimTransparent += 1;
-                if (pixels[(y * width + rx1 - 1) * 4 + 3] < 32) perimTransparent += 1;
-            }
-            isTransparentBg = perimTransparent * 2 > perimTotal;
+    let isTransparentBg = total === 0;
+    if (!isTransparentBg && transparentCount > total) {
+        // 仅当 ROI 外周也以透明像素为主时才视作透明底文字，避免把不透明白底上的大块透明挖空误判为透明底。
+        let perimTotal = 0;
+        let perimTransparent = 0;
+        for (let x = rx0; x < rx1; x += stepX) {
+            perimTotal += 2;
+            if (pixels[(ry0 * width + x) * 4 + 3] < 32) perimTransparent += 1;
+            if (pixels[((ry1 - 1) * width + x) * 4 + 3] < 32) perimTransparent += 1;
         }
+        for (let y = ry0; y < ry1; y += stepY) {
+            perimTotal += 2;
+            if (pixels[(y * width + rx0) * 4 + 3] < 32) perimTransparent += 1;
+            if (pixels[(y * width + rx1 - 1) * 4 + 3] < 32) perimTransparent += 1;
+        }
+        isTransparentBg = perimTransparent * 2 > perimTotal;
     }
     if (isTransparentBg) {
         for (let k = 0; k < touchedCount; k += 1) {
@@ -273,7 +269,7 @@ function sampleBackgroundModel(
         const meanR = Math.round(histSumR[key] / c);
         const meanG = Math.round(histSumG[key] / c);
         const meanB = Math.round(histSumB[key] / c);
-        const diff = maxRgbDiff([meanR, meanG, meanB], primaryBg);
+        const diff = Math.max(Math.abs(meanR - primaryBg[0]), Math.abs(meanG - primaryBg[1]), Math.abs(meanB - primaryBg[2]));
         const lum = 0.2126 * meanR + 0.7152 * meanG + 0.0722 * meanB;
         if (diff >= 20 && Math.abs(lum - pLum) < 85) {
             secCnt = c;
@@ -693,9 +689,13 @@ interface ExpandedRoi {
     readonly ry1: number;
 }
 
-function readPixelRgb(pixels: Uint8ClampedArray, width: number, x: number, y: number): ImageRgb {
+function pixelMaxRgbDiff(pixels: Uint8ClampedArray, width: number, x: number, y: number, target: ImageRgb): number {
     const o = (y * width + x) * 4;
-    return [pixels[o], pixels[o + 1], pixels[o + 2]];
+    return Math.max(
+        Math.abs(pixels[o] - target[0]),
+        Math.abs(pixels[o + 1] - target[1]),
+        Math.abs(pixels[o + 2] - target[2]),
+    );
 }
 
 function hasContrastingOuterSide(
@@ -716,13 +716,13 @@ function hasContrastingOuterSide(
         const pos = start + Math.floor((i * (span - 1)) / (samples - 1));
         const x = isHorizontal ? pos : fixedCoord;
         const y = isHorizontal ? fixedCoord : pos;
-        let sideOk = maxRgbDiff(readPixelRgb(pixels, width, x, y), primaryBg) >= 14;
+        let sideOk = pixelMaxRgbDiff(pixels, width, x, y, primaryBg) >= 14;
         if (sideOk) {
             const beyondX = isHorizontal ? x : x + stepDir;
             const beyondY = isHorizontal ? y + stepDir : y;
             if (beyondX >= 0 && beyondX < width && beyondY >= 0 && beyondY < height) {
                 // 确认 1px 边界外仍保持背景色差，避免将白底 1px 线框矩形误判为实底胶囊。
-                sideOk = maxRgbDiff(readPixelRgb(pixels, width, beyondX, beyondY), primaryBg) >= 14;
+                sideOk = pixelMaxRgbDiff(pixels, width, beyondX, beyondY, primaryBg) >= 14;
             }
         }
         if (sideOk) contrasting += 1;
@@ -749,10 +749,9 @@ function probeBadgeEdge(
     let nonFillRun = 0;
     // 允许跳过紧贴紧致墨迹框外缘 0..2px 的抗锯齿/JPEG 振铃像素，再锁定真实胶囊填充与外边界。
     while (pos >= 0 && pos < limit && steps <= maxSpan) {
-        const rgb = isHorizontal
-            ? readPixelRgb(pixels, width, pos, fixedCoord)
-            : readPixelRgb(pixels, width, fixedCoord, pos);
-        const diff = maxRgbDiff(rgb, primaryBg);
+        const diff = isHorizontal
+            ? pixelMaxRgbDiff(pixels, width, pos, fixedCoord, primaryBg)
+            : pixelMaxRgbDiff(pixels, width, fixedCoord, pos, primaryBg);
         if (!latched) {
             if (diff <= fillTol) {
                 latched = true;
@@ -797,10 +796,9 @@ export function detectFilledBadgeContainer(
         let secondaryHits = 0;
         for (let y = y0; y < y1; y += stepY) {
             for (let x = x0; x < x1; x += stepX) {
-                const rgb = readPixelRgb(pixels, width, x, y);
                 sampled += 1;
-                const dSec = maxRgbDiff(rgb, secondaryBg);
-                if (dSec <= 18 && dSec < maxRgbDiff(rgb, primaryBg)) secondaryHits += 1;
+                const dSec = pixelMaxRgbDiff(pixels, width, x, y, secondaryBg);
+                if (dSec <= 18 && dSec < pixelMaxRgbDiff(pixels, width, x, y, primaryBg)) secondaryHits += 1;
             }
         }
         if (secondaryHits * 100 >= sampled * 6) return undefined;
@@ -1141,6 +1139,9 @@ function buildLineFlags(
 }
 
 function clampBoxToBounds(bbox: ImageBox, width: number, height: number): ImageBox {
+    if (!Number.isFinite(bbox.x0 + bbox.y0 + bbox.x1 + bbox.y1)) {
+        return {x0: 0, y0: 0, x1: 0, y1: 0};
+    }
     const safeW = Math.max(0, width);
     const safeH = Math.max(0, height);
     const x0 = Math.min(safeW, Math.max(0, Math.floor(bbox.x0)));
@@ -1185,7 +1186,7 @@ export function decomposeLineGlyphs(
 ): LineGlyphMetrics {
     const includeStrokeMasks = options.includeStrokeMasks !== false;
     const clamped = clampBoxToBounds(line.bbox, width, height);
-    if (clamped.x1 <= clamped.x0 || clamped.y1 <= clamped.y0) {
+    if (!(clamped.x1 > clamped.x0 && clamped.y1 > clamped.y0)) {
         return emptyLineGlyphMetrics(id, line, clamped, includeStrokeMasks);
     }
     const padX = options.maxHorizontalExpand ?? 6;
@@ -1215,16 +1216,33 @@ export function analyzePageGlyphs(
     }
 
     const clampedBoxes = lines.map(line => clampBoxToBounds(line.bbox, width, height));
-    const order = Array.from({length: n}, (_, idx) => idx).sort(
-        (a, b) => clampedBoxes[a].y0 - clampedBoxes[b].y0 || clampedBoxes[a].x0 - clampedBoxes[b].x0,
-    );
-    const maxUp = new Int16Array(n);
-    const maxDown = new Int16Array(n);
-    const maxLeft = new Int16Array(n);
-    const maxRight = new Int16Array(n);
+    const result = new Array<LineGlyphMetrics>(n);
+    const validOrder: number[] = [];
+    for (let idx = 0; idx < n; idx += 1) {
+        const clamped = clampedBoxes[idx];
+        if (clamped.x1 > clamped.x0 && clamped.y1 > clamped.y0) {
+            validOrder.push(idx);
+        } else {
+            result[idx] = emptyLineGlyphMetrics(idx, lines[idx], clamped, includeStrokeMasks);
+        }
+    }
+    const vn = validOrder.length;
+    if (vn === 0) {
+        return {lines: result, isOpaquePage: options.isOpaquePage ?? true};
+    }
+    validOrder.sort((a, b) => clampedBoxes[a].y0 - clampedBoxes[b].y0 || clampedBoxes[a].x0 - clampedBoxes[b].x0);
+    const prefixMaxY1 = new Float64Array(vn);
+    prefixMaxY1[0] = clampedBoxes[validOrder[0]].y1;
+    for (let i = 1; i < vn; i += 1) {
+        prefixMaxY1[i] = Math.max(prefixMaxY1[i - 1], clampedBoxes[validOrder[i]].y1);
+    }
+    const maxUp = new Int16Array(vn);
+    const maxDown = new Int16Array(vn);
+    const maxLeft = new Int16Array(vn);
+    const maxRight = new Int16Array(vn);
 
-    for (let i = 0; i < n; i += 1) {
-        const s = clampedBoxes[order[i]];
+    for (let i = 0; i < vn; i += 1) {
+        const s = clampedBoxes[validOrder[i]];
         const bh = Math.max(1, s.y1 - s.y0);
         let up = Math.min(maxV, Math.round(bh * 0.35));
         let down = Math.min(maxV, Math.round(bh * 0.35));
@@ -1232,29 +1250,29 @@ export function analyzePageGlyphs(
         let right = maxH;
 
         for (let j = i - 1; j >= 0; j -= 1) {
-            const o = clampedBoxes[order[j]];
-            if (Math.min(s.x1, o.x1) > Math.max(s.x0, o.x0) && o.y1 <= s.y0) {
-                const lim = Math.max(0, Math.floor((s.y0 - o.y1) * 0.5) - 1);
-                if (lim < up) up = lim;
-            }
-        }
-        for (let j = i + 1; j < n; j += 1) {
-            const o = clampedBoxes[order[j]];
-            if (Math.min(s.x1, o.x1) > Math.max(s.x0, o.x0) && o.y0 >= s.y1) {
-                const lim = Math.max(0, Math.floor((o.y0 - s.y1) * 0.5) - 1);
-                if (lim < down) down = lim;
-            }
-        }
-        for (let j = 0; j < n; j += 1) {
-            if (j === i) continue;
-            const o = clampedBoxes[order[j]];
-            if (Math.min(s.y1, o.y1) <= Math.max(s.y0, o.y0)) continue;
-            if (o.x1 <= s.x0) {
-                const lim = Math.max(0, Math.floor((s.x0 - o.x1) * 0.5) - 1);
-                if (lim < left) left = lim;
+            if (s.y0 - prefixMaxY1[j] >= up * 2 + 2) break;
+            const o = clampedBoxes[validOrder[j]];
+            if (o.y1 <= s.y0) {
+                if (Math.min(s.x1, o.x1) > Math.max(s.x0, o.x0)) {
+                    up = Math.min(up, Math.max(0, Math.floor((s.y0 - o.y1) * 0.5) - 1));
+                }
+            } else if (o.x1 <= s.x0) {
+                left = Math.min(left, Math.max(0, Math.floor((s.x0 - o.x1) * 0.5) - 1));
             } else if (o.x0 >= s.x1) {
-                const lim = Math.max(0, Math.floor((o.x0 - s.x1) * 0.5) - 1);
-                if (lim < right) right = lim;
+                right = Math.min(right, Math.max(0, Math.floor((o.x0 - s.x1) * 0.5) - 1));
+            }
+        }
+        for (let j = i + 1; j < vn; j += 1) {
+            const o = clampedBoxes[validOrder[j]];
+            if (o.y0 - s.y1 >= down * 2 + 2) break;
+            if (o.y0 >= s.y1) {
+                if (Math.min(s.x1, o.x1) > Math.max(s.x0, o.x0)) {
+                    down = Math.min(down, Math.max(0, Math.floor((o.y0 - s.y1) * 0.5) - 1));
+                }
+            } else if (o.x1 <= s.x0) {
+                left = Math.min(left, Math.max(0, Math.floor((s.x0 - o.x1) * 0.5) - 1));
+            } else if (o.x0 >= s.x1) {
+                right = Math.min(right, Math.max(0, Math.floor((o.x0 - s.x1) * 0.5) - 1));
             }
         }
         maxUp[i] = up;
@@ -1263,16 +1281,11 @@ export function analyzePageGlyphs(
         maxRight[i] = right;
     }
 
-    const result = new Array<LineGlyphMetrics>(n);
     let sawTransparent = false;
-    for (let i = 0; i < n; i += 1) {
-        const origIdx = order[i];
+    for (let i = 0; i < vn; i += 1) {
+        const origIdx = validOrder[i];
         const line = lines[origIdx];
         const clamped = clampedBoxes[origIdx];
-        if (clamped.x1 <= clamped.x0 || clamped.y1 <= clamped.y0) {
-            result[origIdx] = emptyLineGlyphMetrics(origIdx, line, clamped, includeStrokeMasks);
-            continue;
-        }
         const rx0 = Math.max(0, clamped.x0 - maxLeft[i]);
         const ry0 = Math.max(0, clamped.y0 - maxUp[i]);
         const rx1 = Math.min(width, clamped.x1 + maxRight[i]);

@@ -30,6 +30,7 @@ import * as controlsModule from '@/src/features/image-translation/content/contro
 import {getImageData, registerMangaReadingOpener, retryFailedMangaTranslation} from '@/src/features/image-translation/content/runtime';
 import {deleteCachedRenderPlan} from '@/src/features/image-translation/content/runtimeCache';
 import {runtimeStore} from '@/src/features/image-translation/content/runtimeState';
+import {registerPageTitleTranslationView} from '@/src/features/full-page-translation/content/pageTitleSource';
 import type {ImageRenderPlan} from '@/src/features/image-translation/core/sceneIr';
 import {persistentRenderCache, type PersistentRenderPlanPayload} from '@/src/features/image-translation/runtime/content/persistentRenderCache';
 import {importMangaModel,MANGA_OCR_CACHE,MANGA_TEXT_SEGMENTATION_ASSET} from '@/src/features/image-translation/runtime/offscreen/mangaOcrAssets';
@@ -286,17 +287,22 @@ describe('图片翻译前台交互与生命周期', () => {
         const actions=port.mock.calls[0][0];actions.onPrepare();actions.onPrepare();await flush();expect(client.settings).toHaveBeenCalledOnce();
         pending.resolve({success:true,segmentationReady:false});await flush();expect(client.translate).toHaveBeenCalledOnce();expect(env.button().dataset.phase).toBe('translated');
     });
-    it.each(['restore','source','language','title','unmount'] as const)('缺CTD探测在%s后迟到就绪不能重入旧图',async action=>{
+    it.each(['restore','source','language','revision','unmount'] as const)('缺CTD探测在%s后迟到就绪不能重入旧图',async action=>{
         client.translate.mockResolvedValueOnce(segmentationFallback);const env=setup();env.hover();env.click();await flush();env.click();
         const pending=deferred<unknown>();client.settings.mockReturnValueOnce(pending.promise);env.click();await flush();expect(client.settings).toHaveBeenCalledOnce();
         expect(env.roots[0].querySelector('.fr-image-reader')!.textContent).toContain('完整译文');
         if(action==='restore')env.click();
         if(action==='source'){env.image.src='https://example.test/changed.png';env.notify();}
         if(action==='language')settings.to='fr';
-        if(action==='title')document.title='Changed while probing';
+        if(action==='revision')runtimeStore.configurationRevision += 1;
         if(action==='unmount')unmountImageTranslator();
         pending.resolve({success:true,segmentationReady:true});await flush();
         expect(client.translate).toHaveBeenCalledOnce();expect(env.bitmap()).toBeFalsy();expect(env.image.style.opacity).not.toBe('0');
+        if(action==='revision'){
+            expect(env.roots[0].querySelector('[role="status"]')!.textContent).toBe('翻译设置已更改，请重试');
+            expect(env.button().closest('.fr-image-more')).toBeNull();
+            expect(env.roots[0].querySelector('.fr-image-service-settings')!.closest('.fr-image-more')).not.toBeNull();
+        }
     });
     it.each([['ordinary','ready'],['ordinary','absent'],['ordinary','error'],['global','ready'],['global','absent'],['global','error']] as const)('缺CTD探测期间关闭%s后迟到%s不启动或重显普通图结果',async(mode,reply)=>{
         settings.imageTranslationMangaEnabled=true;client.translate.mockResolvedValueOnce(segmentationFallback);
@@ -4585,5 +4591,130 @@ describe('Group E 性能与运行时卫生回归', () => {
             expect.any(Array),
             expect.objectContaining({articleMode: true}),
         );
+    });
+
+    it('X.com 动态修改 document.title 或全文标题翻译写入期间不误判“翻译设置已更改”，且请求上下文复用页面原始标题', async () => {
+        const pending = deferred<typeof result>();
+        client.translate.mockReturnValueOnce(pending.promise);
+        const env = setup();
+        document.title = 'Home / X';
+        env.hover();
+        env.click();
+        await flush();
+        // 模拟 X.com 未读计数更新与 SPA 路由标题变化
+        document.title = '(1) Home / X';
+        document.title = '(2) Post by Author / X';
+        pending.resolve(result);
+        await flush();
+        expect(env.button().dataset.phase).toBe('translated');
+        expect(env.bitmap()).not.toBeNull();
+        // 切回原图后再次查看译图仍命中缓存（标题已多次变化）
+        env.click();
+        document.title = '(5) Notifications / X';
+        env.click();
+        await flush();
+        expect(client.translate).toHaveBeenCalledTimes(1);
+        expect(env.button().dataset.phase).toBe('translated');
+
+        // 全文标题翻译已将 document.title 改为译文时，图片翻译上下文与 title 参数回退页面原始标题
+        const unregister = registerPageTitleTranslationView(() => ({
+            originalTitle: 'Original Post Title / X',
+            appliedTitle: '已翻译帖子标题 / X',
+        }));
+        try {
+            document.title = '已翻译帖子标题 / X';
+            settings.useCache = false;
+            env.click();
+            env.click();
+            await flush();
+            expect(client.translate).toHaveBeenCalledTimes(2);
+            expect(client.translate.mock.calls[1]?.[2]).toBe('Original Post Title / X');
+            expect(client.translate.mock.calls[1]?.[3]).toMatchObject({
+                pageContext: expect.objectContaining({title: 'Original Post Title / X'}),
+            });
+        } finally {
+            unregister();
+        }
+    });
+
+    it('错误 CTA 层级：设置变更与瞬态超时/网络错误优先突出“重试”，服务/鉴权失败保持“切换图片翻译服务”为主操作', async () => {
+        // 1. 在途配置变更（watcher 路径与 post-await 路径）：主操作为“重试”，“切换图片翻译服务”保留在更多操作，无冗余 errorDetails
+        const pendingWatch = deferred<typeof result>();
+        client.translate.mockReturnValueOnce(pendingWatch.promise);
+        const env = setup();
+        env.hover();
+        env.click();
+        await flush();
+        settings.to = 'de';
+        await flush();
+        const feedback = env.roots[0].querySelector<HTMLElement>('.fr-image-feedback')!;
+        expect(feedback.querySelector('[role="status"]')!.textContent).toBe('翻译设置已更改，请重试');
+        expect(env.button().closest('.fr-image-more')).toBeNull();
+        expect(feedback.querySelector<HTMLButtonElement>('.fr-image-service-settings')!.hidden).toBe(false);
+        expect(feedback.querySelector('.fr-image-service-settings')!.closest('.fr-image-more')).not.toBeNull();
+        expect(feedback.querySelector<HTMLDetailsElement>('.fr-image-error-details')!.hidden).toBe(true);
+
+        // post-await configurationIdentity 变化路径同样走一致的 settings-changed 语义
+        const pendingPost = deferred<typeof result>();
+        client.translate.mockReturnValueOnce(pendingPost.promise);
+        env.click();
+        await flush();
+        runtimeStore.configurationRevision += 1;
+        pendingPost.resolve(result);
+        await flush();
+        expect(feedback.querySelector('[role="status"]')!.textContent).toBe('翻译设置已更改，请重试');
+        expect(env.button().closest('.fr-image-more')).toBeNull();
+        expect(feedback.querySelector('.fr-image-service-settings')!.closest('.fr-image-more')).not.toBeNull();
+        expect(feedback.querySelector<HTMLDetailsElement>('.fr-image-error-details')!.hidden).toBe(true);
+
+        // 2. 瞬态网络/超时失败优先突出“重试”
+        client.translate.mockRejectedValueOnce(new Error('Failed to fetch'));
+        env.click();
+        await flush();
+        expect(env.button().dataset.phase).toBe('error');
+        expect(env.button().closest('.fr-image-more')).toBeNull();
+        expect(feedback.querySelector('.fr-image-service-settings')!.closest('.fr-image-more')).not.toBeNull();
+
+        // 3. 真实服务/鉴权失败继续以“切换图片翻译服务”为主操作，“重试”收进更多操作
+        client.translate.mockRejectedValueOnce(new Error('401 unauthorized invalid api key'));
+        env.click();
+        await flush();
+        expect(env.button().dataset.phase).toBe('error');
+        expect(feedback.querySelector('.fr-image-service-settings')!.closest('.fr-image-more')).toBeNull();
+        expect(env.button().closest('.fr-image-more')).not.toBeNull();
+    });
+
+    it('切换 OCR 引擎、模型视觉覆盖或隐私保护开关立即失效缓存，修改无关模型 thinking 不误判配置变化', async () => {
+        settings.service = 'openai';
+        settings.model = {openai: 'gpt-4.1-mini'};
+        settings.modelThinking = {openai: {'gpt-4.1-mini': false, 'other-model': false}};
+        settings.modelVision = {openai: {'gpt-4.1-mini': true}};
+        settings.privacyProtection = {enabled: false} as never;
+        settings.imageTranslationOcrEngine = 'paddle';
+        const env = setup();
+        env.hover();
+        env.click();
+        await flush();
+        expect(client.translate).toHaveBeenCalledTimes(1);
+
+        // 修改无关模型的 modelThinking 不应失效缓存
+        env.click();
+        settings.modelThinking.openai['other-model'] = true;
+        env.click();
+        await flush();
+        expect(client.translate).toHaveBeenCalledTimes(1);
+
+        // 切换 OCR 引擎、当前模型视觉覆盖、隐私保护开关均使缓存失效并重新翻译
+        for (const mutate of [
+            () => {settings.imageTranslationOcrEngine = 'vision';},
+            () => {settings.modelVision!.openai['gpt-4.1-mini'] = false;},
+            () => {(settings.privacyProtection as {enabled: boolean}).enabled = true;},
+        ]) {
+            env.click();
+            mutate();
+            env.click();
+            await flush();
+        }
+        expect(client.translate).toHaveBeenCalledTimes(4);
     });
 });

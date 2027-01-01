@@ -278,15 +278,20 @@ export function planAlphaProtection<T extends AlphaRegionInput>(
     const rowStarts = new Uint32Array(height + 1);
     const rectangles: Array<{x0: number; y0: number; x1: number; y1: number}> = [];
     let cursor = 0;
-    let previous = new Map<string, {x0: number; y0: number; x1: number; y1: number}>();
+    let previous = new Map<number, {x0: number; y0: number; x1: number; y1: number}>();
+    let next = new Map<number, {x0: number; y0: number; x1: number; y1: number}>();
 
     for (let y = 0; y < height; y += 1) {
         rowStarts[y] = cursor;
-        const next = new Map<string, {x0: number; y0: number; x1: number; y1: number}>();
+        if (cursor >= runCount || runs[cursor * 3] !== y) {
+            if (previous.size > 0) previous.clear();
+            continue;
+        }
+        next.clear();
         while (cursor < runCount && runs[cursor * 3] === y) {
             const x0 = runs[cursor * 3 + 1];
             const x1 = runs[cursor * 3 + 2];
-            const key = `${x0},${x1}`;
+            const key = (x0 << 16) | x1;
             let rect = previous.get(key);
             if (rect) {
                 rect.y1 = y + 1;
@@ -298,7 +303,9 @@ export function planAlphaProtection<T extends AlphaRegionInput>(
             next.set(key, rect);
             cursor += 1;
         }
+        const swap = previous;
         previous = next;
+        next = swap;
     }
     rowStarts[height] = cursor;
 
@@ -335,14 +342,18 @@ export function regionTouchesAlphaProtection(
     border = 0,
 ): boolean {
     if (!protection) return false;
+    const sorted = trustedRectangles.has(protection.rectangles);
     for (const box of boxes) {
+        const xMin = box.x0 - border;
+        const xMax = box.x1 + border;
+        const yMin = box.y0 - border;
+        const yMax = box.y1 + border;
         for (const hole of protection.rectangles) {
-            if (
-                hole.x0 < box.x1 + border
-                && box.x0 - border < hole.x1
-                && hole.y0 < box.y1 + border
-                && box.y0 - border < hole.y1
-            ) {
+            if (hole.y0 >= yMax) {
+                if (sorted) break;
+                continue;
+            }
+            if (hole.x0 < xMax && xMin < hole.x1 && yMin < hole.y1) {
                 return true;
             }
         }
@@ -356,10 +367,15 @@ export function clearAlphaProtectedRects(
     box: ImageBox,
     budget: AlphaLayoutBudget = {remaining: 1_048_576},
 ): ImageBox[] {
+    const sorted = trustedRectangles.has(protection.rectangles);
     let available: ImageBox[] = [box];
     for (const hole of protection.rectangles) {
         if (--budget.remaining < 0) throw exhausted();
-        if (hole.x1 <= box.x0 || hole.x0 >= box.x1 || hole.y1 <= box.y0 || hole.y0 >= box.y1) continue;
+        if (hole.y0 >= box.y1) {
+            if (sorted) break;
+            continue;
+        }
+        if (hole.x1 <= box.x0 || hole.x0 >= box.x1 || hole.y1 <= box.y0) continue;
         const next: ImageBox[] = [];
         const add = (candidate: ImageBox): void => {
             const contains = (a: ImageBox, b: ImageBox): boolean => (

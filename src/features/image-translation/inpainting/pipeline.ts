@@ -8,6 +8,7 @@ import type {HighlightEraseSpan, ImageBox, VectorEraseRect} from '../core/sceneI
 import {planAlphaProtection, type AlphaProtection} from './alphaProtection';
 import type {AsyncNeuralInpaintPort} from './neuralLama';
 import {
+    fillPendingExternalStrokeMaskBfs,
     fillPendingStrokeMaskBfs,
     runStrokeRepair,
     type RegionBackgroundClassification,
@@ -91,6 +92,37 @@ function emptyResult(pixels: Uint8ClampedArray, startMs: number, alphaProtection
     };
 }
 
+function resolveProtectionBoxes(
+    region: StrokeRepairRegion,
+    width: number,
+    height: number,
+    pad: number,
+): ImageBox[] {
+    const out: ImageBox[] = [];
+    for (const raw of (region.sourceBoxes ?? [region.bbox])) {
+        if (
+            !Number.isFinite(raw.x0) || !Number.isFinite(raw.y0)
+            || !Number.isFinite(raw.x1) || !Number.isFinite(raw.y1)
+        ) continue;
+        const x0 = Math.max(0, Math.floor(raw.x0));
+        const y0 = Math.max(0, Math.floor(raw.y0));
+        const x1 = Math.min(width, Math.ceil(raw.x1));
+        const y1 = Math.min(height, Math.ceil(raw.y1));
+        if (!(x1 > x0 && y1 > y0)) continue;
+        if (pad > 0) {
+            out.push({
+                x0: Math.max(x0 > 0 ? 1 : 0, x0 - pad),
+                y0: Math.max(y0 > 0 ? 1 : 0, y0 - pad),
+                x1: Math.min(x1 < width ? width - 1 : width, x1 + pad),
+                y1: Math.min(y1 < height ? height - 1 : height, y1 + pad),
+            });
+        } else {
+            out.push({x0, y0, x1, y1});
+        }
+    }
+    return out;
+}
+
 function resolveProtection(
     pixels: Uint8ClampedArray,
     width: number,
@@ -101,8 +133,10 @@ function resolveProtection(
     if (options.protection) return {protection: options.protection, skipped: false};
     if (options.isOpaquePage === true) return {protection: undefined, skipped: true};
     const activeRegions = regions.filter(region => !region.preserveSource);
+    const pad = options.requireConfirmedTransparency ? 0 : 2;
     const protection = planAlphaProtection(pixels, width, height, activeRegions, {
         requireConfirmedTransparency: options.requireConfirmedTransparency,
+        resolveBoxes: (region, w, h) => resolveProtectionBoxes(region, w, h, pad),
     });
     return {protection, skipped: false};
 }
@@ -189,6 +223,9 @@ export async function runUnifiedBackgroundRepair(
                 && await neuralInpaint(out, width, height, pending.box, options.signal);
             if (applied) {
                 neuralRegions += 1;
+                const ext = fillPendingExternalStrokeMaskBfs(out, width, pending);
+                bfsFallbackPixels += ext.filledPixels;
+                if (ext.layers > maxBfsLayers) maxBfsLayers = ext.layers;
                 continue;
             }
             neuralFallbackRegions += 1;

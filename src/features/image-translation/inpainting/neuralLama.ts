@@ -36,6 +36,7 @@ export interface NeuralCropMapping {
     readonly sourceHeight: number;
     readonly contentWidth: number;
     readonly contentHeight: number;
+    readonly strokeEntry?: NeuralStrokeMaskEntry;
 }
 
 /** 纯推理后端执行函数：返回与 `patch` 同尺寸的 CHW Float32Array，或在不可用时返回 `undefined`。 */
@@ -91,11 +92,17 @@ function clampByte(value: number): number {
 }
 
 function clampBoxToImage(box: ImageBox, width: number, height: number): ImageBox | undefined {
+    if (
+        !Number.isFinite(box.x0) || !Number.isFinite(box.y0)
+        || !Number.isFinite(box.x1) || !Number.isFinite(box.y1)
+        || !Number.isSafeInteger(width) || !Number.isSafeInteger(height)
+        || width <= 0 || height <= 0
+    ) return undefined;
     const x0 = Math.max(0, Math.floor(box.x0));
     const y0 = Math.max(0, Math.floor(box.y0));
     const x1 = Math.min(width, Math.ceil(box.x1));
     const y1 = Math.min(height, Math.ceil(box.y1));
-    if (x1 <= x0 || y1 <= y0) return undefined;
+    if (!(x1 > x0 && y1 > y0)) return undefined;
     return {x0, y0, x1, y1};
 }
 
@@ -127,7 +134,8 @@ export function buildNeuralCropMapping(
     const scale = Math.min(1, maxSide / Math.max(sourceWidth, sourceHeight));
     const contentWidth = Math.max(1, Math.round(sourceWidth * scale));
     const contentHeight = Math.max(1, Math.round(sourceHeight * scale));
-    const snapLamaBucket = (side: number): number => side <= 128 ? 128 : side <= 256 ? 256 : side <= 384 ? 384 : 512;
+    const snapLamaBucket = (side: number): number =>
+        side <= 128 ? 128 : side <= 256 ? 256 : side <= 384 ? 384 : side <= 512 ? 512 : Math.ceil(side / DEFAULT_ALIGN) * DEFAULT_ALIGN;
     const patchWidth = align === DEFAULT_ALIGN ? snapLamaBucket(contentWidth) : Math.ceil(contentWidth / align) * align;
     const patchHeight = align === DEFAULT_ALIGN ? snapLamaBucket(contentHeight) : Math.ceil(contentHeight / align) * align;
 
@@ -152,11 +160,20 @@ export function buildNeuralCropMapping(
     } else {
         const yStep = sourceHeight / contentHeight;
         const xStep = sourceWidth / contentWidth;
+        const yWeights = new Float64Array(Math.ceil(yStep) + 2);
+        const rowIns = new Int32Array(Math.ceil(yStep) + 2);
+        const xWeights = new Float64Array(Math.ceil(xStep) + 2);
         for (let y = 0; y < contentHeight; y += 1) {
             const y0 = y * yStep;
             const y1 = (y + 1) * yStep;
             const sy0 = Math.floor(y0);
             const sy1 = Math.ceil(y1);
+            const syCount = sy1 - sy0;
+            for (let i = 0; i < syCount; i += 1) {
+                const sy = sy0 + i;
+                yWeights[i] = Math.min(sy + 1, y1) - Math.max(sy, y0);
+                rowIns[i] = ((top + sy) * width + left) * 4;
+            }
             const ySpan = y1 - y0;
             const rowOut = y * patchWidth;
             for (let x = 0; x < contentWidth; x += 1) {
@@ -164,15 +181,20 @@ export function buildNeuralCropMapping(
                 const x1 = (x + 1) * xStep;
                 const sx0 = Math.floor(x0);
                 const sx1 = Math.ceil(x1);
+                const sxCount = sx1 - sx0;
+                for (let j = 0; j < sxCount; j += 1) {
+                    const sx = sx0 + j;
+                    xWeights[j] = Math.min(sx + 1, x1) - Math.max(sx, x0);
+                }
                 let red = 0;
                 let green = 0;
                 let blue = 0;
-                for (let sy = sy0; sy < sy1; sy += 1) {
-                    const yWeight = Math.min(sy + 1, y1) - Math.max(sy, y0);
-                    const rowIn = ((top + sy) * width + left) * 4;
-                    for (let sx = sx0; sx < sx1; sx += 1) {
-                        const weight = yWeight * (Math.min(sx + 1, x1) - Math.max(sx, x0));
-                        const input = rowIn + sx * 4;
+                for (let i = 0; i < syCount; i += 1) {
+                    const yWeight = yWeights[i];
+                    const rowIn = rowIns[i];
+                    for (let j = 0; j < sxCount; j += 1) {
+                        const weight = yWeight * xWeights[j];
+                        const input = rowIn + (sx0 + j) * 4;
                         red += pixels[input] * weight;
                         green += pixels[input + 1] * weight;
                         blue += pixels[input + 2] * weight;
@@ -188,21 +210,31 @@ export function buildNeuralCropMapping(
     }
 
     const strokeEntry = options.resolveStrokeMask?.(clampedBox);
+    let validStrokeEntry: NeuralStrokeMaskEntry | undefined;
     if (strokeEntry) {
         const {mask: strokeMask, maskBox} = strokeEntry;
-        const mw = Math.floor(maskBox.x1) - Math.floor(maskBox.x0);
-        const mh = Math.floor(maskBox.y1) - Math.floor(maskBox.y0);
-        if (mw > 0 && mh > 0 && strokeMask.length === mw * mh) {
+        const smX0 = Math.floor(maskBox.x0);
+        const smY0 = Math.floor(maskBox.y0);
+        const smX1 = Math.floor(maskBox.x1);
+        const smY1 = Math.floor(maskBox.y1);
+        const mw = smX1 - smX0;
+        const mh = smY1 - smY0;
+        if (
+            Number.isFinite(maskBox.x0) && Number.isFinite(maskBox.y0)
+            && Number.isFinite(maskBox.x1) && Number.isFinite(maskBox.y1)
+            && mw > 0 && mh > 0 && strokeMask.length === mw * mh
+        ) {
+            validStrokeEntry = {mask: strokeMask, maskBox: {x0: smX0, y0: smY0, x1: smX1, y1: smY1}};
             const scaleX = contentWidth / sourceWidth;
             const scaleY = contentHeight / sourceHeight;
             for (let sy = 0; sy < mh; sy += 1) {
-                const gy = Math.floor(maskBox.y0) + sy;
+                const gy = smY0 + sy;
                 const py0 = Math.min(contentHeight, Math.max(0, Math.floor((gy - top) * scaleY)));
                 const py1 = Math.min(contentHeight, Math.max(0, Math.ceil((gy + 1 - top) * scaleY)));
                 const sRow = sy * mw;
                 for (let sx = 0; sx < mw; sx += 1) {
                     if (strokeMask[sRow + sx] === 0) continue;
-                    const gx = Math.floor(maskBox.x0) + sx;
+                    const gx = smX0 + sx;
                     const px0 = Math.min(contentWidth, Math.max(0, Math.floor((gx - left) * scaleX)));
                     const px1 = Math.min(contentWidth, Math.max(0, Math.ceil((gx + 1 - left) * scaleX)));
                     for (let py = py0; py < py1; py += 1) {
@@ -253,6 +285,7 @@ export function buildNeuralCropMapping(
         sourceHeight,
         contentWidth,
         contentHeight,
+        ...(validStrokeEntry ? {strokeEntry: validStrokeEntry} : {}),
     };
 }
 
@@ -268,7 +301,7 @@ export function applyNeuralCropOutput(
     output: Float32Array,
     options: Pick<NeuralLamaAdapterOptions, 'featherBorder' | 'featherMaxDiff' | 'protection'> = {},
 ): boolean {
-    const {patch, box, left, top, sourceWidth, sourceHeight, contentWidth, contentHeight} = mapping;
+    const {patch, box, left, top, sourceWidth, sourceHeight, contentWidth, contentHeight, strokeEntry} = mapping;
     const count = patch.width * patch.height;
     const count2 = count * 2;
     if (output.length !== count * 3) return false;
@@ -288,18 +321,74 @@ export function applyNeuralCropOutput(
     const maxCX = contentWidth - 1;
     const maxCY = contentHeight - 1;
 
+    const smMask = strokeEntry?.mask;
+    const smX0 = strokeEntry ? strokeEntry.maskBox.x0 : 0;
+    const smY0 = strokeEntry ? strokeEntry.maskBox.y0 : 0;
+    const smX1 = strokeEntry ? strokeEntry.maskBox.x1 : 0;
+    const smY1 = strokeEntry ? strokeEntry.maskBox.y1 : 0;
+    const smW = smX1 - smX0;
+
+    const yStart = strokeEntry ? Math.max(box.y0, smY0) : box.y0;
+    const yEnd = strokeEntry ? Math.min(box.y1, smY1) : box.y1;
+    const xStart = strokeEntry ? Math.max(box.x0, smX0) : box.x0;
+    const xEnd = strokeEntry ? Math.min(box.x1, smX1) : box.x1;
+    if (xEnd <= xStart || yEnd <= yStart) return true;
+
+    let colX0: Int32Array | undefined;
+    let colX1: Int32Array | undefined;
+    let colTx: Float32Array | undefined;
+    if (!identityScale) {
+        const spanW = xEnd - xStart;
+        colX0 = new Int32Array(spanW);
+        colX1 = new Int32Array(spanW);
+        colTx = new Float32Array(spanW);
+        for (let i = 0; i < spanW; i += 1) {
+            const px = Math.max(0, Math.min(maxCX, (xStart + i - left + 0.5) * scaleX - 0.5));
+            const x0 = Math.floor(px);
+            colX0[i] = x0;
+            colX1[i] = Math.min(maxCX, x0 + 1);
+            colTx[i] = px - x0;
+        }
+    }
+
     const validBorderOffset = (px: number, py: number): number => {
         if (px < 0 || px >= width || py < 0 || py >= height) return -1;
+        if (smMask && px >= xStart && px < xEnd && py >= yStart && py < yEnd && smMask[(py - smY0) * smW + (px - smX0)] !== 0) {
+            return -1;
+        }
         if (isAlphaProtected(protection, px, py)) return -1;
         const offset = (py * width + px) * 4;
         return pixels[offset + 3] === 0 ? -1 : offset;
     };
 
-    for (let y = box.y0; y < box.y1; y += 1) {
+    let bestDist = 0;
+    let borderR = 0;
+    let borderG = 0;
+    let borderB = 0;
+    let hits = 0;
+    const probe = (bx: number, by: number, dist: number): void => {
+        if (dist > bestDist) return;
+        const offset = validBorderOffset(bx, by);
+        if (offset < 0) return;
+        if (dist < bestDist) {
+            bestDist = dist;
+            borderR = 0;
+            borderG = 0;
+            borderB = 0;
+            hits = 0;
+        }
+        borderR += pixels[offset];
+        borderG += pixels[offset + 1];
+        borderB += pixels[offset + 2];
+        hits += 1;
+    };
+
+    for (let y = yStart; y < yEnd; y += 1) {
         const dTop = y - box.y0;
         const dBottom = box.y1 - 1 - y;
         const nearY = dTop < featherBorder || dBottom < featherBorder;
         const rowDest = y * width * 4;
+        const smRow = smMask ? (y - smY0) * smW : 0;
         const py = identityScale ? y - top : Math.max(0, Math.min(maxCY, (y - top + 0.5) * scaleY - 0.5));
         const y0 = Math.floor(py);
         const y1 = Math.min(maxCY, y0 + 1);
@@ -308,7 +397,8 @@ export function applyNeuralCropOutput(
         const patchRow0 = y0 * patch.width;
         const patchRow1 = y1 * patch.width;
 
-        for (let x = box.x0; x < box.x1; x += 1) {
+        for (let x = xStart; x < xEnd; x += 1) {
+            if (smMask && smMask[smRow + (x - smX0)] === 0) continue;
             if (isAlphaProtected(protection, x, y)) continue;
             let red: number;
             let green: number;
@@ -319,10 +409,10 @@ export function applyNeuralCropOutput(
                 green = clampByte(output[count + idx] * 255);
                 blue = clampByte(output[count2 + idx] * 255);
             } else {
-                const px = Math.max(0, Math.min(maxCX, (x - left + 0.5) * scaleX - 0.5));
-                const x0 = Math.floor(px);
-                const x1 = Math.min(maxCX, x0 + 1);
-                const tx = px - x0;
+                const ci = x - xStart;
+                const x0 = colX0![ci];
+                const x1 = colX1![ci];
+                const tx = colTx![ci];
                 const mtx = 1 - tx;
                 const w00 = mtx * mty;
                 const w10 = tx * mty;
@@ -337,34 +427,29 @@ export function applyNeuralCropOutput(
                 blue = clampByte((output[count2 + i00] * w00 + output[count2 + i10] * w10 + output[count2 + i01] * w01 + output[count2 + i11] * w11) * 255);
             }
 
-            const dLeft = x - box.x0;
-            const dRight = box.x1 - 1 - x;
-            if (featherBorder > 0 && (nearY || dLeft < featherBorder || dRight < featherBorder)) {
-                let bestDist = featherBorder + 1;
-                let borderR = 0;
-                let borderG = 0;
-                let borderB = 0;
-                let hits = 0;
-                const probe = (bx: number, by: number, dist: number): void => {
-                    if (dist > bestDist) return;
-                    const offset = validBorderOffset(bx, by);
-                    if (offset < 0) return;
-                    if (dist < bestDist) {
-                        bestDist = dist;
-                        borderR = 0;
-                        borderG = 0;
-                        borderB = 0;
-                        hits = 0;
+            if (featherBorder > 0) {
+                bestDist = featherBorder + 1;
+                borderR = 0;
+                borderG = 0;
+                borderB = 0;
+                hits = 0;
+                if (smMask) {
+                    for (let d = 1; d <= featherBorder && d <= bestDist; d += 1) {
+                        probe(x - d, y, d);
+                        probe(x + d, y, d);
+                        probe(x, y - d, d);
+                        probe(x, y + d, d);
                     }
-                    borderR += pixels[offset];
-                    borderG += pixels[offset + 1];
-                    borderB += pixels[offset + 2];
-                    hits += 1;
-                };
-                if (dLeft < featherBorder) probe(box.x0 - 1, y, dLeft + 1);
-                if (dRight < featherBorder) probe(box.x1, y, dRight + 1);
-                if (dTop < featherBorder) probe(x, box.y0 - 1, dTop + 1);
-                if (dBottom < featherBorder) probe(x, box.y1, dBottom + 1);
+                } else {
+                    const dLeft = x - box.x0;
+                    const dRight = box.x1 - 1 - x;
+                    if (nearY || dLeft < featherBorder || dRight < featherBorder) {
+                        if (dLeft < featherBorder) probe(box.x0 - 1, y, dLeft + 1);
+                        if (dRight < featherBorder) probe(box.x1, y, dRight + 1);
+                        if (dTop < featherBorder) probe(x, box.y0 - 1, dTop + 1);
+                        if (dBottom < featherBorder) probe(x, box.y1, dBottom + 1);
+                    }
+                }
                 if (hits > 0) {
                     borderR /= hits;
                     borderG /= hits;

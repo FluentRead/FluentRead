@@ -37,6 +37,7 @@ export interface OffscreenImageTranslationResult {
     imageUnchanged?: true;
     unchangedReason?: 'same-target-language';
     retryWhenSegmentationReady?: true;
+    ocrConfidence?: number;
     mangaPatches?: MangaPatchPacket;
     lines: OffscreenImageTranslationLine[];
 }

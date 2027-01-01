@@ -48,6 +48,27 @@ export interface DirectRecognitionBatch {
     readonly darkBackgrounds: readonly boolean[];
 }
 
+function clipDirectBox(
+    box: DirectRecognitionBox,
+    offsetX: number,
+    offsetY: number,
+    sourceWidth: number,
+    sourceHeight: number,
+): {x0: number; y0: number; cw: number; ch: number} | undefined {
+    if (![box.x, box.y, box.width, box.height, offsetX, offsetY].every(Number.isFinite)) return;
+    const x0 = Math.max(0, Math.floor(box.x + offsetX));
+    const y0 = Math.max(0, Math.floor(box.y + offsetY));
+    const x1 = Math.min(sourceWidth, Math.ceil(box.x + offsetX + box.width));
+    const y1 = Math.min(sourceHeight, Math.ceil(box.y + offsetY + box.height));
+    const cw = x1 - x0;
+    const ch = y1 - y0;
+    return cw > 0 && ch > 0 ? {x0, y0, cw, ch} : undefined;
+}
+
+function clampAxis(pos: number, hi: number): number {
+    return pos <= 0 ? 0 : pos >= hi ? hi : pos;
+}
+
 /** 按 H=48、maxScaledWidth=960（默认 20x 宽高比）将超宽行切分为可重叠的识别子框，并保留所属原框索引。 */
 export function expandWideRecognitionBoxes(
     sourcePixels: Uint8ClampedArray,
@@ -63,13 +84,9 @@ export function expandWideRecognitionBoxes(
     const expanded: ExpandedRecognitionBox[] = [];
     for (let parentIndex = 0; parentIndex < boxes.length; parentIndex++) {
         const box = boxes[parentIndex];
-        const x0 = Math.max(0, Math.floor(box.x + boxOffsetX));
-        const y0 = Math.max(0, Math.floor(box.y + boxOffsetY));
-        const x1 = Math.min(sourceWidth, Math.ceil(box.x + boxOffsetX + box.width));
-        const y1 = Math.min(sourceHeight, Math.ceil(box.y + boxOffsetY + box.height));
-        const cw = x1 - x0;
-        const ch = y1 - y0;
-        if (cw <= 0 || ch <= 0) continue;
+        const clipped = clipDirectBox(box, boxOffsetX, boxOffsetY, sourceWidth, sourceHeight);
+        if (!clipped) continue;
+        const {x0, y0, cw, ch} = clipped;
         const rotated = rotateVerticalCrops && ch >= cw * 1.5;
         if (rotated) {
             expanded.push({box, parentIndex});
@@ -104,13 +121,9 @@ export function extractResizedDirectCropRgba(
     const boxOffsetX = options.boxOffsetX ?? 0;
     const boxOffsetY = options.boxOffsetY ?? 0;
     const rotateVerticalCrops = options.rotateVerticalCrops ?? true;
-    const x0 = Math.max(0, Math.floor(box.x + boxOffsetX));
-    const y0 = Math.max(0, Math.floor(box.y + boxOffsetY));
-    const x1 = Math.min(sourceWidth, Math.ceil(box.x + boxOffsetX + box.width));
-    const y1 = Math.min(sourceHeight, Math.ceil(box.y + boxOffsetY + box.height));
-    const cw = x1 - x0;
-    const ch = y1 - y0;
-    if (cw <= 0 || ch <= 0) return;
+    const clipped = clipDirectBox(box, boxOffsetX, boxOffsetY, sourceWidth, sourceHeight);
+    if (!clipped) return;
+    const {x0, y0, cw, ch} = clipped;
     const rotated = rotateVerticalCrops && ch >= cw * 1.5;
     const rotW = rotated ? ch : cw;
     const rotH = rotated ? cw : ch;
@@ -120,35 +133,82 @@ export function extractResizedDirectCropRgba(
     const maxSrcY = ch - 1;
     const scaleX = rotW / dstW;
     const scaleY = rotH / RECOGNITION_TARGET_HEIGHT;
-    const clampAxis = (pos: number, hi: number) => pos <= 0 ? 0 : pos >= hi ? hi : pos;
-    for (let dy = 0; dy < RECOGNITION_TARGET_HEIGHT; dy++) {
-        const v = (dy + 0.5) * scaleY - 0.5;
-        const dstRow = dy * dstW * 4;
+    const u0 = new Int32Array(dstW);
+    const u1 = new Int32Array(dstW);
+    const uw = new Float64Array(dstW);
+    if (!rotated) {
         for (let dx = 0; dx < dstW; dx++) {
-            const u = (dx + 0.5) * scaleX - 0.5;
-            const fx = clampAxis(rotated ? maxSrcX - v : u, maxSrcX);
-            const fy = clampAxis(rotated ? u : v, maxSrcY);
+            const fx = clampAxis((dx + 0.5) * scaleX - 0.5, maxSrcX);
             const ix0 = Math.floor(fx);
-            const iy0 = Math.floor(fy);
             const ix1 = ix0 < maxSrcX ? ix0 + 1 : ix0;
+            u0[dx] = (x0 + ix0) * 4;
+            u1[dx] = (x0 + ix1) * 4;
+            uw[dx] = fx - ix0;
+        }
+        for (let dy = 0; dy < RECOGNITION_TARGET_HEIGHT; dy++) {
+            const fy = clampAxis((dy + 0.5) * scaleY - 0.5, maxSrcY);
+            const iy0 = Math.floor(fy);
             const iy1 = iy0 < maxSrcY ? iy0 + 1 : iy0;
-            const wx = fx - ix0;
             const wy = fy - iy0;
-            const w00 = (1 - wx) * (1 - wy);
-            const w10 = wx * (1 - wy);
-            const w01 = (1 - wx) * wy;
-            const w11 = wx * wy;
-            const row0 = (y0 + iy0) * sourceWidth;
-            const row1 = (y0 + iy1) * sourceWidth;
-            const o00 = (row0 + x0 + ix0) * 4;
-            const o10 = (row0 + x0 + ix1) * 4;
-            const o01 = (row1 + x0 + ix0) * 4;
-            const o11 = (row1 + x0 + ix1) * 4;
-            const s = dstRow + dx * 4;
-            pixels[s] = Math.round(sourcePixels[o00] * w00 + sourcePixels[o10] * w10 + sourcePixels[o01] * w01 + sourcePixels[o11] * w11);
-            pixels[s + 1] = Math.round(sourcePixels[o00 + 1] * w00 + sourcePixels[o10 + 1] * w10 + sourcePixels[o01 + 1] * w01 + sourcePixels[o11 + 1] * w11);
-            pixels[s + 2] = Math.round(sourcePixels[o00 + 2] * w00 + sourcePixels[o10 + 2] * w10 + sourcePixels[o01 + 2] * w01 + sourcePixels[o11 + 2] * w11);
-            pixels[s + 3] = 255;
+            const wy0 = 1 - wy;
+            const row0 = (y0 + iy0) * sourceWidth * 4;
+            const row1 = (y0 + iy1) * sourceWidth * 4;
+            let s = dy * dstW * 4;
+            for (let dx = 0; dx < dstW; dx++, s += 4) {
+                const wx = uw[dx];
+                const wx0 = 1 - wx;
+                const w00 = wx0 * wy0;
+                const w10 = wx * wy0;
+                const w01 = wx0 * wy;
+                const w11 = wx * wy;
+                const c0 = u0[dx];
+                const c1 = u1[dx];
+                const o00 = row0 + c0;
+                const o10 = row0 + c1;
+                const o01 = row1 + c0;
+                const o11 = row1 + c1;
+                pixels[s] = Math.round(sourcePixels[o00] * w00 + sourcePixels[o10] * w10 + sourcePixels[o01] * w01 + sourcePixels[o11] * w11);
+                pixels[s + 1] = Math.round(sourcePixels[o00 + 1] * w00 + sourcePixels[o10 + 1] * w10 + sourcePixels[o01 + 1] * w01 + sourcePixels[o11 + 1] * w11);
+                pixels[s + 2] = Math.round(sourcePixels[o00 + 2] * w00 + sourcePixels[o10 + 2] * w10 + sourcePixels[o01 + 2] * w01 + sourcePixels[o11 + 2] * w11);
+                pixels[s + 3] = 255;
+            }
+        }
+    } else {
+        for (let dx = 0; dx < dstW; dx++) {
+            const fy = clampAxis((dx + 0.5) * scaleX - 0.5, maxSrcY);
+            const iy0 = Math.floor(fy);
+            const iy1 = iy0 < maxSrcY ? iy0 + 1 : iy0;
+            u0[dx] = (y0 + iy0) * sourceWidth * 4;
+            u1[dx] = (y0 + iy1) * sourceWidth * 4;
+            uw[dx] = fy - iy0;
+        }
+        for (let dy = 0; dy < RECOGNITION_TARGET_HEIGHT; dy++) {
+            const fx = clampAxis(maxSrcX - ((dy + 0.5) * scaleY - 0.5), maxSrcX);
+            const ix0 = Math.floor(fx);
+            const ix1 = ix0 < maxSrcX ? ix0 + 1 : ix0;
+            const wx = fx - ix0;
+            const wx0 = 1 - wx;
+            const col0 = (x0 + ix0) * 4;
+            const col1 = (x0 + ix1) * 4;
+            let s = dy * dstW * 4;
+            for (let dx = 0; dx < dstW; dx++, s += 4) {
+                const wy = uw[dx];
+                const wy0 = 1 - wy;
+                const w00 = wx0 * wy0;
+                const w10 = wx * wy0;
+                const w01 = wx0 * wy;
+                const w11 = wx * wy;
+                const r0 = u0[dx];
+                const r1 = u1[dx];
+                const o00 = r0 + col0;
+                const o10 = r0 + col1;
+                const o01 = r1 + col0;
+                const o11 = r1 + col1;
+                pixels[s] = Math.round(sourcePixels[o00] * w00 + sourcePixels[o10] * w10 + sourcePixels[o01] * w01 + sourcePixels[o11] * w11);
+                pixels[s + 1] = Math.round(sourcePixels[o00 + 1] * w00 + sourcePixels[o10 + 1] * w10 + sourcePixels[o01 + 1] * w01 + sourcePixels[o11 + 1] * w11);
+                pixels[s + 2] = Math.round(sourcePixels[o00 + 2] * w00 + sourcePixels[o10 + 2] * w10 + sourcePixels[o01 + 2] * w01 + sourcePixels[o11 + 2] * w11);
+                pixels[s + 3] = 255;
+            }
         }
     }
     return {width: dstW, pixels};
@@ -167,6 +227,12 @@ export function buildDirectDetectionTensor(
     mean: readonly [number, number, number] = [0.485, 0.456, 0.406],
     std: readonly [number, number, number] = [0.229, 0.224, 0.225],
 ): {tensor: Float32Array; width: number; height: number; resizeRatio: number; originalWidth: number; originalHeight: number} {
+    if (![sourceWidth, sourceHeight, frameX, frameY, frameW, frameH].every(Number.isSafeInteger)
+        || sourceWidth <= 0 || sourceHeight <= 0 || sourcePixels.length !== sourceWidth * sourceHeight * 4
+        || frameX < 0 || frameY < 0 || frameW <= 0 || frameH <= 0
+        || frameX + frameW > sourceWidth || frameY + frameH > sourceHeight) {
+        throw new Error('检测直读源像素或窗口参数无效');
+    }
     const longest = Math.max(frameW, frameH);
     const resizeRatio = maxSideLength > 0 && longest > maxSideLength ? maxSideLength / longest : 1;
     const resizeW = Math.max(1, Math.round(frameW * resizeRatio));
@@ -174,15 +240,28 @@ export function buildDirectDetectionTensor(
     const width = Math.ceil(resizeW / 32) * 32;
     const height = Math.ceil(resizeH / 32) * 32;
     const plane = width * height;
+    const plane2 = plane * 2;
     const tensor = new Float32Array(3 * plane);
     const scaleR = 1 / (255 * std[0]), scaleG = 1 / (255 * std[1]), scaleB = 1 / (255 * std[2]);
     const shiftR = mean[0] / std[0], shiftG = mean[1] / std[1], shiftB = mean[2] / std[2];
     // 填充区对应透明黑像素 (0,0,0) -> -mean / std。
     tensor.fill(-shiftR, 0, plane);
-    tensor.fill(-shiftG, plane, plane * 2);
-    tensor.fill(-shiftB, plane * 2, plane * 3);
-    const maxSrcX = Math.min(sourceWidth - 1, frameX + frameW - 1) - frameX;
-    const maxSrcY = Math.min(sourceHeight - 1, frameY + frameH - 1) - frameY;
+    tensor.fill(-shiftG, plane, plane2);
+    tensor.fill(-shiftB, plane2, plane * 3);
+    if (resizeW === frameW && resizeH === frameH) {
+        for (let dy = 0; dy < resizeH; dy++) {
+            let src = ((frameY + dy) * sourceWidth + frameX) * 4;
+            let dst = dy * width;
+            for (let dx = 0; dx < resizeW; dx++, src += 4, dst++) {
+                tensor[dst] = sourcePixels[src] * scaleR - shiftR;
+                tensor[plane + dst] = sourcePixels[src + 1] * scaleG - shiftG;
+                tensor[plane2 + dst] = sourcePixels[src + 2] * scaleB - shiftB;
+            }
+        }
+        return {tensor, width, height, resizeRatio, originalWidth: frameW, originalHeight: frameH};
+    }
+    const maxSrcX = frameW - 1;
+    const maxSrcY = frameH - 1;
     const sx = frameW / resizeW;
     const sy = frameH / resizeH;
     for (let dy = 0; dy < resizeH; dy++) {
@@ -190,6 +269,7 @@ export function buildDirectDetectionTensor(
         const iy0 = Math.floor(fy);
         const iy1 = iy0 < maxSrcY ? iy0 + 1 : iy0;
         const wy = fy - iy0;
+        const wy0 = 1 - wy;
         const row0 = (frameY + iy0) * sourceWidth;
         const row1 = (frameY + iy1) * sourceWidth;
         const dstRow = dy * width;
@@ -198,9 +278,10 @@ export function buildDirectDetectionTensor(
             const ix0 = Math.floor(fx);
             const ix1 = ix0 < maxSrcX ? ix0 + 1 : ix0;
             const wx = fx - ix0;
-            const w00 = (1 - wx) * (1 - wy);
-            const w10 = wx * (1 - wy);
-            const w01 = (1 - wx) * wy;
+            const wx0 = 1 - wx;
+            const w00 = wx0 * wy0;
+            const w10 = wx * wy0;
+            const w01 = wx0 * wy;
             const w11 = wx * wy;
             const o00 = (row0 + frameX + ix0) * 4;
             const o10 = (row0 + frameX + ix1) * 4;
@@ -212,7 +293,7 @@ export function buildDirectDetectionTensor(
             const i = dstRow + dx;
             tensor[i] = r * scaleR - shiftR;
             tensor[plane + i] = g * scaleG - shiftG;
-            tensor[plane * 2 + i] = b * scaleB - shiftB;
+            tensor[plane2 + i] = b * scaleB - shiftB;
         }
     }
     return {tensor, width, height, resizeRatio, originalWidth: frameW, originalHeight: frameH};
@@ -224,10 +305,13 @@ export function snapRecognitionBatchWidth(
     bucket = RECOGNITION_BATCH_WIDTH_BUCKET,
     maxAllowedWidth = RECOGNITION_DEFAULT_MAX_WIDTH,
 ): number {
-    const width = Math.max(RECOGNITION_MIN_CROP_WIDTH, Math.ceil(maxWidth));
-    const step = Math.max(1, Math.floor(bucket));
+    const safeMax = Number.isFinite(maxWidth) ? maxWidth : RECOGNITION_MIN_CROP_WIDTH;
+    const safeBucket = Number.isFinite(bucket) ? bucket : RECOGNITION_BATCH_WIDTH_BUCKET;
+    const safeAllowed = Number.isFinite(maxAllowedWidth) ? maxAllowedWidth : RECOGNITION_DEFAULT_MAX_WIDTH;
+    const width = Math.max(RECOGNITION_MIN_CROP_WIDTH, Math.ceil(safeMax));
+    const step = Math.max(1, Math.floor(safeBucket));
     const snapped = Math.ceil(width / step) * step;
-    return width > maxAllowedWidth ? width : Math.min(maxAllowedWidth, snapped);
+    return width > safeAllowed ? width : Math.min(safeAllowed, snapped);
 }
 
 /** 零画布直读整图 RGBA：单遍双线性缩放、超宽行切分、64 MiB 安全批大小约束与 64px 桶对齐的 CHW BGR/RGB 批张量。 */
@@ -261,8 +345,7 @@ export function buildDirectRecognitionBatches(
             maxScaledWidth: options.maxScaledWidth,
             rotateVerticalCrops,
         }).map(item => item.box);
-    const c0 = order === 'bgr' ? 2 : 0;
-    const c2 = order === 'bgr' ? 0 : 2;
+    const isBgr = order === 'bgr';
 
     interface PlannedCrop {
         readIndex: number;
@@ -275,14 +358,9 @@ export function buildDirectRecognitionBatches(
     }
     const planned: PlannedCrop[] = [];
     for (let index = 0; index < effectiveBoxes.length; index++) {
-        const box = effectiveBoxes[index];
-        const x0 = Math.max(0, Math.floor(box.x + boxOffsetX));
-        const y0 = Math.max(0, Math.floor(box.y + boxOffsetY));
-        const x1 = Math.min(sourceWidth, Math.ceil(box.x + boxOffsetX + box.width));
-        const y1 = Math.min(sourceHeight, Math.ceil(box.y + boxOffsetY + box.height));
-        const cw = x1 - x0;
-        const ch = y1 - y0;
-        if (cw <= 0 || ch <= 0) continue;
+        const clipped = clipDirectBox(effectiveBoxes[index], boxOffsetX, boxOffsetY, sourceWidth, sourceHeight);
+        if (!clipped) continue;
+        const {x0, y0, cw, ch} = clipped;
         const rotated = rotateVerticalCrops && ch >= cw * 1.5;
         const rotW = rotated ? ch : cw;
         const rotH = rotated ? cw : ch;
@@ -344,7 +422,9 @@ export function buildDirectRecognitionBatches(
     }
 
     let scratch = observer ? new Uint8ClampedArray(0) : undefined;
-    const clampAxis = (pos: number, hi: number) => pos <= 0 ? 0 : pos >= hi ? hi : pos;
+    let u0 = new Int32Array(0);
+    let u1 = new Int32Array(0);
+    let uw = new Float64Array(0);
     // 按严格递增原读序写入各批张量并同步通知 observer，保持与 mangaRecognitionWhitespace 的递增 readIndex 契约一致。
     for (let i = 0; i < planned.length; i++) {
         const crop = planned[i];
@@ -354,9 +434,17 @@ export function buildDirectRecognitionBatches(
         const dstW = crop.resizedWidth;
         const neededScratch = dstW * RECOGNITION_TARGET_HEIGHT * 4;
         if (scratch && scratch.length < neededScratch) scratch = new Uint8ClampedArray(neededScratch);
+        if (u0.length < dstW) {
+            u0 = new Int32Array(dstW);
+            u1 = new Int32Array(dstW);
+            uw = new Float64Array(dstW);
+        }
         const base0 = row * 3 * plane;
         const base1 = base0 + plane;
         const base2 = base1 + plane;
+        const planeR = isBgr ? base2 : base0;
+        const planeG = base1;
+        const planeB = isBgr ? base0 : base2;
         const maxSrcX = crop.cw - 1;
         const maxSrcY = crop.ch - 1;
         const rotW = crop.rotated ? crop.ch : crop.cw;
@@ -365,52 +453,165 @@ export function buildDirectRecognitionBatches(
         const scaleY = rotH / RECOGNITION_TARGET_HEIGHT;
         let borderLuma = 0;
 
-        for (let dy = 0; dy < RECOGNITION_TARGET_HEIGHT; dy++) {
-            const v = (dy + 0.5) * scaleY - 0.5;
-            const dstRow = dy * paddedWidth;
-            const scratchRow = dy * dstW * 4;
-            const isBorderRow = dy === 0 || dy === RECOGNITION_TARGET_HEIGHT - 1;
-
+        if (!crop.rotated) {
             for (let dx = 0; dx < dstW; dx++) {
-                const u = (dx + 0.5) * scaleX - 0.5;
-                const fx = clampAxis(crop.rotated ? maxSrcX - v : u, maxSrcX);
-                const fy = clampAxis(crop.rotated ? u : v, maxSrcY);
+                const fx = clampAxis((dx + 0.5) * scaleX - 0.5, maxSrcX);
                 const ix0 = Math.floor(fx);
-                const iy0 = Math.floor(fy);
                 const ix1 = ix0 < maxSrcX ? ix0 + 1 : ix0;
+                u0[dx] = (crop.x0 + ix0) * 4;
+                u1[dx] = (crop.x0 + ix1) * 4;
+                uw[dx] = fx - ix0;
+            }
+            for (let dy = 0; dy < RECOGNITION_TARGET_HEIGHT; dy++) {
+                const fy = clampAxis((dy + 0.5) * scaleY - 0.5, maxSrcY);
+                const iy0 = Math.floor(fy);
                 const iy1 = iy0 < maxSrcY ? iy0 + 1 : iy0;
-                const wx = fx - ix0;
                 const wy = fy - iy0;
-                const w00 = (1 - wx) * (1 - wy);
-                const w10 = wx * (1 - wy);
-                const w01 = (1 - wx) * wy;
-                const w11 = wx * wy;
-                const row0 = (crop.y0 + iy0) * sourceWidth;
-                const row1 = (crop.y0 + iy1) * sourceWidth;
-                const o00 = (row0 + crop.x0 + ix0) * 4;
-                const o10 = (row0 + crop.x0 + ix1) * 4;
-                const o01 = (row1 + crop.x0 + ix0) * 4;
-                const o11 = (row1 + crop.x0 + ix1) * 4;
-                const r = sourcePixels[o00] * w00 + sourcePixels[o10] * w10 + sourcePixels[o01] * w01 + sourcePixels[o11] * w11;
-                const g = sourcePixels[o00 + 1] * w00 + sourcePixels[o10 + 1] * w10 + sourcePixels[o01 + 1] * w01 + sourcePixels[o11 + 1] * w11;
-                const b = sourcePixels[o00 + 2] * w00 + sourcePixels[o10 + 2] * w10 + sourcePixels[o01 + 2] * w01 + sourcePixels[o11 + 2] * w11;
-                data[base0 + dstRow + dx] = (c0 === 2 ? b : r) * INV_127_5 - 1;
-                data[base1 + dstRow + dx] = g * INV_127_5 - 1;
-                data[base2 + dstRow + dx] = (c2 === 0 ? r : b) * INV_127_5 - 1;
-                if (isBorderRow) borderLuma += 0.299 * r + 0.587 * g + 0.114 * b;
-                if (scratch) {
-                    const s = scratchRow + dx * 4;
-                    scratch[s] = Math.round(r);
-                    scratch[s + 1] = Math.round(g);
-                    scratch[s + 2] = Math.round(b);
-                    scratch[s + 3] = 255;
+                const wy0 = 1 - wy;
+                const row0 = (crop.y0 + iy0) * sourceWidth * 4;
+                const row1 = (crop.y0 + iy1) * sourceWidth * 4;
+                const dstRow = dy * paddedWidth;
+                const isBorderRow = dy === 0 || dy === RECOGNITION_TARGET_HEIGHT - 1;
+                if (!isBorderRow && !scratch) {
+                    for (let dx = 0; dx < dstW; dx++) {
+                        const wx = uw[dx];
+                        const wx0 = 1 - wx;
+                        const w00 = wx0 * wy0;
+                        const w10 = wx * wy0;
+                        const w01 = wx0 * wy;
+                        const w11 = wx * wy;
+                        const c0 = u0[dx];
+                        const c1 = u1[dx];
+                        const o00 = row0 + c0;
+                        const o10 = row0 + c1;
+                        const o01 = row1 + c0;
+                        const o11 = row1 + c1;
+                        const r = sourcePixels[o00] * w00 + sourcePixels[o10] * w10 + sourcePixels[o01] * w01 + sourcePixels[o11] * w11;
+                        const g = sourcePixels[o00 + 1] * w00 + sourcePixels[o10 + 1] * w10 + sourcePixels[o01 + 1] * w01 + sourcePixels[o11 + 1] * w11;
+                        const b = sourcePixels[o00 + 2] * w00 + sourcePixels[o10 + 2] * w10 + sourcePixels[o01 + 2] * w01 + sourcePixels[o11 + 2] * w11;
+                        const dst = dstRow + dx;
+                        data[planeR + dst] = r * INV_127_5 - 1;
+                        data[planeG + dst] = g * INV_127_5 - 1;
+                        data[planeB + dst] = b * INV_127_5 - 1;
+                    }
+                } else {
+                    const scratchRow = dy * dstW * 4;
+                    for (let dx = 0; dx < dstW; dx++) {
+                        const wx = uw[dx];
+                        const wx0 = 1 - wx;
+                        const w00 = wx0 * wy0;
+                        const w10 = wx * wy0;
+                        const w01 = wx0 * wy;
+                        const w11 = wx * wy;
+                        const c0 = u0[dx];
+                        const c1 = u1[dx];
+                        const o00 = row0 + c0;
+                        const o10 = row0 + c1;
+                        const o01 = row1 + c0;
+                        const o11 = row1 + c1;
+                        const r = sourcePixels[o00] * w00 + sourcePixels[o10] * w10 + sourcePixels[o01] * w01 + sourcePixels[o11] * w11;
+                        const g = sourcePixels[o00 + 1] * w00 + sourcePixels[o10 + 1] * w10 + sourcePixels[o01 + 1] * w01 + sourcePixels[o11 + 1] * w11;
+                        const b = sourcePixels[o00 + 2] * w00 + sourcePixels[o10 + 2] * w10 + sourcePixels[o01 + 2] * w01 + sourcePixels[o11 + 2] * w11;
+                        const dst = dstRow + dx;
+                        data[planeR + dst] = r * INV_127_5 - 1;
+                        data[planeG + dst] = g * INV_127_5 - 1;
+                        data[planeB + dst] = b * INV_127_5 - 1;
+                        if (isBorderRow) borderLuma += 0.299 * r + 0.587 * g + 0.114 * b;
+                        if (scratch) {
+                            const s = scratchRow + dx * 4;
+                            scratch[s] = Math.round(r);
+                            scratch[s + 1] = Math.round(g);
+                            scratch[s + 2] = Math.round(b);
+                            scratch[s + 3] = 255;
+                        }
+                    }
+                }
+                if (dstW < paddedWidth) {
+                    const last = dstRow + dstW - 1;
+                    data.fill(data[base0 + last], base0 + dstRow + dstW, base0 + dstRow + paddedWidth);
+                    data.fill(data[base1 + last], base1 + dstRow + dstW, base1 + dstRow + paddedWidth);
+                    data.fill(data[base2 + last], base2 + dstRow + dstW, base2 + dstRow + paddedWidth);
                 }
             }
-            if (dstW < paddedWidth) {
-                const last = dstRow + dstW - 1;
-                data.fill(data[base0 + last], base0 + dstRow + dstW, base0 + dstRow + paddedWidth);
-                data.fill(data[base1 + last], base1 + dstRow + dstW, base1 + dstRow + paddedWidth);
-                data.fill(data[base2 + last], base2 + dstRow + dstW, base2 + dstRow + paddedWidth);
+        } else {
+            for (let dx = 0; dx < dstW; dx++) {
+                const fy = clampAxis((dx + 0.5) * scaleX - 0.5, maxSrcY);
+                const iy0 = Math.floor(fy);
+                const iy1 = iy0 < maxSrcY ? iy0 + 1 : iy0;
+                u0[dx] = (crop.y0 + iy0) * sourceWidth * 4;
+                u1[dx] = (crop.y0 + iy1) * sourceWidth * 4;
+                uw[dx] = fy - iy0;
+            }
+            for (let dy = 0; dy < RECOGNITION_TARGET_HEIGHT; dy++) {
+                const fx = clampAxis(maxSrcX - ((dy + 0.5) * scaleY - 0.5), maxSrcX);
+                const ix0 = Math.floor(fx);
+                const ix1 = ix0 < maxSrcX ? ix0 + 1 : ix0;
+                const wx = fx - ix0;
+                const wx0 = 1 - wx;
+                const col0 = (crop.x0 + ix0) * 4;
+                const col1 = (crop.x0 + ix1) * 4;
+                const dstRow = dy * paddedWidth;
+                const isBorderRow = dy === 0 || dy === RECOGNITION_TARGET_HEIGHT - 1;
+                if (!isBorderRow && !scratch) {
+                    for (let dx = 0; dx < dstW; dx++) {
+                        const wy = uw[dx];
+                        const wy0 = 1 - wy;
+                        const w00 = wx0 * wy0;
+                        const w10 = wx * wy0;
+                        const w01 = wx0 * wy;
+                        const w11 = wx * wy;
+                        const r0 = u0[dx];
+                        const r1 = u1[dx];
+                        const o00 = r0 + col0;
+                        const o10 = r0 + col1;
+                        const o01 = r1 + col0;
+                        const o11 = r1 + col1;
+                        const r = sourcePixels[o00] * w00 + sourcePixels[o10] * w10 + sourcePixels[o01] * w01 + sourcePixels[o11] * w11;
+                        const g = sourcePixels[o00 + 1] * w00 + sourcePixels[o10 + 1] * w10 + sourcePixels[o01 + 1] * w01 + sourcePixels[o11 + 1] * w11;
+                        const b = sourcePixels[o00 + 2] * w00 + sourcePixels[o10 + 2] * w10 + sourcePixels[o01 + 2] * w01 + sourcePixels[o11 + 2] * w11;
+                        const dst = dstRow + dx;
+                        data[planeR + dst] = r * INV_127_5 - 1;
+                        data[planeG + dst] = g * INV_127_5 - 1;
+                        data[planeB + dst] = b * INV_127_5 - 1;
+                    }
+                } else {
+                    const scratchRow = dy * dstW * 4;
+                    for (let dx = 0; dx < dstW; dx++) {
+                        const wy = uw[dx];
+                        const wy0 = 1 - wy;
+                        const w00 = wx0 * wy0;
+                        const w10 = wx * wy0;
+                        const w01 = wx0 * wy;
+                        const w11 = wx * wy;
+                        const r0 = u0[dx];
+                        const r1 = u1[dx];
+                        const o00 = r0 + col0;
+                        const o10 = r0 + col1;
+                        const o01 = r1 + col0;
+                        const o11 = r1 + col1;
+                        const r = sourcePixels[o00] * w00 + sourcePixels[o10] * w10 + sourcePixels[o01] * w01 + sourcePixels[o11] * w11;
+                        const g = sourcePixels[o00 + 1] * w00 + sourcePixels[o10 + 1] * w10 + sourcePixels[o01 + 1] * w01 + sourcePixels[o11 + 1] * w11;
+                        const b = sourcePixels[o00 + 2] * w00 + sourcePixels[o10 + 2] * w10 + sourcePixels[o01 + 2] * w01 + sourcePixels[o11 + 2] * w11;
+                        const dst = dstRow + dx;
+                        data[planeR + dst] = r * INV_127_5 - 1;
+                        data[planeG + dst] = g * INV_127_5 - 1;
+                        data[planeB + dst] = b * INV_127_5 - 1;
+                        if (isBorderRow) borderLuma += 0.299 * r + 0.587 * g + 0.114 * b;
+                        if (scratch) {
+                            const s = scratchRow + dx * 4;
+                            scratch[s] = Math.round(r);
+                            scratch[s + 1] = Math.round(g);
+                            scratch[s + 2] = Math.round(b);
+                            scratch[s + 3] = 255;
+                        }
+                    }
+                }
+                if (dstW < paddedWidth) {
+                    const last = dstRow + dstW - 1;
+                    data.fill(data[base0 + last], base0 + dstRow + dstW, base0 + dstRow + paddedWidth);
+                    data.fill(data[base1 + last], base1 + dstRow + dstW, base1 + dstRow + paddedWidth);
+                    data.fill(data[base2 + last], base2 + dstRow + dstW, base2 + dstRow + paddedWidth);
+                }
             }
         }
         batch.darkBackgrounds[row] = borderLuma < dstW * 2 * 128;

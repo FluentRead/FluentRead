@@ -387,4 +387,19 @@ describe('Offscreen 远程图片读取', () => {
             expect.objectContaining({credentials: 'omit', redirect: 'follow', signal: expect.any(AbortSignal)}),
         );
     });
+
+    it('Uint8Array.prototype.toBase64 可用时走原生快速路径编码 data URL', () => {
+        const proto = Uint8Array.prototype as unknown as {toBase64?: () => string};
+        const orig = proto.toBase64;
+        const spy = vi.fn(function (this: Uint8Array) { return Buffer.from(this).toString('base64'); });
+        proto.toBase64 = spy;
+        try {
+            const url = imageBufferToDataUrl(new Uint8Array([1, 2, 3]).buffer, 'image/png');
+            expect(spy).toHaveBeenCalledOnce();
+            expect(url).toBe('data:image/png;base64,AQID');
+        } finally {
+            if (orig === undefined) delete proto.toBase64;
+            else proto.toBase64 = orig;
+        }
+    });
 });

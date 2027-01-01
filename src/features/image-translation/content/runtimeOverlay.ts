@@ -16,6 +16,7 @@ import {
 } from './presentation';
 import {isImageHoverEligible} from './hoverEligibility';
 import {
+    CLIPPING_OVERFLOW_VALUES,
     hideOriginalImage,
     IMAGE_BITMAP_CSS,
     imageTranslationAllowed,
@@ -30,6 +31,15 @@ import {
     type ImageTranslationState,
     type TranslatedSurface,
 } from './runtimeState';
+
+const BOX_SIDES = [
+    ['Top', 'top'],
+    ['Right', 'right'],
+    ['Bottom', 'bottom'],
+    ['Left', 'left'],
+] as const;
+
+const parsePx = (value?: string) => Number.parseFloat(value || '0') || 0;
 
 const imageStyleWrites = new WeakMap<CSSStyleDeclaration, Map<string, [requested: string, serialized: string]>>();
 const overlayHybridCompositors = new WeakMap<ImageTranslationState, HybridCompositorHandle>();
@@ -221,6 +231,24 @@ function placeLocalBitmap(
         state.overlay.prepend(bitmap);
     }
     if (!eligible) return false;
+    const existing = state.localBitmapHost;
+    if (existing && !transformed) {
+        if (existing.style.getPropertyValue('--fluent-read-bitmap-width')) {
+            detachLocalBitmapHost(state);
+            state.overlay.prepend(bitmap);
+            return false;
+        }
+        updateImageStyle(existing.style, 'inset', '0', 'important');
+        updateImageStyle(existing.style, 'z-index', style.zIndex || 'auto', 'important');
+        const aligned = existing.parentElement === parent && existing.offsetParent === offsetParent
+            && imageBoxMatches(existing.getBoundingClientRect(), rect);
+        if (!aligned || !imageBoxMatches(surface.getBoundingClientRect(), rect)) {
+            detachLocalBitmapHost(state);
+            state.overlay.prepend(bitmap);
+            return false;
+        }
+        return true;
+    }
     // Chromium 的 resolved transform-origin 会按 border-box 折算百分比，即使实际
     // transform-box 是 content-box。Typed OM 保留百分比/长度语义，缺失时仍复核实际盒子。
     const typedStyle = imageComputedStyleMap(surface);
@@ -228,13 +256,12 @@ function placeLocalBitmap(
     const geometry = JSON.stringify([
         transformed, style.position, style.zIndex, surface.offsetLeft, surface.offsetTop,
         style.width, style.height, style.boxSizing, rect.width, rect.height, parent.offsetWidth, parent.offsetHeight,
-        ...['Top', 'Right', 'Bottom', 'Left'].flatMap((side) => [style[`padding${side}` as keyof CSSStyleDeclaration], style[`border${side}Width` as keyof CSSStyleDeclaration]]),
+        ...BOX_SIDES.flatMap(([side]) => [style[`padding${side}` as keyof CSSStyleDeclaration], style[`border${side}Width` as keyof CSSStyleDeclaration]]),
         style.transform, style.translate, style.rotate, style.scale, transformOrigin, style.transformBox, style.zoom,
     ]);
     const failed = state.localBitmapFailure;
-    if (!state.localBitmapHost && failed?.parent === parent && failed.offsetParent === offsetParent && failed.geometry === geometry) return false;
+    if (!existing && failed?.parent === parent && failed.offsetParent === offsetParent && failed.geometry === geometry) return false;
     state.localBitmapFailure = {parent, offsetParent, geometry};
-    const existing = state.localBitmapHost;
     const host = existing || document.createElement('div');
     const hostStyle = host.style;
     if (!existing) {
@@ -244,11 +271,6 @@ function placeLocalBitmap(
     if (transformed) {
         applyTransformedLocalHostStyle(state, hostStyle, surface, style, transformOrigin, geometry, existing);
     } else {
-        if (existing && hostStyle.getPropertyValue('--fluent-read-bitmap-width')) {
-            detachLocalBitmapHost(state);
-            state.overlay.prepend(bitmap);
-            return false;
-        }
         updateImageStyle(hostStyle, 'inset', '0', 'important');
     }
     // 与原显示面共用层级及相邻绘制顺序，避免落到原图下面的宿主遮片之后。
@@ -322,9 +344,8 @@ function updateBitmapAppearance(
     updateImageStyle(bitmapStyle, 'background-color', style.backgroundColor);
     updateImageStyle(bitmapStyle, 'opacity', String(opacity));
     updateImageStyle(bitmapStyle, 'filter', style.filter);
-    for (const side of ['Top', 'Right', 'Bottom', 'Left'] as const) {
+    for (const [side, property] of BOX_SIDES) {
         const scale = side === 'Left' || side === 'Right' ? scaleX : scaleY;
-        const property = side.toLowerCase();
         updateImageStyle(bitmapStyle, `padding-${property}`, `${(Number.parseFloat(style[`padding${side}`]) || 0) * scale}px`);
         updateImageStyle(bitmapStyle, `border-${property}-width`, imageBorderWidth(style[`border${side}Width`], scale, local));
         updateImageStyle(bitmapStyle, `border-${property}-style`, style[`border${side}Style`]);
@@ -350,18 +371,21 @@ export function clipVisibleRectToAncestors(
 ): {left: number; top: number; right: number; bottom: number} {
     let left = Math.max(0, rect.left), top = Math.max(0, rect.top);
     let right = Math.min(window.innerWidth, rect.right), bottom = Math.min(window.innerHeight, rect.bottom);
+    let rootStyle: CSSStyleDeclaration | undefined;
     for (let ancestor = element.parentElement; ancestor && right > left && bottom > top; ancestor = ancestor.parentElement) {
-        const ancestorStyle = getComputedStyle(ancestor);
+        const isRoot = ancestor === document.documentElement;
+        if (!onAncestorStyle && (isRoot || ancestor === document.scrollingElement)) continue;
+        const ancestorStyle = isRoot && rootStyle ? rootStyle : getComputedStyle(ancestor);
         onAncestorStyle?.(ancestorStyle);
         // 根节点的 overflow 作用于视口，其 rect 会随整页滚动移走，不能再次作为普通容器裁切。
         // body 在 quirks 模式或根 overflow 为 visible 时也可能把滚动交给视口。
-        if (ancestor === document.documentElement || ancestor === document.scrollingElement) continue;
+        if (isRoot || ancestor === document.scrollingElement) continue;
         if (ancestor === document.body) {
-            const rootStyle = getComputedStyle(document.documentElement);
+            rootStyle = getComputedStyle(document.documentElement);
             if (rootStyle.overflowX === 'visible' && rootStyle.overflowY === 'visible') continue;
         }
-        const clipsX = /^(hidden|clip|auto|scroll)$/.test(ancestorStyle.overflowX);
-        const clipsY = /^(hidden|clip|auto|scroll)$/.test(ancestorStyle.overflowY);
+        const clipsX = CLIPPING_OVERFLOW_VALUES.has(ancestorStyle.overflowX);
+        const clipsY = CLIPPING_OVERFLOW_VALUES.has(ancestorStyle.overflowY);
         if (!clipsX && !clipsY) continue;
         const clip = ancestor.getBoundingClientRect();
         const scaleX = ancestor.offsetWidth ? clip.width / ancestor.offsetWidth : 1;
@@ -440,7 +464,6 @@ function applyVisibleOverlayAndBitmap(
         const scaleY = surface.offsetHeight ? rect.height / surface.offsetHeight / hostScaleY : 1;
         const useTransformStage = metrics.requiresTransformHost && surface.offsetWidth > 0 && surface.offsetHeight > 0;
         const container = localHost?.parentElement ?? document.documentElement;
-        const parsePx = (value?: string) => Number.parseFloat(value || '0') || 0;
         const clipPath = `inset(${(top - rect.top) / hostScaleY}px ${(rect.right - right) / hostScaleX}px ${(rect.bottom - bottom) / hostScaleY}px ${(left - rect.left) / hostScaleX}px)`;
         compositor.syncPresentation({
             visible: !peeking && !mangaEdgeClipped,

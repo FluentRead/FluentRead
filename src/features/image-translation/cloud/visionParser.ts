@@ -55,9 +55,28 @@ const ROLE_ALIASES = new Map<string, VisionRegionRole>([
 const DEDUP_IOU_THRESHOLD = 0.85;
 const CODE_FENCE_RE = /```(?:json)?\s*([\s\S]*?)```/giu;
 
-function findBalancedJson(input: string): string | undefined {
-    let firstValidJson: string | undefined;
-    let firstInvalidBalanced: string | undefined;
+export interface ExtractedVisionJsonPayload {
+    readonly payload: string;
+    readonly hasParsed: boolean;
+    readonly parsed?: unknown;
+}
+
+function isRegionLikeItem(value: unknown): boolean {
+    if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+    return 'bbox' in value || 'source' in value || 'text' in value || 'anchorIndex' in value;
+}
+
+function isPreferredRegionsPayload(parsed: unknown): boolean {
+    if (Array.isArray(parsed)) {
+        return parsed.length > 0 && parsed.some(isRegionLikeItem);
+    }
+    return Boolean(parsed && typeof parsed === 'object' && Array.isArray((parsed as {regions?: unknown}).regions));
+}
+
+function findBalancedJson(input: string): ExtractedVisionJsonPayload | undefined {
+    let firstFallbackArray: ExtractedVisionJsonPayload | undefined;
+    let firstValidJson: ExtractedVisionJsonPayload | undefined;
+    let firstInvalidBalanced: ExtractedVisionJsonPayload | undefined;
     for (let start = 0; start < input.length; start += 1) {
         const opener = input[start];
         if (opener !== '{' && opener !== '[') continue;
@@ -65,6 +84,8 @@ function findBalancedJson(input: string): string | undefined {
         let depth = 0;
         let inString = false;
         let escaped = false;
+        let hasNestedOpener = false;
+        let closedAt = -1;
         for (let index = start; index < input.length; index += 1) {
             const ch = input[index];
             if (inString) {
@@ -77,31 +98,43 @@ function findBalancedJson(input: string): string | undefined {
                 inString = true;
                 continue;
             }
+            if (index > start && (ch === '{' || ch === '[')) hasNestedOpener = true;
             if (ch === opener) depth += 1;
             else if (ch === closer) {
                 depth -= 1;
                 if (depth === 0) {
+                    closedAt = index;
                     const slice = input.slice(start, index + 1);
-                    if (opener === '[' && !/^\[\s*(?:\{|\])/u.test(slice)) break;
+                    if (opener === '[' && !/^\[\s*(?:\{|\])/u.test(slice)) {
+                        if (!hasNestedOpener) start = index;
+                        break;
+                    }
                     try {
                         const parsed: unknown = JSON.parse(slice);
-                        if (Array.isArray(parsed) || (parsed && typeof parsed === 'object' && Array.isArray((parsed as {regions?: unknown}).regions))) {
-                            return slice;
+                        if (isPreferredRegionsPayload(parsed)) {
+                            return {payload: slice, hasParsed: true, parsed};
                         }
-                        firstValidJson ??= slice;
+                        if (Array.isArray(parsed)) {
+                            firstFallbackArray ??= {payload: slice, hasParsed: true, parsed};
+                        } else {
+                            firstValidJson ??= {payload: slice, hasParsed: true, parsed};
+                        }
+                        if (!slice.includes('"regions"')) start = index;
                     } catch {
-                        firstInvalidBalanced ??= slice;
+                        firstInvalidBalanced ??= {payload: slice, hasParsed: false};
+                        if (!hasNestedOpener) start = index;
                     }
                     break;
                 }
             }
         }
+        if (closedAt < 0 && !hasNestedOpener) break;
     }
-    return firstValidJson ?? firstInvalidBalanced;
+    return firstFallbackArray ?? firstValidJson ?? firstInvalidBalanced;
 }
 
-/** 从带代码围栏或前后说明文字的模型响应中提取首个完整 JSON 片段。 */
-export function extractVisionJsonPayload(raw: string): string | undefined {
+/** 从带代码围栏或前后说明文字的模型响应中提取首个完整 JSON 片段及其预解析值，避免重复 JSON.parse。 */
+export function extractVisionJsonPayloadWithParsed(raw: string): ExtractedVisionJsonPayload | undefined {
     if (typeof raw !== 'string') return undefined;
     const trimmed = raw.trim();
     if (!trimmed) return undefined;
@@ -111,6 +144,11 @@ export function extractVisionJsonPayload(raw: string): string | undefined {
         if (extracted) return extracted;
     }
     return findBalancedJson(trimmed);
+}
+
+/** 从带代码围栏或前后说明文字的模型响应中提取首个完整 JSON 片段。 */
+export function extractVisionJsonPayload(raw: string): string | undefined {
+    return extractVisionJsonPayloadWithParsed(raw)?.payload;
 }
 
 /** 当视觉模型返回不含 JSON 坐标的纯文本时抛出，供上层平滑降级到文字阅读面板。 */
@@ -243,29 +281,13 @@ function computeIoU(
     return inter / (areaA + areaB - inter);
 }
 
-/** 解析并校验视觉大模型 JSON 响应，剔除无效框与重复区域并标准化字段。 */
-export function parseVisionResponse(raw: string, options: VisionParseOptions = {}): ParsedVisionResult {
-    const mode = options.mode ?? 'translate';
-    const payload = extractVisionJsonPayload(raw);
-    if (!payload) {
-        throw new VisionUnlocalizedResponseError(raw);
-    }
-    let parsed: unknown;
-    try {
-        parsed = JSON.parse(payload);
-    } catch {
-        throw new Error('AI 视觉响应 JSON 解析失败');
-    }
-    const items = Array.isArray(parsed)
-        ? parsed
-        : Array.isArray((parsed as {regions?: unknown}).regions)
-            ? (parsed as {regions: unknown[]}).regions
-            : undefined;
-    if (!items) {
-        throw new Error('AI 视觉响应缺少有效的 regions 数组');
-    }
-
+/** 校验并去重已解码的视觉区域数组，供常规与 Hybrid-B 锚定解析路径复用，避免二次 JSON 往返。 */
+export function parseVisionRegionItems(
+    items: readonly unknown[],
+    mode: 'translate' | 'transcribe' = 'translate',
+): ParsedVisionResult {
     const regions: ParsedVisionRegion[] = [];
+    const regionsByKey = new Map<string, ParsedVisionRegion[]>();
     let droppedCount = 0;
 
     for (const item of items) {
@@ -296,10 +318,8 @@ export function parseVisionResponse(raw: string, options: VisionParseOptions = {
             }
         }
         const key = comparableText(source);
-        const duplicated = regions.some(existing => (
-            comparableText(existing.source) === key
-            && computeIoU(existing.bbox, bbox) >= DEDUP_IOU_THRESHOLD
-        ));
+        const bucket = regionsByKey.get(key);
+        const duplicated = bucket?.some(existing => computeIoU(existing.bbox, bbox) >= DEDUP_IOU_THRESHOLD) ?? false;
         if (duplicated) {
             droppedCount += 1;
             continue;
@@ -307,7 +327,7 @@ export function parseVisionResponse(raw: string, options: VisionParseOptions = {
         const writingMode = typeof record.writingMode === 'string' && VALID_WRITING_MODES.has(record.writingMode.trim().toLowerCase())
             ? record.writingMode.trim().toLowerCase() as VisionWritingMode
             : undefined;
-        regions.push({
+        const region: ParsedVisionRegion = {
             bbox,
             source,
             translation,
@@ -315,10 +335,35 @@ export function parseVisionResponse(raw: string, options: VisionParseOptions = {
             align,
             skipRender,
             ...(writingMode ? {writingMode} : {}),
-        });
+        };
+        regions.push(region);
+        if (bucket) bucket.push(region);
+        else regionsByKey.set(key, [region]);
     }
 
     return {regions, droppedCount};
+}
+
+/** 解析并校验视觉大模型 JSON 响应，剔除无效框与重复区域并标准化字段。 */
+export function parseVisionResponse(raw: string, options: VisionParseOptions = {}): ParsedVisionResult {
+    const mode = options.mode ?? 'translate';
+    const extracted = extractVisionJsonPayloadWithParsed(raw);
+    if (!extracted) {
+        throw new VisionUnlocalizedResponseError(raw);
+    }
+    if (!extracted.hasParsed) {
+        throw new Error('AI 视觉响应 JSON 解析失败');
+    }
+    const parsed = extracted.parsed;
+    const items = Array.isArray(parsed)
+        ? parsed
+        : Array.isArray((parsed as {regions?: unknown}).regions)
+            ? (parsed as {regions: unknown[]}).regions
+            : undefined;
+    if (!items) {
+        throw new Error('AI 视觉响应缺少有效的 regions 数组');
+    }
+    return parseVisionRegionItems(items, mode);
 }
 
 /** 将归一化 [0..1000] bbox 安全缩放为原图像素坐标矩形并保证正宽高。 */

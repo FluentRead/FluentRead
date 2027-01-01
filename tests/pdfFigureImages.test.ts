@@ -1021,11 +1021,13 @@ describe('documentFigureRender', () => {
         expect(result.unchanged).toBeUndefined();
         expect(result.bytes.byteLength).toBeGreaterThan(0);
         expect(ocrMocks.recognizeImage).toHaveBeenCalledWith(
-            'data:image/png;base64,PADDED',
+            '',
             'en',
             undefined,
             expect.objectContaining({
                 profile: 'image',
+                useCache: false,
+                decodedImage: expect.any(Object),
                 dimensions: {width: w + 20, height: h + 20},
                 includeMangaNumericConfidence: true,
             }),
@@ -1119,11 +1121,16 @@ describe('documentFigureRender', () => {
         expect(leftRect[0]).toBeGreaterThanOrEqual(19);
         expect(mockCtx.fillText.mock.calls.map(call => call[0])).toEqual(['左标签', '右标签', '多行标签', '同行碎片']);
 
-        // Single region with no obstacles -> pad toDataURL throws -> safe unpadded fallback still paints cleanly
+        // Single region with no obstacles -> pad drawImage throws -> safe unpadded fallback still paints cleanly
         vi.clearAllMocks();
         ocrMocks.mightNeedRareImageFont.mockReturnValue(false);
         const transparentPixels = makeSolidPixels(120, 80, [0, 0, 0, 0]);
-        const {mockCtx: soloCtx} = installMockImageAndCanvas({width: 120, height: 80, pixels: transparentPixels, padToDataUrlThrow: true});
+        const {mockCtx: soloCtx} = installMockImageAndCanvas({width: 120, height: 80, pixels: transparentPixels});
+        let drawCount = 0;
+        soloCtx.drawImage.mockImplementation(() => {
+            drawCount += 1;
+            if (drawCount === 2) throw new Error('tainted');
+        });
         ocrMocks.recognizeImage.mockResolvedValue([{text: 'Solo', bbox: {x0: 20, y0: 20, x1: 80, y1: 40}}]);
         await renderTranslatedDocumentFigure({
             image: 'data:image/png;base64,SOLO',
@@ -1265,6 +1272,83 @@ describe('documentFigureRender', () => {
             translateTexts: async () => ['缩放'],
             signal: blobAbort.signal,
         })).rejects.toThrow('blob-abort');
+
+        // Image decode timeout
+        vi.useFakeTimers();
+        try {
+            installMockImageAndCanvas({imageMode: 'hang'});
+            const decodeTimeoutPromise = renderTranslatedDocumentFigure({
+                image: 'data:image/png;base64,HANG',
+                width: 100,
+                height: 100,
+                sourceLanguage: 'en',
+                targetLanguage: 'zh-CN',
+                groupLines: () => [],
+                translateTexts: async t => t,
+            });
+            const decodeExpect = expect(decodeTimeoutPromise).rejects.toThrow('PDF 插图图像解码超时');
+            await vi.advanceTimersByTimeAsync(30_000);
+            await decodeExpect;
+
+            // PNG encode timeout when toBlob hangs
+            installMockImageAndCanvas({onToBlob: () => undefined});
+            ocrMocks.recognizeImage.mockResolvedValue([{text: 'Scale', bbox: {x0: 20, y0: 20, x1: 70, y1: 40}}]);
+            const encodeTimeoutPromise = renderTranslatedDocumentFigure({
+                image: 'data:image/png;base64,AAA',
+                width: 100,
+                height: 100,
+                sourceLanguage: 'en',
+                targetLanguage: 'zh-CN',
+                groupLines: () => [{text: 'Scale', bbox: {x0: 20, y0: 20, x1: 70, y1: 40}, sourceBoxes: [{x0: 20, y0: 20, x1: 70, y1: 40}], translatable: true, fontSize: 14}],
+                translateTexts: async () => ['缩放'],
+            });
+            const encodeExpect = expect(encodeTimeoutPromise).rejects.toThrow('编码翻译后的插图图像超时');
+            await vi.advanceTimersByTimeAsync(30_000);
+            await encodeExpect;
+        } finally {
+            vi.useRealTimers();
+        }
+
+        // blob.arrayBuffer() rejection + abort while arrayBuffer() is pending (double settle guard)
+        installMockImageAndCanvas({
+            onToBlob: (cb) => {
+                cb({arrayBuffer: () => Promise.reject(new Error('arrayBuffer failed'))} as unknown as Blob);
+            },
+        });
+        ocrMocks.recognizeImage.mockResolvedValue([{text: 'Scale', bbox: {x0: 20, y0: 20, x1: 70, y1: 40}}]);
+        await expect(renderTranslatedDocumentFigure({
+            image: 'data:image/png;base64,AAA',
+            width: 100,
+            height: 100,
+            sourceLanguage: 'en',
+            targetLanguage: 'zh-CN',
+            groupLines: () => [{text: 'Scale', bbox: {x0: 20, y0: 20, x1: 70, y1: 40}, sourceBoxes: [{x0: 20, y0: 20, x1: 70, y1: 40}], translatable: true, fontSize: 14}],
+            translateTexts: async () => ['缩放'],
+        })).rejects.toThrow('arrayBuffer failed');
+
+        let resolveArrayBuffer!: (buf: ArrayBuffer) => void;
+        const arrayBufAbort = new AbortController();
+        installMockImageAndCanvas({
+            onToBlob: (cb) => {
+                cb({
+                    arrayBuffer: () => new Promise<ArrayBuffer>(resolve => { resolveArrayBuffer = resolve; }),
+                } as unknown as Blob);
+                queueMicrotask(() => {
+                    arrayBufAbort.abort(new Error('late-ab-abort'));
+                    resolveArrayBuffer(MINIMAL_PNG.buffer.slice(0));
+                });
+            },
+        });
+        await expect(renderTranslatedDocumentFigure({
+            image: 'data:image/png;base64,AAA',
+            width: 100,
+            height: 100,
+            sourceLanguage: 'en',
+            targetLanguage: 'zh-CN',
+            groupLines: () => [{text: 'Scale', bbox: {x0: 20, y0: 20, x1: 70, y1: 40}, sourceBoxes: [{x0: 20, y0: 20, x1: 70, y1: 40}], translatable: true, fontSize: 14}],
+            translateTexts: async () => ['缩放'],
+            signal: arrayBufAbort.signal,
+        })).rejects.toThrow('late-ab-abort');
     });
 
     it('rerenderDocumentFigureLines paints corrected lines without invoking OCR and preserves skipped/unchanged entries', async () => {

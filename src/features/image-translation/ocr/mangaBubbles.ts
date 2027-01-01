@@ -360,11 +360,11 @@ function appendUncoveredNumericGuards(regions:MangaRegion[],guards:MangaRegion[]
         const g=guard.bbox,k=key(g),item=evidence.get(k)!,matching=exact.get(k);
         const itemKey=numericEvidenceKey(item.text);
         const mark=(region:MangaRegion)=>{if(item.uncertain||itemKey!==numericKeys.get(region))region.numericUncertain=true;};
+        let start=0,end=indexed.length;
+        // 排除所有右边界不可能越过 guard 左边界的前缀。
+        while(start<end){const mid=(start+end)>>>1;if(rightmost[mid]<=g.x0)start=mid+1;else end=mid;}
         if(matching){
             matching.forEach(mark);
-            let start=0,end=indexed.length;
-            // 排除所有右边界不可能越过 guard 左边界的前缀。
-            while(start<end){const mid=(start+end)>>>1;if(rightmost[mid]<=g.x0)start=mid+1;else end=mid;}
             for(let index=start;index<indexed.length&&indexed[index].bbox.x0<g.x1;index++){
                 const region=indexed[index],b=region.bbox;
                 if(b.x0===g.x0&&b.y0===g.y0&&b.x1===g.x1&&b.y1===g.y1)continue; // 这些候选已全部在 matching 中处理。
@@ -374,9 +374,9 @@ function appendUncoveredNumericGuards(regions:MangaRegion[],guards:MangaRegion[]
             return false;
         }
         let covered=false;
-        for(const region of numericRegions){
+        for(let index=start;index<indexed.length&&indexed[index].bbox.x0<g.x1;index++){
             if(++comparisons>1_000_000){exhausted=true;return true;}
-            const b=region.bbox;
+            const region=indexed[index],b=region.bbox;
             if(Math.min(b.x1,g.x1)>Math.max(b.x0,g.x0)&&Math.min(b.y1,g.y1)>Math.max(b.y0,g.y0))mark(region);
             if(b.x0<=g.x0&&b.y0<=g.y0&&b.x1>=g.x1&&b.y1>=g.y1)covered=true;
         }

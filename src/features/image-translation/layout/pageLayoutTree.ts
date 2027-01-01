@@ -205,7 +205,7 @@ function hasVerticalDividerBetween(
                     refB = b;
                     hasRef = true;
                     consistent += 1;
-                } else if (maxRgbDiff([r, g, b], [refR, refG, refB]) <= 16) {
+                } else if (Math.max(Math.abs(r - refR), Math.abs(g - refG), Math.abs(b - refB)) <= 16) {
                     consistent += 1;
                 }
             }
@@ -258,7 +258,7 @@ function hasHorizontalDividerBetween(
                     refB = b;
                     hasRef = true;
                     consistent += 1;
-                } else if (maxRgbDiff([r, g, b], [refR, refG, refB]) <= 16) {
+                } else if (Math.max(Math.abs(r - refR), Math.abs(g - refG), Math.abs(b - refB)) <= 16) {
                     consistent += 1;
                 }
             }
@@ -299,6 +299,13 @@ function stitchHorizontalLines(
     })).sort((a, b) => a.baselineY - b.baselineY || a.tightBox.x0 - b.tightBox.x0);
 
     const used = new Uint8Array(ordered.length);
+    const suffixMinY0 = new Float64Array(ordered.length);
+    if (ordered.length > 0) {
+        suffixMinY0[ordered.length - 1] = ordered[ordered.length - 1].tightBox.y0;
+        for (let k = ordered.length - 2; k >= 0; k -= 1) {
+            suffixMinY0[k] = Math.min(ordered[k].tightBox.y0, suffixMinY0[k + 1]);
+        }
+    }
     const guardLines = ordered.filter(line => line.guardOnly);
     const stitched: StitchedLine[] = [];
 
@@ -306,53 +313,61 @@ function stitchHorizontalLines(
         if (used[i]) continue;
         used[i] = 1;
         let merged = ordered[i];
-        for (let j = i + 1; j < ordered.length; j += 1) {
-            if (used[j] || isNonMergeable(merged)) continue;
-            const nxt = ordered[j];
-            if (isNonMergeable(nxt)) continue;
-            if (
-                (merged.isBadgeContainer || nxt.isBadgeContainer)
-                && !(merged.isBadgeContainer && nxt.isBadgeContainer && sharesSameContainer(merged.containerBox, nxt.containerBox))
-            ) {
-                continue;
-            }
-            const minH = Math.min(merged.tightBox.y1 - merged.tightBox.y0, nxt.tightBox.y1 - nxt.tightBox.y0);
-            const vOv = Math.min(merged.tightBox.y1, nxt.tightBox.y1) - Math.max(merged.tightBox.y0, nxt.tightBox.y0);
-            const [left, right] = merged.tightBox.x0 <= nxt.tightBox.x0 ? [merged, nxt] : [nxt, merged];
-            const gapX = right.tightBox.x0 - left.tightBox.x1;
-            const unionRaw = unionBox(left.rawBox, right.rawBox);
-            const blockedByGuard = guardLines.some(guard =>
-                guard.rawBox.x0 < unionRaw.x1
-                && guard.rawBox.x1 > unionRaw.x0
-                && guard.rawBox.y0 < unionRaw.y1
-                && guard.rawBox.y1 > unionRaw.y0,
-            );
-            if (
-                vOv >= minH * 0.55
-                && gapX >= -minH * 0.15
-                && gapX <= minH * 1.1
-                && !blockedByGuard
-                && sharesBackground(merged, nxt)
-                && sameTextStyle(merged, nxt)
-                && !hasVerticalDividerBetween(pixels, width, height, left, right)
-            ) {
-                used[j] = 1;
-                merged = {
-                    ...left,
-                    text: `${left.text} ${right.text}`,
-                    tightBox: unionBox(left.tightBox, right.tightBox),
-                    rawBox: unionBox(left.rawBox, right.rawBox),
-                    lineIds: [...left.lineIds, ...right.lineIds],
-                    sourceBoxes: [...left.sourceBoxes, ...right.sourceBoxes],
-                    xHeight: Math.round((left.xHeight + right.xHeight) / 2),
-                    capHeight: Math.round((left.capHeight + right.capHeight) / 2),
-                    baselineY: Math.round((left.baselineY + right.baselineY) / 2),
-                    ...(left.secondaryBg || right.secondaryBg ? {secondaryBg: left.secondaryBg ?? right.secondaryBg} : {}),
-                    ...(merged.isBadgeContainer && nxt.isBadgeContainer && merged.containerBox && nxt.containerBox
-                        ? {containerBox: unionBox(merged.containerBox, nxt.containerBox), isBadgeContainer: true}
-                        : {}),
-                    ...(left.isLogoOrIcon || right.isLogoOrIcon ? {isLogoOrIcon: true} : {}),
-                };
+        if (!isNonMergeable(merged)) {
+            let mergedAny = true;
+            while (mergedAny) {
+                mergedAny = false;
+                for (let j = i + 1; j < ordered.length; j += 1) {
+                    if (suffixMinY0[j] > merged.tightBox.y1) break;
+                    if (used[j]) continue;
+                    const nxt = ordered[j];
+                    if (isNonMergeable(nxt)) continue;
+                    if (
+                        (merged.isBadgeContainer || nxt.isBadgeContainer)
+                        && !(merged.isBadgeContainer && nxt.isBadgeContainer && sharesSameContainer(merged.containerBox, nxt.containerBox))
+                    ) {
+                        continue;
+                    }
+                    const minH = Math.min(merged.tightBox.y1 - merged.tightBox.y0, nxt.tightBox.y1 - nxt.tightBox.y0);
+                    const vOv = Math.min(merged.tightBox.y1, nxt.tightBox.y1) - Math.max(merged.tightBox.y0, nxt.tightBox.y0);
+                    const [left, right] = merged.tightBox.x0 <= nxt.tightBox.x0 ? [merged, nxt] : [nxt, merged];
+                    const gapX = right.tightBox.x0 - left.tightBox.x1;
+                    const unionRaw = unionBox(left.rawBox, right.rawBox);
+                    const blockedByGuard = guardLines.some(guard =>
+                        guard.rawBox.x0 < unionRaw.x1
+                        && guard.rawBox.x1 > unionRaw.x0
+                        && guard.rawBox.y0 < unionRaw.y1
+                        && guard.rawBox.y1 > unionRaw.y0,
+                    );
+                    if (
+                        vOv >= minH * 0.55
+                        && gapX >= -minH * 0.15
+                        && gapX <= minH * 1.1
+                        && !blockedByGuard
+                        && sharesBackground(merged, nxt)
+                        && sameTextStyle(merged, nxt)
+                        && !hasVerticalDividerBetween(pixels, width, height, left, right)
+                    ) {
+                        used[j] = 1;
+                        mergedAny = true;
+                        merged = {
+                            ...left,
+                            text: `${left.text} ${right.text}`,
+                            tightBox: unionBox(left.tightBox, right.tightBox),
+                            rawBox: unionBox(left.rawBox, right.rawBox),
+                            lineIds: [...left.lineIds, ...right.lineIds],
+                            sourceBoxes: [...left.sourceBoxes, ...right.sourceBoxes],
+                            xHeight: Math.round((left.xHeight + right.xHeight) / 2),
+                            capHeight: Math.round((left.capHeight + right.capHeight) / 2),
+                            baselineY: Math.round((left.baselineY + right.baselineY) / 2),
+                            ...(left.secondaryBg || right.secondaryBg ? {secondaryBg: left.secondaryBg ?? right.secondaryBg} : {}),
+                            ...(merged.isBadgeContainer && nxt.isBadgeContainer && merged.containerBox && nxt.containerBox
+                                ? {containerBox: unionBox(merged.containerBox, nxt.containerBox), isBadgeContainer: true}
+                                : {}),
+                            ...(left.isLogoOrIcon || right.isLogoOrIcon ? {isLogoOrIcon: true} : {}),
+                        };
+                    }
+                }
             }
         }
         if (!merged.isBadgeContainer && merged.lineIds.length > 1 && !isNonMergeable(merged)) {
@@ -388,28 +403,35 @@ function itemsBounds(items: readonly StitchedLine[]): ImageBox {
 
 /** 在给定条目集合内查找最宽的垂直空白沟谷，并要求左右两侧存在纵向交叠，避免误拆上下堆叠标题。 */
 function findBestXGutter(items: readonly StitchedLine[]): number | undefined {
-    if (items.length < 2) return undefined;
+    const n = items.length;
+    if (n < 2) return undefined;
     const medianH = medianNumber(items.map(item => Math.max(1, item.tightBox.y1 - item.tightBox.y0)));
     const minGap = Math.max(16, medianH * 1.1);
     const sorted = [...items].sort((a, b) => a.tightBox.x0 - b.tightBox.x0);
+    const suffixY0 = new Float64Array(n);
+    const suffixY1 = new Float64Array(n);
+    suffixY0[n - 1] = sorted[n - 1].tightBox.y0;
+    suffixY1[n - 1] = sorted[n - 1].tightBox.y1;
+    for (let i = n - 2; i >= 0; i -= 1) {
+        const box = sorted[i].tightBox;
+        suffixY0[i] = Math.min(box.y0, suffixY0[i + 1]);
+        suffixY1[i] = Math.max(box.y1, suffixY1[i + 1]);
+    }
     let endX = sorted[0].tightBox.x1;
+    let leftY0 = sorted[0].tightBox.y0;
+    let leftY1 = sorted[0].tightBox.y1;
     let bestGap = 0;
     let bestSplit: number | undefined;
-    for (let i = 1; i < sorted.length; i += 1) {
-        const gap = sorted[i].tightBox.x0 - endX;
-        if (gap >= minGap && gap > bestGap) {
-            const left = sorted.slice(0, i);
-            const right = sorted.slice(i);
-            const leftY0 = Math.min(...left.map(item => item.tightBox.y0));
-            const leftY1 = Math.max(...left.map(item => item.tightBox.y1));
-            const rightY0 = Math.min(...right.map(item => item.tightBox.y0));
-            const rightY1 = Math.max(...right.map(item => item.tightBox.y1));
-            if (Math.min(leftY1, rightY1) > Math.max(leftY0, rightY0)) {
-                bestGap = gap;
-                bestSplit = (endX + sorted[i].tightBox.x0) / 2;
-            }
+    for (let i = 1; i < n; i += 1) {
+        const curBox = sorted[i].tightBox;
+        const gap = curBox.x0 - endX;
+        if (gap >= minGap && gap > bestGap && Math.min(leftY1, suffixY1[i]) > Math.max(leftY0, suffixY0[i])) {
+            bestGap = gap;
+            bestSplit = (endX + curBox.x0) / 2;
         }
-        if (sorted[i].tightBox.x1 > endX) endX = sorted[i].tightBox.x1;
+        if (curBox.x1 > endX) endX = curBox.x1;
+        leftY0 = Math.min(leftY0, curBox.y0);
+        leftY1 = Math.max(leftY1, curBox.y1);
     }
     return bestSplit;
 }
@@ -497,6 +519,7 @@ function groupColumnParagraphs(
         used[i] = 1;
         const first = ordered[i];
         const members: StitchedLine[] = [first];
+        const memberSet = new Set<StitchedLine>([first]);
         let bbox = {...first.tightBox};
         let rawBox = {...first.rawBox};
         let minL = first.tightBox.x0;
@@ -546,24 +569,35 @@ function groupColumnParagraphs(
 
                 const nextBox = unionBox(bbox, cand.tightBox);
                 const nextRawBox = unionBox(rawBox, cand.rawBox);
-                const obstructed = ordered.some((other, idx) =>
-                    idx !== j
-                    && !members.includes(other)
-                    && other.tightBox.x0 < nextBox.x1
-                    && other.tightBox.x1 > nextBox.x0
-                    && other.tightBox.y0 < nextBox.y1
-                    && other.tightBox.y1 > nextBox.y0,
-                ) || guardItems.some(guard =>
-                    guard.rawBox.x0 < nextRawBox.x1
-                    && guard.rawBox.x1 > nextRawBox.x0
-                    && guard.rawBox.y0 < nextRawBox.y1
-                    && guard.rawBox.y1 > nextRawBox.y0,
-                );
+                let obstructed = false;
+                for (let k = 0; k < ordered.length; k += 1) {
+                    const other = ordered[k];
+                    if (other.tightBox.y0 >= nextBox.y1) break;
+                    if (
+                        k !== j
+                        && !memberSet.has(other)
+                        && other.tightBox.x0 < nextBox.x1
+                        && other.tightBox.x1 > nextBox.x0
+                        && other.tightBox.y1 > nextBox.y0
+                    ) {
+                        obstructed = true;
+                        break;
+                    }
+                }
+                if (!obstructed) {
+                    obstructed = guardItems.some(guard =>
+                        guard.rawBox.x0 < nextRawBox.x1
+                        && guard.rawBox.x1 > nextRawBox.x0
+                        && guard.rawBox.y0 < nextRawBox.y1
+                        && guard.rawBox.y1 > nextRawBox.y0,
+                    );
+                }
                 if (obstructed) continue;
                 if (hasHorizontalDividerBetween(pixels, width, height, prev, cand)) continue;
 
                 used[j] = 1;
                 members.push(cand);
+                memberSet.add(cand);
                 bbox = nextBox;
                 rawBox = nextRawBox;
                 minL = cL;
@@ -634,9 +668,12 @@ export function splitMultiLineParagraphBox(
         for (let x = x0 + 1; x < x1; x += 1) {
             const curIdx = rowOff + x * 4;
             if (pixels[curIdx + 3] >= 32 || pixels[prevIdx + 3] >= 32) {
-                const prevRgb: ImageRgb = [pixels[prevIdx], pixels[prevIdx + 1], pixels[prevIdx + 2]];
-                const curRgb: ImageRgb = [pixels[curIdx], pixels[curIdx + 1], pixels[curIdx + 2]];
-                if (maxRgbDiff(prevRgb, curRgb) >= 40) transitions += 1;
+                const diff = Math.max(
+                    Math.abs(pixels[prevIdx] - pixels[curIdx]),
+                    Math.abs(pixels[prevIdx + 1] - pixels[curIdx + 1]),
+                    Math.abs(pixels[prevIdx + 2] - pixels[curIdx + 2]),
+                );
+                if (diff >= 40) transitions += 1;
             }
             prevIdx = curIdx;
             if (transitions >= 3) break;

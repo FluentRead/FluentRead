@@ -4466,6 +4466,109 @@ describe('Wave B1 offscreenRuntime reliability, LaMa, speculative overlap, Visio
         expect(badgeBlock!.bbox).toEqual({x0: 50, y0: 22, x1: 160, y1: 46});
         expect(contBlock?.align).toBe('left');
     });
+
+    it('preserves speculative descenders, mixed deferred paragraphs with guards, ocrConfidence meta, and safe area bitmap rejection', async () => {
+        const pipelineMod = await import('@/src/features/image-translation/inpainting/pipeline');
+        const repairSpy = vi.spyOn(pipelineMod, 'runUnifiedBackgroundRepair');
+
+        // 1. ocrConfidence passthrough + OCR cache preservation + out-of-range filtering
+        const pixels = opaqueAlphaPixels(160, 80);
+        ordinaryAlphaCanvas(160, 80, pixels);
+        mocks.mangaRecognize.mockResolvedValueOnce(Object.assign(
+            [{text: 'ConfLine', bbox: {x0: 16, y0: 20, x1: 120, y1: 42}}],
+            {ocrConfidence: 0.72},
+        ));
+        const firstConf = await translateImageInOffscreen('data:image/png;base64,ocr-conf-1', 'en', 'Doc');
+        expect(firstConf.ocrConfidence).toBe(0.72);
+        ordinaryAlphaCanvas(160, 80, pixels);
+        const cachedConf = await translateImageInOffscreen('data:image/png;base64,ocr-conf-1', 'en', 'Doc');
+        expect(cachedConf.ocrConfidence).toBe(0.72);
+
+        ordinaryAlphaCanvas(160, 80, pixels);
+        mocks.mangaRecognize.mockResolvedValueOnce(Object.assign(
+            [{text: 'BadConf', bbox: {x0: 16, y0: 20, x1: 120, y1: 42}}],
+            {ocrConfidence: 1.5, isOpaque: true},
+        ));
+        const invalidConf = await translateImageInOffscreen('data:image/png;base64,ocr-conf-bad', 'en', 'Doc');
+        expect(invalidConf.ocrConfidence).toBeUndefined();
+
+        // 2. Speculative repair copies expanded descender pixels back to sourcePixels.data
+        const descW = 220, descH = 100;
+        const descPixels = opaqueAlphaPixels(descW, descH);
+        for (let y = 0; y < descH; y += 1) {
+            for (let x = 0; x < descW; x += 1) {
+                descPixels.set([240 + (x % 3), 240, 240, 255], (y * descW + x) * 4);
+            }
+        }
+        // Main glyph body at y=24..40 plus descender leg hanging below at y=42..45
+        for (let y = 24; y < 40; y += 1) for (let x = 24; x < 140; x += 8) descPixels.set([15, 15, 15, 255], (y * descW + x) * 4);
+        for (let y = 40; y < 46; y += 1) descPixels.set([15, 15, 15, 255], (y * descW + 40) * 4);
+        ordinaryAlphaCanvas(descW, descH, descPixels);
+        mocks.mangaRecognize.mockResolvedValueOnce([{text: 'gypsy', bbox: {x0: 20, y0: 22, x1: 146, y1: 40}}]);
+        sendMessage.mockImplementation((msg, cb) => {
+            if (msg.type === 'fluentReadImageTranslateTexts') {
+                setTimeout(() => cb({success: true, translations: ['吉普赛']}), 25);
+            }
+        });
+        repairSpy.mockClear();
+        await translateImageInOffscreen('data:image/png;base64,spec-descender', 'en', 'Doc');
+        expect(repairSpy).not.toHaveBeenCalled();
+        // Descender pixel at (40, 43) outside tightBox.y1 must be erased back to light background
+        expect(descPixels[(43 * descW + 40) * 4]).toBeGreaterThan(200);
+
+        // 3. Partial speculative consumption with LaMa cached:
+        //    (a) deferred mixed region + nearby guard passes guard with preserveSource: true into deferredRepairRegions
+        //    (b) deferred footprint overlapping an applied region triggers full unified fallback
+        vi.stubGlobal('caches', {open: vi.fn(async () => ({match: vi.fn(async () => ({}))}))});
+        mocks.inpaintPatch.mockReset().mockImplementation(async (patch: {width: number; height: number}) => new Float32Array(patch.width * patch.height * 3).fill(0.5));
+        const mixW = 280, mixH = 150;
+        const mixedPixels = makeTexturedPixels(mixW, mixH, [{y0: 84, y1: 112, x0: 16, x1: 144}]);
+        for (let y = 0; y < 74; y += 1) for (let x = 0; x < mixW; x += 1) mixedPixels.set([255, 255, 255, 255], (y * mixW + x) * 4);
+        for (let y = 20; y < 38; y += 1) for (let x = 22; x < 130; x += 6) mixedPixels.set([20, 20, 20, 255], (y * mixW + x) * 4);
+        ordinaryAlphaCanvas(mixW, mixH, mixedPixels);
+        mocks.mangaRecognize.mockResolvedValueOnce([
+            {text: 'Clean', bbox: {x0: 16, y0: 16, x1: 144, y1: 42}},
+            {text: 'Textured', bbox: {x0: 16, y0: 84, x1: 144, y1: 112}},
+            {text: '42', bbox: {x0: 40, y0: 120, x1: 80, y1: 136}, guardOnly: true},
+        ]);
+        repairSpy.mockClear();
+        sendMessage.mockImplementation((msg, cb) => {
+            if (msg.type === 'fluentReadImageTranslateTexts') {
+                setTimeout(() => cb({success: true, translations: ['纯净', '纹理']}), 25);
+            }
+        });
+        await translateImageInOffscreen('data:image/png;base64,spec-deferred-guard', 'en', 'Doc');
+        expect(repairSpy).toHaveBeenCalledTimes(1);
+        const tailRegions = repairSpy.mock.calls[0][3];
+        expect(tailRegions.some(r => !r.preserveSource && r.bbox.y0 >= 80)).toBe(true);
+        expect(tailRegions.some(r => r.preserveSource === true && r.bbox.y0 === 120)).toBe(true);
+
+        // Deferred footprint overlapping an earlier applied non-textured region falls back to full runUnifiedBackgroundRepair
+        const overlapMixed = makeTexturedPixels(mixW, mixH, [{y0: 46, y1: 72, x0: 16, x1: 144}]);
+        for (let y = 0; y < 44; y += 1) for (let x = 0; x < mixW; x += 1) overlapMixed.set([245 + (x % 3), 245, 245, 255], (y * mixW + x) * 4);
+        for (let y = 18; y < 38; y += 1) for (let x = 22; x < 130; x += 6) overlapMixed.set([20, 20, 20, 255], (y * mixW + x) * 4);
+        ordinaryAlphaCanvas(mixW, mixH, overlapMixed);
+        mocks.mangaRecognize.mockResolvedValueOnce([
+            {text: 'Upper', bbox: {x0: 16, y0: 16, x1: 144, y1: 40}},
+            {text: 'LowerTex', bbox: {x0: 16, y0: 46, x1: 144, y1: 72}},
+        ]);
+        repairSpy.mockClear();
+        sendMessage.mockImplementation((msg, cb) => {
+            if (msg.type === 'fluentReadImageTranslateTexts') {
+                setTimeout(() => cb({success: true, translations: ['上行', '下纹']}), 25);
+            }
+        });
+        await translateImageInOffscreen('data:image/png;base64,spec-deferred-overlap', 'en', 'Doc');
+        expect(repairSpy).toHaveBeenCalledTimes(1);
+        expect(repairSpy.mock.calls[0][3].filter(r => !r.preserveSource).length).toBeGreaterThanOrEqual(2);
+
+        // 4. translateAreaInOffscreen: createImageBitmap failure does not kick off encodeImageCanvas or leak rejection
+        vi.stubGlobal('HTMLImageElement', TestImage);
+        vi.stubGlobal('createImageBitmap', vi.fn(async () => { throw new Error('bitmap creation failed'); }));
+        mocks.encode.mockClear();
+        await expect(translateAreaInOffscreen('area-bitmap-fail', 'en', '', selection)).rejects.toThrow('bitmap creation failed');
+        expect(mocks.encode).not.toHaveBeenCalled();
+    });
 });
 
 

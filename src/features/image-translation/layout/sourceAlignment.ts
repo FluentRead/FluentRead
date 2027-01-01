@@ -154,7 +154,9 @@ const MAX_NORMAL_REGIONS=4096;
 const MAX_NORMAL_COMPARISONS=32_768;
 const MAX_NORMAL_PIXEL_SCANS=1_000_000;
 
-const lineHeight=(region:ImageTextRegion)=>region.fontSize??(region.bbox.y1-region.bbox.y0);
+const lineHeight=(region:ImageTextRegion)=>typeof region.fontSize==='number'&&Number.isFinite(region.fontSize)&&region.fontSize>0
+    ?region.fontSize
+    :region.bbox.y1-region.bbox.y0;
 const isFiniteBox=(b:Box)=>Boolean(b)&&[b.x0,b.y0,b.x1,b.y1].every(Number.isFinite)&&b.x1>b.x0&&b.y1>b.y0;
 const maxChannelDiff=(pixels:Uint8ClampedArray,offset:number,rgb:Rgb)=>Math.max(
     Math.abs(pixels[offset]-rgb[0]),

@@ -137,9 +137,12 @@ export function createIndexedDbVisionCache(options: VisionIndexedDbCacheOptions 
     if (!factory) return memory;
 
     let dbPromise: Promise<IDBDatabase> | undefined;
+    const resetDbConnection = (promise?: Promise<IDBDatabase>) => {
+        if (!promise || dbPromise === promise) dbPromise = undefined;
+    };
     const openDb = (): Promise<IDBDatabase> => {
         if (!dbPromise) {
-            dbPromise = new Promise<IDBDatabase>((resolve, reject) => {
+            const pending = new Promise<IDBDatabase>((resolve, reject) => {
                 let request: IDBOpenDBRequest;
                 try {
                     request = factory.open(dbName, 1);
@@ -156,12 +159,23 @@ export function createIndexedDbVisionCache(options: VisionIndexedDbCacheOptions 
                         store.createIndex(VISION_CACHE_UPDATED_INDEX, 'updatedAt');
                     }
                 };
-                request.onsuccess = () => resolve(request.result);
+                request.onsuccess = () => {
+                    const db = request.result;
+                    db.onversionchange = () => {
+                        db.close?.();
+                        resetDbConnection(pending);
+                    };
+                    db.onclose = () => {
+                        resetDbConnection(pending);
+                    };
+                    resolve(db);
+                };
                 request.onerror = () => reject(request.error ?? new Error('IndexedDB open failed'));
             }).catch((error) => {
-                dbPromise = undefined;
+                resetDbConnection(pending);
                 throw error;
             });
+            dbPromise = pending;
         }
         return dbPromise;
     };
@@ -187,26 +201,36 @@ export function createIndexedDbVisionCache(options: VisionIndexedDbCacheOptions 
         });
     };
 
+    const handleDbError = (error: unknown) => {
+        if (error instanceof Error && error.name === 'InvalidStateError') {
+            resetDbConnection();
+        }
+    };
+
     return {
         async get(key) {
             try {
                 const db = await openDb();
-                const tx = db.transaction(storeName, 'readwrite');
-                const store = tx.objectStore(storeName);
-                const record = await idbRequest(store.get(key)) as StoredVisionCacheRecord | undefined;
+                const readTx = db.transaction(storeName, 'readonly');
+                const record = await idbRequest(readTx.objectStore(storeName).get(key)) as StoredVisionCacheRecord | undefined;
                 if (!record || !isVisionCacheEntry(record.entry) || typeof record.updatedAt !== 'number') {
-                    await idbTransactionDone(tx);
                     return undefined;
                 }
-                if (now() - record.updatedAt > ttlMs) {
-                    store.delete(key);
-                    await idbTransactionDone(tx);
+                const currentTime = now();
+                if (currentTime - record.updatedAt > ttlMs) {
+                    const deleteTx = db.transaction(storeName, 'readwrite');
+                    deleteTx.objectStore(storeName).delete(key);
+                    await idbTransactionDone(deleteTx);
                     return undefined;
                 }
-                store.put({key, entry: record.entry, updatedAt: now()} satisfies StoredVisionCacheRecord);
-                await idbTransactionDone(tx);
+                if (currentTime !== record.updatedAt) {
+                    const touchTx = db.transaction(storeName, 'readwrite');
+                    touchTx.objectStore(storeName).put({key, entry: record.entry, updatedAt: currentTime} satisfies StoredVisionCacheRecord);
+                    await idbTransactionDone(touchTx);
+                }
                 return record.entry;
-            } catch {
+            } catch (error) {
+                handleDbError(error);
                 return memory.get(key);
             }
         },
@@ -218,7 +242,8 @@ export function createIndexedDbVisionCache(options: VisionIndexedDbCacheOptions 
                 store.put({key, entry, updatedAt: now()} satisfies StoredVisionCacheRecord);
                 await pruneOverflow(store);
                 await idbTransactionDone(tx);
-            } catch {
+            } catch (error) {
+                handleDbError(error);
                 memory.set(key, entry);
             }
         },

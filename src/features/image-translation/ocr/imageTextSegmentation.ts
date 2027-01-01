@@ -142,7 +142,7 @@ export async function createImageTextSegmentationInputAsync(
                 resizeQuality: 'high',
             });
             canvas = new OffscreenCanvas(size.width, size.height);
-            const ctx = canvas.getContext('2d');
+            const ctx = canvas.getContext('2d', {willReadFrequently: true});
             if (ctx) {
                 ctx.fillStyle = '#ffffff';
                 ctx.fillRect(0, 0, size.width, size.height);
@@ -209,16 +209,17 @@ export function createImageTextSegmentationSupport(seg:Uint8Array,width:number,h
             const bits=new Uint8Array(bytes);
             const hRow=new Uint8Array(rw);
             const rows=new Map<number,Uint8Array>();
+            const pool:Uint8Array[]=[];
             // 先水平整数重采样、再垂直整数重采样；缩小时同样低通，不先二值化。
             // 同步按 HALO 半径可分离预膨胀写入 bits，使后续逐像素查询降为 O(1) 单次位测试。
             for(let y=0;y<rh;y++){
                 const kernel=vertical[y],vVals=kernel.values,vLen=vVals.length;
-                for(const key of rows.keys())if(key<kernel.start)rows.delete(key);
+                for(const [key,buf] of rows){if(key<kernel.start){rows.delete(key);pool.push(buf);}}
                 const activeRows:Uint8Array[]=new Array(vLen);
                 for(let k=0;k<vLen;k++){
                     const sourceY=kernel.start+k,cached=rows.get(sourceY);
                     if(cached){activeRows[k]=cached;continue;}
-                    const row=new Uint8Array(rw),srcRow=sourceY*SIDE;
+                    const row=pool.pop()??new Uint8Array(rw),srcRow=sourceY*SIDE;
                     for(let x=0;x<rw;x++){
                         const wx=horizontal[x],wxVals=wx.values,wxLen=wxVals.length,wxBase=srcRow+wx.start;
                         let sum=0;

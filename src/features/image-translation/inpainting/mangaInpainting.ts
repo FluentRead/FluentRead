@@ -17,11 +17,17 @@ import {assertOnnxWasmRuntimeSupported, configureOnnxWasmBackend, resolveOnnxWas
 import {assertMangaOcrActive, isMangaInpaintAssetCached, loadMangaInpaintAsset, MANGA_INPAINT_ASSET, withMangaModelAdmission} from '../runtime/offscreen/mangaOcrAssets';
 import {mangaRegionBackground, type MangaBackground} from '../rendering/mangaRendering';
 import type {MangaRegion} from '../core/mangaRegions';
-import {mangaMaskBoxes as maskBoxes,createMangaMaskFontResolver} from '../mangaPatchResult';
-import {isMangaAlphaProtected,type MangaAlphaProtection} from './mangaAlphaProtection';
+import {mangaMaskBoxes as maskBoxes, createMangaMaskFontResolver, getMangaMaskClamp} from '../mangaPatchResult';
+import {isMangaAlphaProtected, isTrustedMangaAlphaRectangles, type MangaAlphaProtection} from './mangaAlphaProtection';
 import type {OcrLine} from '@/src/shared/image/types';
 import {getImageRgbContrast} from '../core/colorMath';
-import {clampMangaMaskBox,collectMangaInteriorSpans,planNearFlatOpaqueRepair,planNoisyGradientRepair} from './imageDenoisingRepair';
+import {
+    clampMangaMaskBox,
+    collectMangaInteriorSpans,
+    planNearFlatOpaqueRepair,
+    planNoisyGradientRepair,
+    type MangaMaskClampResult,
+} from './imageDenoisingRepair';
 
 export type {MangaPatch} from '../runtime/offscreen/mangaInferenceClient';
 interface PatchMapping {
@@ -60,13 +66,47 @@ function uniformMaskAlpha(pixels: Uint8ClampedArray, width: number, height: numb
 }
 
 const snapLamaBucket = (side: number): number => side <= 128 ? 128 : side <= 256 ? 256 : side <= 384 ? 384 : 512;
+const BORDER_DELTAS = [-2, -1, 1, 2] as const;
+const maskMarginForFontSize = (fontSize: number): number => Math.max(2, Math.min(14, Math.ceil(fontSize * 0.2)));
 
 /** 识别框已有字形留白，蒙版按原始行分别构造，避免把整个段落之间的画面也擦除。 */
-export function createMangaPatch(pixels: Uint8ClampedArray, width: number, height: number, region: MangaRegion, protection?:MangaAlphaProtection): PatchMapping {
+export function createMangaPatch(
+    pixels: Uint8ClampedArray,
+    width: number,
+    height: number,
+    region: MangaRegion,
+    protection?: MangaAlphaProtection,
+    precomputedClamped?: ReadonlyArray<MangaMaskClampResult | undefined>,
+): PatchMapping {
+    const rawBoxes = maskBoxes(region, width, height);
+    const sources = region.sourceBoxes || [region.bbox];
+    const validRawIndices: number[] = [];
     const box = region.bbox, padding = Math.max(24, Math.round(region.fontSize));
-    const left = Math.max(0, Math.floor(box.x0) - padding), top = Math.max(0, Math.floor(box.y0) - padding);
-    const sourceWidth = Math.min(width, Math.ceil(box.x1) + padding) - left;
-    const sourceHeight = Math.min(height, Math.ceil(box.y1) + padding) - top;
+    let left = Math.max(0, Math.floor(box.x0) - padding), top = Math.max(0, Math.floor(box.y0) - padding);
+    let right = Math.min(width, Math.ceil(box.x1) + padding), bottom = Math.min(height, Math.ceil(box.y1) + padding);
+    let anyClamped = false;
+    for (let i = 0; i < rawBoxes.length; i++) {
+        const raw = rawBoxes[i];
+        if (raw.x1 <= raw.x0 || raw.y1 <= raw.y0) {
+            anyClamped = true;
+            continue;
+        }
+        validRawIndices.push(i);
+        if (raw.x0 < left) left = raw.x0;
+        if (raw.y0 < top) top = raw.y0;
+        if (raw.x1 > right) right = raw.x1;
+        if (raw.y1 > bottom) bottom = raw.y1;
+    }
+    const sourceWidth = right - left;
+    const sourceHeight = bottom - top;
+    if (sourceWidth <= 0 || sourceHeight <= 0) {
+        const patchWidth = 128, patchHeight = 128, count = patchWidth * patchHeight;
+        return {
+            patch: {image: new Float32Array(count * 3), mask: new Float32Array(count), width: patchWidth, height: patchHeight},
+            left, top, sourceWidth: 0, sourceHeight: 0, contentWidth: 0, contentHeight: 0, protection,
+            maskedBoxes: [], maskedSpans: [],
+        };
+    }
     const scale = Math.min(1, 512 / Math.max(sourceWidth, sourceHeight));
     const contentWidth = Math.max(1, Math.round(sourceWidth * scale)), contentHeight = Math.max(1, Math.round(sourceHeight * scale));
     const patchWidth = snapLamaBucket(contentWidth);
@@ -90,21 +130,35 @@ export function createMangaPatch(pixels: Uint8ClampedArray, width: number, heigh
         }
     } else {
         const yStep = sourceHeight / contentHeight, xStep = sourceWidth / contentWidth;
+        const yWeights = new Float64Array(Math.ceil(yStep) + 2);
+        const rowIns = new Int32Array(Math.ceil(yStep) + 2);
+        const xWeights = new Float64Array(Math.ceil(xStep) + 2);
         for (let y = 0; y < contentHeight; y += 1) {
             const y0 = y * yStep, y1 = (y + 1) * yStep;
             const sy0 = Math.floor(y0), sy1 = Math.ceil(y1);
+            const syCount = sy1 - sy0;
+            for (let i = 0; i < syCount; i++) {
+                const sy = sy0 + i;
+                yWeights[i] = Math.min(sy + 1, y1) - Math.max(sy, y0);
+                rowIns[i] = ((top + sy) * width + left) * 4;
+            }
             const rowOut = y * patchWidth;
             const ySpan = y1 - y0;
             for (let x = 0; x < contentWidth; x += 1) {
                 const x0 = x * xStep, x1 = (x + 1) * xStep;
                 const sx0 = Math.floor(x0), sx1 = Math.ceil(x1);
+                const sxCount = sx1 - sx0;
+                for (let j = 0; j < sxCount; j++) {
+                    const sx = sx0 + j;
+                    xWeights[j] = Math.min(sx + 1, x1) - Math.max(sx, x0);
+                }
                 let red = 0, green = 0, blue = 0;
-                for (let sy = sy0; sy < sy1; sy++) {
-                    const yWeight = Math.min(sy + 1, y1) - Math.max(sy, y0);
-                    const rowIn = ((top + sy) * width + left) * 4;
-                    for (let sx = sx0; sx < sx1; sx++) {
-                        const weight = yWeight * (Math.min(sx + 1, x1) - Math.max(sx, x0));
-                        const input = rowIn + sx * 4;
+                for (let i = 0; i < syCount; i++) {
+                    const yWeight = yWeights[i];
+                    const rowIn = rowIns[i];
+                    for (let j = 0; j < sxCount; j++) {
+                        const weight = yWeight * xWeights[j];
+                        const input = rowIn + (sx0 + j) * 4;
                         red += pixels[input] * weight;
                         green += pixels[input + 1] * weight;
                         blue += pixels[input + 2] * weight;
@@ -120,13 +174,11 @@ export function createMangaPatch(pixels: Uint8ClampedArray, width: number, heigh
         }
     }
     // 面积格只要与原字形框相交就进入蒙版；外扩区如遇已验证的连续暗色气泡边线/分格边框则安全夹紧，避免打穿边框。
-    const rawBoxes = maskBoxes(region, width, height);
-    const sources = region.sourceBoxes || [region.bbox];
-    let anyClamped = false;
     const boxes: ReturnType<typeof maskBoxes> = [];
     const spans: Array<number[] | undefined> = [];
-    for (let i = 0; i < rawBoxes.length; i++) {
-        const clamped = clampMangaMaskBox(pixels, width, height, rawBoxes[i], sources[i]);
+    for (let k = 0; k < validRawIndices.length; k++) {
+        const i = validRawIndices[k];
+        const clamped = precomputedClamped?.[i] ?? clampMangaMaskBox(pixels, width, height, rawBoxes[i], sources[i]);
         const rowSpans = clamped.context
             ? collectMangaInteriorSpans(pixels, width, height, clamped.box, sources[i], clamped.context)
             : undefined;
@@ -197,26 +249,25 @@ export function applyMangaPatch(pixels: Uint8ClampedArray, width: number, region
         finiteSum += output[index];
     }
     if (!Number.isFinite(finiteSum)) throw new Error('漫画背景修补结果无效');
+    if (sourceWidth <= 0 || sourceHeight <= 0 || contentWidth <= 0 || contentHeight <= 0) return;
     const height = pixels.length / (width * 4);
     const rawApplyBoxes = mapping.maskedBoxes ?? maskBoxes(region, width, height);
     const rawApplySpans = mapping.maskedSpans;
-    let boxes = rawApplyBoxes;
-    let spans = rawApplySpans;
-    if (rawApplyBoxes.length > 1) {
-        const seen = new Set<string>();
-        const dedupBoxes: ReturnType<typeof maskBoxes> = [];
-        const dedupSpans: Array<number[] | undefined> | undefined = rawApplySpans ? [] : undefined;
-        for (let i = 0; i < rawApplyBoxes.length; i++) {
-            const b = rawApplyBoxes[i];
+    const boxes: ReturnType<typeof maskBoxes> = [];
+    const spans: Array<number[] | undefined> | undefined = rawApplySpans ? [] : undefined;
+    const seen = rawApplyBoxes.length > 1 ? new Set<string>() : undefined;
+    for (let i = 0; i < rawApplyBoxes.length; i++) {
+        const b = rawApplyBoxes[i];
+        if (b.x1 <= b.x0 || b.y1 <= b.y0) continue;
+        if (seen) {
             const key = `${b.x0},${b.y0},${b.x1},${b.y1}`;
             if (seen.has(key)) continue;
             seen.add(key);
-            dedupBoxes.push(b);
-            if (dedupSpans) dedupSpans.push(rawApplySpans![i]);
         }
-        boxes = dedupBoxes;
-        spans = dedupSpans;
+        boxes.push(b);
+        if (spans) spans.push(rawApplySpans![i]);
     }
+    if (boxes.length === 0) return;
     const multiBox = boxes.length > 1;
     const insideAny = (px: number, py: number) => {
         for (let i = 0; i < boxes.length; i++) {
@@ -402,6 +453,37 @@ export function applyMangaPatch(pixels: Uint8ClampedArray, width: number, region
         return pixels[o + 3] === 0 ? -1 : o;
     };
 
+    let bestDist = 3, borderR = 0, borderG = 0, borderB = 0, hits = 0;
+    const probeBorder = (bx: number, by: number, dist: number, alongX: boolean) => {
+        if (dist > bestDist) return;
+        const offset = validBorderOffset(bx, by);
+        if (offset < 0) return;
+        const pr = pixels[offset], pg = pixels[offset + 1], pb = pixels[offset + 2];
+        // 沿边界切向核对局部中位值，隔离外沿残墨光晕与压缩振铃，防止暗点向内拉入 2px。
+        const stepX = alongX ? 1 : 0, stepY = alongX ? 0 : 1;
+        let n = 0, sR = 0, sG = 0, sB = 0;
+        let minR = 255, maxR = 0, minG = 255, maxG = 0, minB = 255, maxB = 0;
+        for (let di = 0; di < 4; di++) {
+            const delta = BORDER_DELTAS[di];
+            const no = validBorderOffset(bx + delta * stepX, by + delta * stepY);
+            if (no < 0) continue;
+            const nr = pixels[no], ng = pixels[no + 1], nb = pixels[no + 2];
+            sR += nr; sG += ng; sB += nb;
+            if (nr < minR) minR = nr; if (nr > maxR) maxR = nr;
+            if (ng < minG) minG = ng; if (ng > maxG) maxG = ng;
+            if (nb < minB) minB = nb; if (nb > maxB) maxB = nb;
+            n++;
+        }
+        if (n >= 2) {
+            const locR = n >= 3 ? (sR - minR - maxR) / (n - 2) : sR * 0.5;
+            const locG = n >= 3 ? (sG - minG - maxG) / (n - 2) : sG * 0.5;
+            const locB = n >= 3 ? (sB - minB - maxB) / (n - 2) : sB * 0.5;
+            if (Math.max(Math.abs(pr - locR), Math.abs(pg - locG), Math.abs(pb - locB)) > 20) return;
+        }
+        if (dist < bestDist) { bestDist = dist; borderR = borderG = borderB = hits = 0; }
+        borderR += pr; borderG += pg; borderB += pb; hits++;
+    };
+
     for (let bi = 0; bi < boxes.length; bi++) {
         const box = boxes[bi];
         const rowSpans = spans?.[bi];
@@ -464,39 +546,11 @@ export function applyMangaPatch(pixels: Uint8ClampedArray, width: number, region
                 }
                 const dLeft = x - rx0, dRight = rx1 - 1 - x;
                 if (nearY || dLeft < 2 || dRight < 2) {
-                    let bestDist = 3, borderR = 0, borderG = 0, borderB = 0, hits = 0;
-                    const probe = (bx: number, by: number, dist: number, alongX: boolean) => {
-                        if (dist > bestDist) return;
-                        const offset = validBorderOffset(bx, by);
-                        if (offset < 0) return;
-                        const pr = pixels[offset], pg = pixels[offset + 1], pb = pixels[offset + 2];
-                        // 沿边界切向核对局部中位值，隔离外沿残墨光晕与压缩振铃，防止暗点向内拉入 2px。
-                        const stepX = alongX ? 1 : 0, stepY = alongX ? 0 : 1;
-                        let n = 0, sR = 0, sG = 0, sB = 0;
-                        let minR = 255, maxR = 0, minG = 255, maxG = 0, minB = 255, maxB = 0;
-                        for (const delta of [-2, -1, 1, 2]) {
-                            const no = validBorderOffset(bx + delta * stepX, by + delta * stepY);
-                            if (no < 0) continue;
-                            const nr = pixels[no], ng = pixels[no + 1], nb = pixels[no + 2];
-                            sR += nr; sG += ng; sB += nb;
-                            if (nr < minR) minR = nr; if (nr > maxR) maxR = nr;
-                            if (ng < minG) minG = ng; if (ng > maxG) maxG = ng;
-                            if (nb < minB) minB = nb; if (nb > maxB) maxB = nb;
-                            n++;
-                        }
-                        if (n >= 2) {
-                            const locR = n >= 3 ? (sR - minR - maxR) / (n - 2) : sR * 0.5;
-                            const locG = n >= 3 ? (sG - minG - maxG) / (n - 2) : sG * 0.5;
-                            const locB = n >= 3 ? (sB - minB - maxB) / (n - 2) : sB * 0.5;
-                            if (Math.max(Math.abs(pr - locR), Math.abs(pg - locG), Math.abs(pb - locB)) > 20) return;
-                        }
-                        if (dist < bestDist) { bestDist = dist; borderR = borderG = borderB = hits = 0; }
-                        borderR += pr; borderG += pg; borderB += pb; hits++;
-                    };
-                    if (dLeft < 2) probe(rx0 - 1, y, dLeft + 1, false);
-                    if (dRight < 2) probe(rx1, y, dRight + 1, false);
-                    if (dTop < 2) probe(x, box.y0 - 1, dTop + 1, true);
-                    if (dBottom < 2) probe(x, box.y1, dBottom + 1, true);
+                    bestDist = 3; borderR = 0; borderG = 0; borderB = 0; hits = 0;
+                    if (dLeft < 2) probeBorder(rx0 - 1, y, dLeft + 1, false);
+                    if (dRight < 2) probeBorder(rx1, y, dRight + 1, false);
+                    if (dTop < 2) probeBorder(x, box.y0 - 1, dTop + 1, true);
+                    if (dBottom < 2) probeBorder(x, box.y1, dBottom + 1, true);
                     if (hits > 0) {
                         borderR /= hits; borderG /= hits; borderB /= hits;
                         // 仅对温和色差接缝羽化；硬边（如黑框/角色轮廓）不向内渗色，恒等往返保持零误差。
@@ -520,15 +574,29 @@ export function applyMangaPatch(pixels: Uint8ClampedArray, width: number, region
 
 function regionTouchesProtection(protection: MangaAlphaProtection | undefined, boxes: ReturnType<typeof maskBoxes>, border: number): boolean {
     if (!protection) return false;
-    return boxes.some(box => protection.rectangles.some(hole =>
-        hole.x0 < box.x1 + border && box.x0 - border < hole.x1
-        && hole.y0 < box.y1 + border && box.y0 - border < hole.y1));
+    const sorted = isTrustedMangaAlphaRectangles(protection.rectangles);
+    for (const box of boxes) {
+        const xMin = box.x0 - border, xMax = box.x1 + border;
+        const yMin = box.y0 - border, yMax = box.y1 + border;
+        for (const hole of protection.rectangles) {
+            if (hole.y0 >= yMax) {
+                if (sorted) break;
+                continue;
+            }
+            if (hole.x0 < xMax && xMin < hole.x1 && yMin < hole.y1) return true;
+        }
+    }
+    return false;
 }
 
 /** 容忍轻微 JPEG 压缩噪声与少量孤立振铃噪点的近纯色/压缩渐变快路径；先按气泡边线安全夹紧并共享多行兄弟框上下文。 */
-function planNearFlatBubbleRepair(pixels: Uint8ClampedArray, width: number, height: number,
-    boxes: ReturnType<typeof maskBoxes>, sources: ReadonlyArray<MangaRegion['bbox']>, budget: {remaining: number}): ((target: Uint8ClampedArray) => void) | undefined {
-    const clamped = boxes.map((box, index) => clampMangaMaskBox(pixels, width, height, box, sources[index]));
+function planNearFlatBubbleRepair(
+    pixels: Uint8ClampedArray,
+    width: number,
+    height: number,
+    clamped: ReadonlyArray<MangaMaskClampResult>,
+    budget: {remaining: number},
+): ((target: Uint8ClampedArray) => void) | undefined {
     const clampedBoxes = clamped.map(entry => entry.box);
     const siblings = clampedBoxes.length > 1 ? clampedBoxes : undefined;
     const plans: Array<(target: Uint8ClampedArray) => void> = [];
@@ -557,20 +625,49 @@ function regionFootprint(region: MangaRegion, width: number, height: number) {
     return {x0, y0, x1, y1};
 }
 
-/** 将空间邻近且合并后仍落入 <=512×512 窗口的纹理区域合并为单次多掩码 LaMa 推理组。 */
-function coalescePendingMangaRegions(pending: MangaRegion[], width: number, height: number): MangaRegion[] {
-    if (pending.length <= 1) return pending;
-    const groups: Array<{regions: MangaRegion[]; union: OcrLine['bbox']; pad: number}> = [];
+interface PendingMangaEntry {
+    region: MangaRegion;
+    precomputed?: ReadonlyArray<MangaMaskClampResult | undefined>;
+}
+
+/** 将空间邻近、掩码余量与半透明外周一致且不放大 LaMa 桶面积预算的纹理区域合并为单次多掩码推理组。 */
+function coalescePendingMangaRegions(
+    pending: MangaRegion[],
+    pixels: Uint8ClampedArray,
+    width: number,
+    height: number,
+    precomputedMap: Map<MangaRegion, MangaMaskClampResult[]>,
+): PendingMangaEntry[] {
+    if (pending.length <= 1) {
+        return pending.map(region => ({region, precomputed: precomputedMap.get(region)}));
+    }
+    interface CoalesceGroup {
+        regions: MangaRegion[];
+        union: OcrLine['bbox'];
+        sumBucketArea: number;
+        margin: number;
+        translucentAlpha: number | undefined;
+        coalescable: boolean;
+    }
+    const groups: CoalesceGroup[] = [];
     for (const region of pending) {
-        const pad = Math.max(24, Math.round(region.fontSize));
+        const boxes = maskBoxes(region, width, height);
         const fp = regionFootprint(region, width, height);
-        const match = groups.find(group => {
+        const bucketArea = snapLamaBucket(Math.max(1, fp.x1 - fp.x0)) * snapLamaBucket(Math.max(1, fp.y1 - fp.y0));
+        const margin = maskMarginForFontSize(region.fontSize);
+        const rawAlpha = uniformMaskAlpha(pixels, width, height, boxes);
+        const translucentAlpha = rawAlpha !== undefined && rawAlpha < 255 ? rawAlpha : undefined;
+        const coalescable = getMangaMaskClamp(region) === undefined && !(region.ruby && region.ruby.length > 0);
+        const match = coalescable ? groups.find(group => {
+            if (!group.coalescable || group.margin !== margin || group.translucentAlpha !== translucentAlpha) return false;
             const ux0 = Math.min(group.union.x0, fp.x0);
             const uy0 = Math.min(group.union.y0, fp.y0);
             const ux1 = Math.max(group.union.x1, fp.x1);
             const uy1 = Math.max(group.union.y1, fp.y1);
-            return ux1 - ux0 <= 512 && uy1 - uy0 <= 512;
-        });
+            const uw = ux1 - ux0, uh = uy1 - uy0;
+            return uw <= 512 && uh <= 512
+                && snapLamaBucket(uw) * snapLamaBucket(uh) <= group.sumBucketArea + bucketArea;
+        }) : undefined;
         if (match) {
             match.regions.push(region);
             match.union = {
@@ -579,36 +676,57 @@ function coalescePendingMangaRegions(pending: MangaRegion[], width: number, heig
                 x1: Math.max(match.union.x1, fp.x1),
                 y1: Math.max(match.union.y1, fp.y1),
             };
-            match.pad = Math.max(match.pad, pad);
+            match.sumBucketArea += bucketArea;
         } else {
-            groups.push({regions: [region], union: fp, pad});
+            groups.push({regions: [region], union: fp, sumBucketArea: bucketArea, margin, translucentAlpha, coalescable});
         }
     }
     return groups.map(group => {
-        if (group.regions.length === 1) return group.regions[0]!;
+        if (group.regions.length === 1) {
+            const single = group.regions[0]!;
+            return {region: single, precomputed: precomputedMap.get(single)};
+        }
         let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
         let maxFontSize = 0;
         const sourceBoxes: OcrLine['bbox'][] = [];
+        const precomputed: Array<MangaMaskClampResult | undefined> = [];
+        let hasPrecomputed = false;
         for (const r of group.regions) {
             x0 = Math.min(x0, r.bbox.x0);
             y0 = Math.min(y0, r.bbox.y0);
             x1 = Math.max(x1, r.bbox.x1);
             y1 = Math.max(y1, r.bbox.y1);
             if (r.fontSize > maxFontSize) maxFontSize = r.fontSize;
-            sourceBoxes.push(...(r.sourceBoxes ?? [r.bbox]));
+            const rSources = r.sourceBoxes ?? [r.bbox];
+            sourceBoxes.push(...rSources);
+            const cached = precomputedMap.get(r);
+            if (cached) {
+                hasPrecomputed = true;
+                precomputed.push(...cached);
+            } else {
+                for (let k = 0; k < rSources.length; k++) precomputed.push(undefined);
+            }
         }
         return {
-            text: group.regions.map(r => r.text).join(' '),
-            bbox: {x0, y0, x1, y1},
-            fontSize: maxFontSize,
-            sourceBoxes,
+            region: {
+                text: group.regions.map(r => r.text).join(' '),
+                bbox: {x0, y0, x1, y1},
+                fontSize: maxFontSize,
+                sourceBoxes,
+            },
+            ...(hasPrecomputed ? {precomputed} : {}),
         };
     });
+}
+
+function footprintsOverlap(a: OcrLine['bbox'], b: OcrLine['bbox']): boolean {
+    return a.x0 < b.x1 && b.x0 < a.x1 && a.y0 < b.y1 && b.y0 < a.y1;
 }
 
 function canReuseComplexPixels(
     regions: MangaRegion[],
     pending: MangaRegion[],
+    coalescedPending: ReadonlyArray<PendingMangaEntry>,
     simpleRepairs: Array<((target: Uint8ClampedArray) => void) | null | undefined>,
     width: number,
     height: number,
@@ -618,10 +736,21 @@ function canReuseComplexPixels(
     if (active.length <= 1) return true;
     const rects = active.map(region => regionFootprint(region, width, height));
     for (let i = 0; i < rects.length; i++) {
-        const a = rects[i];
         for (let j = i + 1; j < rects.length; j++) {
-            const b = rects[j];
-            if (a.x0 < b.x1 && b.x0 < a.x1 && a.y0 < b.y1 && b.y0 < a.y1) return false;
+            if (footprintsOverlap(rects[i], rects[j])) return false;
+        }
+    }
+    const simpleRects = regions
+        .filter((_, index) => Boolean(simpleRepairs[index]))
+        .map(region => regionFootprint(region, width, height));
+    const coalescedRects = coalescedPending.map(entry => regionFootprint(entry.region, width, height));
+    for (let i = 0; i < coalescedRects.length; i++) {
+        const cr = coalescedRects[i];
+        for (let j = 0; j < simpleRects.length; j++) {
+            if (footprintsOverlap(cr, simpleRects[j])) return false;
+        }
+        for (let j = i + 1; j < coalescedRects.length; j++) {
+            if (footprintsOverlap(cr, coalescedRects[j])) return false;
         }
     }
     return true;
@@ -643,6 +772,7 @@ export function createMangaInpaintingRuntime(
     }
     function queue<T>(operation:()=>Promise<T>) {const result=tail.then(operation);tail=result.then(()=>undefined,()=>undefined);return result;}
     function scheduleIdle() {
+        clearTimeout(idle);
         const idleMs = localModelIdleMs((globalThis.navigator as {deviceMemory?: number} | undefined)?.deviceMemory ?? 8);
         idle = setTimeout(() => { void queue(release).catch(() => undefined); }, idleMs);
     }
@@ -687,6 +817,7 @@ export function createMangaInpaintingRuntime(
                     return Promise.resolve().then(()=>{assertMangaOcrActive(signal);return options?.reuseUniformPixels===true ? pixels : new Uint8ClampedArray(pixels);});
                 }
                 // 先在未改变的原图上按区域验证透明保护与确定性修补；成功后才执行，不以已修补像素证明后续区域。
+                const precomputedClampedMap = new Map<MangaRegion, MangaMaskClampResult[]>();
                 const simpleRepairs = regions.map((region,index) => {
                     if (rotatedRepairs[index]) return rotatedRepairs[index];
                     if (backgrounds?.[index]?.uniform === true) return null;
@@ -697,7 +828,10 @@ export function createMangaInpaintingRuntime(
                         box.x0-1,box.y0-1,box.x1-box.x0+2,box.y1-box.y0+2)
                         ??planImageFlatTextRepair(pixels,width,height,{mask:box,source:sources[sourceIndex],fontSize:sourceSize(sources[sourceIndex]),vertical:region.vertical},flatBudget));
                     if (repairs.every(Boolean)) return (target:Uint8ClampedArray) => repairs.forEach(repair=>repair!(target));
-                    return planNearFlatBubbleRepair(pixels,width,height,boxes,sources,nearFlatBudget);
+                    const clamped = boxes.map((box, sourceIndex) => clampMangaMaskBox(pixels, width, height, box, sources[sourceIndex]));
+                    const nearFlat = planNearFlatBubbleRepair(pixels, width, height, clamped, nearFlatBudget);
+                    if (!nearFlat) precomputedClampedMap.set(region, clamped);
+                    return nearFlat;
                 });
                 if (simpleRepairs.length === regions.length && simpleRepairs.every(repair => repair !== undefined)) {
                     return Promise.resolve().then(()=>{
@@ -706,7 +840,7 @@ export function createMangaInpaintingRuntime(
                         simpleRepairs.forEach(repair=>repair?.(result));return result;
                     });
                 }
-                const stopListening = onPreparing ? (() => {
+                const stopListening = onPreparing && !signal?.aborted ? (() => {
                     preparingListeners.add(onPreparing);
                     if (lastPreparing) onPreparing(...lastPreparing);
                     const remove = () => { preparingListeners.delete(onPreparing); };
@@ -714,8 +848,9 @@ export function createMangaInpaintingRuntime(
                     return () => { remove(); signal?.removeEventListener('abort', remove); };
                 })() : undefined;
                 return queue(async()=>{
-                assertMangaOcrActive(signal); clearTimeout(idle);
+                clearTimeout(idle);
                 try {
+                    assertMangaOcrActive(signal);
                     return await (async () => {
                         const pending: MangaRegion[] = [];
                         const queuedSimple: Array<(target: Uint8ClampedArray) => void> = [];
@@ -733,24 +868,26 @@ export function createMangaInpaintingRuntime(
                         }
                         stopListening?.();
                         assertMangaOcrActive(signal);
+                        const coalescedPending = coalescePendingMangaRegions(pending, pixels, width, height, precomputedClampedMap);
                         const reuseComplex = options?.reuseResultPixels === true
-                            && canReuseComplexPixels(regions, pending, simpleRepairs, width, height);
+                            && canReuseComplexPixels(regions, pending, coalescedPending, simpleRepairs, width, height);
                         const result = reuseComplex ? pixels : new Uint8ClampedArray(pixels);
                         for (const repair of queuedSimple) repair(result);
-                        const coalescedPending = coalescePendingMangaRegions(pending, width, height);
                         let completed = 0;
                         let nextMapping: PatchMapping | undefined;
                         for (let index = 0; index < coalescedPending.length; index++) {
                             assertMangaOcrActive(signal);
-                            const region = coalescedPending[index];
-                            const mapping = nextMapping ?? createMangaPatch(pixels, width, height, region, options?.protection);
+                            const entry = coalescedPending[index];
+                            const region = entry.region;
+                            const mapping = nextMapping ?? createMangaPatch(pixels, width, height, region, options?.protection, entry.precomputed);
                             nextMapping = undefined;
                             onRepair?.(completed, coalescedPending.length);
                             const running = service!.run(mapping.patch, signal, onPreparing,
-                                () => createMangaPatch(pixels, width, height, region, options?.protection).patch);
+                                () => createMangaPatch(pixels, width, height, region, options?.protection, entry.precomputed).patch);
                             if (index + 1 < coalescedPending.length && !signal?.aborted) {
                                 // 在当前补丁由 Worker 推理的同时预构建下一区域的输入张量（最多提前 1 块）。
-                                nextMapping = createMangaPatch(pixels, width, height, coalescedPending[index + 1], options?.protection);
+                                const nextEntry = coalescedPending[index + 1];
+                                nextMapping = createMangaPatch(pixels, width, height, nextEntry.region, options?.protection, nextEntry.precomputed);
                             }
                             const output = await running;
                             assertMangaOcrActive(signal);
@@ -765,7 +902,7 @@ export function createMangaInpaintingRuntime(
                         await Promise.resolve().then(()=>current?.release()).catch(()=>undefined);
                         throw error;
                     });
-                } finally {stopListening?.();scheduleIdle();}
+                } finally {stopListening?.();if (service) scheduleIdle();}
                 });
             });
         },
@@ -791,7 +928,7 @@ export function createMangaInpaintingRuntime(
                     await Promise.resolve().then(() => current?.release()).catch(() => undefined);
                     throw error;
                 } finally {
-                    scheduleIdle();
+                    if (service) scheduleIdle();
                 }
             }));
         },
@@ -809,6 +946,7 @@ export async function createBrowserMangaInpainter(signal?:AbortSignal,progress?:
     const ort=await import('onnxruntime-web/webgpu');ort.env.wasm.numThreads=localHighThroughputWasmThreads();
     configureOnnxWasmBackend(ort.env.wasm,resolveOnnxWasmAssetPaths(mangaExtensionUrl,{leadingSlash:true}));
     const gpu=await probeWebGpu();
+    assertMangaOcrActive(signal);
     let activeSignal=signal;
     let usingGpu=gpu.available;
     const gpuSessionOptions=resolveWebGpuSessionOptions({adapterSupportsF16:Boolean((gpu as {f16?:boolean}).f16),webGpuAvailable:gpu.available});
@@ -828,13 +966,27 @@ export async function createBrowserMangaInpainter(signal?:AbortSignal,progress?:
         return cpu;
     },()=>activeSignal,onBroken);
     try {assertMangaOcrActive(signal);} catch(error) {await Promise.resolve().then(()=>session.release()).catch(()=>undefined);throw error;}
+    const disposeTensor = (tensor: {dispose(): void} | undefined) => {
+        if (!tensor) return;
+        try { tensor.dispose(); } catch { /* 逐个安全释放张量，避免设备丢失掩盖主错误或泄漏其余张量 */ }
+    };
     return {run:async (patch,runSignal)=>{
         activeSignal=runSignal;
-        const image=new ort.Tensor('float32',patch.image,[1,3,patch.height,patch.width]);
-        const mask=new ort.Tensor('float32',patch.mask,[1,1,patch.height,patch.width]);
+        let image: InstanceType<typeof ort.Tensor> | undefined;
+        let mask: InstanceType<typeof ort.Tensor> | undefined;
         let output:Awaited<ReturnType<typeof session.run>>|undefined;
-        try {output=await paceLocalInference(()=>{assertMangaOcrActive(runSignal);return session.run({image,mask});},localCooperativePacerOptions(usingGpu));return new Float32Array(output.inpainted.data as Float32Array);}
-        finally {image.dispose();mask.dispose();Object.values(output||{}).forEach(tensor=>tensor.dispose());}
+        try {
+            image=new ort.Tensor('float32',patch.image,[1,3,patch.height,patch.width]);
+            mask=new ort.Tensor('float32',patch.mask,[1,1,patch.height,patch.width]);
+            output=await paceLocalInference(()=>{assertMangaOcrActive(runSignal);return session.run({image:image!,mask:mask!});},localCooperativePacerOptions(usingGpu));
+            return new Float32Array(output.inpainted.data as Float32Array);
+        } finally {
+            disposeTensor(image);
+            disposeTensor(mask);
+            if (output) {
+                for (const tensor of Object.values(output)) disposeTensor(tensor);
+            }
+        }
     },release:()=>session.release()};
 }
 
@@ -845,9 +997,12 @@ async function createWorkerMangaInpainter(signal?:AbortSignal, progress?:(percen
         run:(patch,runSignal,onPreparing,rebuild)=>{
             const base={type:'inpaint' as const};
             const onStage=(stage: 'preparing' | 'initializing' | 'recognizing', percent?:number) => onPreparing?.(percent,stage==='initializing');
+            if (!rebuild) {
+                return mangaInferenceClient.request({...base, patch}, runSignal, onStage);
+            }
             let initial:MangaPatch|undefined=patch;
             return mangaInferenceClient.request(base,runSignal,onStage,undefined,async()=>{
-                const next=initial??rebuild!();
+                const next=initial??rebuild();
                 initial=undefined;
                 return {...base,patch:next};
             });

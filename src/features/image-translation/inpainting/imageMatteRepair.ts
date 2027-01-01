@@ -34,6 +34,24 @@ export interface ImageMatteGeometry extends ImageMatteObservationBox {background
 /** 仅观察同色背景与共同墨色端点；不要求墨迹薄边形状，也不提供任何修补 mask 或写入权限。 */
 export interface ImageMattePalette extends ImageMatteGeometry {ink:Rgba}
 const HORIZON=8,MAX_PIXELS=65_536,MAX_ENDPOINTS=64;
+const rayCandidates=new Uint32Array(HORIZON);
+let scratchBfsQueue=new Uint32Array(0);
+
+function getBfsQueue(area:number):Uint32Array {
+    if(scratchBfsQueue.length<area)scratchBfsQueue=new Uint32Array(area);
+    return scratchBfsQueue;
+}
+
+function intersectRayCandidates(pixels:Uint8ClampedArray,candCount:number,rayLen:number,startOff:number,stepOff:number):number {
+    let seen=0;
+    for(let i=0;i<rayLen;i++){
+        const c=packed(pixels,startOff+i*stepOff);
+        for(let j=0;j<candCount;j++)if(rayCandidates[j]===c)seen|=1<<j;
+    }
+    let write=0;
+    for(let j=0;j<candCount;j++)if(seen&(1<<j))rayCandidates[write++]=rayCandidates[j];
+    return write;
+}
 
 /** 与实际读取完全相同的零扫描几何；调用方在尝试规划前按width*height收费。 */
 export function imageMatteObservationBox(width:number,height:number,sourceBox:Box):ImageMatteObservationBox|undefined {
@@ -108,7 +126,7 @@ function channelCandidates(range:number,observed:number):number[] {
 interface ObservedMoat {labels:Uint8Array;background:number;supportBox:Box;inkCount:number}
 /** 先独立证明几何静区；多种闭环背景即歧义，不能借墨色拟合来吞掉真实内层背景。 */
 function observeMoat(colors:Uint32Array,roi:ImageMatteObservationBox,sourceBox:Box,background:number,
-    labels:Uint8Array,queue:Uint32Array):ObservedMoat|undefined {
+    labels:Uint8Array):ObservedMoat|undefined {
     const {left,top,width,height}=roi,area=colors.length;
     const x0=Math.floor(sourceBox.x0)-left,y0=Math.floor(sourceBox.y0)-top;
     const x1=Math.ceil(sourceBox.x1)-left,y1=Math.ceil(sourceBox.y1)-top;
@@ -123,6 +141,7 @@ function observeMoat(colors:Uint32Array,roi:ImageMatteObservationBox,sourceBox:B
         }
     }
     if(!observedInside)return;
+    const queue=getBfsQueue(area);
     let inkCount=0,supportLeft=width,supportTop=height,supportRight=0,supportBottom=0;
     for(let start=0;start<area;start++){
         if(labels[start]!==1)continue;
@@ -304,29 +323,29 @@ function observeCandidate(pixels:Uint8ClampedArray,width:number,height:number,so
     // 先直接在原像素上求四条中心外射线的交集；JPEG/渐变等无共同静区背景无需分配整块 ROI 副本。
     const x0=Math.floor(box.x0)-roi.left,y0=Math.floor(box.y0)-roi.top,x1=Math.ceil(box.x1)-roi.left,y1=Math.ceil(box.y1)-roi.top;
     const middleX=roi.left+Math.floor((x0+x1-1)/2),middleY=roi.top+Math.floor((y0+y1-1)/2);
-    const candidates=new Set<number>();
-    for(let i=0;i<x0;i++)candidates.add(packed(pixels,(middleY*width+roi.left+x0-1-i)*4));
-    const otherRays:Array<(add:(color:number)=>void)=>void>=[
-        add=>{for(let i=0;i<roi.width-x1;i++)add(packed(pixels,(middleY*width+roi.left+x1+i)*4));},
-        add=>{for(let i=0;i<y0;i++)add(packed(pixels,((roi.top+y0-1-i)*width+middleX)*4));},
-        add=>{for(let i=0;i<roi.height-y1;i++)add(packed(pixels,((roi.top+y1+i)*width+middleX)*4));},
-    ];
-    for(const collect of otherRays){
-        const colorsOnRay=new Set<number>();
-        collect(color=>colorsOnRay.add(color));
-        for(const candidate of candidates)if(!colorsOnRay.has(candidate))candidates.delete(candidate);
-        if(candidates.size===0)return;
+    let candCount=0;
+    for(let i=0;i<x0;i++){
+        const c=packed(pixels,(middleY*width+roi.left+x0-1-i)*4);
+        let dup=false;
+        for(let j=0;j<candCount;j++)if(rayCandidates[j]===c){dup=true;break;}
+        if(!dup)rayCandidates[candCount++]=c;
     }
+    if(candCount===0)return;
+    candCount=intersectRayCandidates(pixels,candCount,roi.width-x1,(middleY*width+roi.left+x1)*4,4);
+    if(candCount===0)return;
+    candCount=intersectRayCandidates(pixels,candCount,y0,((roi.top+y0-1)*width+middleX)*4,-width*4);
+    if(candCount===0)return;
+    candCount=intersectRayCandidates(pixels,candCount,roi.height-y1,((roi.top+y1)*width+middleX)*4,width*4);
+    if(candCount===0)return;
     const area=roi.width*roi.height,colors=new Uint32Array(area);
     for(let y=0;y<roi.height;y++){
         const dstRow=y*roi.width,srcRow=((roi.top+y)*width+roi.left)*4;
         for(let x=0;x<roi.width;x++)colors[dstRow+x]=packed(pixels,srcRow+x*4);
     }
-    const queue=new Uint32Array(area);
     let scratchLabels:Uint8Array|undefined,result:ObservedMoat|undefined;
-    for(const background of candidates){
+    for(let i=0;i<candCount;i++){
         const labels=scratchLabels?(scratchLabels.fill(0),scratchLabels):new Uint8Array(area);
-        const candidate=observeMoat(colors,roi,box,background,labels,queue);
+        const candidate=observeMoat(colors,roi,box,rayCandidates[i],labels);
         if(candidate){
             if(result)return;
             result=candidate;

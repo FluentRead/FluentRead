@@ -89,10 +89,13 @@ export interface RerenderDocumentFigureInput {
     signal?: AbortSignal;
 }
 
+const FIGURE_IO_TIMEOUT_MS = 30_000;
+
 function loadBitmap(image: string, signal?: AbortSignal): Promise<HTMLImageElement> {
     return new Promise((resolve, reject) => {
         const element = new Image();
         const cleanup = () => {
+            clearTimeout(timeout);
             element.onload = null;
             element.onerror = null;
             signal?.removeEventListener('abort', onAbort);
@@ -102,6 +105,11 @@ function loadBitmap(image: string, signal?: AbortSignal): Promise<HTMLImageEleme
             element.src = '';
             reject(signal!.reason);
         };
+        const timeout = setTimeout(() => {
+            cleanup();
+            element.src = '';
+            reject(new Error('PDF 插图图像解码超时'));
+        }, FIGURE_IO_TIMEOUT_MS);
         signal?.addEventListener('abort', onAbort, {once: true});
         element.onload = () => {cleanup(); resolve(element);};
         element.onerror = () => {cleanup(); element.src = ''; reject(new Error('无法解码 PDF 插图图像'));};
@@ -111,10 +119,24 @@ function loadBitmap(image: string, signal?: AbortSignal): Promise<HTMLImageEleme
 
 function encodeCanvasPng(canvas: HTMLCanvasElement, signal?: AbortSignal): Promise<Uint8Array> {
     return new Promise((resolve, reject) => {
+        let settled = false;
+        const settle = (callback: () => void) => {
+            if (settled) return;
+            settled = true;
+            clearTimeout(timeout);
+            signal?.removeEventListener('abort', onAbort);
+            callback();
+        };
+        const onAbort = () => settle(() => reject(signal!.reason));
+        const timeout = setTimeout(() => settle(() => reject(new Error('编码翻译后的插图图像超时'))), FIGURE_IO_TIMEOUT_MS);
+        signal?.addEventListener('abort', onAbort, {once: true});
         canvas.toBlob((blob) => {
-            if (signal?.aborted) {reject(signal.reason); return;}
-            if (!blob) {reject(new Error('无法编码翻译后的插图图像')); return;}
-            void blob.arrayBuffer().then(buffer => resolve(new Uint8Array(buffer)), reject);
+            if (settled) return;
+            if (!blob) {settle(() => reject(new Error('无法编码翻译后的插图图像'))); return;}
+            void blob.arrayBuffer().then(
+                buffer => settle(() => resolve(new Uint8Array(buffer))),
+                error => settle(() => reject(error)),
+            );
         }, 'image/png');
     });
 }
@@ -155,13 +177,14 @@ const FIGURE_OCR_BORDER_PADDING = 10;
 
 interface PaddedFigureOcrInput {
     image: string;
+    decodedImage: HTMLImageElement;
     width: number;
     height: number;
     padding: number;
     dispose(): void;
 }
 
-/** 在送入 PaddleOCR 前为插图四周补白边，提升贴边图表标题与坐标轴标签的 DBNet 检出率，不改变输出画布尺寸。 */
+/** 在送入 PaddleOCR 前为插图四周补白边，直接移交内存画布跳过主线程 PNG 编码与二次解码。 */
 function preparePaddedFigureOcrInput(
     bitmap: HTMLImageElement,
     width: number,
@@ -178,15 +201,15 @@ function preparePaddedFigureOcrInput(
     if (!padCtx) {
         padCanvas.width = 0;
         padCanvas.height = 0;
-        return {image: fallbackImage, width, height, padding: 0, dispose: () => undefined};
+        return {image: fallbackImage, decodedImage: bitmap, width, height, padding: 0, dispose: () => undefined};
     }
     try {
         padCtx.fillStyle = '#ffffff';
         padCtx.fillRect(0, 0, paddedWidth, paddedHeight);
         padCtx.drawImage(bitmap, pad, pad, width, height);
-        const image = padCanvas.toDataURL('image/png');
         return {
-            image,
+            image: '',
+            decodedImage: padCanvas as unknown as HTMLImageElement,
             width: paddedWidth,
             height: paddedHeight,
             padding: pad,
@@ -198,7 +221,7 @@ function preparePaddedFigureOcrInput(
     } catch {
         padCanvas.width = 0;
         padCanvas.height = 0;
-        return {image: fallbackImage, width, height, padding: 0, dispose: () => undefined};
+        return {image: fallbackImage, decodedImage: bitmap, width, height, padding: 0, dispose: () => undefined};
     }
 }
 
@@ -285,7 +308,8 @@ function expandDiagramDrawBox(
     bbox: OcrLine['bbox'],
     bg: readonly [number, number, number],
     protectedBoxes: readonly OcrLine['bbox'][],
-    siblingBoxes: readonly OcrLine['bbox'][],
+    allEntries: readonly PaintFigureRegionEntry[],
+    selfEntry: PaintFigureRegionEntry,
 ): OcrLine['bbox'] {
     const boxH = Math.max(1, bbox.y1 - bbox.y0);
     const clampY = (value: number) => Math.max(0, Math.min(height - 1, Math.round(value)));
@@ -327,7 +351,9 @@ function expandDiagramDrawBox(
         if (other.x1 <= bbox.x0 && other.x1 + 3 > nextX0) nextX0 = Math.min(x0, other.x1 + 3);
         if (other.x0 >= bbox.x1 && other.x0 - 3 < nextX1) nextX1 = Math.max(x1, other.x0 - 3);
     }
-    for (const sibling of siblingBoxes) {
+    for (const other of allEntries) {
+        if (other === selfEntry) continue;
+        const sibling = other.original.bbox;
         if (sibling.y1 <= bbox.y0 - 2 || sibling.y0 >= bbox.y1 + 2) continue;
         if (sibling.x1 <= bbox.x0) {
             nextX0 = Math.max(nextX0, Math.min(x0, Math.ceil((sibling.x1 + bbox.x0) / 2) + 2));
@@ -345,7 +371,8 @@ function buildRegionMaskClamp(
     width: number,
     height: number,
     protectedBoxes: readonly OcrLine['bbox'][],
-    siblingBoxes: readonly OcrLine['bbox'][],
+    allEntries: readonly PaintFigureRegionEntry[],
+    selfEntry: PaintFigureRegionEntry,
 ): OcrLine['bbox'] | undefined {
     const raw = sources.reduce<OcrLine['bbox']>((acc, box) => ({
         x0: Math.min(acc.x0, box.x0),
@@ -380,7 +407,10 @@ function buildRegionMaskClamp(
         }
     };
     for (const box of protectedBoxes) clampAgainst(box, false);
-    for (const box of siblingBoxes) clampAgainst(box, true);
+    for (const other of allEntries) {
+        if (other === selfEntry) continue;
+        for (const box of other.original.sourceBoxes!) clampAgainst(box, true);
+    }
     return x0 > 0 || y0 > 0 || x1 < width || y1 < height ? {x0, y0, x1, y1} : undefined;
 }
 
@@ -452,22 +482,16 @@ async function paintDocumentFigureRegions(
     const expandedBounds = new Map<ImageTextRegion, OcrLine['bbox']>();
     const maskClamps = new Map<ImageTextRegion, OcrLine['bbox']>();
     for (const entry of regionsToPaint) {
-        const siblingBboxes = regionsToPaint
-            .filter(other => other !== entry)
-            .map(other => other.original.bbox);
-        const siblingSourceBoxes = regionsToPaint
-            .filter(other => other !== entry)
-            .flatMap(other => other.original.sourceBoxes!);
         if (entry.original.vertical || entry.original.quarterTurn) {
             expandedBounds.set(entry.original, {...entry.original.bbox});
         } else {
             const bg = sampleMedianBorderColor(sourcePixels.data, width, height, entry.original.bbox);
             expandedBounds.set(
                 entry.original,
-                expandDiagramDrawBox(sourcePixels.data, width, height, entry.original.bbox, bg, protectedBoxes, siblingBboxes),
+                expandDiagramDrawBox(sourcePixels.data, width, height, entry.original.bbox, bg, protectedBoxes, regionsToPaint, entry),
             );
         }
-        const clamp = buildRegionMaskClamp(entry.original.sourceBoxes!, width, height, protectedBoxes, siblingSourceBoxes);
+        const clamp = buildRegionMaskClamp(entry.original.sourceBoxes!, width, height, protectedBoxes, regionsToPaint, entry);
         if (clamp) maskClamps.set(entry.translated, clamp);
     }
 
@@ -554,22 +578,29 @@ async function paintDocumentFigureRegions(
         };
     }));
 
-    const repairRegions: StrokeRepairRegion[] = regionsToPaint.map((entry, idx) => {
-        const clamp = maskClamps.get(entry.translated);
-        const rawSources = entry.original.sourceBoxes!;
-        const clampedSources = rawSources.flatMap(box => {
-            const next = clampBoxToLimit(box, clamp);
-            return next ? [next] : [];
-        });
-        const sources = clampedSources.length ? clampedSources : rawSources;
-        const glyph = glyphAnalysis.lines[idx];
-        const canReuseMask = !clamp && rawSources.length === 1 && glyph.strokeMask !== undefined;
-        return {
-            bbox: clampBoxToLimit(entry.original.bbox, clamp) ?? entry.original.bbox,
-            sourceBoxes: sources,
-            ...(canReuseMask ? {strokeMask: glyph.strokeMask, strokeMaskBox: glyph.strokeMaskBox} : {}),
-        };
-    });
+    const repairRegions: StrokeRepairRegion[] = [
+        ...regionsToPaint.map((entry, idx) => {
+            const clamp = maskClamps.get(entry.translated);
+            const rawSources = entry.original.sourceBoxes!;
+            const clampedSources = rawSources.flatMap(box => {
+                const next = clampBoxToLimit(box, clamp);
+                return next ? [next] : [];
+            });
+            const sources = clampedSources.length ? clampedSources : rawSources;
+            const glyph = glyphAnalysis.lines[idx];
+            const canReuseMask = !clamp && rawSources.length === 1 && glyph.strokeMask !== undefined;
+            return {
+                bbox: clampBoxToLimit(entry.original.bbox, clamp) ?? entry.original.bbox,
+                sourceBoxes: sources,
+                ...(canReuseMask ? {strokeMask: glyph.strokeMask, strokeMaskBox: glyph.strokeMaskBox} : {}),
+            };
+        }),
+        ...protectedBoxes.map(box => ({
+            bbox: box,
+            sourceBoxes: [box],
+            preserveSource: true,
+        })),
+    ];
 
     const repaired = runUnifiedBackgroundRepairSync(
         sourcePixels.data,
@@ -578,7 +609,28 @@ async function paintDocumentFigureRegions(
         repairRegions,
         {inPlace: true, isOpaquePage: glyphAnalysis.isOpaquePage},
     );
-    context.putImageData(sourcePixels, 0, 0);
+    if (repaired.modifiedBoxes.length) {
+        let dx0 = width;
+        let dy0 = height;
+        let dx1 = 0;
+        let dy1 = 0;
+        for (const box of repaired.modifiedBoxes) {
+            const bh = Math.max(1, box.y1 - box.y0);
+            const reachX = Math.min(10, Math.max(4, Math.round(bh * 0.18)));
+            const reachY = Math.min(18, Math.max(5, Math.round(bh * 0.32)));
+            dx0 = Math.min(dx0, Math.max(0, Math.floor(box.x0) - reachX));
+            dy0 = Math.min(dy0, Math.max(0, Math.floor(box.y0) - reachY));
+            dx1 = Math.max(dx1, Math.min(width, Math.ceil(box.x1) + reachX));
+            dy1 = Math.max(dy1, Math.min(height, Math.ceil(box.y1) + reachY));
+        }
+        if ((dx1 - dx0) * (dy1 - dy0) < width * height * 0.5) {
+            context.putImageData(sourcePixels, 0, 0, dx0, dy0, dx1 - dx0, dy1 - dy0);
+        } else {
+            context.putImageData(sourcePixels, 0, 0);
+        }
+    } else {
+        context.putImageData(sourcePixels, 0, 0);
+    }
 
     const classifyRegion = (sources: readonly OcrLine['bbox'][], hasSecondaryBg: boolean): 'solid' | 'highlight-segments' | 'textured' => {
         let kind: 'solid' | 'highlight-segments' | 'textured' = hasSecondaryBg ? 'highlight-segments' : 'solid';
@@ -716,7 +768,8 @@ export async function renderTranslatedDocumentFigure(
         try {
             recognized = await recognizeImage(padded.image, input.sourceLanguage, input.signal, {
                 profile: 'image',
-                ...(padded.padding === 0 ? {decodedImage: bitmap} : {}),
+                useCache: false,
+                decodedImage: padded.decodedImage,
                 dimensions: {width: padded.width, height: padded.height},
                 includeMangaNumericConfidence: true,
             });

@@ -12,7 +12,7 @@ import {FUNCTION_WORDS} from '@/src/core/language/lexicon';
 import {classifyTranslationSkipReason} from '@/src/core/language/detect';
 import {segmentScriptWords, type ScriptWord} from '@/src/core/language/scripts';
 import {hasTranslatableText} from '@/src/core/translation/resultValidation';
-import {buildGlossaryRevision, resolveGlossaryEntries, type GlossaryLibrary} from '@/src/core/glossary';
+import {buildGlossaryRevision, findGlossaryMatches, resolveGlossaryEntries, type GlossaryLibrary} from '@/src/core/glossary';
 import {
     attachTranslationBatchFailedSlotObserver,
     attachTranslationRequestControl,
@@ -25,8 +25,9 @@ import {
 import {
     buildImageContextPrompt,
     buildImagePageMetadataBlock,
-    extractStableTerms,
+    createStableTermTracker,
     formatCarryOverGlossary,
+    truncateAtomicPromptText,
     type ImagePromptPageContext,
     type TranslationTermPair,
 } from '../translation/imagePrompting';
@@ -148,7 +149,7 @@ const NUMBERED_UPPERCASE_LABEL_PATTERN = /^[A-Z]{4,40}(?:[ \t]{1,8}[A-Z]{4,40}){
 const NUMBERED_TITLE_LABEL_PATTERN = /^[A-Z][a-z]{2,19}[ \t]{1,4}\d{1,3}$/u;
 const BARE_MEASUREMENT_UNIT_PATTERN = /^(?:mm|cm|km|um|nm|mg|kg|ml|ms|us|ns|px|pt|em|rem|dp|sp|hz|khz|mhz|ghz|db|kb|mb|gb|tb|fps|rpm)$/iu;
 const WRAPPED_UNIT_TRANSLATION_PATTERN = /^[（(]([^()（）]+)[）)]$/u;
-const SOURCE_CURRENCY_CUE_PATTERN = /[$€£¥₹₩¢]|(?:\b(?:usd|eur|gbp|jpy|cny|rmb|cad|aud|hkd|twd|dollar|dollars|euro|euros|pound|pounds|yen|yuan|cent|cents)\b)/iu;
+const SOURCE_CURRENCY_CUE_PATTERN = /[$€£¥₹₩¢]|(?:美元|美金|欧元|歐元|英镑|英鎊|日元|日圓|人民币|人民幣|ドル|달러|円|원)|(?:\b(?:usd|eur|gbp|jpy|cny|rmb|cad|aud|hkd|twd|dollar|dollars|euro|euros|pound|pounds|yen|yuan|cent|cents)\b)/iu;
 const HALLUCINATED_CURRENCY_PATTERN = /(\d+(?:[.,]\d+)?)[ \t]*(?:美元|美金|US\$|\bUSD\b)/gu;
 const PRINTING_CONTEXT_PATTERN = /\b(?:filament|filaments|nozzle|nozzles|slicing|slice|petg|abs|tpu|spool|extruder)\b/iu;
 const PLA_MATERIAL_LABEL_PATTERN = /^PLA(?:[ \t]+PLA)*$/u;
@@ -381,11 +382,12 @@ function detectImageSourceLanguage(
     imageDetectionText: string,
     configuredSourceLanguage: string | undefined,
     targetLanguage: string | undefined,
+    identify: (text: string) => ReturnType<typeof identifyTextLanguage>,
 ): {identified: boolean; pinned?: string} {
     const words = segmentScriptWords(imageDetectionText)
         .filter(word => !(word.script === 'Greek' && word.text.length === 1));
     if (!isCompatibleImageWritingFamily(words)) return {identified: false};
-    const imageLanguage = identifyTextLanguage(imageDetectionText);
+    const imageLanguage = identify(imageDetectionText);
     const identified = imageLanguage.status === 'identified';
     if (configuredSourceLanguage !== 'auto') return {identified};
     const normalizedTarget = targetLanguage ? normalizeChineseLanguageCode(targetLanguage) : undefined;
@@ -436,17 +438,18 @@ function isWholeImageSameTargetLanguage(
     meaningfulTexts: readonly string[],
     remainingTexts: readonly string[],
     targetLanguage: string,
+    identify: (text: string) => ReturnType<typeof identifyTextLanguage>,
 ): boolean {
     const combined = meaningfulTexts.join(' ');
     const allWords = segmentScriptWords(combined)
         .filter(word => !(word.script === 'Greek' && word.text.length === 1));
     if (!isCompatibleImageWritingFamily(allWords)) return false;
     const sameTargetDirectly = classifyTranslationSkipReason(combined, targetLanguage) === 'same-target';
-    if (!sameTargetDirectly && !isConservativeEnglishProseFallback(meaningfulTexts, allWords, identifyTextLanguage(combined), targetLanguage)) {
+    if (!sameTargetDirectly && !isConservativeEnglishProseFallback(meaningfulTexts, allWords, identify(combined), targetLanguage)) {
         return false;
     }
     for (const line of remainingTexts) {
-        const identification = identifyTextLanguage(line);
+        const identification = identify(line);
         if (identification.status === 'identified'
             && !identification.languages.some(detected => isLanguageCodeMatch(detected, targetLanguage))) {
             return false;
@@ -490,13 +493,28 @@ export async function translateImageTexts(
     }
     const meaningfulTexts: string[] = [];
     const uniqueTexts: string[] = [];
+    const distinctTexts = [...new Set(texts)];
+    const matchedGlossaryTerms = glossaryConfig?.glossaryEnabled && glossaryConfig.glossaryLibraries.length > 0
+        ? resolveGlossaryEntries(glossaryConfig.glossaryLibraries, {
+            text: distinctTexts,
+            sourceLanguage: sourceLanguage ?? glossaryConfig.from,
+            targetLanguage: glossaryConfig.to,
+            pageUrl: glossaryContext?.pageUrl,
+        }).terms
+        : [];
+    const languageIdCache = new Map<string, ReturnType<typeof identifyTextLanguage>>();
+    const identifyCached = (value: string): ReturnType<typeof identifyTextLanguage> => {
+        const cached = languageIdCache.get(value);
+        if (cached) return cached;
+        const identified = identifyTextLanguage(value);
+        languageIdCache.set(value, identified);
+        return identified;
+    };
     let hasAnyExplicitGlossary = false;
     let sawSameTargetLine = false;
-    for (const text of new Set(texts)) {
-        const hasExplicitGlossary = glossaryConfig?.glossaryEnabled && resolveGlossaryEntries(glossaryConfig.glossaryLibraries, {
-            text, sourceLanguage: sourceLanguage ?? glossaryConfig.from, targetLanguage: glossaryConfig.to,
-            pageUrl: glossaryContext?.pageUrl,
-        }).terms.length > 0;
+    for (const text of distinctTexts) {
+        const hasExplicitGlossary = matchedGlossaryTerms.length > 0
+            && findGlossaryMatches(text.normalize('NFC'), matchedGlossaryTerms).length > 0;
         if (hasExplicitGlossary) {
             hasAnyExplicitGlossary = true;
             explicitGlossarySources.add(text);
@@ -522,7 +540,7 @@ export async function translateImageTexts(
         };
     }
     if (targetLanguage && !glossaryChanged && !hasAnyExplicitGlossary && meaningfulTexts.length > 0
-        && isWholeImageSameTargetLanguage(meaningfulTexts, uniqueTexts, targetLanguage)) {
+        && isWholeImageSameTargetLanguage(meaningfulTexts, uniqueTexts, targetLanguage, identifyCached)) {
         return {
             translations: [...texts],
             ...language,
@@ -618,7 +636,12 @@ export async function translateImageTexts(
     }
     const imageDetectionText = uniqueTexts.join('\n');
     // 只借用可靠、单一文字体系的同图上下文；混合语种不能把短外语词误判成目标语言而漏译。
-    const imageSourceLanguage = detectImageSourceLanguage(imageDetectionText, sourceLanguage ?? glossaryConfig?.from, targetLanguage);
+    const imageSourceLanguage = detectImageSourceLanguage(
+        imageDetectionText,
+        sourceLanguage ?? glossaryConfig?.from,
+        targetLanguage,
+        identifyCached,
+    );
     const useImageDetectionText = service === 'localTranslation' && imageSourceLanguage.identified;
     const effectiveSourceLanguage = imageSourceLanguage.pinned ?? sourceLanguage;
     const now = dependencies.now ?? (() => performance.now());
@@ -658,10 +681,17 @@ export async function translateImageTexts(
     const allowPartialFailure = message.allowPartialFailure === true;
     const partialFailures: ImageTextTranslationRegionFailure[] = [];
     const failedRequestIndexes = new Set<number>();
+    const firstIndexByText = orderedRegions ? undefined : new Map<string, number>();
+    if (firstIndexByText) {
+        for (let index = 0; index < texts.length; index++) {
+            const text = texts[index]!;
+            if (!firstIndexByText.has(text)) firstIndexByText.set(text, index);
+        }
+    }
     const sourceIndexOf = (requestIndex: number) => (
         compactSourceIndexes ? compactSourceIndexes[requestIndex]!
             : orderedRegions ? sourceIndexes[requestIndex]!
-            : texts.indexOf(requestTexts[requestIndex]!)
+            : firstIndexByText!.get(requestTexts[requestIndex]!)!
     );
     const recordFailureAtRequestIndex = (requestIndex: number, errorText: string) => {
         failedRequestIndexes.add(requestIndex);
@@ -706,7 +736,7 @@ export async function translateImageTexts(
                     discourseContext: imageTextDiscourse(texts, sourceIndex, isManga),
                     ...(isManga ? {mangaContext: true as const} : {}),
                 } : {}),
-                ...(useImageDetectionText && identifyTextLanguage(requestTexts[index]).status === 'unknown'
+                ...(useImageDetectionText && identifyCached(requestTexts[index]).status === 'unknown'
                     ? {sourceLanguageDetectionText: imageDetectionText} : {}),
             }));
             if (typeof translation !== 'string') throw new Error('provider 未返回字符串译文');
@@ -804,8 +834,8 @@ export async function translateImageTexts(
                     if (totalSucceeded === 0) {
                         throw createImageTranslationFailure(`图片文字批量翻译失败：${getErrorMessage(subError)}`, subError);
                     }
-                    recordOriginalFallback(subIndexes, recovered, getErrorMessage(subError));
-                    continue;
+                    recordOriginalFallback(allIndexes.slice(start), recovered, getErrorMessage(subError));
+                    break;
                 }
                 const subSucceeded = await translateRegionsWithWorkers(subIndexes, recovered, false, false);
                 totalSucceeded += subSucceeded;
@@ -831,27 +861,32 @@ export async function translateImageTexts(
                     pageContext: promptPageContext,
                 })
                 : '';
-            const completedPairs: TranslationTermPair[] = [];
+            const termTracker = useImageContext ? createStableTermTracker() : undefined;
+            let hasCompletedPairs = false;
             const recordCompletedChunkPairs = (chunk: {start: number; texts: string[]}) => {
-                if (!useImageContext) return;
+                if (!termTracker) return;
+                const chunkPairs: TranslationTermPair[] = [];
                 for (let offset = 0; offset < chunk.texts.length; offset++) {
                     const requestIndex = chunk.start + offset;
                     if (failedRequestIndexes.has(requestIndex)) continue;
-                    completedPairs.push({source: chunk.texts[offset]!, target: translations[requestIndex]!});
+                    chunkPairs.push({source: chunk.texts[offset]!, target: translations[requestIndex]!});
                 }
+                termTracker.addPairs(chunkPairs);
+                hasCompletedPairs = true;
             };
             const chunks = chunkImageMultiSegmentRegions(requestTexts);
             let totalSucceeded = 0;
             let firstChunkError: unknown;
-            for (const chunk of chunks) {
-                const carryOverTerms = useImageContext && completedPairs.length > 0
-                    ? extractStableTerms(completedPairs)
+            for (let chunkIdx = 0; chunkIdx < chunks.length; chunkIdx++) {
+                const chunk = chunks[chunkIdx]!;
+                const carryOverTerms = termTracker && hasCompletedPairs
+                    ? termTracker.getTerms()
                     : [];
                 const carryOverBlock = carryOverTerms.length > 0 ? formatCarryOverGlossary(carryOverTerms) : '';
                 const suffix = [aiUiDiscourse, carryOverBlock].filter(Boolean).join('\n\n');
                 const promptBudget = Math.max(0, 2400 - (suffix ? suffix.length + 2 : 0));
                 const chunkDiscourse = useImageContext
-                    ? [aiUiDiscourse, baseImagePrompt.slice(0, promptBudget), carryOverBlock].filter(Boolean).join('\n\n')
+                    ? [aiUiDiscourse, truncateAtomicPromptText(baseImagePrompt, promptBudget), carryOverBlock].filter(Boolean).join('\n\n')
                     : '';
                 try {
                     const result = await dependencies.translateTexts(controlledRequest({
@@ -890,9 +925,12 @@ export async function translateImageTexts(
                         continue;
                     }
                     if (allowPartialFailure && totalSucceeded > 0 && !controller.signal.aborted) {
-                        const chunkIndexes = Array.from({length: chunk.texts.length}, (_, offset) => chunk.start + offset);
-                        recordOriginalFallback(chunkIndexes, translations, getErrorMessage(error));
-                        continue;
+                        const remainingIndexes = Array.from(
+                            {length: requestTexts.length - chunk.start},
+                            (_, offset) => chunk.start + offset,
+                        );
+                        recordOriginalFallback(remainingIndexes, translations, getErrorMessage(error));
+                        break;
                     }
                     throw createImageTranslationFailure(`图片文字批量翻译失败：${getErrorMessage(error)}`, error);
                 }
@@ -948,11 +986,16 @@ export async function translateImageTexts(
             const result = [...texts];
             sourceIndexes.forEach((sourceIndex, index) => {
                 const translatedIndex = sourceToRequestPos ? sourceToRequestPos[index]! : index;
-                result[sourceIndex] = finalizeTranslatedRegion(texts[sourceIndex]!, translations[translatedIndex]!);
+                result[sourceIndex] = failedRequestIndexes.has(translatedIndex)
+                    ? texts[sourceIndex]!
+                    : finalizeTranslatedRegion(texts[sourceIndex]!, translations[translatedIndex]!);
             });
             return {translations: result, ...language, ...failureSummary};
         }
-        const byText = new Map(uniqueTexts.map((text, index) => [text, finalizeTranslatedRegion(text, translations[index]!)]));
+        const byText = new Map(uniqueTexts.map((text, index) => [
+            text,
+            failedRequestIndexes.has(index) ? text : finalizeTranslatedRegion(text, translations[index]!),
+        ]));
         return {translations: texts.map(text => byText.get(text) ?? text), ...language, ...failureSummary};
     } finally {
         options.signal.removeEventListener('abort', abort);

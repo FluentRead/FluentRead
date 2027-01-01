@@ -24,6 +24,7 @@ import {observeMangaRecognitionInkProjection,observeMangaRecognitionNeutralProje
     observeMangaRecognitionConnectedColorProjection,isMangaRecognitionMidColor,
     observeMangaRecognitionClippedTintedGap,isMangaRecognitionLightTint} from './mangaRecognitionInkProjection';
 import {MAX_CONNECTED_RECOGNITION_PIXELS} from './mangaRecognitionConnectedBands';
+import {V5_EN_INT8_REC_ASSET} from './modelRouter';
 import {pruneEnhancedSpuriousSpaces} from './wideLineSplit';
 
 export const MANGA_RECOGNITION_WHITESPACE_LIMITS=Object.freeze({
@@ -92,7 +93,11 @@ interface Scope {
     pending?:{input:object;indices:number[];widths:number[];width:number};
 }
 
-interface TightPaletteFlags {dark:boolean;lightColor:boolean;connectedColor:boolean;tintedGap:boolean}
+function isSupportedWhitespaceClasses(count:number):boolean {
+    return count===MANGA_RECOGNITION_WHITESPACE_LIMITS.classes||count===V5_EN_INT8_REC_ASSET.numClasses;
+}
+
+interface TightPaletteFlags {colors:Map<number,number>;dark:boolean;lightColor:boolean;connectedColor:boolean;tintedGap:boolean}
 
 /** 单次构建最多 4096 色直方图，跨四种紧裁配色路径复用主导底色判断，避免重复扫图。 */
 function inspectTightPaletteFlags(data:Uint8ClampedArray,width:number):TightPaletteFlags|undefined {
@@ -123,6 +128,7 @@ function inspectTightPaletteFlags(data:Uint8ClampedArray,width:number):TightPale
     const or=overallKey&255,og=overallKey>>>8&255,ob=overallKey>>>16&255;
     const oMax=Math.max(or,og,ob),oMin=Math.min(or,og,ob);
     return {
+        colors,
         dark:!darkAmbiguous&&darkCount>=minCount,
         lightColor:!lightAmbiguous&&lightCount>=minCount,
         connectedColor:hasOverall&&isMangaRecognitionMidColor(oMax,oMin),
@@ -296,7 +302,7 @@ export function createMangaRecognitionWhitespace(){
             if(canDark&&palette.dark){
                 darkPixels+=cost;
                 const budget={remaining:limits.darkRuns-darkRuns};
-                const projection=observeMangaRecognitionDarkProjection(data,width,budget);
+                const projection=observeMangaRecognitionDarkProjection(data,width,budget,palette.colors);
                 darkRuns=limits.darkRuns-budget.remaining;
                 if(projection)return{width,...projection,dark:true};
             }
@@ -304,7 +310,7 @@ export function createMangaRecognitionWhitespace(){
             if(canLight&&palette.lightColor){
                 lightColorPixels+=cost;
                 const budget={remaining:limits.lightColorRuns-lightColorRuns};
-                const projection=observeMangaRecognitionLightColorProjection(data,width,budget);
+                const projection=observeMangaRecognitionLightColorProjection(data,width,budget,palette.colors);
                 lightColorRuns=limits.lightColorRuns-budget.remaining;
                 if(projection)return{width,...projection,lightColor:true};
             }
@@ -312,14 +318,14 @@ export function createMangaRecognitionWhitespace(){
             if(canConnected&&palette.connectedColor){
                 connectedColorPixels+=connectedCost;
                 const budget={remaining:limits.connectedColorRuns-connectedColorRuns};
-                const projection=observeMangaRecognitionConnectedColorProjection(data,width,budget);
+                const projection=observeMangaRecognitionConnectedColorProjection(data,width,budget,palette.colors);
                 connectedColorRuns=limits.connectedColorRuns-budget.remaining;
                 if(projection)return{width,...projection,connectedColor:true};
             }
             if(!canTinted||!palette.tintedGap)return;
             clippedTintedPixels+=cost;
             const budget={remaining:limits.clippedTintedRuns-clippedTintedRuns};
-            const gap=observeMangaRecognitionClippedTintedGap(data,width,budget);
+            const gap=observeMangaRecognitionClippedTintedGap(data,width,budget,palette.colors);
             clippedTintedRuns=limits.clippedTintedRuns-budget.remaining;
             if(gap)return{width,gaps:[gap],clippedTintedGap:true};
         };
@@ -392,8 +398,8 @@ export function createMangaRecognitionWhitespace(){
             ...(clippedInk?{clippedInk:true}:{}),...(terminalPeriod?{terminalPeriod}:{})});
         return withNearFlat(tightProjection());
     }
-    function capture(data:Float32Array,row:number,T:number,width:number,paddedWidth:number):Trace|undefined {
-        const indices=new Uint32Array(T),spaces=new Float32Array(T),C=limits.classes;
+    function capture(data:Float32Array,row:number,T:number,width:number,paddedWidth:number,classes:number):Trace|undefined {
+        const indices=new Uint32Array(T),spaces=new Float32Array(T),C=classes;
         const valid=Math.max(1,Math.min(T,Math.ceil(T*width/paddedWidth)));
         // 两种合法浮点算序可能相差一帧；保留原恢复域，同时校验 SDK 仍有效的额外边界帧。
         const sdkValid=Math.max(1,Math.min(T,Math.ceil(T*(width/paddedWidth)))),scanLength=Math.max(valid,sdkValid);
@@ -407,11 +413,12 @@ export function createMangaRecognitionWhitespace(){
     }
     function recover(text:string,trace:Trace,projection:Projection,dictionary:readonly string[]):string {
         if(projection.clippedTintedGap&&!/^[A-Za-z0-9]{4,64}$/u.test(text))return text;
+        const spaceClass=dictionary.length-1;
         const chars:Array<{character:string;t:number;index:number}>=[];let last=-1;
         for(let t=0;t<trace.valid;t++){
             const index=trace.indices[t];
             if(index!==0&&index!==last){
-                const character=index===limits.classes-1?' ':dictionary[index];
+                const character=index===spaceClass?' ':dictionary[index];
                 if(typeof character!=='string'||!character.length||character.length>2)return text;
                 if(character!==' ')chars.push({character,t,index});
             }
@@ -455,7 +462,7 @@ export function createMangaRecognitionWhitespace(){
         let output='';units=0;
         for(const char of text){output+=char;if(char!==' '){units+=char.length;if(at.has(units))output+=' ';}}
         if(projection.nearFlatGaps?.length){
-            output=pruneSpuriousInjectedSpaces(output,chars,trace,projection.nearFlatGaps,at,limits.classes-1);
+            output=pruneSpuriousInjectedSpaces(output,chars,trace,projection.nearFlatGaps,at,spaceClass);
         }
         const lastCharacter=chars.at(-1),position=lastCharacter&&output===output.trimEnd()&&/[A-Za-z]$/u.test(output)
             ?(lastCharacter.t+.5)/trace.valid:undefined;
@@ -473,7 +480,7 @@ export function createMangaRecognitionWhitespace(){
             scope=undefined;
             if(!active||signal?.aborted||!options.supportedPerBox||!options.sourceRatioOne||options.boxes.length>limits.records
                 ||!Number.isSafeInteger(options.batchSize)||options.batchSize<1||options.batchSize>limits.records
-                ||options.dictionary.length!==limits.classes||options.dictionary[0]!==''||options.dictionary[limits.classes-1]!=='')return;
+                ||!isSupportedWhitespaceClasses(options.dictionary.length)||options.dictionary[0]!==''||options.dictionary[options.dictionary.length-1]!=='')return;
             const boxes:object[]=[],indices=new Map<object,number>();
             for(const box of options.boxes){
                 if(!Number.isFinite(box.width)||!Number.isFinite(box.height))return;
@@ -513,9 +520,9 @@ export function createMangaRecognitionWhitespace(){
             const run=current();if(!run)return;
             const batch=run.pending;run.pending=undefined;
             if(!batch||input!==batch.input){disable();return;}
-            const dims=output.dims;
+            const dims=output.dims,classes=run.dictionary.length;
             if(dims.length!==3||!dims.every(value=>Number.isSafeInteger(value)&&value>0)||dims[0]!==batch.indices.length
-                ||dims[2]!==limits.classes||!Number.isSafeInteger(dims[0]*dims[1]*dims[2])){disable();return;}
+                ||dims[2]!==classes||!Number.isSafeInteger(dims[0]*dims[1]*dims[2])){disable();return;}
             const T=dims[1];
             const canCapture=(index:number)=>{
                 const projection=run.projections.get(index);
@@ -532,7 +539,7 @@ export function createMangaRecognitionWhitespace(){
             };
             if(!batch.indices.some(canCapture))return;
             const data=output.data;
-            if(!(data instanceof Float32Array)||data.length!==dims[0]*T*limits.classes){disable();return;}
+            if(!(data instanceof Float32Array)||data.length!==dims[0]*T*classes){disable();return;}
             for(let row=0;row<batch.indices.length;row++){
                 const index=batch.indices[row];if(!canCapture(index))continue;
                 const projection=run.projections.get(index)!;
@@ -545,7 +552,7 @@ export function createMangaRecognitionWhitespace(){
                 else if(projection.tinted)tintedSteps+=T;
                 else if(projection.neutral)neutralSteps+=T;
                 else inkSteps+=T;
-                const trace=capture(data,row,T,batch.widths[row],batch.width);if(trace)run.traces.set(index,trace);
+                const trace=capture(data,row,T,batch.widths[row],batch.width,classes);if(trace)run.traces.set(index,trace);
             }
         },
         applyToSdkResults<T extends {text:string;box:object;positions?:readonly number[]}>(results:T[]):T[]{
@@ -570,7 +577,7 @@ export function createMangaRecognitionWhitespace(){
             trace: {indices: Uint32Array; spaces: Float32Array; valid: number; paddedWidth: number; seqLen?: number},
             dictionary: readonly string[],
         ): string {
-            if (!active || signal?.aborted || dictionary.length !== limits.classes || dictionary[0] !== '' || dictionary[limits.classes - 1] !== '') {
+            if (!active || signal?.aborted || !isSupportedWhitespaceClasses(dictionary.length) || dictionary[0] !== '' || dictionary[dictionary.length - 1] !== '') {
                 return text;
             }
             if (!Number.isSafeInteger(width) || width < 8 || width * 48 > limits.cropPixels || data.length !== width * 48 * 4) {

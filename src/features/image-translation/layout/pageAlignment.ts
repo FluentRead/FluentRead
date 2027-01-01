@@ -11,32 +11,42 @@ const boxHeight = (box: ImageBox) => box.y1 - box.y0;
 const boxCenterX = (box: ImageBox) => (box.x0 + box.x1) / 2;
 
 function overlapsX(a: ImageBox, b: ImageBox, minRatio: number): boolean {
+    const minDim = Math.min(boxWidth(a), boxWidth(b));
+    if (minDim <= 0) return false;
     const overlap = Math.min(a.x1, b.x1) - Math.max(a.x0, b.x0);
-    return overlap >= Math.min(boxWidth(a), boxWidth(b)) * minRatio;
+    return overlap > 0 && overlap >= minDim * minRatio;
 }
 
 function overlapsY(a: ImageBox, b: ImageBox, minRatio: number): boolean {
+    const minDim = Math.min(boxHeight(a), boxHeight(b));
+    if (minDim <= 0) return false;
     const overlap = Math.min(a.y1, b.y1) - Math.max(a.y0, b.y0);
-    return overlap >= Math.min(boxHeight(a), boxHeight(b)) * minRatio;
+    return overlap > 0 && overlap >= minDim * minRatio;
 }
 
 function isEnvelopeBlocked(
     first: LayoutParagraph,
     second: LayoutParagraph,
-    paragraphs: readonly LayoutParagraph[],
+    byY: readonly LayoutParagraph[],
 ): boolean {
     const x0 = Math.min(first.bbox.x0, second.bbox.x0);
     const y0 = Math.min(first.bbox.y0, second.bbox.y0);
     const x1 = Math.max(first.bbox.x1, second.bbox.x1);
     const y1 = Math.max(first.bbox.y1, second.bbox.y1);
-    return paragraphs.some(other =>
-        other !== first
-        && other !== second
-        && other.bbox.x0 < x1
-        && other.bbox.x1 > x0
-        && other.bbox.y0 < y1
-        && other.bbox.y1 > y0,
-    );
+    for (let k = 0; k < byY.length; k += 1) {
+        const other = byY[k];
+        if (other.bbox.y0 >= y1) break;
+        if (
+            other !== first
+            && other !== second
+            && other.bbox.x0 < x1
+            && other.bbox.x1 > x0
+            && other.bbox.y1 > y0
+        ) {
+            return true;
+        }
+    }
+    return false;
 }
 
 /** 结合多行内部离散度、栏轴线投票、图标联合宽度投影、页中对称及中心轴传播推导整页段落对齐。 */
@@ -95,17 +105,20 @@ export function inferPageAlignments(
     }
 
     // 2. 竖向叠放邻段轴线投票（兼容同栏与卡片跨行同 X 轴对齐）。
+    const byY = [...paragraphs].sort((a, b) => a.bbox.y0 - b.bbox.y0);
     const axisVotes = new Map<number, ImageTextAlign | undefined>();
     const addVote = (id: number, align: ImageTextAlign) => {
         axisVotes.set(id, axisVotes.has(id) && axisVotes.get(id) !== align ? undefined : align);
     };
-    for (let i = 0; i < paragraphs.length; i += 1) {
-        const first = paragraphs[i];
+    for (let i = 0; i < byY.length; i += 1) {
+        const first = byY[i];
         if (first.isBadgeContainer || first.hasLeftInlineSibling) continue;
         const hA = Math.max(1, first.xHeight);
         const wA = boxWidth(first.bbox);
-        for (let j = i + 1; j < paragraphs.length; j += 1) {
-            const second = paragraphs[j];
+        const maxGapA = Math.max(hA * 8, 180);
+        for (let j = i + 1; j < byY.length; j += 1) {
+            const second = byY[j];
+            if (second.bbox.y0 - first.bbox.y1 > maxGapA) break;
             if (second.isBadgeContainer || second.hasLeftInlineSibling) continue;
             const hB = Math.max(1, second.xHeight);
             const minH = Math.min(hA, hB);
@@ -127,7 +140,7 @@ export function inferPageAlignments(
                         : dR <= Math.max(3, minH * 0.2) && dL >= widthDiff * 0.7
                             ? 'right'
                             : undefined;
-            if (!align || isEnvelopeBlocked(first, second, paragraphs)) continue;
+            if (!align || isEnvelopeBlocked(first, second, byY)) continue;
             addVote(first.id, align);
             addVote(second.id, align);
         }
@@ -140,11 +153,19 @@ export function inferPageAlignments(
     const pageCenter = width / 2;
     const minMargin = Math.max(12, width * 0.08);
     const centerTol = Math.max(6, width * 0.015);
-    for (const para of paragraphs) {
+    for (const para of byY) {
         if (result.get(para.id) === 'center' || internalResolved.has(para.id)) continue;
         const vote = axisVotes.get(para.id);
         if (vote === 'left' || vote === 'right') continue;
-        const hasPeer = paragraphs.some(other => other !== para && overlapsY(para.bbox, other.bbox, 0.35));
+        let hasPeer = false;
+        for (let k = 0; k < byY.length; k += 1) {
+            const other = byY[k];
+            if (other.bbox.y0 >= para.bbox.y1) break;
+            if (other !== para && overlapsY(para.bbox, other.bbox, 0.35)) {
+                hasPeer = true;
+                break;
+            }
+        }
         if (hasPeer) continue;
 
         let spanX0 = para.bbox.x0;
@@ -170,25 +191,29 @@ export function inferPageAlignments(
     // 4. 沿竖直同中心轴传播居中提示，使等宽兄弟行（如卡片第一列）继承同伴居中结论。
     const queue: LayoutParagraph[] = [];
     const queued = new Set<number>();
-    for (const para of paragraphs) {
+    for (const para of byY) {
         if (result.get(para.id) === 'center' && !para.isBadgeContainer) {
             queue.push(para);
             queued.add(para.id);
         }
     }
-    while (queue.length > 0) {
-        const anchor = queue.shift()!;
+    for (let head = 0; head < queue.length; head += 1) {
+        const anchor = queue[head];
         const cxA = boxCenterX(anchor.bbox);
-        for (const cand of paragraphs) {
+        const hA = Math.max(1, anchor.xHeight);
+        const maxGapA = Math.max(hA * 8, 180);
+        for (let k = 0; k < byY.length; k += 1) {
+            const cand = byY[k];
+            if (cand.bbox.y0 - anchor.bbox.y1 > maxGapA) break;
             if (cand === anchor || queued.has(cand.id) || internalResolved.has(cand.id)) continue;
             const vote = axisVotes.get(cand.id);
             if (vote === 'left' || vote === 'right') continue;
-            const minH = Math.min(Math.max(1, anchor.xHeight), Math.max(1, cand.xHeight));
+            const minH = Math.min(hA, Math.max(1, cand.xHeight));
             const gap = Math.max(anchor.bbox.y0, cand.bbox.y0) - Math.min(anchor.bbox.y1, cand.bbox.y1);
             if (gap < -minH * 0.2 || gap > Math.max(minH * 8, 180)) continue;
             if (!overlapsX(anchor.bbox, cand.bbox, 0.5)) continue;
             if (Math.abs(cxA - boxCenterX(cand.bbox)) > Math.max(4, minH * 0.25)) continue;
-            if (isEnvelopeBlocked(anchor, cand, paragraphs)) continue;
+            if (isEnvelopeBlocked(anchor, cand, byY)) continue;
             result.set(cand.id, 'center');
             queue.push(cand);
             queued.add(cand.id);

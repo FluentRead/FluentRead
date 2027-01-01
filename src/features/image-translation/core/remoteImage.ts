@@ -74,6 +74,10 @@ export function imageBufferToDataUrl(buffer: ArrayBuffer, contentType: string): 
 
     const mimeType = normalizeRemoteImageMimeType(contentType);
     const bytes = new Uint8Array(buffer);
+    const nativeToBase64 = (bytes as Uint8Array & {toBase64?: () => string}).toBase64;
+    if (typeof nativeToBase64 === 'function') {
+        return `data:${mimeType};base64,${nativeToBase64.call(bytes)}`;
+    }
     const chunkSize = 0x8000;
     let binary = '';
     for (let index = 0; index < bytes.length; index += chunkSize) {

@@ -66,7 +66,7 @@ describe('产品公开facade贯通原SDK预处理和decoder（仅fake session，
                     for(const [t,index] of [[1,1],[3,2],[9,3]]){const base=(row*T+t)*C;data[base]=0;data[base+index]=.99;}
                     const peak=(row*T+5)*C;data[peak]=.6;data[peak+C-1]=.4;
                 }
-                const output=new ort.Tensor('float32',data,[chunk.length,T,C]);outputs.push({output,data:new Float32Array(data)});return {out:output};
+                const output=new ort.Tensor('float32',data,[chunk.length,T,C]);outputs.push({output,rawData:data,snapshot:new Float32Array(data)});return {out:output};
             });
             state.session={inputMetadata:[{shape:[fixed?1:'N',3,48,'W']}],run};
             const port=await createBrowserMangaOcr();
@@ -77,7 +77,10 @@ describe('产品公开facade贯通原SDK预处理和decoder（仅fake session，
             expect(result.results.every((item,index)=>item.box===boxes[index]&&item.confidence>.98)).toBe(true);
             expect(state.raw.at(-1).map((item:any)=>item.text)).toEqual(['ABC','ABC','ABC']);
             expect(run).toHaveBeenCalledTimes(Math.ceil(3/effective));expect(inputs).toHaveLength(Math.ceil(3/effective));
-            for(const {output,data} of outputs)expect(output.data).toEqual(data);
+            for(const {output,rawData,snapshot} of outputs){
+                expect(rawData).toEqual(snapshot);
+                expect(()=>output.data).toThrow();
+            }
             expect(state.dictionary).toBe(dictionary);await port.destroy();
         }
     });

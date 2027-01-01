@@ -584,11 +584,19 @@ describe('疑似数字物理框边界',()=>{
         expect(()=>collectMangaRegions({results:[],numericEvidence:many},'en',5000,100,'image')).toThrow('保护区域过于复杂');
     });
     it('候选框过多而不能完整证明包含关系时继续保留未证明框',()=>{
+        // x 重叠而 y 分离，非精确保护框仍须扫描同列数值；超过一百万次比较时保守保留并标记不确定。
+        const readable=Array.from({length:1001},(_,i)=>({...number,confidence:.99,box:{x:10,y:10+i*2,width:1,height:1}}));
+        const uncertain=Array.from({length:1001},(_,i)=>({...number,box:{x:10,y:2050+i*2,width:1,height:1}}));
+        const result=collectMangaRegions({results:readable,numericEvidence:uncertain},'en',100,5000,'image');
+        expect(result.filter(region=>region.guardOnly)).toHaveLength(1001);
+        expect(result.filter(region=>!region.guardOnly).every(region=>region.numericUncertain)).toBe(true);
+    });
+    it('x 轴分离的大量非精确保护框复用有序索引，不触发误判不确定',()=>{
         const readable=Array.from({length:1001},(_,i)=>({...number,confidence:.99,box:{x:i*2,y:10,width:1,height:1}}));
         const uncertain=Array.from({length:1001},(_,i)=>({...number,box:{x:i*2,y:40,width:1,height:1}}));
         const result=collectMangaRegions({results:readable,numericEvidence:uncertain},'en',5000,100,'image');
         expect(result.filter(region=>region.guardOnly)).toHaveLength(1001);
-        expect(result.filter(region=>!region.guardOnly).every(region=>region.numericUncertain)).toBe(true);
+        expect(result.filter(region=>!region.guardOnly).every(region=>!region.numericUncertain)).toBe(true);
     });
 });
 

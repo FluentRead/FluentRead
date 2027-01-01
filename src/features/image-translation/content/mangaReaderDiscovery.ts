@@ -44,6 +44,7 @@ export interface MangaReaderPorts {
     reuse?: (image: HTMLImageElement) => boolean;
     hasWarmable?: () => boolean;
     warm?: (images: HTMLImageElement[]) => void;
+    withIdentityFrame?: <R>(operation: () => R) => R;
     resetCache?: () => void;
     restore: (image: HTMLImageElement) => void;
     release: (image: HTMLImageElement) => void;

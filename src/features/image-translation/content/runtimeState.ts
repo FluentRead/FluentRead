@@ -43,6 +43,8 @@ export const MAX_IMAGE_READ_EDGE = 8192;
 export const MAX_CACHED_IMAGES = 6;
 export const MAX_CACHED_PIXELS = 8_000_000;
 export const IMAGE_PREVIEW_TIMEOUT_MS = 2500;
+export const IMAGE_SETTINGS_CHANGED_MESSAGE = '翻译设置已更改，请重试';
+export const CLIPPING_OVERFLOW_VALUES = new Set(['hidden', 'clip', 'auto', 'scroll']);
 
 export type TranslatedSurface = HTMLImageElement | HTMLCanvasElement;
 export type ImageTranslationLine = OcrLine & {
@@ -65,6 +67,7 @@ export interface ImageTranslationState {
     presentation: ImagePresentation;
     localFailure?: ImageLocalFailure;
     errorDetails?: string;
+    retryPrimary?: boolean;
     overlay: HTMLDivElement;
     controls: ImageControls;
     phase: ImageControlPhase;
@@ -195,6 +198,7 @@ export const runtimeStore = {
     mangaStatus: {available: false, active: false, pending: false, errors: 0} as MangaTranslationStatus,
     mangaPeekingOriginal: false,
     mangaSameLanguageNotifiedTarget: null as string | null,
+    singleImageSameLanguageAttempt: null as {targetLanguage: string; count: number; lastAttemptAt: number} | null,
     mangaListeners: new Set<(status: MangaTranslationStatus) => void>(),
     mangaReadingOpener: undefined as ((event: MouseEvent) => boolean) | undefined,
     // 仅保存可信右键产生的 DOM 身份；不按 URL 扫描全页，避免同源多图和菜单打开后换图误命中。
@@ -248,25 +252,54 @@ export function mangaSourceLanguage(): string {
     return resolveMangaSourceLanguage(window.location?.href || '', config.from, config.imageTranslationMangaSites);
 }
 
+let configurationIdentityFrameCache: {single?: string; manga?: string} | null = null;
+
+/** 在单帧同步读取期间复用配置身份，避免长章节按图重复执行术语表 SHA-256 与序列化。 */
+export function withConfigurationIdentityFrame<T>(operation: () => T): T {
+    if (configurationIdentityFrameCache) return operation();
+    configurationIdentityFrameCache = {};
+    try {
+        return operation();
+    } finally {
+        configurationIdentityFrameCache = null;
+    }
+}
+
 export function configurationIdentity(manga = false): string {
+    const slot = manga ? 'manga' : 'single';
+    const frameCached = configurationIdentityFrameCache?.[slot];
+    if (frameCached !== undefined) return frameCached;
     const service = config.imageTranslationService || config.service;
     const featureModel = getFeatureModelOverrideById(config, 'image', service);
+    const selectedModel = config.model?.[service];
+    const customModel = config.customModel?.[service];
     const sourceLanguage = manga ? mangaSourceLanguage() : config.from;
     const glossaryLibraries = Array.isArray(config.glossaryLibraries) ? config.glossaryLibraries : [];
     const glossaryRevision = buildGlossaryRevision(glossaryLibraries, Boolean(config.glossaryEnabled));
-    // 只保留公开翻译语义；端点、请求体、凭据与完整 provider 对象不进入位图缓存键。
-    return JSON.stringify([
+    // 只保留公开翻译语义；端点、请求体、凭据、完整 provider 对象与易变页面标题不进入配置身份。
+    const identity = JSON.stringify([
         runtimeStore.configurationRevision,
-        sourceLanguage, config.to, service, featureModel, config.model?.[service], config.customModel?.[service],
-        config.modelThinking?.[service], config.system_role?.[service], config.user_role?.[service],
+        sourceLanguage, config.to, service, featureModel, selectedModel, customModel,
+        getCompositeTranslationConfigFingerprint(config, service),
+        config.modelThinking?.[service]?.[featureModel],
+        config.modelThinking?.[service]?.[selectedModel],
+        config.modelThinking?.[service]?.[customModel],
+        config.modelVision?.[service]?.[featureModel],
+        config.modelVision?.[service]?.[selectedModel],
+        config.modelVision?.[service]?.[customModel],
+        config.system_role?.[service], config.user_role?.[service],
         config.enableAIContext,
+        config.deepseekApiType, config.deepseekThinkingMode,
         config.minimaxBillingPlan, config.minimaxRegion, config.mimoBillingPlan, config.mimoRegion,
         config.serviceRegion?.[service],
         Boolean(config.glossaryEnabled), glossaryRevision,
+        Boolean(config.privacyProtection?.enabled),
+        config.imageTranslationOcrEngine,
         config.imageTranslationInferenceBackend,
-        document.title,
         manga,
     ]);
+    if (configurationIdentityFrameCache) configurationIdentityFrameCache[slot] = identity;
+    return identity;
 }
 
 export function readTranslationConfigurationFingerprint(source = config): string {
@@ -283,6 +316,9 @@ export function readTranslationConfigurationFingerprint(source = config): string
         source.modelThinking?.[service]?.[featureModel],
         source.modelThinking?.[service]?.[selectedModel],
         source.modelThinking?.[service]?.[customModel],
+        source.modelVision?.[service]?.[featureModel],
+        source.modelVision?.[service]?.[selectedModel],
+        source.modelVision?.[service]?.[customModel],
         source.customBody?.[service], source.proxy?.[service],
         source.customOpenAIProviders?.find((provider) => provider.id === service)?.endpoint,
         source.enableAIContext, source.custom, source.newApiUrl, source.deeplx,
@@ -290,6 +326,8 @@ export function readTranslationConfigurationFingerprint(source = config): string
         source.minimaxBillingPlan, source.minimaxRegion, source.mimoBillingPlan, source.mimoRegion,
         source.serviceRegion?.[service], Boolean(source.glossaryEnabled),
         buildGlossaryRevision(glossaryLibraries, Boolean(source.glossaryEnabled)),
+        Boolean(source.privacyProtection?.enabled),
+        source.imageTranslationOcrEngine,
         source.imageTranslationInferenceBackend, source.imageTranslationMangaSites,
     ]);
 }

@@ -249,18 +249,98 @@ function canStitchFragment(line: ImageTextRegion, physical: Set<ImageTextRegion>
         && !line.preserveSource && !line.ruby?.length && (!line.sourceBoxes || physical.has(line));
 }
 
-function hasColumnPeerToLeft(input: ImageTextRegion[], left: ImageTextRegion, right: ImageTextRegion, smallH: number): boolean {
-    return input.some(other => {
-        if (other === left || other === right || other.vertical
-            || (other.bbox.y1 > right.bbox.y0 && other.bbox.y0 < right.bbox.y1)
-            || Math.abs(other.bbox.x0 - right.bbox.x0) > smallH * 0.5) return false;
-        const otherH = height(other);
-        return input.some(peer => {
-            if (peer === other || peer.vertical || peer.bbox.x1 > other.bbox.x0) return false;
-            const vOverlap = Math.min(peer.bbox.y1, other.bbox.y1) - Math.max(peer.bbox.y0, other.bbox.y0);
-            return vOverlap >= Math.min(otherH, height(peer)) * 0.35;
-        });
-    });
+interface HorizontalStitchSpatialIndex {
+    readonly leftPeeredByX0: readonly ImageTextRegion[];
+    readonly ySorted: readonly ImageTextRegion[];
+    readonly prefixMaxY1: readonly number[];
+}
+
+function buildHorizontalStitchSpatialIndex(input: ImageTextRegion[]): HorizontalStitchSpatialIndex {
+    const horizontal: Array<{region: ImageTextRegion; h: number}> = [];
+    for (const region of input) {
+        if (!region.vertical) horizontal.push({region, h: height(region)});
+    }
+    horizontal.sort((a, b) => a.region.bbox.y0 - b.region.bbox.y0 || a.region.bbox.x0 - b.region.bbox.x0);
+    const hasLeftPeer = new Set<ImageTextRegion>();
+    const active: Array<{region: ImageTextRegion; h: number}> = [];
+    for (const current of horizontal) {
+        const curBox = current.region.bbox;
+        let write = 0;
+        for (let idx = 0; idx < active.length; idx++) {
+            const prev = active[idx]!;
+            const prevBox = prev.region.bbox;
+            if (prevBox.y1 <= curBox.y0) continue;
+            active[write++] = prev;
+            const vOverlap = Math.min(prevBox.y1, curBox.y1) - Math.max(prevBox.y0, curBox.y0);
+            const minOverlap = Math.min(prev.h, current.h) * 0.35;
+            if (vOverlap < minOverlap) continue;
+            if (prevBox.x1 <= curBox.x0) hasLeftPeer.add(current.region);
+            else if (curBox.x1 <= prevBox.x0) hasLeftPeer.add(prev.region);
+        }
+        active.length = write;
+        active.push(current);
+    }
+    const leftPeeredByX0 = [...hasLeftPeer].sort((a, b) => a.bbox.x0 - b.bbox.x0);
+    const ySorted = [...input].sort((a, b) => a.bbox.y0 - b.bbox.y0);
+    const prefixMaxY1 = new Array<number>(ySorted.length);
+    let maxY1 = -Infinity;
+    for (let idx = 0; idx < ySorted.length; idx++) {
+        const y1 = ySorted[idx]!.bbox.y1;
+        if (y1 > maxY1) maxY1 = y1;
+        prefixMaxY1[idx] = maxY1;
+    }
+    return {leftPeeredByX0, ySorted, prefixMaxY1};
+}
+
+function hasColumnPeerToLeft(
+    spatial: HorizontalStitchSpatialIndex,
+    left: ImageTextRegion,
+    right: ImageTextRegion,
+    smallH: number,
+): boolean {
+    const candidates = spatial.leftPeeredByX0;
+    const minX0 = right.bbox.x0 - smallH * 0.5;
+    const maxX0 = right.bbox.x0 + smallH * 0.5;
+    let lo = 0;
+    let hi = candidates.length;
+    while (lo < hi) {
+        const mid = (lo + hi) >>> 1;
+        if (candidates[mid]!.bbox.x0 < minX0) lo = mid + 1;
+        else hi = mid;
+    }
+    for (let idx = lo; idx < candidates.length; idx++) {
+        const other = candidates[idx]!;
+        if (other.bbox.x0 > maxX0) break;
+        if (other === left || other === right
+            || (other.bbox.y1 > right.bbox.y0 && other.bbox.y0 < right.bbox.y1)) continue;
+        return true;
+    }
+    return false;
+}
+
+function hasGapObstruction(
+    spatial: HorizontalStitchSpatialIndex,
+    left: ImageTextRegion,
+    right: ImageTextRegion,
+    gapBox: OcrLine['bbox'],
+): boolean {
+    const {ySorted, prefixMaxY1} = spatial;
+    let lo = 0;
+    let hi = ySorted.length;
+    while (lo < hi) {
+        const mid = (lo + hi) >>> 1;
+        if (ySorted[mid]!.bbox.y0 < gapBox.y1) lo = mid + 1;
+        else hi = mid;
+    }
+    for (let idx = lo - 1; idx >= 0 && prefixMaxY1[idx]! > gapBox.y0; idx--) {
+        const other = ySorted[idx]!;
+        if (other === left || other === right) continue;
+        if (other.bbox.x0 < gapBox.x1 && other.bbox.x1 > gapBox.x0
+            && other.bbox.y0 < gapBox.y1 && other.bbox.y1 > gapBox.y0) {
+            return true;
+        }
+    }
+    return false;
 }
 
 function stitchSameLineFragments(
@@ -281,6 +361,7 @@ function stitchSameLineFragments(
         records.push({region, x0, y0, x1, y1, h: region.fontSize ?? y1 - y0, midY: (y0 + y1) / 2});
     }
     records.sort((a, b) => a.midY - b.midY || a.x0 - b.x0);
+    let spatial: HorizontalStitchSpatialIndex | undefined;
     let start = 0;
     while (start < records.length) {
         let end = start + 1;
@@ -314,16 +395,15 @@ function stitchSameLineFragments(
                 const gapX = right.x0 - tail.x1;
                 if (gapX < -smallH * 0.15 || gapX > Math.min(maxH * 0.85, smallH * 1.1)) continue;
                 if (/[.!?。！？]$/u.test(leftText) && gapX > smallH * 0.55) continue;
-                if (hasColumnPeerToLeft(input, tail.region, right.region, smallH)) continue;
+                spatial ??= buildHorizontalStitchSpatialIndex(input);
+                if (hasColumnPeerToLeft(spatial, tail.region, right.region, smallH)) continue;
                 const gapBox = {
                     x0: tail.x1,
                     y0: Math.min(tail.y0, right.y0),
                     x1: right.x0,
                     y1: Math.max(tail.y1, right.y1),
                 };
-                if (gapBox.x1 > gapBox.x0 && input.some(other => other !== tail.region && other !== right.region
-                    && other.bbox.x0 < gapBox.x1 && other.bbox.x1 > gapBox.x0
-                    && other.bbox.y0 < gapBox.y1 && other.bbox.y1 > gapBox.y0)) continue;
+                if (gapBox.x1 > gapBox.x0 && hasGapObstruction(spatial, tail.region, right.region, gapBox)) continue;
                 if (!permitsHorizontal(tail.region, right.region)) continue;
                 chain.push(right);
                 used.add(j);

@@ -168,6 +168,14 @@ export function layoutVerticalCjkText(
     let low = Math.min(minFontSize, upperBound);
     let high = upperBound;
     let best = evaluate(low);
+    if (!best.fits) {
+        high = low;
+        const totalChars = paragraphs.reduce((sum, part) => sum + Array.from(part.replace(/\s+/gu, ' ').trim()).length, 0);
+        const areaBound = Math.sqrt((width * height) / (Math.max(1, totalChars) * charStepRatio * colStepRatio)) * 0.7;
+        const colBound = width / (paragraphs.length * colStepRatio);
+        low = Math.max(1, Math.min(low, areaBound, colBound));
+        best = evaluate(low);
+    }
     for (let i = 0; i < 12; i++) {
         const mid = (low + high) / 2;
         const candidate = evaluate(mid);

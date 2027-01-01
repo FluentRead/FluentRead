@@ -49,7 +49,7 @@ import {
 
 type ShadowRootWithSelection = ShadowRoot & {getSelection?: () => Selection | null};
 type SelectionWithComposedRanges = Selection & {
-    getComposedRanges?: (options: {shadowRoots: ShadowRoot[]}) => StaticRange[];
+    getComposedRanges?: (options?: {shadowRoots?: ShadowRoot[]} | ShadowRoot, ...rest: ShadowRoot[]) => StaticRange[];
 };
 
 function isUsableLazyShadowRoot(node: unknown): node is ShadowRoot {
@@ -77,6 +77,20 @@ function collectLazyShadowRoots(event?: Event, remembered?: readonly ShadowRoot[
     return roots;
 }
 
+function readLazyComposedRanges(selection: SelectionWithComposedRanges, shadowRoots: readonly ShadowRoot[]): StaticRange[] {
+    let ranges: unknown;
+    try {
+        ranges = selection.getComposedRanges!({shadowRoots: [...shadowRoots]});
+    } catch {
+        try {
+            ranges = selection.getComposedRanges!(...shadowRoots);
+        } catch {
+            return [];
+        }
+    }
+    return Array.isArray(ranges) ? ranges : [];
+}
+
 function readLazyShadowSelection(
     rootSelection: Selection | null,
     shadowRoots: readonly ShadowRoot[],
@@ -92,7 +106,7 @@ function readLazyShadowSelection(
         return null;
     }
     if (typeof document.createRange !== 'function') return null;
-    for (const staticRange of (rootSelection as SelectionWithComposedRanges).getComposedRanges!({shadowRoots: [...shadowRoots]})) {
+    for (const staticRange of readLazyComposedRanges(rootSelection as SelectionWithComposedRanges, shadowRoots)) {
         if (staticRange.collapsed || staticRange.startContainer.getRootNode() !== staticRange.endContainer.getRootNode()) continue;
         const range = document.createRange();
         try {

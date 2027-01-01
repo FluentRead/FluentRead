@@ -728,6 +728,21 @@ describe('singleSlotCopy 仅译文闭合 ShadowRoot 复制修复', () => {
         expect(dispatchCopy(env.document, p).preventDefault).not.toHaveBeenCalled();
 
         env.selectionState.rangeCount = 1;
+        env.view.getSelection = () => ({
+            rangeCount: 1,
+            getRangeAt: () => ({commonAncestorContainer: p}),
+            getComposedRanges: () => { throw new Error('detached shadow root'); },
+        });
+        expect(() => dispatchCopy(env.document, p)).not.toThrow();
+        expect(dispatchCopy(env.document, p).preventDefault).not.toHaveBeenCalled();
+
+        env.view.getSelection = () => ({
+            rangeCount: 1,
+            getRangeAt: () => ({commonAncestorContainer: p}),
+            getComposedRanges: () => undefined as unknown as StaticRange[],
+        });
+        expect(dispatchCopy(env.document, p).preventDefault).not.toHaveBeenCalled();
+
         env.view.getSelection = () => ({rangeCount: 1, getRangeAt: () => ({commonAncestorContainer: p})});
         expect(dispatchCopy(env.document, p).preventDefault).not.toHaveBeenCalled();
 

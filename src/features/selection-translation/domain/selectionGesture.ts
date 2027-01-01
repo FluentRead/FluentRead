@@ -2,7 +2,7 @@
  * @file src/features/selection-translation/domain/selectionGesture.ts
  *
  * 文件职责：判定网页鼠标/触控笔划词手势是否为有意的拖选（或显式开启时的非可编辑双击/三击选词），过滤默认双击/三击、Shift+点击、微小抖动与修饰键误触，并维护纯修饰键划词快捷键的干净轻点状态。
- * 主要内容：导出 MIN_MOUSE_SELECTION_DRAG_PX、MULTI_CLICK_MAX_INTERVAL_MS、MULTI_CLICK_MAX_DISTANCE_PX、MOUSE_DOWN_CORRELATION_WINDOW_MS、isPureModifierSelectionShortcut、createPendingModifierShortcutTracker、createMouseSelectionGestureTracker、shouldAutoTriggerMouseSelection 与 isKeyboardSelectionKeydown。
+ * 主要内容：导出 MIN_MOUSE_SELECTION_DRAG_PX、MULTI_CLICK_MAX_INTERVAL_MS、MULTI_CLICK_MAX_DISTANCE_PX、MOUSE_DOWN_CORRELATION_WINDOW_MS、isPureModifierSelectionShortcut、createPendingModifierShortcutTracker、createMouseSelectionGestureTracker、shouldAutoTriggerMouseSelection、isKeyboardSelectionKeydown 与 isSameSelectionIdentity。
  * 模块边界：纯状态机与手势判定模块，不访问 DOM、不注册事件监听器、不读写配置，也不触发翻译或渲染界面。
  */
 
@@ -101,6 +101,44 @@ function shortcutAllowsCtrl(selectionShortcut: string): boolean {
 
 function shortcutAllowsShift(selectionShortcut: string): boolean {
     return /(?:^|\+)shift(?:\+|$)/iu.test(selectionShortcut);
+}
+
+export type SelectionGestureIdentity =
+    | {
+        kind: 'control';
+        element: Element;
+        start: number;
+        end: number;
+        value: string;
+    }
+    | {
+        kind: 'range';
+        startContainer: Node;
+        startOffset: number;
+        endContainer: Node;
+        endOffset: number;
+        nativeText: string;
+    };
+
+/** 比较两次划词手势的轻量选区身份（仅比较控件或 Range 端点与原文，不触发几何布局）。 */
+export function isSameSelectionIdentity(
+    left: SelectionGestureIdentity | null,
+    right: SelectionGestureIdentity,
+): boolean {
+    if (!left || left.kind !== right.kind) return false;
+    if (left.kind === 'control') {
+        const other = right as Extract<SelectionGestureIdentity, {kind: 'control'}>;
+        return left.element === other.element
+            && left.start === other.start
+            && left.end === other.end
+            && left.value === other.value;
+    }
+    const other = right as Extract<SelectionGestureIdentity, {kind: 'range'}>;
+    return left.startContainer === other.startContainer
+        && left.startOffset === other.startOffset
+        && left.endContainer === other.endContainer
+        && left.endOffset === other.endOffset
+        && left.nativeText === other.nativeText;
 }
 
 /** 仅允许真实键盘扩选组合刷新选区宽限，裸修饰键与普通按键不得放行异步 selectionchange。 */

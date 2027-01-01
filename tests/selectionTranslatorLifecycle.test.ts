@@ -3674,6 +3674,194 @@ describe('context menu selection ownership', () => {
         expect(fixture.state.translationResult).toBe('切换 https://hypothes.is 脚本。');
     });
 
+    it('issue #1856 avoids forced layout reads on pointerdown while preserving unchanged-click rejection and drag/control/shadow triggers', async () => {
+        const fixture = mountSelection();
+        const doc = fixture.document as unknown as Document;
+        fixture.config.selectionTranslatorTrigger = 'icon';
+        fixture.config.selectionTranslatorDelay = 0;
+        fixture.config.selectionTranslatorMultiClick = true;
+        fixture.state.selectionConfigVersion += 1;
+        await Vue.nextTick();
+
+        const p = doc.createElement('p');
+        p.textContent = 'First phrase. Second phrase.';
+        doc.body.appendChild(p);
+        const textNode = p.firstChild!;
+        const rect = {left: 80, right: 240, top: 180, bottom: 204, width: 160, height: 24};
+        const getClientRects = vi.fn(() => [rect]);
+        const getBoundingClientRect = vi.fn(() => rect);
+        const intersectsNode = vi.fn(() => false);
+        const makeRange = (startOffset: number, endOffset: number) => {
+            const text = p.textContent!.slice(startOffset, endOffset);
+            const built = Vue.markRaw({
+                startContainer: textNode,
+                startOffset,
+                endContainer: textNode,
+                endOffset,
+                commonAncestorContainer: textNode,
+                collapsed: startOffset === endOffset,
+                getClientRects,
+                getBoundingClientRect,
+                intersectsNode,
+                cloneRange: () => built,
+                toString: () => text,
+            });
+            return built;
+        };
+        let activeSelection: Record<string, unknown> | null = null;
+        const setDomSelection = (startOffset: number, endOffset: number) => {
+            const range = makeRange(startOffset, endOffset);
+            activeSelection = {
+                rangeCount: 1,
+                isCollapsed: false,
+                anchorNode: textNode,
+                anchorOffset: startOffset,
+                getRangeAt: () => range,
+                toString: () => range.toString(),
+                containsNode: () => false,
+            };
+        };
+        Object.assign(fixture.window, {getSelection: () => activeSelection});
+
+        // 1. Existing DOM selection + pointerdown MUST NOT call getClientRects / getBoundingClientRect / intersectsNode
+        setDomSelection(0, 13);
+        getClientRects.mockClear();
+        getBoundingClientRect.mockClear();
+        intersectsNode.mockClear();
+        fixture.state.handlePointerDown({isTrusted: true, button: 0, pointerType: 'mouse', clientX: 90, clientY: 190, target: p});
+        expect(getClientRects).not.toHaveBeenCalled();
+        expect(getBoundingClientRect).not.toHaveBeenCalled();
+        expect(intersectsNode).not.toHaveBeenCalled();
+
+        // Clicking an unchanged selection without selectionchange still rejects re-trigger
+        fixture.state.handlePointerUp({isTrusted: true, button: 0, pointerType: 'mouse', clientX: 140, clientY: 190, target: p});
+        await vi.advanceTimersByTimeAsync(20);
+        expect(fixture.state.showIndicator).toBe(false);
+
+        // 2. Non-selectable button pointerdown also avoids forced layout reads
+        const btn = doc.createElement('button');
+        doc.body.appendChild(btn);
+        fixture.state.dismissedSelection = null;
+        getClientRects.mockClear();
+        getBoundingClientRect.mockClear();
+        intersectsNode.mockClear();
+        fixture.state.handlePointerDown({isTrusted: true, button: 0, pointerType: 'mouse', clientX: 10, clientY: 10, target: btn});
+        expect(getClientRects).not.toHaveBeenCalled();
+        expect(getBoundingClientRect).not.toHaveBeenCalled();
+        expect(intersectsNode).not.toHaveBeenCalled();
+
+        // 3. Dragging from prior DOM selection to a NEW DOM selection triggers normally
+        setDomSelection(0, 13);
+        fixture.state.handlePointerDown({isTrusted: true, button: 0, pointerType: 'mouse', clientX: 80, clientY: 190, target: p});
+        setDomSelection(14, 28);
+        fixture.state.handleSelectionChange({isTrusted: true});
+        fixture.state.handlePointerUp({isTrusted: true, button: 0, pointerType: 'mouse', clientX: 220, clientY: 190, target: p});
+        await vi.advanceTimersByTimeAsync(20);
+        expect(fixture.state.showIndicator).toBe(true);
+        expect(fixture.state.selectedText).toBe('Second phrase.');
+
+        // 4. Input control selection: pointerdown avoids layout, unchanged click rejects, changed selection triggers
+        const input = doc.createElement('input');
+        input.type = 'text';
+        input.value = 'Hello world again';
+        Object.defineProperty(input, 'selectionStart', {value: 0, writable: true, configurable: true});
+        Object.defineProperty(input, 'selectionEnd', {value: 5, writable: true, configurable: true});
+        input.getClientRects = getClientRects as unknown as typeof input.getClientRects;
+        input.getBoundingClientRect = getBoundingClientRect as unknown as typeof input.getBoundingClientRect;
+        doc.body.appendChild(input);
+        Object.defineProperty(doc, 'activeElement', {value: input, configurable: true});
+        const origCreateRange = doc.createRange;
+        Object.assign(doc, {
+            createRange: () => {
+                const built = Vue.markRaw({
+                    startContainer: input,
+                    startOffset: 0,
+                    endContainer: input,
+                    endOffset: 1,
+                    commonAncestorContainer: input,
+                    collapsed: false,
+                    selectNode: () => {},
+                    getClientRects,
+                    getBoundingClientRect,
+                    intersectsNode,
+                    cloneRange: () => built,
+                    toString: () => input.value.slice(input.selectionStart ?? 0, input.selectionEnd ?? 0),
+                });
+                return built;
+            },
+        });
+        fixture.state.hideAll();
+        fixture.state.dismissedSelection = null;
+        getClientRects.mockClear();
+        getBoundingClientRect.mockClear();
+        intersectsNode.mockClear();
+        fixture.state.handlePointerDown({isTrusted: true, button: 0, pointerType: 'mouse', clientX: 50, clientY: 50, target: input, composedPath: () => [input, doc.body, doc]});
+        expect(getClientRects).not.toHaveBeenCalled();
+        expect(getBoundingClientRect).not.toHaveBeenCalled();
+        expect(intersectsNode).not.toHaveBeenCalled();
+        fixture.state.handlePointerUp({isTrusted: true, button: 0, pointerType: 'mouse', clientX: 90, clientY: 50, target: input, composedPath: () => [input, doc.body, doc]});
+        await vi.advanceTimersByTimeAsync(20);
+        expect(fixture.state.showIndicator).toBe(false);
+
+        fixture.state.dismissedSelection = null;
+        fixture.state.handlePointerDown({isTrusted: true, button: 0, pointerType: 'mouse', clientX: 50, clientY: 50, target: input, composedPath: () => [input, doc.body, doc]});
+        Object.defineProperty(input, 'selectionStart', {value: 6, writable: true, configurable: true});
+        Object.defineProperty(input, 'selectionEnd', {value: 11, writable: true, configurable: true});
+        fixture.state.handleSelectionChange({isTrusted: true});
+        fixture.state.handlePointerUp({isTrusted: true, button: 0, pointerType: 'mouse', clientX: 110, clientY: 50, target: input, composedPath: () => [input, doc.body, doc]});
+        await vi.advanceTimersByTimeAsync(20);
+        expect(fixture.state.showIndicator).toBe(true);
+        expect(fixture.state.selectedText).toBe('world');
+
+        // 5. Shadow DOM selection: pointerdown avoids layout, unchanged click rejects
+        Object.defineProperty(doc, 'activeElement', {value: doc.body, configurable: true});
+        Object.assign(doc, {createRange: origCreateRange});
+        const host = doc.createElement('shadow-card-1856');
+        const shadow = host.attachShadow({mode: 'open'});
+        const sp = doc.createElement('p');
+        sp.textContent = 'Shadow alpha text';
+        shadow.appendChild(sp);
+        doc.body.appendChild(host);
+        const sNode = sp.firstChild!;
+        const sRange = Vue.markRaw({
+            startContainer: sNode,
+            startOffset: 0,
+            endContainer: sNode,
+            endOffset: 12,
+            commonAncestorContainer: sNode,
+            collapsed: false,
+            getClientRects,
+            getBoundingClientRect,
+            intersectsNode,
+            cloneRange: () => sRange,
+            toString: () => 'Shadow alpha',
+        });
+        Object.assign(shadow, {
+            getSelection: () => ({
+                rangeCount: 1,
+                isCollapsed: false,
+                anchorNode: sNode,
+                anchorOffset: 0,
+                getRangeAt: () => sRange,
+                toString: () => 'Shadow alpha',
+                containsNode: () => false,
+            }),
+        });
+        activeSelection = null;
+        fixture.state.hideAll();
+        fixture.state.dismissedSelection = null;
+        getClientRects.mockClear();
+        getBoundingClientRect.mockClear();
+        intersectsNode.mockClear();
+        fixture.state.handlePointerDown({isTrusted: true, button: 0, pointerType: 'mouse', clientX: 60, clientY: 60, target: host, composedPath: () => [sp, shadow, host, doc.body, doc]});
+        expect(getClientRects).not.toHaveBeenCalled();
+        expect(getBoundingClientRect).not.toHaveBeenCalled();
+        expect(intersectsNode).not.toHaveBeenCalled();
+        fixture.state.handlePointerUp({isTrusted: true, button: 0, pointerType: 'mouse', clientX: 120, clientY: 60, target: host, composedPath: () => [sp, shadow, host, doc.body, doc]});
+        await vi.advanceTimersByTimeAsync(20);
+        expect(fixture.state.showIndicator).toBe(false);
+    });
+
     it('issue #1487 matches browser contextMenu selectionText across block boundaries when Shadow DOM range fallback omits paragraph whitespace', async () => {
         const fixture = mountSelection();
         const doc = fixture.document as unknown as Document;

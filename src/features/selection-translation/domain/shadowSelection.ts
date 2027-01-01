@@ -26,6 +26,7 @@ export interface ResolvedSelection {
 export interface ResolveActiveSelectionOptions {
     shadowRoots?: Iterable<ShadowRoot>;
     isIgnoredSelection?: (selection: Selection) => boolean;
+    scanDocument?: boolean;
 }
 
 type ShadowRootWithSelection = ShadowRoot & {getSelection?: () => Selection | null};
@@ -234,6 +235,8 @@ export function resolveActiveSelection(
         if (fromHints === 'ignored') return null;
         if (fromHints) return fromHints;
     }
+
+    if (options.scanDocument === false) return light;
 
     const discovered = collectDocumentOpenShadowRoots(doc, new Set(hinted));
     if (discovered.length === 0) return light;

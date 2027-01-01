@@ -223,7 +223,7 @@ function parseClaudeCatalogEntries(payload: unknown): {entries: ProviderCatalogM
     return {entries, nextAfterId};
 }
 
-function parseOpenAICatalogEntries(payload: unknown): ProviderCatalogModelEntry[] {
+function parseOpenAICatalogEntries(payload: unknown, service: string): ProviderCatalogModelEntry[] {
     const rawList = Array.isArray(payload)
         ? payload
         : payload && typeof payload === 'object' && Array.isArray((payload as Record<string, unknown>).data)
@@ -241,6 +241,13 @@ function parseOpenAICatalogEntries(payload: unknown): ProviderCatalogModelEntry[
                 : '';
         if (!rawId) continue;
         const id = rawId.replace(/^models\//u, '');
+        if (service === services.llmhub) {
+            // LLM Hub 以 openai 标记 Chat Completions，openai-response 单独表示 Responses。
+            // 兼容没有协议元数据的目录。部分图像模型也会声明 openai。
+            const types = modelRecord.supported_endpoint_types;
+            if (Array.isArray(types) && types.length > 0 && !types.includes('openai')) continue;
+            if (/^gemini-nano-banana(?:-|$)/iu.test(id)) continue;
+        }
         const supportedGenerationMethods = Array.isArray(modelRecord.supportedGenerationMethods)
             ? modelRecord.supportedGenerationMethods.filter((value): value is string => typeof value === 'string')
             : undefined;
@@ -332,7 +339,7 @@ export async function fetchProviderModelCatalog(
                 seenTokens.add(parsed.nextAfterId);
                 pageUrl = buildPagedUrl(plan.url, 'after_id', parsed.nextAfterId);
             } else {
-                collected.push(...parseOpenAICatalogEntries(payload));
+                collected.push(...parseOpenAICatalogEntries(payload, service));
                 break;
             }
         }

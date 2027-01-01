@@ -1211,11 +1211,29 @@ describe('设置主表单服务目录与模型事件提交',()=>{
         expect(f.state.config.service).toBe('google');
         expect(f.state.config.disabledTranslationServices).toEqual(['freeTranslation']);
     });
+    it('旧配置升级后可按名称恢复 LLM Hub，不更换默认服务或借用现有密钥', async () => {
+        const f = await serviceEditorFixture({
+            service: 'google', model: {openai: 'gpt-5.4-mini'}, token: {openai: 'other-fixture'},
+            disabledTranslationServices: ['microsoft'],
+        });
+        expect(f.state.config.disabledTranslationServices).toEqual(['microsoft', 'llmhub']);
+        addProviderFromTemplate(f);await f.finishProviderLoad();
+        await switchToServiceRestore(f);
+        inputProvider(f, 'restore-search', 'LLM Hub');await settle();
+        const choices = [...f.document!.querySelectorAll('[data-service-restore]')];
+        expect(choices.map(choice => choice.getAttribute('data-service-restore'))).toEqual(['llmhub']);
+        await selectServiceToRestore(f, 'llmhub');
+        submitProviderFromTemplate(f);await settle();
+        expect(f.state.config.disabledTranslationServices).toEqual(['microsoft']);
+        expect(f.state.config.service).toBe('google');
+        expect(f.state.config.token.llmhub).toBeUndefined();
+        expect(f.state.config.token.openai).toBe('other-fixture');
+    });
     it('从自定义服务搜索并恢复移除项，取消不保存且确认保留原有服务配置',async()=>{
         const f=await serviceEditorFixture({
             service: 'google', documentService: 'custom:1', hoverTranslationService: 'custom:1',
             customOpenAIProviders: [customConnection()], token: {'custom:1': 'fixture-key'},
-            model: {'custom:1': 'model-a'}, disabledTranslationServices: ['microsoft'],
+            model: {'custom:1': 'model-a', llmhub: 'qwen4-max'}, disabledTranslationServices: ['microsoft'],
         });
         await f.catalog('update:service','custom:1');
         await f.catalog('toggle-availability','custom:1',false);

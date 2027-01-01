@@ -10,6 +10,7 @@ import {
 } from '@/src/ui/view-model/serviceCatalog'
 import { customModelString, defaultModels, models, options as catalogOptions, services, servicesType } from '@/src/core/config/catalog'
 import { Config, normalizeConfig } from '@/src/core/config/model'
+import { translateServiceLabel } from '@/src/core/i18n/serviceLabels'
 import {filterEnabledTranslationServices, isTranslationServiceDisabled, markDisabledTranslationServices, normalizeDisabledTranslationServices} from '@/src/core/config/serviceAvailability'
 
 const options = [
@@ -43,6 +44,19 @@ describe('Rapid-MLX local provider catalog', () => {
 })
 
 describe('service catalog helpers', () => {
+  it('keeps LLM Hub searchable in removed services and explains where translation text goes', () => {
+    const entry = catalogOptions.services.find(item => item.value === services.llmhub)!
+    expect(new Config().disabledTranslationServices).toContain(entry.value)
+    expect(serviceDirectorySearchText(entry)).toContain('llm hub')
+    expect(serviceDirectorySearchText(entry)).toContain('llmhub')
+    expect(getServiceWebsite(entry.value)).toEqual({url: 'https://www.llmhub.com.cn/keys', kind: 'website'})
+    for (const lang of ['zh-CN', 'zh-TW', 'en-US', 'ja-JP', 'ko-KR', 'fr-FR', 'ru-RU', 'es-ES'] as const) {
+      const note = translateServiceLabel(entry.description!, lang)
+      expect(note).toContain('LLM Hub')
+      if (lang !== 'zh-CN') expect(note).not.toBe(entry.description)
+    }
+  })
+
   it('points combinations to the guide without using any member endpoint', () => {
     expect(getServiceWebsite('composite:daily', {endpoint: 'https://user:secret@example.test/private?key=fixture'})).toEqual({url: 'https://read.thinkstu.com/config/translation-engines', kind: 'documentation'})
   })

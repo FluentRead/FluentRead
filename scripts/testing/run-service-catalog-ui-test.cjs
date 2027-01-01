@@ -181,7 +181,8 @@ async function main() {
     }
     assertSameOrder(byId['cloud-services'].services, expectedCloudServices, '云服务厂商');
     assertSameOrder(byId['ai-providers'].services, expectedProviderServices, '模型服务商');
-    assertSameOrder(byId['ai-platforms'].services, expectedPlatformServices, '聚合平台');
+    const hiddenPlatforms = ['runcrate', 'cloudgpu', 'cheaperinference', 'cheapaimodel', 'llmhub'];
+    assertSameOrder(byId['ai-platforms'].services, expectedPlatformServices.filter(id => !hiddenPlatforms.includes(id)), '聚合平台');
     const allServiceCount = sections.reduce((sum, section) => sum + section.services.length, 0);
     const allViewCount = Number(await catalog.locator('.service-count').textContent());
     if (allViewCount !== allServiceCount) throw new Error('完整服务计数不一致');

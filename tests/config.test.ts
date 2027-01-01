@@ -48,6 +48,24 @@ describe('翻译服务启用状态配置', () => {
         const customPrompt = normalizeConfig({disabledTranslationServices: [], user_role: {runcrate: 'fixture custom prompt'}});
         expect(customPrompt.disabledTranslationServices).not.toContain('runcrate');
     });
+    it('已迁移其他平台的旧版配置只收起新增的 LLM Hub，并保留用户主动恢复和已有配置', () => {
+        const custom = {id: 'custom:mine', name: 'Mine', endpoint: 'https://fixture.invalid/v1', models: ['fixture']};
+        const previous = {
+            aiPlatformDefaultRemovalMigrated: true, disabledTranslationServices: ['google'],
+            service: 'microsoft', model: {openai: 'gpt-5.4-mini'}, customOpenAIProviders: [custom],
+            token: {openai: 'fixture-openai'},
+        };
+        const migrated = normalizeConfig(previous);
+        expect(migrated.disabledTranslationServices).toEqual(['google', 'llmhub']);
+        expect(migrated.service).toBe('microsoft');
+        expect(migrated.customOpenAIProviders[0]).toMatchObject(custom);
+        expect(migrated.token.llmhub).toBeUndefined();
+        expect(migrated.model.llmhub).toBe('qwen4-max');
+        expect(normalizeConfig({...migrated, disabledTranslationServices: ['google']}).disabledTranslationServices)
+            .toEqual(['google']);
+        expect(normalizeConfig({...previous, token: {llmhub: 'fixture-hub'}}).disabledTranslationServices).toEqual(['google']);
+        expect(normalizeConfig({...previous, disabledTranslationServices: ['llmhub']}).disabledTranslationServices).toEqual(['llmhub']);
+    });
     it('尊重迁移后的显式可用状态；导入时去重并约束标识，关闭默认服务时选择一个启用项', () => {
         expect(normalizeConfig({...new Config(), disabledTranslationServices: []}).disabledTranslationServices).toEqual([]);
         const normalized = normalizeConfig({service: 'openai', aiPlatformDefaultRemovalMigrated: true, disabledTranslationServices: ['openai', ' openai ', 'deeplx', '', null, 12, 'x'.repeat(129)]} as never);

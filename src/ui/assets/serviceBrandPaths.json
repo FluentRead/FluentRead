@@ -253,12 +253,7 @@
   ],
   "llmhub": [
     {
-      "d": "M5 5h4v4H5zM15 5h4v4h-4zM5 15h4v4H5zM15 15h4v4h-4zM9 7h6M7 9v6M17 9v6M9 17h6",
-      "fill-rule": "evenodd",
-      "stroke": "currentColor",
-      "stroke-linecap": "round",
-      "stroke-linejoin": "round",
-      "stroke-width": "1.8"
+      "d": "M3 3h6v6H3zM15 3h6v6h-6zM3 15h6v6H3zM15 15h6v6h-6zM9 5h6v2H9zM5 9h2v6H5zM17 9h2v6h-2zM9 17h6v2H9z"
     }
   ],
   "opencodeZen": [

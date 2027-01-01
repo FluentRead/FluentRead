@@ -381,6 +381,23 @@ describe('smart tiered routing plan, broker integration, fallback, and timeout c
         expect(glossaryBoosted).toContain('法定人数');
     });
 
+    it('routes to a custom-script service selected as fastService', async () => {
+        const scriptId = 'custom-script:demo';
+        const {broker} = createHarness({
+            service: services.openai,
+            customScriptProviders: [{
+                id: scriptId, name: '脚本', endpoint: 'https://api.example.com/translate',
+                buildRequestScript: 'return {url: input.endpoint};', parseResponseScript: 'return input.json.text;', timeoutMs: 15_000,
+            }],
+            smartRouting: {...new Config().smartRouting, enabled: true, mode: 'tiered-service', fastService: scriptId},
+        }, {
+            'custom-script': async () => '脚本译文',
+            [services.openai]: async () => '主服务译文',
+        });
+
+        await expect(broker.translateWithCache({origin: 'Save changes'})).resolves.toBe('脚本译文');
+    });
+
     it('falls back transparently to primary on fast-tier failure and rethrows when fallback is disabled or fails', async () => {
         const statsEvents: TranslationRequestStatsEvent[] = [];
         const {broker, cfg} = createHarness({

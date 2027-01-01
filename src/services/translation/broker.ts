@@ -67,6 +67,7 @@ import {createGlossaryRevisionMemoizer, findGlossaryMatches, resolveGlossaryEntr
 import {isNativeTranslationBatchEnabled} from '@/src/core/config/nativeBatch';
 import {normalizeAiRequestTimeoutMs} from '@/src/core/config/aiRequestTimeout';
 import {getCompositeTranslationProvider, isCompositeTranslationProviderId} from '@/src/core/config/compositeTranslation';
+import {isCustomScriptProviderId} from '@/src/core/config/customScriptProvider';
 import {services} from '@/src/core/config/catalog';
 import {isTranslationServiceDisabled, TRANSLATION_SERVICE_DISABLED_MESSAGE} from '@/src/core/config/serviceAvailability';
 import {resolveTranslationRequestModel} from '@/src/core/config/requestModel';
@@ -141,6 +142,10 @@ export function createTranslationBroker(deps: TranslationBrokerDependencies): Tr
 
     const identity = createTranslationIdentityPolicy(deps);
     const {getSelectedModel, getEffectiveRequestModel, isPromptBasedAI, isAIContextEnabled} = identity;
+    // machine 只登记内置服务；用户脚本服务使用动态 ID，需要单独识别。
+    const isSupportedService = (service: string): boolean => deps.serviceTypes.machine.has(service)
+        || deps.serviceTypes.isAI(service)
+        || isCustomScriptProviderId(service);
     const telemetry = createBrokerTelemetry({deps, now, warn, getSelectedModel});
     const cacheStore = createBrokerCacheStore({deps, now, warn, identity});
     const providerTransport = createBrokerProviderTransport({
@@ -457,7 +462,7 @@ export function createTranslationBroker(deps: TranslationBrokerDependencies): Tr
                         ? selectedModel
                         : getSelectedModel(current, service, modelOverride)
                 ),
-                isServiceSupported: (service) => deps.serviceTypes.machine.has(service) || deps.serviceTypes.isAI(service),
+                isServiceSupported: isSupportedService,
                 getMissingCredentialMessage: (service, cfg) => deps.getMissingCredentialMessage(service, cfg),
             })
             : null;
@@ -564,7 +569,7 @@ export function createTranslationBroker(deps: TranslationBrokerDependencies): Tr
             : current;
         const missingCredentialMessage = deps.getMissingCredentialMessage(selectedService, credentialConfig);
         if (missingCredentialMessage) throw new Error(missingCredentialMessage);
-        if (serviceOverride && !deps.serviceTypes.machine.has(serviceOverride) && !deps.serviceTypes.isAI(serviceOverride)) {
+        if (serviceOverride && !isSupportedService(serviceOverride)) {
             throw new Error('独立翻译服务不可用，请选择已配置的机器翻译或 AI 服务');
         }
 

@@ -117,13 +117,28 @@ onBeforeUnmount(() => {
   disposeSpotlight?.()
   disposeSpotlight = null
 })
-const sponsors = [
+const sponsors: Array<{
+  name: string
+  project: string
+  icon: string
+  href: string
+  recognition: string
+  logoTile?: boolean
+}> = [
   {
     name: t('哔哩哔哩', 'bilibili'),
     project: 'Index-Translate',
     icon: '/support/bilibili.svg',
     href: 'https://index-translate.bilibili.com/',
-    recognition: t('首位赞助伙伴', 'First sponsor'),
+    recognition: t('赞助伙伴', 'Sponsor'),
+  },
+  {
+    name: '88API',
+    project: t('多模型 API 平台', 'Multi-Model API'),
+    icon: '/support/88api-icon.png',
+    href: 'https://88api.net/sign-up?aff=vnFk',
+    recognition: t('赞助伙伴', 'Sponsor'),
+    logoTile: true,
   },
 ]
 const features = [
@@ -345,7 +360,13 @@ const faqs = [
               target="_blank"
               rel="noopener noreferrer"
             >
-              <img :src="withBase(sponsor.icon)" alt="" width="38" height="38" />
+              <img
+                :src="withBase(sponsor.icon)"
+                :class="{ 'fr-sponsor-logo-tile': sponsor.logoTile }"
+                alt=""
+                width="38"
+                height="38"
+              />
               <strong>{{ sponsor.name }}</strong>
               <span>{{ sponsor.project }}</span>
             </a>
@@ -421,7 +442,7 @@ const faqs = [
   justify-content: center;
   gap: 4px;
   aspect-ratio: 1;
-  padding: 10px;
+  padding: 10px 6px;
   border: 1px solid var(--fr-docs-line);
   border-radius: 14px;
   background: var(--fr-docs-surface-soft);
@@ -440,6 +461,10 @@ const faqs = [
 }
 .fr-sponsor-tile img {
   margin-bottom: 2px;
+}
+.fr-sponsor-logo-tile {
+  border-radius: 10px;
+  object-fit: cover;
 }
 .fr-sponsor-tile strong {
   font-size: 14px;

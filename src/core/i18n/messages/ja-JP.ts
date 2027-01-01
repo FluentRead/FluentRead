@@ -455,6 +455,7 @@ export const jaJPMessages: Record<keyof typeof enUSMessages, string> = {
     "settings.services.library.saved": "保存済み",
     "settings.services.library.empty": "一致する翻訳サービスがありません",
     "settings.services.library.defaultBadge": "既定",
+    "settings.services.library.recommendedBadge": "おすすめ",
     "settings.services.library.favorite": "{service} をお気に入りに追加",
     "settings.services.library.unfavorite": "{service} をお気に入りから削除",
     "settings.services.freeWeights.mode": "スマート高速化",

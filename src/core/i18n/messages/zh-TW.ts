@@ -464,6 +464,7 @@ export const zhTWMessages: MessageCatalog = {
     "settings.services.library.saved": "已儲存",
     "settings.services.library.empty": "沒有匹配的翻譯服務",
     "settings.services.library.defaultBadge": "預設",
+    "settings.services.library.recommendedBadge": "推薦",
     "settings.services.library.favorite": "將 {service} 設為常用",
     "settings.services.library.unfavorite": "取消常用：{service}",
     "settings.services.freeWeights.mode": "智能加速",

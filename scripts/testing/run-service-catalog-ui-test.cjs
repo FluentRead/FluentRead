@@ -43,7 +43,7 @@ const expectedProviderServices = [
   'gemini', 'claude', 'grok',
 ];
 const expectedPlatformServices = [
-  'siliconCloud', 'newapi', 'infini', 'openrouter', 'groq', 'azureOpenai',
+  'api88', 'siliconCloud', 'newapi', 'infini', 'openrouter', 'groq', 'azureOpenai',
   'mistral', 'cohere', 'cerebras', 'togetherai', 'fireworks', 'deepinfra', 'perplexity', 'runcrate', 'cloudgpu', 'cheaperinference', 'cheapaimodel', 'llmhub', 'opencodeZen', 'opencodeGo', 'commandcode', 'opendesign', 'ollama', 'rapidmlx',
 ];
 const expectedFreeCandidates = [

@@ -451,6 +451,7 @@ export const zhCNMessages = {
     "settings.services.library.saved": "已保存",
     "settings.services.library.empty": "没有匹配的翻译服务",
     "settings.services.library.defaultBadge": "默认",
+    "settings.services.library.recommendedBadge": "推荐",
     "settings.services.library.favorite": "将 {service} 设为常用",
     "settings.services.library.unfavorite": "取消常用：{service}",
     "settings.services.freeWeights.mode": "智能加速",

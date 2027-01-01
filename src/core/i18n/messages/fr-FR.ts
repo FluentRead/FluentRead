@@ -455,6 +455,7 @@ export const frFRMessages: Record<keyof typeof enUSMessages, string> = {
     "settings.services.library.saved": "Enregistré",
     "settings.services.library.empty": "Aucun service de traduction correspondant",
     "settings.services.library.defaultBadge": "Par défaut",
+    "settings.services.library.recommendedBadge": "Recommandé",
     "settings.services.library.favorite": "Ajouter {service} aux favoris",
     "settings.services.library.unfavorite": "Retirer {service} des favoris",
     "settings.services.freeWeights.mode": "Accélération intelligente",

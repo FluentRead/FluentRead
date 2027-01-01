@@ -3265,7 +3265,7 @@ async function main() {
       'gemini', 'claude', 'grok',
     ];
     const expectedPlatformServices = [
-      'siliconCloud', 'newapi', 'infini', 'openrouter', 'groq', 'azureOpenai',
+      'api88', 'siliconCloud', 'newapi', 'infini', 'openrouter', 'groq', 'azureOpenai',
       'mistral', 'cohere', 'cerebras', 'togetherai', 'fireworks', 'deepinfra', 'perplexity', 'opencodeZen', 'opencodeGo', 'commandcode', 'opendesign', 'ollama', 'rapidmlx',
     ];
     // 新装时五个未配置的第三方平台默认关闭，旧配置及显式配置仍由配置迁移测试覆盖。

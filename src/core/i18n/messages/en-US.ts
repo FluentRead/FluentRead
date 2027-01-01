@@ -456,6 +456,7 @@ export const enUSMessages = {
     "settings.services.library.saved": "Saved",
     "settings.services.library.empty": "No matching translation services",
     "settings.services.library.defaultBadge": "Default",
+    "settings.services.library.recommendedBadge": "Recommended",
     "settings.services.library.favorite": "Favorite {service}",
     "settings.services.library.unfavorite": "Unfavorite {service}",
     "settings.services.freeWeights.mode": "Smart acceleration",

@@ -79,9 +79,12 @@ corepack pnpm storybook  # Preview components and design system
 
 FluentRead currently costs several hundred US dollars per month to maintain, and all sponsorships go entirely toward project maintenance. Thank you to everyone who supports the project.
 
-Special thanks to [**bilibili Index-Translate**](https://index-translate.bilibili.com/) for becoming FluentRead’s first sponsor.
+**Sponsors**
 
-- **Sponsorship**: [Become a sponsor](https://read.thinkstu.com/en/guide/support#sponsorship) · [Email us](mailto:a1914493943@gmail.com?subject=FluentRead%20sponsorship) · [Add on WeChat](https://read.thinkstu.com/support/wechat-contact.jpg)
+- <img src="./docs/public/support/bilibili.svg" width="20" height="20" align="absmiddle" alt="" /> [**bilibili Index-Translate**](https://index-translate.bilibili.com/) — Open translation model by bilibili, built in for free in FluentRead.
+- <img src="./docs/public/support/88api-icon.png" width="20" height="20" align="absmiddle" alt="" /> [**88API**](https://88api.net/sign-up?aff=vnFk) — One-stop multi-model API platform for text, image, audio, and video models, built into FluentRead as a preset.
+
+**Sponsorship**: [Become a sponsor](https://read.thinkstu.com/en/guide/support#sponsorship) · [Email us](mailto:a1914493943@gmail.com?subject=FluentRead%20sponsorship) · [Add on WeChat](https://read.thinkstu.com/support/wechat-contact.jpg)
 
 <table>
 <tr><th>WeChat Support</th><th>Ko-fi · International</th></tr>

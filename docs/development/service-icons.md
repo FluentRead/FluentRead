@@ -47,6 +47,7 @@
 | `opencodeGo` | 复用 OpenCode 官方单色标识路径（同 `opencodeZen`） |
 | `commandcode` | Lobe Icons 未收录；单色路径取自 Command Code 官网图标（`⌘` 符号，去除外框方块后规整到 24×24 网格） |
 | `opendesign` | Lobe Icons 未收录；单色路径取自 OpenDesign 官网 SVG 标识（291×291 等比缩放到 24×24 网格） |
+| `api88` | Lobe Icons 未收录；单色路径参考 88API 官方标识（`docs/public/support/88api-icon.png`）绘制为 24×24 加粗六边形电路框、圆环节点与双 `8` 几何标记 |
 | `googleCloudTranslation` | [`googlecloud.svg`](https://github.com/lobehub/lobe-icons/blob/53ead06d734cc6c003db5a87860907c4bbadfbc0/packages/static-svg/icons/googlecloud.svg) |
 | `azureTranslator` | [`azure.svg`](https://github.com/lobehub/lobe-icons/blob/53ead06d734cc6c003db5a87860907c4bbadfbc0/packages/static-svg/icons/azure.svg) |
 | `aliyunTranslation` | [`alibabacloud.svg`](https://github.com/lobehub/lobe-icons/blob/53ead06d734cc6c003db5a87860907c4bbadfbc0/packages/static-svg/icons/alibabacloud.svg) |

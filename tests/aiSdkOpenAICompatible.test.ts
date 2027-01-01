@@ -295,6 +295,7 @@ describe.each([['locked SDK', translateWithSdk], ['standalone HTTP', translateWi
   });
 
   it.each([
+    {service: services.api88, model: 'gpt-6-sol', endpoint: 'https://api.88api.net/v1/chat/completions'},
     {service: services.cheaperinference, model: 'gpt-5.4-mini', endpoint: 'https://api.cheaperinference.com/v1/chat/completions'},
     {service: services.cheapaimodel, model: 'deepseek-v4-1-flash', endpoint: 'https://api.cheapaimodel.ai/v1/chat/completions'},
     {service: services.llmhub, model: 'qwen4-max', endpoint: 'https://api.llmhub.com.cn/v1/chat/completions'},

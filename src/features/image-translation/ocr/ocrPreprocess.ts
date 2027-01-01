@@ -98,20 +98,22 @@ export function restorePreprocessedOcrLines<T extends NumericEvidenceOcrLine>(
             ? line.sourceBoxes.map(restoreBox).filter((box): box is OcrLine['bbox'] => box !== undefined)
             : undefined;
         if (sourceBoxes && sourceBoxes.length === 0) continue;
-        const ruby = line.ruby
-            ? line.ruby.flatMap(item => {
+        const {ruby: rawRuby, ...rest} = line;
+        const metricScale = line.vertical ? scaleX : scaleY;
+        const ruby = rawRuby
+            ? rawRuby.flatMap(item => {
                 const next = restoreBox(item.bbox);
-                return next ? [{...item, bbox: next, ...(item.fontSize === undefined ? {} : {fontSize: item.fontSize * scaleY})}] : [];
+                return next ? [{...item, bbox: next, ...(item.fontSize === undefined ? {} : {fontSize: item.fontSize * metricScale})}] : [];
             })
             : undefined;
         restored.push({
-            ...line,
+            ...rest,
             bbox,
             ...(sourceBoxes ? {sourceBoxes} : {}),
             ...(ruby?.length ? {ruby} : {}),
-            ...(line.baseline === undefined ? {} : {baseline: (line.baseline - pad) * (line.vertical ? scaleX : scaleY)}),
-            ...(line.fontSize === undefined ? {} : {fontSize: line.fontSize * (line.vertical ? scaleX : scaleY)}),
-        });
+            ...(line.baseline === undefined ? {} : {baseline: (line.baseline - pad) * metricScale}),
+            ...(line.fontSize === undefined ? {} : {fontSize: line.fontSize * metricScale}),
+        } as T);
     }
     return restored;
 }
@@ -211,17 +213,16 @@ export async function preparePreprocessedOcrInputAsync(
         if (typeof globalThis.createImageBitmap === 'function') {
             try {
                 const imageBitmap = await globalThis.createImageBitmap(canvas);
+                canvas.width = 0;
+                canvas.height = 0;
                 return {
                     image,
                     width: totalWidth,
                     height: totalHeight,
                     plan,
-                    canvas,
                     imageBitmap,
                     dispose: () => {
                         imageBitmap.close();
-                        canvas.width = 0;
-                        canvas.height = 0;
                     },
                 };
             } catch {

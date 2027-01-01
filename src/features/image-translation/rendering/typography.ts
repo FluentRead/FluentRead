@@ -22,6 +22,7 @@ import {
 const REFERENCE_FONT_SIZE = 32;
 const HARD_MIN_FONT_SIZE = 4;
 const MAX_BALANCE_TOKENS = 80;
+const MAX_REF_CACHE_ENTRIES = 4096;
 const CJK_SCRIPT_RE = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u;
 const CJK_CHAR_CLASS = '[\\p{Script=Han}\\p{Script=Hiragana}\\p{Script=Katakana}\\p{Script=Hangul}]';
 const CJK_TO_LATIN_RE = new RegExp(`(${CJK_CHAR_CLASS})(?=[A-Za-z0-9])`, 'gu');
@@ -285,7 +286,6 @@ export function layoutImageTextSecant(
     ctx.textAlign = 'left';
     ctx.textBaseline = 'alphabetic';
     ctx.direction = getImageTextDirection(normalized);
-    applyFont(REFERENCE_FONT_SIZE);
 
     const refCache = options.measureCache ?? createTokenRefMeasureCache();
     const {tokenWidthRef, graphemeCache} = refCache;
@@ -293,18 +293,18 @@ export function layoutImageTextSecant(
     const getRefWidth = (token: string): number => {
         if (PURE_HAN_RE.test(token)) {
             if (refCache.hanUnitRef < 0) {
+                applyFont(REFERENCE_FONT_SIZE);
                 refCache.hanUnitRef = measureRaw(token[0]).width;
-                if (telemetry) {
-                    telemetry.uniqueTokensMeasured += 1;
-                    telemetry.hanProbeShared = true;
-                }
+                if (telemetry) telemetry.uniqueTokensMeasured += 1;
             }
+            if (telemetry) telemetry.hanProbeShared = true;
             return refCache.hanUnitRef * token.length;
         }
         const cached = tokenWidthRef.get(token);
         if (cached !== undefined) return cached;
+        applyFont(REFERENCE_FONT_SIZE);
         const measured = measureRaw(token).width;
-        tokenWidthRef.set(token, measured);
+        if (tokenWidthRef.size < MAX_REF_CACHE_ENTRIES) tokenWidthRef.set(token, measured);
         if (telemetry) telemetry.uniqueTokensMeasured += 1;
         return measured;
     };
@@ -334,7 +334,7 @@ export function layoutImageTextSecant(
                 pieces.push({text: segs[i], widthRef: getRefWidth(segs[i])});
             }
             cached = pieces;
-            graphemeCache.set(token, cached);
+            if (graphemeCache.size < MAX_REF_CACHE_ENTRIES) graphemeCache.set(token, cached);
         }
         return cached;
     };
@@ -364,14 +364,12 @@ export function layoutImageTextSecant(
         const m = items.length;
         if (m < lineCount || m > MAX_BALANCE_TOKENS) return greedyLines;
 
-        const rangeWidth = (start: number, end: number): number => {
-            let total = 0;
-            for (let idx = start; idx < end; idx += 1) {
-                if (idx > start && items[idx].hasLeadingSpace) total += spaceW;
-                total += items[idx].width;
-            }
-            return total;
-        };
+        const prefixTotal = new Float64Array(m + 1);
+        for (let idx = 0; idx < m; idx += 1) {
+            prefixTotal[idx + 1] = prefixTotal[idx] + items[idx].width + (items[idx].hasLeadingSpace ? spaceW : 0);
+        }
+        const rangeWidth = (start: number, end: number): number =>
+            prefixTotal[end] - prefixTotal[start] - (items[start].hasLeadingSpace ? spaceW : 0);
         const joinRange = (start: number, end: number): string => {
             let out = '';
             for (let idx = start; idx < end; idx += 1) {

@@ -178,6 +178,27 @@ function clamp1000(value: number): number {
     return Math.round(Math.max(0, Math.min(1000, value)));
 }
 
+/** 将像素锚定框安全归一化为满足 x0 < x1 且 y0 < y1 的 [0..1000] 整数框，避免右边/底边贴边退化。 */
+export function normalizeAnchorBoxTo1000(
+    box: ImageBox,
+    width: number,
+    height: number,
+): [number, number, number, number] {
+    let x0 = clamp1000((box.x0 / width) * 1000);
+    let y0 = clamp1000((box.y0 / height) * 1000);
+    let x1 = clamp1000((box.x1 / width) * 1000);
+    let y1 = clamp1000((box.y1 / height) * 1000);
+    if (x1 <= x0) {
+        if (x0 >= 1000) x0 = 999;
+        else x1 = x0 + 1;
+    }
+    if (y1 <= y0) {
+        if (y0 >= 1000) y0 = 999;
+        else y1 = y0 + 1;
+    }
+    return [x0, y0, x1, y1];
+}
+
 function buildAnchorBoxesBlock(input: VisionTranslatePromptInput): string {
     const anchors = input.anchorBoxes;
     if (!anchors?.length) return '';
@@ -187,12 +208,7 @@ function buildAnchorBoxesBlock(input: VisionTranslatePromptInput): string {
         : 'Anchor boxes (pixel [x0,y0,x1,y1]):';
     const lines = anchors.map((box, index) => {
         const coords = normalize
-            ? [
-                clamp1000((box.x0 / input.imageWidth!) * 1000),
-                clamp1000((box.y0 / input.imageHeight!) * 1000),
-                clamp1000((box.x1 / input.imageWidth!) * 1000),
-                clamp1000((box.y1 / input.imageHeight!) * 1000),
-            ]
+            ? normalizeAnchorBoxTo1000(box, input.imageWidth!, input.imageHeight!)
             : [Math.round(box.x0), Math.round(box.y0), Math.round(box.x1), Math.round(box.y1)];
         return `#${index}: [${coords.join(',')}]`;
     });

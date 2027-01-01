@@ -98,6 +98,38 @@ function isDarkBarrierPixel(pixels: Uint8ClampedArray, width: number, x: number,
     return ctx.bgLum - (0.299 * r + 0.587 * g + 0.114 * b) >= 85 && Math.max(r, g, b) <= 145;
 }
 
+const BARRIER_BFS_LIMIT = 48;
+const BARRIER_VIS_SIZE = 128;
+const BARRIER_VIS_MASK = BARRIER_VIS_SIZE - 1;
+const barrierQx = new Int32Array(BARRIER_BFS_LIMIT);
+const barrierQy = new Int32Array(BARRIER_BFS_LIMIT);
+const barrierVisKey = new Int32Array(BARRIER_VIS_SIZE);
+const barrierVisUsed = new Uint8Array(BARRIER_VIS_SIZE);
+
+const nearFlatHistR = new Uint32Array(256);
+const nearFlatHistG = new Uint32Array(256);
+const nearFlatHistB = new Uint32Array(256);
+let nearFlatRingCap = 0;
+let nearFlatRingR = new Uint8Array(0);
+let nearFlatRingG = new Uint8Array(0);
+let nearFlatRingB = new Uint8Array(0);
+let nearFlatRingX = new Int32Array(0);
+let nearFlatRingY = new Int32Array(0);
+let nearFlatRingExcluded = new Uint8Array(0);
+let nearFlatInlierMask = new Uint8Array(0);
+
+function ensureNearFlatRingScratch(ringCount: number): void {
+    if (nearFlatRingCap >= ringCount) return;
+    nearFlatRingCap = ringCount;
+    nearFlatRingR = new Uint8Array(ringCount);
+    nearFlatRingG = new Uint8Array(ringCount);
+    nearFlatRingB = new Uint8Array(ringCount);
+    nearFlatRingX = new Int32Array(ringCount);
+    nearFlatRingY = new Int32Array(ringCount);
+    nearFlatRingExcluded = new Uint8Array(ringCount);
+    nearFlatInlierMask = new Uint8Array(ringCount);
+}
+
 /** 验证暗像素属于连续的外部气泡边线/分格边框（8 邻域连通 >= 6 像素且延伸至 source 框外 > 2px），不误判孤立噪点或框内字形。 */
 function isExternalDarkBarrier(
     pixels: Uint8ClampedArray,
@@ -107,31 +139,55 @@ function isExternalDarkBarrier(
     sy: number,
     ctx: MangaBubbleBackgroundContext,
     source: OcrLine['bbox'],
+    nonBarrierCache: Set<number>,
 ): boolean {
-    const qx = [sx], qy = [sy];
-    const outside = (x: number, y: number) =>
-        x < source.x0 - 2 || x >= source.x1 + 2 || y < source.y0 - 2 || y >= source.y1 + 2;
-    let reachesOutside = outside(sx, sy);
-    for (let head = 0; head < qx.length; head++) {
-        const cx = qx[head], cy = qy[head];
+    const startKey = sy * width + sx;
+    if (nonBarrierCache.has(startKey)) return false;
+    const outX0 = source.x0 - 2;
+    const outX1 = source.x1 + 2;
+    const outY0 = source.y0 - 2;
+    const outY1 = source.y1 + 2;
+    let reachesOutside = sx < outX0 || sx >= outX1 || sy < outY0 || sy >= outY1;
+
+    barrierVisUsed.fill(0);
+    const startSlot = (sx * 31 + sy * 17) & BARRIER_VIS_MASK;
+    barrierVisUsed[startSlot] = 1;
+    barrierVisKey[startSlot] = startKey;
+    barrierQx[0] = sx;
+    barrierQy[0] = sy;
+    let tail = 1;
+
+    for (let head = 0; head < tail; head++) {
+        const cx = barrierQx[head], cy = barrierQy[head];
         for (let dy = -1; dy <= 1; dy++) {
             const ny = cy + dy;
             if (ny < 0 || ny >= height) continue;
+            const nRow = ny * width;
             for (let dx = -1; dx <= 1; dx++) {
                 if (dx === 0 && dy === 0) continue;
                 const nx = cx + dx;
                 if (nx < 0 || nx >= width || !isDarkBarrierPixel(pixels, width, nx, ny, ctx)) continue;
+                const key = nRow + nx;
+                let slot = (nx * 31 + ny * 17) & BARRIER_VIS_MASK;
                 let seen = false;
-                for (let k = 0; k < qx.length; k++) {
-                    if (qx[k] === nx && qy[k] === ny) { seen = true; break; }
+                while (barrierVisUsed[slot] !== 0) {
+                    if (barrierVisKey[slot] === key) { seen = true; break; }
+                    slot = (slot + 1) & BARRIER_VIS_MASK;
                 }
                 if (seen) continue;
-                qx.push(nx); qy.push(ny);
-                if (!reachesOutside && outside(nx, ny)) reachesOutside = true;
-                if (qx.length >= 6 && reachesOutside) return true;
-                if (qx.length >= 48) return false;
+                barrierVisUsed[slot] = 1;
+                barrierVisKey[slot] = key;
+                barrierQx[tail] = nx;
+                barrierQy[tail] = ny;
+                tail++;
+                if (!reachesOutside && (nx < outX0 || nx >= outX1 || ny < outY0 || ny >= outY1)) reachesOutside = true;
+                if (tail >= 6 && reachesOutside) return true;
+                if (tail >= BARRIER_BFS_LIMIT) return false;
             }
         }
+    }
+    for (let i = 0; i < tail; i++) {
+        nonBarrierCache.add(barrierQy[i] * width + barrierQx[i]);
     }
     return false;
 }
@@ -159,6 +215,7 @@ export function clampMangaMaskBox(
 
     let bx0 = origX0, by0 = origY0, bx1 = origX1, by1 = origY1;
     let clamped = false;
+    const nonBarrierCache = new Set<number>();
 
     const isEdgeOnDarkBorder = (horizontal: boolean, pos: number, inwardPos: number, start: number, end: number): boolean => {
         const span = end - start;
@@ -170,7 +227,7 @@ export function clampMangaMaskBox(
             if (isDarkBarrierPixel(pixels, width, x, y, ctx)) {
                 run++;
                 if (run > bestRun) bestRun = run;
-                if (!hasExternal && isExternalDarkBarrier(pixels, width, height, x, y, ctx, base)) hasExternal = true;
+                if (!hasExternal && isExternalDarkBarrier(pixels, width, height, x, y, ctx, base, nonBarrierCache)) hasExternal = true;
             } else {
                 run = 0;
             }
@@ -196,7 +253,7 @@ export function clampMangaMaskBox(
                 if (!isDarkBarrierPixel(pixels, width, x, y, ctx)) continue;
                 rowHasDark = true;
                 const inX = horizontal ? p : pos - step, inY = horizontal ? pos - step : p;
-                if (isBubbleBgPixel(pixels, width, inX, inY, ctx) && isExternalDarkBarrier(pixels, width, height, x, y, ctx, base)) {
+                if (isBubbleBgPixel(pixels, width, inX, inY, ctx) && isExternalDarkBarrier(pixels, width, height, x, y, ctx, base, nonBarrierCache)) {
                     hitBarrier = true;
                     break;
                 }
@@ -236,11 +293,12 @@ export function collectMangaInteriorSpans(
     const spans: number[] = [];
     let trimmed = false;
     const mid = (box.x0 + box.x1) >> 1;
+    const nonBarrierCache = new Set<number>();
     for (let y = box.y0; y < box.y1; y++) {
         let rx0 = box.x0, rx1 = box.x1;
         for (let x = box.x0; x < mid; x++) {
             if (!isDarkBarrierPixel(pixels, width, x, y, ctx)) continue;
-            if (isExternalDarkBarrier(pixels, width, height, x, y, ctx, sourceBox)) {
+            if (isExternalDarkBarrier(pixels, width, height, x, y, ctx, sourceBox, nonBarrierCache)) {
                 while (x < rx1 && isDarkBarrierPixel(pixels, width, x, y, ctx)) x++;
                 if (x < rx1 && isBubbleBgPixel(pixels, width, x, y, ctx)) x++;
                 rx0 = x;
@@ -249,7 +307,7 @@ export function collectMangaInteriorSpans(
         }
         for (let x = box.x1 - 1; x >= Math.max(mid, rx0); x--) {
             if (!isDarkBarrierPixel(pixels, width, x, y, ctx)) continue;
-            if (isExternalDarkBarrier(pixels, width, height, x, y, ctx, sourceBox)) {
+            if (isExternalDarkBarrier(pixels, width, height, x, y, ctx, sourceBox, nonBarrierCache)) {
                 while (x >= rx0 && isDarkBarrierPixel(pixels, width, x, y, ctx)) x--;
                 if (x >= rx0 && isBubbleBgPixel(pixels, width, x, y, ctx)) x--;
                 rx1 = x + 1;
@@ -313,27 +371,40 @@ export function planNearFlatOpaqueRepair(
     options: NearFlatRepairOptions = {},
 ): ((target: Uint8ClampedArray) => void) | undefined {
     const x0 = box.x0, y0 = box.y0, x1 = box.x1, y1 = box.y1;
-    const w = x1 - x0, h = y1 - y0;
     const minW = options.minWidth ?? 12, minH = options.minHeight ?? 12;
+    if (!Number.isSafeInteger(imageWidth) || !Number.isSafeInteger(imageHeight)
+        || imageWidth <= 0 || imageHeight <= 0
+        || pixels.length < imageWidth * imageHeight * 4
+        || !Number.isSafeInteger(x0) || !Number.isSafeInteger(y0)
+        || !Number.isSafeInteger(x1) || !Number.isSafeInteger(y1)
+        || !Number.isSafeInteger(budget.remaining)) return undefined;
+    const w = x1 - x0, h = y1 - y0;
     const area = (w + 2) * (h + 2);
     if (x0 < 1 || y0 < 1 || x1 >= imageWidth || y1 >= imageHeight || w < minW || h < minH
         || area > 262_144 || budget.remaining < area) return undefined;
     budget.remaining -= area;
+
+    // 复用模块级暂存缓冲前先快速核验首角不透明，避免透明图浪费清理与分配开销。
+    if (pixels[((y0 - 1) * imageWidth + x0 - 1) * 4 + 3] !== 255) return undefined;
 
     const siblings = options.siblingBoxes?.length ? options.siblingBoxes.filter(s => s !== box) : undefined;
     const inSibling = (px: number, py: number): boolean =>
         !!siblings?.some(s => px >= s.x0 && px < s.x1 && py >= s.y0 && py < s.y1);
 
     const ringCount = 2 * w + 2 * h + 4;
-    const ringR = new Uint8Array(ringCount);
-    const ringG = new Uint8Array(ringCount);
-    const ringB = new Uint8Array(ringCount);
-    const ringX = new Int32Array(ringCount);
-    const ringY = new Int32Array(ringCount);
-    const ringExcluded = new Uint8Array(ringCount);
-    const histR = new Uint32Array(256);
-    const histG = new Uint32Array(256);
-    const histB = new Uint32Array(256);
+    ensureNearFlatRingScratch(ringCount);
+    const ringR = nearFlatRingR;
+    const ringG = nearFlatRingG;
+    const ringB = nearFlatRingB;
+    const ringX = nearFlatRingX;
+    const ringY = nearFlatRingY;
+    const ringExcluded = nearFlatRingExcluded;
+    const histR = nearFlatHistR;
+    const histG = nearFlatHistG;
+    const histB = nearFlatHistB;
+    histR.fill(0);
+    histG.fill(0);
+    histB.fill(0);
 
     // 按顺时针连续顺序采集外周，便于同时检测连续离群段长度并跳过同组兄弟框内部像素。
     let cursor = 0, activeCount = 0;
@@ -346,6 +417,7 @@ export function planNearFlatOpaqueRepair(
         if (inSibling(x, y)) {
             ringExcluded[cursor] = 1;
         } else {
+            ringExcluded[cursor] = 0;
             histR[r]++; histG[g]++; histB[b]++;
             activeCount++;
         }
@@ -372,10 +444,11 @@ export function planNearFlatOpaqueRepair(
     let minR = 255, maxR = 0, minG = 255, maxG = 0, minB = 255, maxB = 0;
     let sumR = 0, sumG = 0, sumB = 0, sqR = 0, sqG = 0, sqB = 0;
     let inliers = 0, outliers = 0, run = 0, firstRun = 0, leading = true;
-    const inlierMask = new Uint8Array(ringCount);
+    const inlierMask = nearFlatInlierMask;
 
     for (let i = 0; i < ringCount; i++) {
         if (ringExcluded[i]) {
+            inlierMask[i] = 0;
             run = 0;
             leading = false;
             continue;
@@ -393,13 +466,14 @@ export function planNearFlatOpaqueRepair(
             run = 0;
             leading = false;
         } else {
+            inlierMask[i] = 0;
             outliers++;
             run++;
             if (leading) firstRun++;
             if (run > maxOutlierRun) return undefined;
         }
     }
-    if (firstRun + run > maxOutlierRun || outliers > activeCount * maxOutlierRatio) return undefined;
+    if (inliers === 0 || firstRun + run > maxOutlierRun || outliers > activeCount * maxOutlierRatio) return undefined;
 
     const spread = Math.max(maxR - minR, maxG - minG, maxB - minB);
     if (spread > 14) return undefined;
@@ -476,15 +550,25 @@ export function planNearFlatOpaqueRepair(
                         const dev = Math.max(Math.abs(pixels[no] - meanR), Math.abs(pixels[no + 1] - meanG), Math.abs(pixels[no + 2] - meanB));
                         if (dev <= 10) continue;
                         const nIdx = (ny - hy0) * hw + (nx - hx0);
-                        if (visited[nIdx]) continue;
+                        const nState = visited[nIdx];
+                        if (nState !== 0) {
+                            if (nState === 2) safe = false;
+                            continue;
+                        }
+                        if (qx.length >= 9) {
+                            safe = false;
+                            visited[nIdx] = 2;
+                            continue;
+                        }
                         visited[nIdx] = 1;
-                        if (qx.length >= 9) { safe = false; continue; }
                         qx.push(nx); qy.push(ny);
                     }
                 }
             }
             if (safe) {
                 for (let k = 0; k < qx.length; k++) haloOffsets.push((qy[k] * imageWidth + qx[k]) * 4);
+            } else {
+                for (let k = 0; k < qx.length; k++) visited[(qy[k] - hy0) * hw + (qx[k] - hx0)] = 2;
             }
         }
     }
@@ -580,8 +664,15 @@ export function planNoisyGradientRepair(
     budget: {remaining: number},
     options: NoisyGradientRepairOptions = {},
 ): ((target: Uint8ClampedArray) => void) | undefined {
+    if (!Number.isSafeInteger(imageWidth) || imageWidth <= 0
+        || !Number.isSafeInteger(left) || !Number.isSafeInteger(top)
+        || !Number.isSafeInteger(width) || !Number.isSafeInteger(height)
+        || !Number.isSafeInteger(budget.remaining)
+        || left < 0 || top < 0 || width < 18 || height < 14
+        || left + width > imageWidth
+        || (top + height) * imageWidth * 4 > pixels.length) return undefined;
     const area = width * height;
-    if (width < 18 || height < 14 || area > 262_144 || budget.remaining < area) return undefined;
+    if (area > 262_144 || budget.remaining < area) return undefined;
     budget.remaining -= area;
 
     const stride = imageWidth * 4;

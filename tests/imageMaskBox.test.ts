@@ -97,5 +97,9 @@ describe('core/imageMaskBox', () => {
         expect(imageMaskBoxIntersects(box, 60, 40, {x0: 22, y0: 10, x1: 40, y1: 20})).toBe(false);
         expect(imageMaskBoxIntersects(box, 60, 40, {x0: 10, y0: 0, x1: 20, y1: 8})).toBe(false);
         expect(imageMaskBoxIntersects(box, 60, 40, {x0: 10, y0: 22, x1: 20, y1: 35})).toBe(false);
+        // Optional clamp restricts mask box without allocating intermediate structures
+        expect(imageMaskBoxIntersects(box, 60, 40, {x0: 21, y0: 10, x1: 26, y1: 20}, {x0: 0, y0: 0, x1: 20, y1: 40})).toBe(false);
+        expect(imageMaskBoxIntersects(box, 60, 40, {x0: 15, y0: 10, x1: 20, y1: 20}, {x0: 10, y0: 10, x1: 20, y1: 20})).toBe(true);
+        expect(imageMaskBoxIntersects(box, 60, 40, {x0: 15, y0: 10, x1: 20, y1: 20}, {x0: 30, y0: 30, x1: 40, y1: 40})).toBe(false);
     });
 });

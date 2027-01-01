@@ -1336,4 +1336,82 @@ describe('漫画局部神经修补',()=>{
             await runtime.dispose();
         }
     });
+
+    it('Bug #1: mangaInpaintingRuntime.inpaintPatch 不传 materialize，支持 GPU->CPU 回退重试而不抛出 TypeError', async () => {
+        const patch = {image: new Float32Array(12).fill(0.5), mask: new Float32Array(4).fill(1), width: 2, height: 2};
+        const expected = new Float32Array(12).fill(0.75);
+        mocks.workerRequest.mockImplementationOnce(async (message, _signal, _notify, _inputFactory, materialize) => {
+            expect(materialize).toBeUndefined();
+            expect(message).toEqual({type: 'inpaint', patch});
+            expect(message.patch.image.byteLength).toBe(48);
+            expect(message.patch.mask.byteLength).toBe(16);
+            return expected;
+        });
+        const out = await mangaInpaintingRuntime.inpaintPatch(patch);
+        expect(out).toBe(expected);
+        expect(mocks.workerPrepare).toHaveBeenCalledWith('inpaint', undefined, expect.any(Function));
+    });
+
+    it('Bug #9: probeWebGpu 后取消跳过编译、mask 构造抛错释放 image、单张量 dispose 抛错不泄漏其余张量', async () => {
+        // 1) probeWebGpu 期间取消：不得调用 InferenceSession.create
+        const gpuGate = deferred<{available: boolean; info: string}>();
+        mocks.gpu.mockReturnValueOnce(gpuGate.promise);
+        const abortCtrl = new AbortController();
+        const creating = createBrowserMangaInpainter(abortCtrl.signal);
+        await tick();
+        abortCtrl.abort();
+        gpuGate.resolve({available: true, info: 'gpu'});
+        await expect(creating).rejects.toMatchObject({name: 'AbortError'});
+        expect(mocks.create).not.toHaveBeenCalled();
+
+        // 2) mask 构造抛错：已创建的 image 仍被释放，未创建的 mask 安全跳过
+        const painter = await createBrowserMangaInpainter();
+        const patch = {image: new Float32Array(12), mask: new Float32Array(4), width: 2, height: 2};
+        mocks.tensor.mockImplementationOnce(() => undefined).mockImplementationOnce(() => {
+            throw new Error('mask OOM');
+        });
+        await expect(painter.run(patch)).rejects.toThrow('mask OOM');
+        expect(mocks.tensorDispose).toHaveBeenCalledTimes(1);
+
+        // 3) image.dispose() 抛错时，mask.dispose() 和 output.inpainted.dispose() 仍正常执行且不吞主结果
+        mocks.tensorDispose.mockReset()
+            .mockImplementationOnce(() => { throw new Error('webgpu lost'); })
+            .mockImplementationOnce(() => undefined);
+        mocks.outputDispose.mockReset();
+        const result = await painter.run(patch);
+        expect(result).toEqual(new Float32Array([0.25]));
+        expect(mocks.tensorDispose).toHaveBeenCalledTimes(2);
+        expect(mocks.outputDispose).toHaveBeenCalledTimes(1);
+        await painter.release();
+    });
+
+    it('Bug #9: 预取消 repair 不泄漏 preparing 监听器，失败时 service 为空不挂空闲定时器', async () => {
+        const preAborted = new AbortController();
+        preAborted.abort();
+        const leakedListener = vi.fn();
+        const port = {run: vi.fn(async (patch: {width: number; height: number}) => zero(patch)), release: vi.fn(async () => undefined)};
+        const create = vi.fn(async (_sig?: AbortSignal, progress?: (percent?: number, initializing?: boolean) => void) => {
+            progress?.(42, false);
+            return port;
+        });
+        const runtime = createMangaInpaintingRuntime(create);
+        try {
+            await expect(runtime.repair(pixels(), 128, 128, [region], preAborted.signal, leakedListener))
+                .rejects.toMatchObject({name: 'AbortError'});
+            expect(vi.getTimerCount()).toBe(0);
+
+            const activeListener = vi.fn();
+            await runtime.repair(pixels(), 128, 128, [region], undefined, activeListener);
+            expect(leakedListener).not.toHaveBeenCalled();
+            expect(activeListener).toHaveBeenCalledWith(42, false);
+            expect(vi.getTimerCount()).toBe(1);
+        } finally {
+            await runtime.dispose();
+        }
+
+        const failRuntime = createMangaInpaintingRuntime(async () => { throw new Error('create failed'); });
+        const patch = {image: new Float32Array(12), mask: new Float32Array(4), width: 2, height: 2};
+        await expect(failRuntime.inpaintPatch(patch)).rejects.toThrow('create failed');
+        expect(vi.getTimerCount()).toBe(0);
+    });
 });

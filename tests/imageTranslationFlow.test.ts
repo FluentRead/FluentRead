@@ -586,6 +586,7 @@ describe('图片翻译流程优化',()=>{
         {options: {prepare: true, modelSettings: true, serviceSettings: true}, primary: 'fr-image-prepare'},
         {options: {modelSettings: true, serviceSettings: true}, primary: 'fr-image-model-settings'},
         {options: {serviceSettings: true}, primary: 'fr-image-service-settings'},
+        {options: {serviceSettings: true, preferRetry: true}, primary: 'fluent-read-image-translation-button'},
         {options: {}, primary: 'fluent-read-image-translation-button'},
     ])('只突出当前恢复操作 $primary，其余动作按需展开并在恢复加载后归位', ({options, primary}) => {
         const {document}=parseHTML('<html><body></body></html>');vi.stubGlobal('document',document);
@@ -854,6 +855,7 @@ describe('图片翻译流程优化',()=>{
         ui.update('loading', '正在识别图片文字…', {progress: 10});
         const row = ui.button.parentElement!;
         const append = vi.spyOn(ui.feedback, 'append');
+        const insertBefore = vi.spyOn(row, 'insertBefore');
         let focusEvents = 0;
         let blurEvents = 0;
         ui.button.addEventListener('focus', () => { focusEvents += 1; });
@@ -871,6 +873,7 @@ describe('图片翻译流程优化',()=>{
         expect(focusEvents).toBe(focusEventsBeforeProgress);
         expect(blurEvents).toBe(blurEventsBeforeProgress);
         expect(append).not.toHaveBeenCalled();
+        expect(insertBefore).not.toHaveBeenCalled();
         ui.dispose();
     });
 

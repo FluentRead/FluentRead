@@ -43,7 +43,7 @@ import {
     type RepairClassification,
 } from '../../rendering/renderPlan';
 import {drawRenderTextBlocks} from '../../rendering/textBlockDraw';
-import {getInpaintDirtyRects, imageMaskBoxIntersects} from '../../core/imageMaskBox';
+import {imageMaskBoxIntersects} from '../../core/imageMaskBox';
 import {mangaInferenceClient} from './mangaInferenceClient';
 import {isMangaInpaintAssetCached, MangaModelAssetError} from './mangaOcrAssets';
 import {hashOcrImageKey} from '../../ocr/ocrPreprocess';
@@ -176,6 +176,18 @@ function clampBoxToLimit(box: ImageBox, limit: ImageBox | undefined): ImageBox {
     };
 }
 
+function expandRepairedBox(box: ImageBox, minX: number, minY: number, maxX: number, maxY: number): ImageBox {
+    const bh = Math.max(1, box.y1 - box.y0);
+    const reachX = Math.min(10, Math.max(4, Math.round(bh * 0.18)));
+    const reachY = Math.min(18, Math.max(5, Math.round(bh * 0.32)));
+    return {
+        x0: Math.max(minX, Math.floor(box.x0) - reachX),
+        y0: Math.max(minY, Math.floor(box.y0) - reachY),
+        x1: Math.min(maxX, Math.ceil(box.x1) + reachX),
+        y1: Math.min(maxY, Math.ceil(box.y1) + reachY),
+    };
+}
+
 function uploadRepairedDirtyBoxes(
     context: CanvasRenderingContext2D,
     sourcePixels: ImageData,
@@ -187,15 +199,9 @@ function uploadRepairedDirtyBoxes(
     const expanded: ImageBox[] = [];
     let area = 0;
     for (const box of modifiedBoxes) {
-        const bh = Math.max(1, box.y1 - box.y0);
-        const reachX = Math.min(10, Math.max(4, Math.round(bh * 0.18)));
-        const reachY = Math.min(18, Math.max(5, Math.round(bh * 0.32)));
-        const x0 = Math.max(0, Math.floor(box.x0) - reachX);
-        const y0 = Math.max(0, Math.floor(box.y0) - reachY);
-        const x1 = Math.min(width, Math.ceil(box.x1) + reachX);
-        const y1 = Math.min(height, Math.ceil(box.y1) + reachY);
-        expanded.push({x0, y0, x1, y1});
-        area += (x1 - x0) * (y1 - y0);
+        const next = expandRepairedBox(box, 0, 0, width, height);
+        expanded.push(next);
+        area += (next.x1 - next.x0) * (next.y1 - next.y0);
     }
     if (expanded.length && area < width * height * 0.5) {
         for (const box of expanded) {
@@ -211,28 +217,42 @@ function medianNumber(values: readonly number[]): number {
     return sorted[sorted.length >> 1];
 }
 
+interface CachedOcrMeta {
+    readonly isOpaque?: boolean;
+    readonly ocrConfidence?: number;
+}
+
 const MAX_CACHED_OPAQUE_FLAGS = 16;
-const cachedOpaqueFlags = new Map<string, boolean>();
+const cachedOcrMeta = new Map<string, CachedOcrMeta>();
 
 function buildOpaqueCacheKey(image: string, sourceLanguage: string): string {
     return `image\0${sourceLanguage}\0${hashOcrImageKey(image)}`;
 }
 
-function lookupCachedOpaqueFlag(key: string): boolean | undefined {
-    const hit = cachedOpaqueFlags.get(key);
+function lookupCachedOcrMeta(key: string): CachedOcrMeta | undefined {
+    const hit = cachedOcrMeta.get(key);
     if (hit === undefined) return undefined;
-    cachedOpaqueFlags.delete(key);
-    cachedOpaqueFlags.set(key, hit);
+    cachedOcrMeta.delete(key);
+    cachedOcrMeta.set(key, hit);
     return hit;
 }
 
-function storeCachedOpaqueFlag(key: string, value: boolean): void {
-    cachedOpaqueFlags.delete(key);
-    cachedOpaqueFlags.set(key, value);
-    if (cachedOpaqueFlags.size > MAX_CACHED_OPAQUE_FLAGS) {
-        const oldestKey = cachedOpaqueFlags.keys().next().value!;
-        cachedOpaqueFlags.delete(oldestKey);
+function storeCachedOcrMeta(key: string, value: CachedOcrMeta): void {
+    cachedOcrMeta.delete(key);
+    cachedOcrMeta.set(key, value);
+    if (cachedOcrMeta.size > MAX_CACHED_OPAQUE_FLAGS) {
+        const oldestKey = cachedOcrMeta.keys().next().value!;
+        cachedOcrMeta.delete(oldestKey);
     }
+}
+
+function readRecognizedOcrConfidence(value: unknown): number | undefined {
+    const raw = (value as {ocrConfidence?: unknown}).ocrConfidence;
+    return typeof raw === 'number' && Number.isFinite(raw) && raw >= 0 && raw <= 1 ? raw : undefined;
+}
+
+function withOcrConfidence<T extends OffscreenImageTranslationResult>(result: T, ocrConfidence: number | undefined): T {
+    return ocrConfidence === undefined ? result : {...result, ocrConfidence};
 }
 
 function strokeMaskKey(box: ImageBox): string {
@@ -279,6 +299,7 @@ interface SpeculativeRegionEntry {
     readonly cropX0: number;
     readonly cropY0: number;
     readonly cropW: number;
+    readonly cropH: number;
     readonly pixels: Uint8ClampedArray;
     readonly modifiedBoxes: ImageBox[];
     readonly vectorEraseRects: VectorEraseRect[];
@@ -387,6 +408,7 @@ async function runSpeculativeWebRepair(
             cropX0,
             cropY0,
             cropW,
+            cropH,
             pixels: cropPixels,
             modifiedBoxes: repaired.modifiedBoxes.map(box => shiftBox(box, cropX0, cropY0)),
             vectorEraseRects: repaired.vectorEraseRects.map(rect => ({...rect, x: rect.x + cropX0, y: rect.y + cropY0})),
@@ -405,6 +427,7 @@ function tryConsumeSpeculativeRepair(
     hasNeuralLama: boolean,
     sourcePixels: ImageData,
     width: number,
+    height: number,
 ): {
     modifiedBoxes: ImageBox[];
     vectorEraseRects: VectorEraseRect[];
@@ -414,31 +437,44 @@ function tryConsumeSpeculativeRepair(
     deferredOriginals: Set<ImageTextRegion>;
 } | undefined {
     const modifiedBoxes: ImageBox[] = [];
+    const claimedWriteBoxes: ImageBox[] = [];
     const vectorEraseRects: VectorEraseRect[] = [];
     const highlightEraseSpans: HighlightEraseSpan[] = [];
     const texturedBoxes: ImageBox[] = [];
     const classifications: RegionBackgroundClassification[] = [];
-    const entriesToApply: SpeculativeRegionEntry[] = [];
+    const entriesToApply: Array<{entry: SpeculativeRegionEntry; writeBoxes: ImageBox[]}> = [];
     const deferredOriginals = new Set<ImageTextRegion>();
     for (const candidate of selected) {
         const entry = speculativePlan.entries.get(candidate.original)!;
+        const cropX1 = entry.cropX0 + entry.cropW;
+        const cropY1 = entry.cropY0 + entry.cropH;
+        const claimBoxes = entry.modifiedBoxes.map(box => expandRepairedBox(box, 0, 0, width, height));
+        const writeBoxes = entry.modifiedBoxes.map(box => expandRepairedBox(box, entry.cropX0, entry.cropY0, cropX1, cropY1));
         if (hasNeuralLama && entry.texturedBoxes.length > 0) {
+            const deferredFootprints = entry.classifications.map(item =>
+                expandRepairedBox(item.box, 0, 0, width, height),
+            );
+            if (deferredFootprints.some(box => claimedWriteBoxes.some(existing => boxesIntersect(existing, box)))) {
+                return undefined;
+            }
+            claimedWriteBoxes.push(...deferredFootprints);
             deferredOriginals.add(candidate.original);
             continue;
         }
-        if (entry.modifiedBoxes.some(box => modifiedBoxes.some(existing => boxesIntersect(existing, box)))) {
+        if (claimBoxes.some(box => claimedWriteBoxes.some(existing => boxesIntersect(existing, box)))) {
             return undefined;
         }
+        claimedWriteBoxes.push(...claimBoxes);
         modifiedBoxes.push(...entry.modifiedBoxes);
         vectorEraseRects.push(...entry.vectorEraseRects);
         highlightEraseSpans.push(...entry.highlightEraseSpans);
         texturedBoxes.push(...entry.texturedBoxes);
         classifications.push(...entry.classifications);
-        entriesToApply.push(entry);
+        entriesToApply.push({entry, writeBoxes});
     }
     if (entriesToApply.length === 0) return undefined;
-    for (const entry of entriesToApply) {
-        for (const box of entry.modifiedBoxes) {
+    for (const {entry, writeBoxes} of entriesToApply) {
+        for (const box of writeBoxes) {
             const byteLen = (box.x1 - box.x0) * 4;
             for (let y = box.y0; y < box.y1; y += 1) {
                 const srcOff = ((y - entry.cropY0) * entry.cropW + (box.x0 - entry.cropX0)) * 4;
@@ -737,12 +773,8 @@ async function resolveProtectedCandidates(
                     const source = sources ? sources[index] : box;
                     if (manga) {
                         hit = mangaMaskBoxIntersects(source, (candidate.maskFont ??= createMangaMaskFontResolver(region as MangaRegion))(source), width, height, protectedBox, currentMaskClamp);
-                    } else if (currentMaskClamp) {
-                        const probe = {...region, sourceBoxes: [source]};
-                        const clampedBoxes = getInpaintDirtyRects([probe], width, height, new Map([[probe, currentMaskClamp]]));
-                        hit = clampedBoxes.some(clamped => boxesIntersect(clamped, protectedBox));
                     } else {
-                        hit = imageMaskBoxIntersects(source, width, height, protectedBox);
+                        hit = imageMaskBoxIntersects(source, width, height, protectedBox, currentMaskClamp);
                     }
                 }
                 if (hit && clampEligible) {
@@ -1148,6 +1180,7 @@ async function finalizeNormalWebRender(input: FinalizeWebRenderInput): Promise<O
             Boolean(neuralInpaint),
             sourcePixels,
             width,
+            height,
         )
         : undefined;
     let repaired: {
@@ -1161,11 +1194,17 @@ async function finalizeNormalWebRender(input: FinalizeWebRenderInput): Promise<O
         repaired = specConsumed;
     } else if (specConsumed && specConsumed.deferredOriginals.size > 0) {
         const deferredBoxes: ImageBox[] = [];
+        const deferredExpandedBoxes: ImageBox[] = [];
         for (const orig of specConsumed.deferredOriginals) {
-            deferredBoxes.push(...speculativePlan!.entries.get(orig)!.texturedBoxes);
+            for (const item of speculativePlan!.entries.get(orig)!.classifications) {
+                deferredBoxes.push(item.box);
+                deferredExpandedBoxes.push(expandRepairedBox(item.box, 0, 0, width, height));
+            }
         }
         const deferredRepairRegions = repairRegions.filter(region =>
-            deferredBoxes.some(box => boxesIntersect(region.bbox, box)),
+            region.preserveSource
+                ? deferredExpandedBoxes.some(box => boxesIntersect(region.bbox, box))
+                : deferredBoxes.some(box => boxesIntersect(region.bbox, box)),
         );
         const tailRepaired = await runUnifiedBackgroundRepair(
             sourcePixels.data,
@@ -1403,14 +1442,25 @@ async function prepareNormalWebTranslatedImage(
             }
         }
 
-        const repairRegions = buildStrokeRepairRegions(
-            selected.map(candidate => ({
-                region: candidate.original,
-                translated: candidate.translated,
-                glyphs: glyphsByRegion.get(candidate.original)!,
-            })),
-            maskClamps,
-        );
+        const selectedOriginals = new Set(selected.map(candidate => candidate.original));
+        const preservedRegions: StrokeRepairRegion[] = lines
+            .filter(line => !selectedOriginals.has(line))
+            .map(line => ({
+                bbox: line.bbox,
+                sourceBoxes: line.sourceBoxes?.length ? line.sourceBoxes : [line.bbox],
+                preserveSource: true,
+            }));
+        const repairRegions = [
+            ...buildStrokeRepairRegions(
+                selected.map(candidate => ({
+                    region: candidate.original,
+                    translated: candidate.translated,
+                    glyphs: glyphsByRegion.get(candidate.original)!,
+                })),
+                maskClamps,
+            ),
+            ...preservedRegions,
+        ];
         const drawSpecialItems = () => {
             if (protection) {
                 for (const candidate of selected) {
@@ -1599,9 +1649,12 @@ export async function translateImageInOffscreen(
             ? lookupCachedImageRecognition(image, sourceLanguage, {profile: 'image', includeMangaNumericConfidence: true})
             : undefined;
         let knownOpaque: boolean | undefined;
+        let knownOcrConfidence: number | undefined;
         if (recognized) {
+            const cachedMeta = lookupCachedOcrMeta(opaqueCacheKey);
             const cachedFlag = (recognized as {isOpaque?: boolean}).isOpaque;
-            knownOpaque = typeof cachedFlag === 'boolean' ? cachedFlag : lookupCachedOpaqueFlag(opaqueCacheKey);
+            knownOpaque = typeof cachedFlag === 'boolean' ? cachedFlag : cachedMeta?.isOpaque;
+            knownOcrConfidence = readRecognizedOcrConfidence(recognized) ?? cachedMeta?.ocrConfidence;
         } else {
             recognized = await mangaOcrRuntime.recognize(
                 image, sourceLanguage, width, height, signal,
@@ -1611,10 +1664,17 @@ export async function translateImageInOffscreen(
             throwIfImageOperationAborted(signal);
             const isOpaqueProp = (recognized as {isOpaque?: boolean}).isOpaque;
             if (typeof isOpaqueProp === 'boolean') knownOpaque = isOpaqueProp;
+            knownOcrConfidence = readRecognizedOcrConfidence(recognized);
             if (useCache) {
                 storeCachedImageRecognition(image, sourceLanguage, recognized, {profile: 'image'});
-                if (knownOpaque !== undefined) storeCachedOpaqueFlag(opaqueCacheKey, knownOpaque);
-                else cachedOpaqueFlags.delete(opaqueCacheKey);
+                if (knownOpaque !== undefined || knownOcrConfidence !== undefined) {
+                    storeCachedOcrMeta(opaqueCacheKey, {
+                        ...(knownOpaque !== undefined ? {isOpaque: knownOpaque} : {}),
+                        ...(knownOcrConfidence !== undefined ? {ocrConfidence: knownOcrConfidence} : {}),
+                    });
+                } else {
+                    cachedOcrMeta.delete(opaqueCacheKey);
+                }
             }
         }
         throwIfImageOperationAborted(signal);
@@ -1635,8 +1695,8 @@ export async function translateImageInOffscreen(
         });
 
         if (eligible.length === 0) {
-            if (manga) return {image, lines: []};
-            if (recognized.length === 0) return {image: '', imageUnchanged: true, lines: []};
+            if (manga) return withOcrConfidence({image, lines: []}, knownOcrConfidence);
+            if (recognized.length === 0) return withOcrConfidence({image: '', imageUnchanged: true, lines: []}, knownOcrConfidence);
             throw new Error('没有识别到图片文字');
         }
 
@@ -1798,13 +1858,13 @@ export async function translateImageInOffscreen(
         reportProgress(requestId, manga ? 'cleaning' : 'rendering');
         const activeFailedLineIndexes = failedLineIndexes.size ? failedLineIndexes : undefined;
         if (manga) {
-            return await prepareMangaTranslatedImage(
+            return withOcrConfidence(await prepareMangaTranslatedImage(
                 source, width, height, lines, translations, signal, requestId,
                 image, placementBounds, targetLanguage, unchangedReason, undefined, activeFailedLineIndexes,
-            );
+            ), knownOcrConfidence);
         }
         if (!webContext) {
-            return {
+            return withOcrConfidence({
                 image: '',
                 imageUnchanged: true,
                 lines: readable.map(line => ({
@@ -1813,12 +1873,12 @@ export async function translateImageInOffscreen(
                     text: line.text.trim() || line.text,
                     backgroundColor: 'transparent',
                 })),
-            };
+            }, knownOcrConfidence);
         }
-        return await prepareNormalWebTranslatedImage(
+        return withOcrConfidence(await prepareNormalWebTranslatedImage(
             width, height, lines, translations, webContext, signal,
             targetLanguage, unchangedReason, options?.preferRenderPlan === true, speculativePlan, activeFailedLineIndexes,
-        );
+        ), knownOcrConfidence);
     } finally {
         releaseSource();
         releaseCapturedCanvas(capturedWeb);
@@ -2247,11 +2307,12 @@ export async function translateAreaInOffscreen(
             context.drawImage(source, crop.left, crop.top, crop.width, crop.height, 0, 0, crop.width, crop.height);
             throwIfImageOperationAborted(signal);
             source.src = '';
-            const encodedPromise = encodeImageCanvas(canvas, signal);
             const recognitionSource = typeof createImageBitmap === 'function'
                 ? await createImageBitmap(canvas)
                 : canvas;
             try {
+                throwIfImageOperationAborted(signal);
+                const encodedPromise = encodeImageCanvas(canvas, signal);
                 const [recognized, encodedImage] = await Promise.all([
                     recognizeImage('', sourceLanguage, signal, {
                         profile: 'area',

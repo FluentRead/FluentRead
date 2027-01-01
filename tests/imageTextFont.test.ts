@@ -93,4 +93,26 @@ describe('image translation canvas font', () => {
         expect(add).not.toHaveBeenCalled();
         expect(vi.getTimerCount()).toBe(0);
     });
+
+    it('swallows a late font load rejection after the timeout deadline without unhandledRejection', async () => {
+        vi.useFakeTimers();
+        const {load, add} = installFontMocks();
+        let fail!: (error: Error) => void;
+        load.mockImplementation(() => new Promise((_resolve, reject) => {fail = reject;}));
+        const unhandled = vi.fn();
+        process.on('unhandledRejection', unhandled);
+        try {
+            const {prepareRareImageFont} = await import('@/src/features/image-translation/rendering/imageTextFont');
+            const pending = prepareRareImageFont();
+            await vi.advanceTimersByTimeAsync(1_200);
+            await pending;
+            fail(new Error('late network error'));
+            await Promise.resolve();
+            await Promise.resolve();
+            expect(unhandled).not.toHaveBeenCalled();
+            expect(add).not.toHaveBeenCalled();
+        } finally {
+            process.off('unhandledRejection', unhandled);
+        }
+    });
 });

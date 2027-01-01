@@ -280,7 +280,9 @@ export async function loadMangaOcrAssets(signal?: AbortSignal, onProgress?: (per
 export async function isMangaInpaintAssetCached(): Promise<boolean> {
     if (typeof caches === 'undefined') return false;
     const cache = await caches.open(MANGA_OCR_CACHE);
-    return Boolean(await cache.match(MANGA_INPAINT_ASSET.url));
+    const hit = await cache.match(MANGA_INPAINT_ASSET.url);
+    if (hit) cancelUnreadResponseBody(hit);
+    return Boolean(hit);
 }
 
 /** 轻量检查可选英文 INT8 识别模型与字典是否同时已落盘缓存；绝不触发网络下载。 */
@@ -291,6 +293,8 @@ export async function hasCachedEnInt8Model(): Promise<boolean> {
         cache.match(V5_EN_INT8_REC_ASSET.url),
         cache.match(V5_EN_DICT_ASSET.url),
     ]);
+    if (rec) cancelUnreadResponseBody(rec);
+    if (dict) cancelUnreadResponseBody(dict);
     return Boolean(rec && dict);
 }
 
@@ -379,6 +383,9 @@ export async function mangaOcrModelStatus(externalDownload?: MangaDownloadState)
         cache.match(MANGA_INPAINT_ASSET.url),
         cache.match(MANGA_TEXT_SEGMENTATION_ASSET.url),
     ]);
+    for (const response of [...responses, enRec, enDict, inpaintHit, segHit]) {
+        if (response) cancelUnreadResponseBody(response);
+    }
     const optionalEnBytes = (enRec ? V5_EN_INT8_REC_ASSET.bytes : 0) + (enDict ? V5_EN_DICT_ASSET.bytes : 0);
     const inpaintingReady = !!inpaintHit;
     const segmentationReady = !!segHit;

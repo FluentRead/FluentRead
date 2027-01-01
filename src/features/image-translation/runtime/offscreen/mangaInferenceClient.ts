@@ -104,6 +104,7 @@ export function createMangaInferenceClient(createWorker: () => Worker, options?:
         return type === 'prepare-ocr' || type === 'recognize' || type === 'dispose-ocr' ? 'ocr' : 'inpaint';
     }
     function schedule<T>(lane: QueueLane, operation: () => Promise<T>, signal?: AbortSignal): Promise<T> {
+        if (signal?.aborted) return Promise.reject(new DOMException('漫画处理已取消', 'AbortError'));
         const run = (): Promise<T> => Promise.resolve().then(operation).finally(() => {
             const hasInpaint = inpaintQueue.length > 0;
             const hasOcr = ocrQueue.length > 0;
@@ -336,6 +337,7 @@ export function createMangaInferenceClient(createWorker: () => Worker, options?:
             };
             // 独占输入每次（含 CPU 重试）由调用方新建并转移；未送达或失败时由此处关闭位图，转移后关闭为空操作。
             const owned=async()=>{
+                if(signal?.aborted)throw new DOMException('漫画处理已取消','AbortError');
                 const next=await materialize!();
                 if(owner!==generation||signal?.aborted){next.bitmap?.close();throw new DOMException('漫画处理已取消','AbortError');}
                 return next;

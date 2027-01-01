@@ -9,7 +9,7 @@
  * 彩底重叠字形：原投影失败后，仅在主导底色与墨色存在方向相反的强通道色差时尝试二维连通。三层字形的对应关系成立且同序时，才把相同序号的完整底色间隙交给模型核对。
  * 模块边界：只读既有RGBA，不运行模型、不创建Canvas、不猜词或改变字符；调用方仍须核对原SDK文本、CTC字符数量、唯一blank-run及空格峰。各路径的底色、墨色或字形对应不明时不提供旁证，不能用作清字蒙版。
  */
-import {getImageRgbContrast, matchesImageSourceInk} from '../core/colorMath';
+import {getImageRgbContrast, matchesImageInkScalar} from '../core/colorMath';
 import {MAX_CONNECTED_RECOGNITION_PIXELS,observeMangaRecognitionConnectedBands} from './mangaRecognitionConnectedBands';
 
 type Band={start:number;end:number};
@@ -85,20 +85,20 @@ export function isMangaRecognitionMidColor(maximum:number,minimum:number):boolea
 }
 
 /** 深色紧裁不借用角点猜底色；调用方预付两遍完整像素扫描，间隙必须另有完整源色空列。 */
-export function observeMangaRecognitionDarkProjection(data:Uint8ClampedArray,width:number,budget:MangaRecognitionInkBudget):MangaRecognitionInkProjection|undefined {
-    return observeTightPaletteProjection(data,width,budget,'dark');
+export function observeMangaRecognitionDarkProjection(data:Uint8ClampedArray,width:number,budget:MangaRecognitionInkBudget,prebuiltColors?:ReadonlyMap<number,number>):MangaRecognitionInkProjection|undefined {
+    return observeTightPaletteProjection(data,width,budget,'dark',prebuiltColors);
 }
 
 /** 浅中性底的饱和彩字也可能触及四边；沿同一实测墨色方向分层，不按单通道亮度筛墨迹。 */
-export function observeMangaRecognitionLightColorProjection(data:Uint8ClampedArray,width:number,budget:MangaRecognitionInkBudget):MangaRecognitionInkProjection|undefined {
-    return observeTightPaletteProjection(data,width,budget,'light-color');
+export function observeMangaRecognitionLightColorProjection(data:Uint8ClampedArray,width:number,budget:MangaRecognitionInkBudget,prebuiltColors?:ReadonlyMap<number,number>):MangaRecognitionInkProjection|undefined {
+    return observeTightPaletteProjection(data,width,budget,'light-color',prebuiltColors);
 }
 
 /** 中对比彩底以二维字形避免列投影合并相邻笔画。必须有严格的颜色与字序证据。 */
 export function observeMangaRecognitionConnectedColorProjection(data:Uint8ClampedArray,width:number,
-    budget:MangaRecognitionInkBudget):MangaRecognitionInkProjection|undefined {
+    budget:MangaRecognitionInkBudget,prebuiltColors?:ReadonlyMap<number,number>):MangaRecognitionInkProjection|undefined {
     if(width*48>MAX_CONNECTED_RECOGNITION_PIXELS)return;
-    return observeTightPaletteProjection(data,width,budget,'connected-color');
+    return observeTightPaletteProjection(data,width,budget,'connected-color',prebuiltColors);
 }
 
 function resolveConnectedColors(strength:Uint8Array,width:number,levels:readonly [number,number,number],
@@ -117,47 +117,73 @@ function resolveConnectedColors(strength:Uint8Array,width:number,levels:readonly
 
 type TightPaletteMode='dark'|'light-color'|'connected-color'|'tinted-gap';
 
-function observeTightPalette(data:Uint8ClampedArray,width:number,budget:MangaRecognitionInkBudget,mode:TightPaletteMode):
-    {background:number[];inkDistance:number}|undefined {
+function observeTightPalette(
+    data:Uint8ClampedArray,
+    width:number,
+    budget:MangaRecognitionInkBudget,
+    mode:TightPaletteMode,
+    prebuiltColors?:ReadonlyMap<number,number>,
+):{background:readonly [number,number,number];inkDistance:number}|undefined {
     if(!Number.isSafeInteger(width)||width<8||width*48>262_144||!(data instanceof Uint8ClampedArray)||data.length!==width*48*4
         ||!Number.isSafeInteger(budget.remaining)||budget.remaining<=0)return;
-    const colors=new Map<number,number>(),rgb=(key:number)=>[key&255,key>>>8&255,key>>>16&255];
-    for(let p=0;p<data.length;p+=4){
-        if(data[p+3]!==255)return;
-        const key=data[p]|data[p+1]<<8|data[p+2]<<16;colors.set(key,(colors.get(key)??0)+1);if(colors.size>4096)return;
+    let colors:ReadonlyMap<number,number>;
+    if(prebuiltColors){
+        colors=prebuiltColors;
+    }else{
+        const map=new Map<number,number>();
+        for(let p=0;p<data.length;p+=4){
+            if(data[p+3]!==255)return;
+            const key=data[p]|data[p+1]<<8|data[p+2]<<16;map.set(key,(map.get(key)??0)+1);if(map.size>4096)return;
+        }
+        colors=map;
     }
     let backgroundKey=0,backgroundCount=0,ambiguous=false;
     const lightColor=mode==='light-color',connectedColor=mode==='connected-color';
     for(const [key,count]of colors){
-        const [red,green,blue]=rgb(key),maximum=Math.max(red,green,blue);
+        const red=key&255,green=(key>>>8)&255,blue=(key>>>16)&255,maximum=Math.max(red,green,blue);
         if(lightColor&&!isMangaRecognitionLightNeutral(maximum,Math.min(red,green,blue)))continue;
         if(mode==='dark'&&maximum>64)continue;
         if(count>backgroundCount){backgroundKey=key;backgroundCount=count;ambiguous=false;}
         else if(count===backgroundCount)ambiguous=true;
     }
     if(ambiguous||backgroundCount<width*48*.2)return;
-    const background=rgb(backgroundKey),distance=(color:readonly number[])=>Math.max(...color.map((value,c)=>Math.abs(value-background[c])));
-    if(connectedColor&&!isMangaRecognitionMidColor(Math.max(...background),Math.min(...background)))return;
-    if(mode==='tinted-gap'&&!isMangaRecognitionLightTint(Math.max(...background),Math.min(...background)))return;
+    const bgR=backgroundKey&255,bgG=(backgroundKey>>>8)&255,bgB=(backgroundKey>>>16)&255;
+    const bgMax=Math.max(bgR,bgG,bgB),bgMin=Math.min(bgR,bgG,bgB);
+    if(connectedColor&&!isMangaRecognitionMidColor(bgMax,bgMin))return;
+    if(mode==='tinted-gap'&&!isMangaRecognitionLightTint(bgMax,bgMin))return;
     let candidate=0,count=0,significantPixels=0;
-    for(const [key,n]of colors){if(distance(rgb(key))<24)continue;significantPixels+=n;if(n>count){candidate=key;count=n;}}
+    for(const [key,n]of colors){
+        const d=Math.max(Math.abs((key&255)-bgR),Math.abs(((key>>>8)&255)-bgG),Math.abs(((key>>>16)&255)-bgB));
+        if(d<24)continue;
+        significantPixels+=n;
+        if(n>count){candidate=key;count=n;}
+    }
     if(count<8)return;
-    const ink=rgb(candidate);let support=0;
-    if(lightColor&&Math.max(...ink)-Math.min(...ink)<24)return;
-    if(mode==='tinted-gap'&&Math.max(...ink)-Math.min(...ink)>=24)return;
-    for(const [key,n]of colors)if(rgb(key).every((value,c)=>Math.abs(value-ink[c])<=1))support+=n;
+    const inkR=candidate&255,inkG=(candidate>>>8)&255,inkB=(candidate>>>16)&255;
+    const inkChroma=Math.max(inkR,inkG,inkB)-Math.min(inkR,inkG,inkB);
+    if(lightColor&&inkChroma<24)return;
+    if(mode==='tinted-gap'&&inkChroma>=24)return;
+    let support=0;
+    for(const [key,n]of colors){
+        if(Math.abs((key&255)-inkR)<=1&&Math.abs(((key>>>8)&255)-inkG)<=1&&Math.abs(((key>>>16)&255)-inkB)<=1)support+=n;
+    }
     if(support<significantPixels*.1)return;
+    const background:[number,number,number]=[bgR,bgG,bgB];
+    const ink:[number,number,number]=[inkR,inkG,inkB];
+    const inkDistance=Math.max(Math.abs(inkR-bgR),Math.abs(inkG-bgG),Math.abs(inkB-bgB));
     if(connectedColor){
-        const deltas=ink.map((value,index)=>value-background[index]);
-        if(distance(ink)<128||Math.max(...deltas)<64||Math.min(...deltas)>-64)return;
+        const dR=inkR-bgR,dG=inkG-bgG,dB=inkB-bgB;
+        if(inkDistance<128||Math.max(dR,dG,dB)<64||Math.min(dR,dG,dB)>-64)return;
     }else if(getImageRgbContrast(ink,background)<3)return;
-    for(const key of colors.keys())if(!matchesImageSourceInk(rgb(key),background,ink))return;
-    return {background,inkDistance:distance(ink)};
+    for(const key of colors.keys()){
+        if(!matchesImageInkScalar(key&255,(key>>>8)&255,(key>>>16)&255,bgR,bgG,bgB,inkR,inkG,inkB))return;
+    }
+    return {background,inkDistance};
 }
 
 function observeTightPaletteProjection(data:Uint8ClampedArray,width:number,budget:MangaRecognitionInkBudget,
-    mode:Exclude<TightPaletteMode,'tinted-gap'>):MangaRecognitionInkProjection|undefined {
-    const palette=observeTightPalette(data,width,budget,mode);
+    mode:Exclude<TightPaletteMode,'tinted-gap'>,prebuiltColors?:ReadonlyMap<number,number>):MangaRecognitionInkProjection|undefined {
+    const palette=observeTightPalette(data,width,budget,mode,prebuiltColors);
     if(!palette)return;
     const {background,inkDistance}=palette;
     const low=new Uint8Array(width),middle=new Uint8Array(width),high=new Uint8Array(width),empty=new Uint8Array(width).fill(1);
@@ -188,8 +214,8 @@ function observeTightPaletteProjection(data:Uint8ClampedArray,width:number,budge
 }
 
 /** 裁框穿过较浅有色底上的灰暗衬线时，只提取明显最宽的完整底色间隙。 */
-export function observeMangaRecognitionClippedTintedGap(data:Uint8ClampedArray,width:number,budget:MangaRecognitionInkBudget):Band|undefined {
-    const palette=observeTightPalette(data,width,budget,'tinted-gap');
+export function observeMangaRecognitionClippedTintedGap(data:Uint8ClampedArray,width:number,budget:MangaRecognitionInkBudget,prebuiltColors?:ReadonlyMap<number,number>):Band|undefined {
+    const palette=observeTightPalette(data,width,budget,'tinted-gap',prebuiltColors);
     if(!palette)return;
     const [red,green,blue]=palette.background;
     const columns=new Uint8Array(width);
@@ -215,31 +241,41 @@ export function observeMangaRecognitionClippedTintedGap(data:Uint8ClampedArray,w
 function observePaletteProjection(data:Uint8ClampedArray,width:number,budget:MangaRecognitionInkBudget,tinted:boolean):MangaRecognitionInkProjection|undefined {
     if(!Number.isSafeInteger(width)||width<8||width*48>262_144||!(data instanceof Uint8ClampedArray)||data.length!==width*48*4
         ||!Number.isSafeInteger(budget.remaining)||budget.remaining<=0)return;
-    const background=[data[0],data[1],data[2]],colors=new Map<number,number>();
-    if(tinted&&(Math.max(...background)<220||Math.max(...background)-Math.min(...background)<=16))return;
+    const bgR=data[0],bgG=data[1],bgB=data[2],background:[number,number,number]=[bgR,bgG,bgB],colors=new Map<number,number>();
+    if(tinted&&(Math.max(bgR,bgG,bgB)<220||Math.max(bgR,bgG,bgB)-Math.min(bgR,bgG,bgB)<=16))return;
     for(let y=0;y<48;y++)for(let x=0;x<width;x++){
         const p=(y*width+x)*4,r=data[p],g=data[p+1],b=data[p+2];
-        if(data[p+3]!==255||((!x||x===width-1||!tinted&&(!y||y===47))&&(r!==background[0]||g!==background[1]||b!==background[2])))return;
+        if(data[p+3]!==255||((!x||x===width-1||!tinted&&(!y||y===47))&&(r!==bgR||g!==bgG||b!==bgB)))return;
         const key=r|g<<8|b<<16;colors.set(key,(colors.get(key)??0)+1);if(colors.size>4096)return;
     }
-    const rgb=(key:number)=>[key&255,key>>>8&255,key>>>16&255];
-    const distance=(color:readonly number[])=>Math.max(...color.map((value,c)=>Math.abs(value-background[c])));
     let count=0,candidate=0,significantPixels=0;
-    for(const [key,n] of colors){if(distance(rgb(key))<24)continue;significantPixels+=n;if(n>count){count=n;candidate=key;}}
+    for(const [key,n] of colors){
+        const d=Math.max(Math.abs((key&255)-bgR),Math.abs(((key>>>8)&255)-bgG),Math.abs(((key>>>16)&255)-bgB));
+        if(d<24)continue;
+        significantPixels+=n;
+        if(n>count){count=n;candidate=key;}
+    }
     if(count<8)return;
-    const ink=rgb(candidate);let support=0;
+    const inkR=candidate&255,inkG=(candidate>>>8)&255,inkB=(candidate>>>16)&255;
+    const ink:[number,number,number]=[inkR,inkG,inkB];
+    let support=0;
     // 原生缩放会把实心墨色分到相邻量化值；只合计一字节邻域，候选仍是实际最多的源色。
-    for(const [key,n] of colors)if(rgb(key).every((value,c)=>Math.abs(value-ink[c])<=1))support+=n;
+    for(const [key,n] of colors){
+        if(Math.abs((key&255)-inkR)<=1&&Math.abs(((key>>>8)&255)-inkG)<=1&&Math.abs(((key>>>16)&255)-inkB)<=1)support+=n;
+    }
     if(support<significantPixels*.1||getImageRgbContrast(ink,background)<3)return;
-    for(const key of colors.keys())if(!matchesImageSourceInk(rgb(key),background,ink))return;
-    const low=new Uint8Array(width),middle=new Uint8Array(width),high=new Uint8Array(width),lowLevel=Math.ceil(distance(ink)/16),middleLevel=Math.ceil(distance(ink)/8),highLevel=Math.ceil(distance(ink)/4);
+    for(const key of colors.keys()){
+        if(!matchesImageInkScalar(key&255,(key>>>8)&255,(key>>>16)&255,bgR,bgG,bgB,inkR,inkG,inkB))return;
+    }
+    const inkDistance=Math.max(Math.abs(inkR-bgR),Math.abs(inkG-bgG),Math.abs(inkB-bgB));
+    const low=new Uint8Array(width),middle=new Uint8Array(width),high=new Uint8Array(width),lowLevel=Math.ceil(inkDistance/16),middleLevel=Math.ceil(inkDistance/8),highLevel=Math.ceil(inkDistance/4);
     for(let y=0;y<48;y++)for(let x=0;x<width;x++){
         const p=(y*width+x)*4;
         if(tinted){
             const value=Math.max(data[p],data[p+1],data[p+2]);
             if(value<=160)low[x]=1;if(value<=120)middle[x]=1;if(value<=80)high[x]=1;
         }else{
-            const d=Math.max(Math.abs(data[p]-background[0]),Math.abs(data[p+1]-background[1]),Math.abs(data[p+2]-background[2]));
+            const d=Math.max(Math.abs(data[p]-bgR),Math.abs(data[p+1]-bgG),Math.abs(data[p+2]-bgB));
             if(d>=lowLevel)low[x]=1;if(d>=middleLevel)middle[x]=1;if(d>=highLevel)high[x]=1;
         }
     }

@@ -117,13 +117,14 @@ export function splitWideRecognitionLine(
         || sourceWidth <= 0 || sourceHeight <= 0 || sourcePixels.length !== sourceWidth * sourceHeight * 4) {
         throw new Error('超宽行切分源像素无效');
     }
+    if (![box.x, box.y, box.width, box.height].every(Number.isFinite)) return [];
     const x0 = Math.max(0, Math.floor(box.x));
     const y0 = Math.max(0, Math.floor(box.y));
     const x1 = Math.min(sourceWidth, Math.ceil(box.x + box.width));
     const y1 = Math.min(sourceHeight, Math.ceil(box.y + box.height));
     const cw = x1 - x0;
     const ch = y1 - y0;
-    if (cw <= 0 || ch <= 0) return [];
+    if (!(cw > 0 && ch > 0)) return [];
 
     const targetHeight = Math.max(1, Math.floor(options.targetHeight ?? WIDE_LINE_TARGET_HEIGHT));
     const maxScaledWidth = Math.max(WIDE_LINE_MIN_SCALED_WIDTH, Math.floor(options.maxScaledWidth ?? WIDE_LINE_MAX_SCALED_WIDTH));

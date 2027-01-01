@@ -1301,4 +1301,70 @@ describe('createHybridCompositor', () => {
         beforePlan.syncPresentation({visible: true, left: 0, top: 0, width: 100, height: 50, clipPath: 'none', opacity: 1});
         beforePlan.destroy();
     });
+
+    it('滚动仅变更 left/top 时跳过命中层重写与冗余样式写入，尺寸/DPR 重绘复用换行缓存', async () => {
+        const img = new MockElement('img', doc);
+        doc.documentElement.appendChild(img);
+        let dpr = 1;
+        const c = createHybridCompositor(img as unknown as HTMLImageElement, {
+            enableHitLayer: true,
+            managedByRuntime: true,
+            getDevicePixelRatio: () => dpr,
+        });
+        await c.updatePlan(makePlan({
+            textBlocks: [{
+                id: 1,
+                text: '这是一段需要自动换行的译文文本',
+                bbox: {x0: 0, y0: 0, x1: 60, y1: 40},
+                align: 'left',
+                fontSize: 16,
+                lineHeight: 20,
+                fontWeight: 400,
+                fontStyle: 'sans',
+                color: '#111111',
+            }],
+        }));
+        c.syncPresentation({
+            visible: true, left: 10, top: 20, width: 200, height: 100,
+            clipPath: 'inset(0px 0px 0px 0px)', opacity: 1, objectFit: 'contain',
+        });
+        const host = c.host as unknown as MockElement;
+        const region = host.shadowRoot!.children[1].children[0].children[1].children[0];
+        let regionWrites = 0;
+        let lastLeft = region.style.left;
+        Object.defineProperty(region.style, 'left', {
+            configurable: true,
+            get: () => lastLeft,
+            set: (v: string) => { regionWrites += 1; lastLeft = v; },
+        });
+
+        // 仅滚动坐标变化：不重写命中层区域样式、不触发重绘
+        const drawsBefore = c.getStats().drawCount;
+        c.syncPresentation({
+            visible: true, left: 10, top: 80, width: 200, height: 100,
+            clipPath: 'inset(0px 0px 0px 0px)', opacity: 1, objectFit: 'contain',
+        });
+        expect(regionWrites).toBe(0);
+        expect(c.getStats().drawCount).toBe(drawsBefore);
+        expect(host.style.top).toBe('80px');
+
+        // 改变 objectFit 时重新定位命中层并触发重绘
+        c.syncPresentation({
+            visible: true, left: 10, top: 80, width: 200, height: 100,
+            clipPath: 'inset(0px 0px 0px 0px)', opacity: 1, objectFit: 'cover',
+        });
+        expect(regionWrites).toBe(1);
+        expect(c.getStats().drawCount).toBe(drawsBefore + 1);
+
+        // DPR 变化触发重绘时复用已缓存的换行结果（不再调用 measureText）
+        const measureSpy = vi.spyOn(c.canvas.getContext('2d')!, 'measureText');
+        dpr = 2;
+        c.syncPresentation({
+            visible: true, left: 10, top: 80, width: 200, height: 100,
+            clipPath: 'inset(0px 0px 0px 0px)', opacity: 1, objectFit: 'cover',
+        });
+        expect(c.getStats().drawCount).toBe(drawsBefore + 2);
+        expect(measureSpy).not.toHaveBeenCalled();
+        c.destroy();
+    });
 });

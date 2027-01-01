@@ -9,6 +9,7 @@ import {config, subscribeConfig} from '@/src/services/config/store';
 import {normalizeUiLanguage, translateLegacyText} from '@/src/core/i18n';
 import {renderWithUiLanguageBundle} from '@/src/platform/i18n/uiLanguageBundles';
 import {translateImageInExtension} from '@/src/features/image-translation/runtime/content/client';
+import {getPageSourceTitle} from '@/src/features/full-page-translation/public';
 import type {ImageViewport} from '@/src/shared/image/types';
 import {resolveImagePresentation, resolveMangaPresentationBounds, presentationMatchesSource, type ImagePresentation} from './presentation';
 import {isOpenImageViewer, samePreviewImage, samePreviewResource} from './imagePreview';
@@ -27,6 +28,7 @@ import {
     cancelPointerMoveFrame,
     clearHoverTimer,
     clearPointerRevealTimer,
+    CLIPPING_OVERFLOW_VALUES,
     configurationIdentity,
     IMAGE_BITMAP_CSS,
     IMAGE_TRANSLATION_OVERLAY,
@@ -46,6 +48,7 @@ import {
     sourceIdentity,
     syncImageOverlayTranslatedAttribute,
     translatedImageMessage,
+    withConfigurationIdentityFrame,
     type ImageTranslationState,
 } from './runtimeState';
 import {getImageData, readAuthorizedImage, readPageImageInCors} from './runtimeImageData';
@@ -228,7 +231,7 @@ function invalidateSource(state: ImageTranslationState): void {
     state.abortController = null;
     state.waitingForImage = false;
     restoreOriginalImage(state);
-    if (!state.sourceStyleLease) setPresentation(state, resolveImagePresentation(state.image));
+    setPresentation(state, resolveImagePresentation(state.image));
     releaseSurface(state);
     state.lines = [];
     state.resultIdentity = null;
@@ -236,6 +239,9 @@ function invalidateSource(state: ImageTranslationState): void {
     state.mangaOriginalShown = false;
     state.mangaQueuedRetry = false;
     state.peekingOriginal = false;
+    state.localFailure = undefined;
+    state.errorDetails = undefined;
+    state.retryPrimary = undefined;
     state.controls.setLines([]);
     setButtonState(state, 'idle', '翻译图片');
     scheduleIdleStateRemoval(state);
@@ -302,10 +308,7 @@ function createStateControls(image: HTMLImageElement) {
             if (state.manga && state.phase === 'translated' && (state.translatedImage || compositor)) {
                 state.mangaOriginalShown = !state.mangaOriginalShown;
                 compositor?.showOriginal(state.mangaOriginalShown);
-                const message = compositor && !state.layoutFallback && !state.lines.some((line) => line.renderSkipped)
-                    ? '已翻译 · 点击恢复原图'
-                    : translatedImageMessage(state);
-                setButtonState(state, 'translated', message);
+                setButtonState(state, 'translated', translatedImageMessage(state, Boolean(state.translatedImage || compositor)));
                 updateOverlayPosition(state);
                 return;
             }
@@ -549,9 +552,10 @@ function createMangaReadingBridge() {
             }
             const image = source.surface as HTMLImageElement, state = runtimeStore.states.get(image);
             if ((!state || !state.manga) && !waiting) return false;
+            const currentSource = sourceIdentity(image);
             if (!image.isConnected || !imageTranslationAllowed(true)
-                || source.identity !== `${sourceIdentity(image)}:${configurationIdentity(true)}:${imageLoadTracker.revision(image)}`
-                || (state?.manga && (state.sourceIdentity !== sourceIdentity(image) || !presentationMatchesSource(image, state.presentation)))) return false;
+                || source.identity !== `${currentSource}:${configurationIdentity(true)}:${imageLoadTracker.revision(image)}`
+                || (state?.manga && (state.sourceIdentity !== currentSource || !presentationMatchesSource(image, state.presentation)))) return false;
             const presentation = state?.manga ? state.presentation : resolveImagePresentation(image);
             const surface = presentation.element;
             if (!surface.isConnected || typeof document.elementsFromPoint !== 'function') return false;
@@ -563,7 +567,7 @@ function createMangaReadingBridge() {
                 if (style.display === 'none' || style.visibility === 'hidden' || style.visibility === 'collapse' || opacity === '0') return false;
                 if (item === document.documentElement || item === document.scrollingElement) continue;
                 if (item !== surface) {
-                    const x = /^(hidden|clip|auto|scroll)$/.test(style.overflowX), y = /^(hidden|clip|auto|scroll)$/.test(style.overflowY);
+                    const x = CLIPPING_OVERFLOW_VALUES.has(style.overflowX), y = CLIPPING_OVERFLOW_VALUES.has(style.overflowY);
                     if (x || y) {
                         const clip = item.getBoundingClientRect();
                         if (x) {left = Math.max(left, clip.left); right = Math.min(right, clip.right);}
@@ -575,7 +579,6 @@ function createMangaReadingBridge() {
                 && resolveMangaPresentationBounds(surface, {left, top, right, bottom}, runtimeStore.imageOverlayHost, image, runtimeStore.mangaReadingOverlay?.host, (state ? getOverlayHybridCompositor(state)?.host : null) ?? null) !== null;
         },
         load: async (source: MangaReadingSource<HTMLElement | MangaImageSegment>, signal: AbortSignal): Promise<MangaReadingResult> => {
-            if (signal.aborted) return {status: 'cancelled'};
             if (source.kind !== 'image') return getSurfaceController(source.kind)?.readLines(source.surface as never, signal) ?? {status: 'unavailable'};
             const state = runtimeStore.states.get(source.surface as HTMLImageElement);
             if (!state || !state.manga) return {status: 'unavailable'};
@@ -593,7 +596,7 @@ function mountMangaSubsystems(readingSnapshots: ReturnType<typeof createMangaRea
     const translateSnapshot = (image: string, signal: AbortSignal, mangaViewport?: ImageViewport) => {
         const identity = configurationIdentity(true);
         const sourceLanguage = mangaSourceLanguage();
-        return translateImageInExtension(image, sourceLanguage, document.title, {
+        return translateImageInExtension(image, sourceLanguage, getPageSourceTitle(), {
             manga: true, signal, timeoutMs: 300_000,
             ...(mangaViewport !== undefined ? {mangaViewport} : {}),
             onProgress: (stage, progress) => {
@@ -647,6 +650,7 @@ function mountMangaSubsystems(readingSnapshots: ReturnType<typeof createMangaRea
         reuse: reuseMangaImage,
         hasWarmable: () => (runtimeStore.lightCache.stats().pages > 0 && config.useCache) || runtimeStore.warming.size > 0,
         warm: prepareMangaCachedImages,
+        withIdentityFrame: withConfigurationIdentityFrame,
         resetCache: clearMangaCache,
         restore: restoreMangaImage,
         release: (image) => {const state = runtimeStore.states.get(image); if (state) removeState(state);},

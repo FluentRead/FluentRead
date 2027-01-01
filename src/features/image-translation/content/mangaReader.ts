@@ -145,14 +145,24 @@ function refreshMangaReader(
         return rect;
     };
     const {images, lazyImages} = filterSiteImages(rawImages, site, rectOf);
-    const {canvasIdentities, canvases, backgroundIdentities, backgrounds} = collectSurfaceIdentities(state, ports);
-    const current = new Set<HTMLElement>([...images, ...canvases.map((page) => page.canvas), ...backgrounds.map((page) => page.element)]);
-    syncObservedElements(state, current, lazyImages);
+    const collectAll = () => {
+        const surfaceIdentities = collectSurfaceIdentities(state, ports);
+        const current = new Set<HTMLElement>([...images, ...surfaceIdentities.canvases.map((page) => page.canvas), ...surfaceIdentities.backgrounds.map((page) => page.element)]);
+        syncObservedElements(state, current, lazyImages);
 
-    const inViewport = createViewportChecker(rectOf);
-    state.areaFallback = detectAreaFallback(site, available, images.length > 0 || canvases.length > 0 || backgrounds.length > 0, rectOf, inViewport);
-    const segmentIdentities = new Map<MangaImageSegment, string | null>();
-    const candidates = buildAllMangaCandidates(ports, images, canvases, backgrounds, rectOf, inViewport, segmentIdentities);
+        const inViewport = createViewportChecker(rectOf);
+        state.areaFallback = detectAreaFallback(site, available, images.length > 0 || surfaceIdentities.canvases.length > 0 || surfaceIdentities.backgrounds.length > 0, rectOf, inViewport);
+        const segmentIdentities = new Map<MangaImageSegment, string | null>();
+        const candidates = buildAllMangaCandidates(ports, images, surfaceIdentities.canvases, surfaceIdentities.backgrounds, rectOf, inViewport, segmentIdentities);
+        return {surfaceIdentities, current, inViewport, segmentIdentities, candidates};
+    };
+    const {
+        surfaceIdentities: {canvasIdentities, backgroundIdentities},
+        current,
+        inViewport,
+        segmentIdentities,
+        candidates,
+    } = ports.withIdentityFrame ? ports.withIdentityFrame(collectAll) : collectAll();
     state.candidateCount = candidates.length;
     // 原生 IO 会通知普通图片进出视口；分段在同一张长图内移动、画布和自定义选择器仍逐帧更新。
     state.needsScrollLayout = !state.intersection || site?.custom === true || !!site?.generic || candidates.some((page) => !isImage(page.image));

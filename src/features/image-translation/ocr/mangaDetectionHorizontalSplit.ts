@@ -54,6 +54,19 @@ interface ChevronTrimResult {
 
 type Rgb = readonly [number, number, number];
 
+const HIST_R = new Uint32Array(256);
+const HIST_G = new Uint32Array(256);
+const HIST_B = new Uint32Array(256);
+
+function histogramMedian(hist: Uint32Array, target: number): number {
+    let acc = 0;
+    for (let i = 0; i < 255; i++) {
+        acc += hist[i];
+        if (acc > target) return i;
+    }
+    return 255;
+}
+
 function medianChannel(values: number[]): number {
     values.sort((a, b) => a - b);
     return values[values.length >> 1];
@@ -79,36 +92,41 @@ function hasPeak(colMax: Float32Array, start: number, end: number): boolean {
 }
 
 function columnMedianRgb(pixels: HorizontalSplitPixels, px: number, py0: number, py1: number): Rgb {
-    const rs: number[] = [];
-    const gs: number[] = [];
-    const bs: number[] = [];
+    HIST_R.fill(0);
+    HIST_G.fill(0);
+    HIST_B.fill(0);
     const {data, width} = pixels;
     for (let py = py0; py < py1; py++) {
         const offset = (py * width + px) * 4;
-        rs.push(data[offset]);
-        gs.push(data[offset + 1]);
-        bs.push(data[offset + 2]);
+        HIST_R[data[offset]]++;
+        HIST_G[data[offset + 1]]++;
+        HIST_B[data[offset + 2]]++;
     }
-    return [medianChannel(rs), medianChannel(gs), medianChannel(bs)];
+    const target = (py1 - py0) >> 1;
+    return [histogramMedian(HIST_R, target), histogramMedian(HIST_G, target), histogramMedian(HIST_B, target)];
 }
 
 function regionBackgroundRgb(pixels: HorizontalSplitPixels, pxStart: number, pxEnd: number, py0: number, py1: number): Rgb {
-    const rs: number[] = [];
-    const gs: number[] = [];
-    const bs: number[] = [];
+    HIST_R.fill(0);
+    HIST_G.fill(0);
+    HIST_B.fill(0);
     const {data, width, height} = pixels;
+    let count = 0;
     // 优先采样字框上下边缘与框外 1-2px 条带，避免侧翼列中的正文笔画淹没真实底色中位数。
     const rows = [py0 - 2, py0 - 1, py0, py1 - 1, py1, py1 + 1];
     for (const py of rows) {
         if (py < 0 || py >= height) continue;
+        const rowBase = py * width;
         for (let px = pxStart; px < pxEnd; px++) {
-            const offset = (py * width + px) * 4;
-            rs.push(data[offset]);
-            gs.push(data[offset + 1]);
-            bs.push(data[offset + 2]);
+            const offset = (rowBase + px) * 4;
+            HIST_R[data[offset]]++;
+            HIST_G[data[offset + 1]]++;
+            HIST_B[data[offset + 2]]++;
+            count++;
         }
     }
-    return [medianChannel(rs), medianChannel(gs), medianChannel(bs)];
+    const target = count >> 1;
+    return [histogramMedian(HIST_R, target), histogramMedian(HIST_G, target), histogramMedian(HIST_B, target)];
 }
 
 function isVerticalBorderColumn(
@@ -263,18 +281,22 @@ function trimLeadingChevron(
     if (pw < 8 || ph < 4) return;
 
     const {data, width} = pixels;
-    const rs: number[] = [];
-    const gs: number[] = [];
-    const bs: number[] = [];
+    HIST_R.fill(0);
+    HIST_G.fill(0);
+    HIST_B.fill(0);
+    const topRow = py0 * width;
+    const bottomRow = (py1 - 1) * width;
     for (let cx = 0; cx < pw; cx++) {
-        for (const py of [py0, py1 - 1]) {
-            const offset = (py * width + px0 + cx) * 4;
-            rs.push(data[offset]);
-            gs.push(data[offset + 1]);
-            bs.push(data[offset + 2]);
-        }
+        const oTop = (topRow + px0 + cx) * 4;
+        const oBot = (bottomRow + px0 + cx) * 4;
+        HIST_R[data[oTop]]++;
+        HIST_G[data[oTop + 1]]++;
+        HIST_B[data[oTop + 2]]++;
+        HIST_R[data[oBot]]++;
+        HIST_G[data[oBot + 1]]++;
+        HIST_B[data[oBot + 2]]++;
     }
-    const bg: Rgb = [medianChannel(rs), medianChannel(gs), medianChannel(bs)];
+    const bg: Rgb = [histogramMedian(HIST_R, pw), histogramMedian(HIST_G, pw), histogramMedian(HIST_B, pw)];
 
     const colHasInk = new Uint8Array(pw);
     const colMinY = new Int32Array(pw);
@@ -502,6 +524,32 @@ function mergeRunCluster(runs: readonly InkRun[], startIdx: number, direction: 1
     return {run: {start, end, minY, maxY, total, chromatic, sumR, sumG, sumB}, endIdx: idx};
 }
 
+interface CachedPartAnalysis {
+    readonly proj: NonNullable<ReturnType<typeof projectPartPixels>>;
+    readonly bg: Rgb;
+    readonly runs: InkRun[];
+}
+
+function inspectBoxEdgesAndChromaFromRuns(
+    runs: readonly InkRun[],
+    pw: number,
+    minGap: number,
+): {leftClear: boolean; rightClear: boolean; bodyIsChromatic: boolean} {
+    let total = 0, sumR = 0, sumG = 0, sumB = 0;
+    for (let i = 0; i < runs.length; i++) {
+        const run = runs[i];
+        total += run.total;
+        sumR += run.sumR;
+        sumG += run.sumG;
+        sumB += run.sumB;
+    }
+    return {
+        leftClear: runs.length === 0 || runs[0].start >= minGap,
+        rightClear: runs.length === 0 || runs[runs.length - 1].end <= pw - minGap,
+        bodyIsChromatic: total >= 12 && meanRunChroma(sumR, sumG, sumB, total) >= 36,
+    };
+}
+
 function inspectBoxEdgesAndChroma(
     pixels: HorizontalSplitPixels,
     px0: number,
@@ -551,23 +599,35 @@ function isAdjacentUiChromeRun(run: InkRun, ph: number, bodyIsChromatic: boolean
 function clampPaddingToAdjacentUiChrome(
     part: HorizontalSplitPart,
     pixels: HorizontalSplitPixels,
+    cached?: CachedPartAnalysis,
 ): HorizontalSplitPart {
     const partBox = part.bbox;
-    const offsetX = pixels.offsetX ?? 0;
-    const offsetY = pixels.offsetY ?? 0;
-    const scale = pixels.scale ?? 1;
-    const px0 = clampInt(offsetX + Math.round(partBox.x0 * scale), 0, pixels.width - 1);
-    const px1 = clampInt(offsetX + Math.round(partBox.x1 * scale), px0 + 1, pixels.width);
-    const py0 = clampInt(offsetY + Math.round(partBox.y0 * scale), 0, pixels.height - 1);
-    const py1 = clampInt(offsetY + Math.round(partBox.y1 * scale), py0 + 1, pixels.height);
-    const ph = py1 - py0;
-    if (ph < 6 || px1 - px0 < 6) return part;
-
-    const bg = regionBackgroundRgb(pixels, px0, px1, py0, py1);
+    let offsetX: number, scale: number, px0: number, px1: number, py0: number, py1: number, ph: number;
+    let bg: Rgb;
+    let edgesAndChroma: {leftClear: boolean; rightClear: boolean; bodyIsChromatic: boolean};
+    if (cached) {
+        ({offsetX, scale, px0, px1, py0, py1, ph} = cached.proj);
+        bg = cached.bg;
+        const minGap = Math.max(2, Math.round(ph * 0.14));
+        edgesAndChroma = inspectBoxEdgesAndChromaFromRuns(cached.runs, cached.proj.pw, minGap);
+    } else {
+        offsetX = pixels.offsetX ?? 0;
+        const offsetY = pixels.offsetY ?? 0;
+        scale = pixels.scale ?? 1;
+        px0 = clampInt(offsetX + Math.round(partBox.x0 * scale), 0, pixels.width - 1);
+        px1 = clampInt(offsetX + Math.round(partBox.x1 * scale), px0 + 1, pixels.width);
+        py0 = clampInt(offsetY + Math.round(partBox.y0 * scale), 0, pixels.height - 1);
+        py1 = clampInt(offsetY + Math.round(partBox.y1 * scale), py0 + 1, pixels.height);
+        ph = py1 - py0;
+        if (ph < 6 || px1 - px0 < 6) return part;
+        bg = regionBackgroundRgb(pixels, px0, px1, py0, py1);
+        const minGap = Math.max(2, Math.round(ph * 0.14));
+        edgesAndChroma = inspectBoxEdgesAndChroma(pixels, px0, px1, py0, py1, bg, minGap);
+    }
     const minGap = Math.max(2, Math.round(ph * 0.14));
     const maxInternalGap = Math.max(3, Math.round(ph * 0.16));
     const maxIconW = Math.round(ph * 1.8);
-    const {leftClear, rightClear, bodyIsChromatic} = inspectBoxEdgesAndChroma(pixels, px0, px1, py0, py1, bg, minGap);
+    const {leftClear, rightClear, bodyIsChromatic} = edgesAndChroma;
     let hardLeft = part.hardBounds?.left;
     let hardRight = part.hardBounds?.right;
 
@@ -629,14 +689,11 @@ function trimLeadingUiChrome(
     box: DetectionBBox,
     colMax: Float32Array,
     pixels: HorizontalSplitPixels,
+    cached: CachedPartAnalysis,
 ): HorizontalSplitPart {
     const partBox = part.bbox;
-    const proj = projectPartPixels(partBox, pixels);
-    if (!proj) return part;
-    const {h, offsetX, scale, px0, px1, py0, py1, pw, ph} = proj;
-
-    const bg = regionBackgroundRgb(pixels, px0, px1, py0, py1);
-    const runs = extractHorizontalInkRuns(pixels, px0, py0, pw, ph, bg);
+    const {h, offsetX, scale, px0, ph} = cached.proj;
+    const runs = cached.runs;
     if (runs.length >= 2) {
         const first = runs[0];
         const second = runs[1];
@@ -712,15 +769,11 @@ function trimTrailingUiChrome(
     part: HorizontalSplitPart,
     box: DetectionBBox,
     colMax: Float32Array,
-    pixels: HorizontalSplitPixels,
+    cached: CachedPartAnalysis,
 ): HorizontalSplitPart {
     const partBox = part.bbox;
-    const proj = projectPartPixels(partBox, pixels);
-    if (!proj) return part;
-    const {w, h, offsetX, scale, px0, px1, py0, py1, pw, ph} = proj;
-
-    const bg = regionBackgroundRgb(pixels, px0, px1, py0, py1);
-    const runs = extractHorizontalInkRuns(pixels, px0, py0, pw, ph, bg);
+    const {w, h, offsetX, scale, px0, pw, ph} = cached.proj;
+    const runs = cached.runs;
     if (runs.length < 2) return part;
 
     // 1. 高饱和彩色认证徽章及附带徽章（原有逻辑保持不变）。
@@ -844,11 +897,22 @@ export function splitHorizontalDetectionBoxWithBounds(box: DetectionBBox, contex
         dx = Math.max(dx, segStart);
     }
 
+    const analyzePart = (partBox: DetectionBBox, validPix: HorizontalSplitPixels): CachedPartAnalysis | undefined => {
+        const proj = projectPartPixels(partBox, validPix);
+        if (!proj) return;
+        const bg = regionBackgroundRgb(validPix, proj.px0, proj.px1, proj.py0, proj.py1);
+        const runs = extractHorizontalInkRuns(validPix, proj.px0, proj.py0, proj.pw, proj.ph, bg);
+        return {proj, bg, runs};
+    };
+
     const finalize = (part: HorizontalSplitPart): HorizontalSplitPart => {
         if (!pixels) return part;
-        const afterLead = trimLeadingUiChrome(part, box, colMax, pixels);
-        const afterTrail = trimTrailingUiChrome(afterLead, box, colMax, pixels);
-        return clampPaddingToAdjacentUiChrome(afterTrail, pixels);
+        let cached = analyzePart(part.bbox, pixels);
+        const afterLead = cached ? trimLeadingUiChrome(part, box, colMax, pixels, cached) : part;
+        if (afterLead.bbox !== part.bbox) cached = analyzePart(afterLead.bbox, pixels);
+        const afterTrail = cached ? trimTrailingUiChrome(afterLead, box, colMax, cached) : afterLead;
+        if (afterTrail.bbox !== afterLead.bbox) cached = undefined;
+        return clampPaddingToAdjacentUiChrome(afterTrail, pixels, cached);
     };
 
     if (!parts.length) {

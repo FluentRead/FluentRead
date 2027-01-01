@@ -72,13 +72,21 @@ export function canUseImageReferrer(api?: RulesPort): boolean {
     return typeof getRulesPort(api)?.updateSessionRules === 'function';
 }
 
+function createReferrerAbortError(): Error {
+    const error = new Error('图片读取已取消');
+    error.name = 'AbortError';
+    return error;
+}
+
 function withSessionImageReferrer<T>(
     source: string,
     referrer: string | null,
     operation: () => Promise<T>,
     api?: RulesPort,
     extensionId?: string,
+    signal?: AbortSignal,
 ): Promise<T> {
+    if (signal?.aborted) return Promise.reject(createReferrerAbortError());
     if (!referrer) return operation();
     const port = getRulesPort(api);
     if (typeof port?.updateSessionRules !== 'function') return operation();
@@ -95,43 +103,51 @@ function withSessionImageReferrer<T>(
         },
     };
     const result = tail.then(async () => {
+        if (signal?.aborted) throw createReferrerAbortError();
         await port.updateSessionRules({removeRuleIds: [RULE_ID], addRules: [rule]});
-        try {return await operation();}
-        finally {await port.updateSessionRules({removeRuleIds: [RULE_ID]});}
+        try {
+            if (signal?.aborted) throw createReferrerAbortError();
+            return await operation();
+        } finally {
+            await port.updateSessionRules({removeRuleIds: [RULE_ID]}).catch(() => undefined);
+        }
     });
     tail = result.then(() => undefined, () => undefined);
     return result;
 }
 
 export function withPixivImageReferrer<T>(source: string, documentUrl: string | undefined, operation: () => Promise<T>,
-    api?: RulesPort, extensionId?: string): Promise<T> {
+    api?: RulesPort, extensionId?: string, signal?: AbortSignal): Promise<T> {
     return withSessionImageReferrer(
         source,
         isPixivImageReferrerEligible(source, documentUrl) ? 'https://www.pixiv.net/' : null,
         operation,
         api,
         extensionId,
+        signal,
     );
 }
 
 export function withImageReferrer<T>(source: string, documentUrl: string | undefined, operation: () => Promise<T>,
-    api?: RulesPort, extensionId?: string): Promise<T> {
+    api?: RulesPort, extensionId?: string, signal?: AbortSignal): Promise<T> {
     return withSessionImageReferrer(
         source,
         resolveImageReferrer(source, documentUrl),
         operation,
         api,
         extensionId,
+        signal,
     );
 }
 
 export function withFallbackImageReferrer<T>(source: string, documentUrl: string | undefined, operation: () => Promise<T>,
-    api?: RulesPort, extensionId?: string): Promise<T> {
+    api?: RulesPort, extensionId?: string, signal?: AbortSignal): Promise<T> {
     return withSessionImageReferrer(
         source,
         resolveFallbackImageReferrer(source, documentUrl),
         operation,
         api,
         extensionId,
+        signal,
     );
 }

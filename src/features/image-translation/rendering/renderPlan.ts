@@ -30,7 +30,7 @@ import {
 } from './harmonization';
 import {encodeDirtyRectPatchPng, type ImageIoPorts, type ImageSourceLike} from './imageIo';
 import {drawRenderTextBlocks} from './textBlockDraw';
-import {computeTextBlockLayout, createTokenRefMeasureCache, normalizeCjkLatinOpticalSpacing, type MeasureTelemetry} from './typography';
+import {computeTextBlockLayout, createTokenRefMeasureCache, normalizeCjkLatinOpticalSpacing, type MeasureTelemetry, type TokenRefMeasureCache} from './typography';
 import {MIN_LEGIBLE_FONT_SIZE} from './typographyCore';
 
 const PATCH_ENCODE_CONCURRENCY = 4;
@@ -297,42 +297,53 @@ function expandBodySingleLineVerticalBox(
     return y0 === base.y0 && y1 === base.y1 ? base : {x0: base.x0, y0, x1: base.x1, y1};
 }
 
+interface ArticleColumnContext {
+    readonly paragraphObstacles: readonly {readonly id: number; readonly box: ImageBox}[];
+    readonly extraObstacles: readonly ImageBox[];
+    readonly firstBodyY: number;
+}
+
 /** 将文章正文段落左边缘对齐到规范阅读列左界，并允许行内续写段向右安全延伸至列右界。 */
 function alignArticleColumnBox(
     base: ImageBox,
     paragraph: LayoutParagraph,
     layout: PageLayoutIR,
-    highlightErases: readonly HighlightEraseSpan[],
-    texturedBoxes: readonly ImageBox[],
+    articleContext: ArticleColumnContext | undefined,
 ): ImageBox {
     const article = layout.articleLayout;
-    if (!article?.isArticle) return base;
+    if (!article?.isArticle || !articleContext) return base;
     let {x0, x1} = base;
-    const obstacles: ImageBox[] = [
-        ...layout.paragraphs.filter(p => p.id !== paragraph.id).map(paragraphObstacleBox),
-        ...highlightErases.map(span => ({x0: span.x, y0: span.y, x1: span.x + span.width, y1: span.y + span.height})),
-        ...texturedBoxes,
-    ];
-    const bodyParagraphs = layout.paragraphs.filter(p => p.semanticRole === 'body');
-    const firstBodyY = bodyParagraphs.length > 0
-        ? Math.min(...bodyParagraphs.map(p => p.bbox.y0))
-        : Infinity;
+    const {paragraphObstacles, extraObstacles, firstBodyY} = articleContext;
     if (paragraph.semanticRole === 'body' && !paragraph.hasLeftInlineSibling && Math.abs(x0 - article.columnLeftX) <= 6) {
         const targetX0 = Math.max(0, article.columnLeftX);
-        const blocked = targetX0 < x0 && obstacles.some(obs =>
-            obs.y1 > base.y0 && obs.y0 < base.y1 && obs.x1 > targetX0 - 2 && obs.x0 < x0,
+        const isBlockedBy = (obs: ImageBox): boolean =>
+            obs.y1 > base.y0 && obs.y0 < base.y1 && obs.x1 > targetX0 - 2 && obs.x0 < x0;
+        const blocked = targetX0 < x0 && (
+            paragraphObstacles.some(obs => obs.id !== paragraph.id && isBlockedBy(obs.box))
+            || extraObstacles.some(isBlockedBy)
         );
         if (!blocked) x0 = targetX0;
     } else if (paragraph.semanticRole === 'inline-continuation' && base.y0 >= firstBodyY && x1 < article.columnRightX) {
         let safeX1 = Math.min(layout.width, article.columnRightX);
-        for (const obs of obstacles) {
+        const clampRight = (obs: ImageBox): void => {
             if (obs.y1 > base.y0 && obs.y0 < base.y1 && obs.x0 >= x1) {
                 safeX1 = Math.min(safeX1, Math.max(x1, obs.x0 - 2));
             }
+        };
+        for (const obs of paragraphObstacles) {
+            if (obs.id !== paragraph.id) clampRight(obs.box);
         }
+        for (const obs of extraObstacles) clampRight(obs);
         x1 = safeX1;
     }
     return x0 === base.x0 && x1 === base.x1 ? base : {x0, y0: base.y0, x1, y1: base.y1};
+}
+
+function isLightCssColor(color: string): boolean {
+    if (color === '#ffffff') return true;
+    const match = /^rgb\((\d+),(\d+),(\d+)\)$/u.exec(color);
+    if (!match) return false;
+    return getRgbRelativeLuminance([Number(match[1]), Number(match[2]), Number(match[3])]) > 0.45;
 }
 
 /** 将 PageLayoutIR、修补分类和译文编译为可序列化的混合渲染计划。 */
@@ -358,6 +369,21 @@ export async function buildImageRenderPlan(
     }> = [];
     const candidates: HarmonizationCandidate[] = [];
 
+    const articleContext: ArticleColumnContext | undefined = layout.articleLayout?.isArticle
+        ? (() => {
+            let firstBodyY = Infinity;
+            const paragraphObstacles = layout.paragraphs.map(p => {
+                if (p.semanticRole === 'body' && p.bbox.y0 < firstBodyY) firstBodyY = p.bbox.y0;
+                return {id: p.id, box: paragraphObstacleBox(p)};
+            });
+            const extraObstacles: ImageBox[] = [
+                ...highlightErases.map(span => ({x0: span.x, y0: span.y, x1: span.x + span.width, y1: span.y + span.height})),
+                ...texturedBoxes,
+            ];
+            return {paragraphObstacles, extraObstacles, firstBodyY};
+        })()
+        : undefined;
+
     for (let index = 0; index < layout.paragraphs.length; index += 1) {
         const paragraph = layout.paragraphs[index];
         if (paragraph.preserveSource || paragraph.isLogoOrIcon) continue;
@@ -376,7 +402,7 @@ export async function buildImageRenderPlan(
             : expandAllCapsVerticalBox(paragraph, layout.paragraphs, layout.height, backgroundKind, rowCount);
         const columnBox = isBadge
             ? baseBox
-            : alignArticleColumnBox(baseBox, paragraph, layout, highlightErases, texturedBoxes);
+            : alignArticleColumnBox(baseBox, paragraph, layout, articleContext);
         const articleBodyPitch = layout.articleLayout?.isArticle ? layout.articleLayout.bodyBaselinePitch : 0;
         const estimatedBase = isArticleBodyRole && rowCount === 1 && paragraph.baselinePitch <= 0 && articleBodyPitch > 0
             ? Math.max(MIN_LEGIBLE_FONT_SIZE, articleBodyPitch / 1.24)
@@ -433,6 +459,7 @@ export async function buildImageRenderPlan(
     }
 
     const laidOutEntries: LaidOutEntry[] = [];
+    const pageMeasureCaches = new Map<string, TokenRefMeasureCache>();
     for (const entry of activeEntries) {
         const {paragraph, effectiveBox, translated, backgroundKind, isBodyText, rowCount} = entry;
         const align: LayoutParagraph['align'] = paragraph.isBadgeContainer ? 'center' : paragraph.align;
@@ -455,7 +482,12 @@ export async function buildImageRenderPlan(
         let lines: readonly string[] | undefined;
 
         let renderBox = effectiveBox;
-        const measureCache = createTokenRefMeasureCache();
+        const cacheKey = `${fontWeight}\0${fontFamily}`;
+        let measureCache = pageMeasureCaches.get(cacheKey);
+        if (!measureCache) {
+            measureCache = createTokenRefMeasureCache();
+            pageMeasureCaches.set(cacheKey, measureCache);
+        }
         if (measureCtx) {
             let laidOut = computeTextBlockLayout(measureCtx, {
                 text: translated,
@@ -586,9 +618,7 @@ export async function buildImageRenderPlan(
             backgroundRgb: paragraph.primaryBg,
             secondaryBackgroundRgb: paragraph.secondaryBg,
         });
-        const isLightText = color === '#ffffff'
-            || (color === formatRgbColor(effectiveInk) && getRgbRelativeLuminance(effectiveInk) > 0.45);
-        const strokeColor = drawStroke ? (isLightText ? '#111827' : '#ffffff') : undefined;
+        const strokeColor = drawStroke ? (isLightCssColor(color) ? '#111827' : '#ffffff') : undefined;
         const isTopAnchored = Boolean(
             layout.articleLayout?.isArticle
             && paragraph.semanticRole === 'body'
@@ -596,8 +626,11 @@ export async function buildImageRenderPlan(
         );
         const verticalAlign: 'top' | 'middle' = isTopAnchored ? 'top' : 'middle';
         const boxH = Math.max(1, renderBox.y1 - renderBox.y0);
-        // 顶对齐多行正文按框高夹紧行高，确保末行句号与下伸部始终落在裁切框内。
-        const finalLineHeight = isTopAnchored && lines && lines.length >= 2 && lineHeight * lines.length > boxH
+        // 顶对齐多行正文与高亮保留多行段按框高夹紧行高，确保末行句号与下伸部始终落在裁切框内。
+        const finalLineHeight = (isTopAnchored || backgroundKind === 'highlight-segments')
+            && lines
+            && lines.length >= 2
+            && lineHeight * lines.length > boxH
             ? boxH / lines.length
             : lineHeight;
 

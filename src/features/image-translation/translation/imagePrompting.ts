@@ -58,14 +58,12 @@ const PRESERVED_STANDALONE_ENTITY_PATTERN = /[A-Z]/u;
 const INLINE_BRAND_TOKEN_PATTERN = /\b(?:[A-Z]{3,}[A-Za-z0-9]*|[A-Za-z]+[A-Z][A-Za-z0-9]*|[A-Z][A-Za-z]*\d+[A-Za-z0-9]*)\b/gu;
 const ESCAPE_LT_GT = (value: string): string => value.replace(/</gu, '\\u003c').replace(/>/gu, '\\u003e');
 
-function sanitizeBoundedText(raw: string | undefined, maxChars: number): string {
-    if (!raw || maxChars <= 0) return '';
-    const collapsed = raw.replace(CONTROL_AND_SPACE_PATTERN, ' ').trim();
-    if (!collapsed) return '';
-    const escaped = escapePageContextDelimiters(collapsed)
-        .replace(EXTRA_RESERVED_TAG_PATTERN, tag => `&lt;${tag.slice(1, -1)}&gt;`);
+/** 按原子提示词单位（&lt;/&gt; 转义与完整 Unicode 码点）安全截断文本，避免切半转义或代理对。 */
+export function truncateAtomicPromptText(text: string, maxChars: number): string {
+    if (!text || maxChars <= 0) return '';
+    if (text.length <= maxChars) return text;
     let output = '';
-    for (const match of escaped.matchAll(ATOMIC_PROMPT_TOKEN_PATTERN)) {
+    for (const match of text.matchAll(ATOMIC_PROMPT_TOKEN_PATTERN)) {
         const token = match[0];
         if (output.length + token.length > maxChars) break;
         output += token;
@@ -73,13 +71,33 @@ function sanitizeBoundedText(raw: string | undefined, maxChars: number): string 
     return output.trimEnd();
 }
 
-function escapeRegExp(value: string): string {
-    return value.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&');
+function sanitizeBoundedText(raw: string | undefined, maxChars: number): string {
+    if (!raw || maxChars <= 0) return '';
+    const collapsed = raw.replace(CONTROL_AND_SPACE_PATTERN, ' ').trim();
+    if (!collapsed) return '';
+    const escaped = escapePageContextDelimiters(collapsed)
+        .replace(EXTRA_RESERVED_TAG_PATTERN, tag => `&lt;${tag.slice(1, -1)}&gt;`);
+    return truncateAtomicPromptText(escaped, maxChars);
+}
+
+function isAsciiAlphaNum(code: number): boolean {
+    return (code >= 0x30 && code <= 0x39)
+        || (code >= 0x41 && code <= 0x5a)
+        || (code >= 0x61 && code <= 0x7a);
 }
 
 function containsWholeToken(haystack: string, token: string): boolean {
-    const pattern = new RegExp(`(?<![A-Za-z0-9])${escapeRegExp(token)}(?![A-Za-z0-9])`, 'u');
-    return pattern.test(haystack);
+    let fromIndex = 0;
+    while (fromIndex <= haystack.length - token.length) {
+        const matchIndex = haystack.indexOf(token, fromIndex);
+        if (matchIndex < 0) return false;
+        const beforeOk = matchIndex === 0 || !isAsciiAlphaNum(haystack.charCodeAt(matchIndex - 1));
+        const afterIndex = matchIndex + token.length;
+        const afterOk = afterIndex === haystack.length || !isAsciiAlphaNum(haystack.charCodeAt(afterIndex));
+        if (beforeOk && afterOk) return true;
+        fromIndex = matchIndex + 1;
+    }
+    return false;
 }
 
 /** 单段与批量共享同一专名与品牌保留语义，避免“只保留名称”与“仅保留无约定译法的专名”互相冲突。 */
@@ -127,12 +145,13 @@ interface TermCandidate {
     readonly firstIndex: number;
 }
 
-/** 从已完成分批的译文对中提取稳定且无冲突的术语与品牌，供 >24 区域后续批次延续一致译名。 */
-export function extractStableTerms(
-    pairs: readonly TranslationTermPair[],
-    maxTerms: number = IMAGE_PROMPT_LIMITS.carryOverTerms,
-): TranslationTermPair[] {
-    if (maxTerms <= 0 || pairs.length === 0) return [];
+export interface StableTermTracker {
+    addPairs(pairs: readonly TranslationTermPair[]): void;
+    getTerms(maxTerms?: number): TranslationTermPair[];
+}
+
+/** 增量累计已完成分批的稳定术语与品牌，避免多批场景 O(C^2) 重复重扫先前批次。 */
+export function createStableTermTracker(): StableTermTracker {
     const byKey = new Map<string, TermCandidate>();
     const conflicted = new Set<string>();
     let order = 0;
@@ -157,45 +176,62 @@ export function extractStableTerms(
         byKey.set(key, {source, target, count: 1, preservedEntity, firstIndex: order++});
     };
 
-    for (const pair of pairs) {
-        const source = pair.source.replace(CONTROL_AND_SPACE_PATTERN, ' ').trim();
-        const target = pair.target.replace(CONTROL_AND_SPACE_PATTERN, ' ').trim();
-        if (!source || !target || !HAS_LETTER_PATTERN.test(source)) continue;
-        const seenInPair = new Set<string>();
+    return {
+        addPairs(pairs) {
+            for (const pair of pairs) {
+                const source = pair.source.replace(CONTROL_AND_SPACE_PATTERN, ' ').trim();
+                const target = pair.target.replace(CONTROL_AND_SPACE_PATTERN, ' ').trim();
+                if (!source || !target || !HAS_LETTER_PATTERN.test(source)) continue;
+                const seenInPair = new Set<string>();
 
-        for (const entry of matchCommonWebTerms(source)) {
-            if (containsWholeToken(target, entry.source)) {
-                record(entry.source, entry.source, true, seenInPair);
-            }
-        }
-
-        const words = source.split(' ');
-        if (source.length >= 2 && source.length <= IMAGE_PROMPT_LIMITS.carryOverSource
-            && target.length <= IMAGE_PROMPT_LIMITS.carryOverTarget && words.length <= 5) {
-            if (source === target) {
-                if (PRESERVED_STANDALONE_ENTITY_PATTERN.test(source)) {
-                    record(source, target, true, seenInPair);
+                for (const entry of matchCommonWebTerms(source)) {
+                    if (containsWholeToken(target, entry.source)) {
+                        record(entry.source, entry.source, true, seenInPair);
+                    }
                 }
-            } else if (words.length <= 4 && source.length <= 40 && !TERMINAL_SENTENCE_PUNCTUATION_PATTERN.test(source)) {
-                record(source, target, false, seenInPair);
-            }
-        }
 
-        for (const match of source.matchAll(INLINE_BRAND_TOKEN_PATTERN)) {
-            const token = match[0];
-            if (containsWholeToken(target, token)) {
-                record(token, token, true, seenInPair);
-            }
-        }
-    }
+                const words = source.split(' ');
+                if (source.length >= 2 && source.length <= IMAGE_PROMPT_LIMITS.carryOverSource
+                    && target.length <= IMAGE_PROMPT_LIMITS.carryOverTarget && words.length <= 5) {
+                    if (source === target) {
+                        if (PRESERVED_STANDALONE_ENTITY_PATTERN.test(source)) {
+                            record(source, target, true, seenInPair);
+                        }
+                    } else if (words.length <= 4 && source.length <= 40 && !TERMINAL_SENTENCE_PUNCTUATION_PATTERN.test(source)) {
+                        record(source, target, false, seenInPair);
+                    }
+                }
 
-    return [...byKey.values()]
-        .sort((left, right) =>
-            right.count - left.count
-            || Number(right.preservedEntity) - Number(left.preservedEntity)
-            || left.firstIndex - right.firstIndex)
-        .slice(0, maxTerms)
-        .map(({source, target}) => ({source, target}));
+                for (const match of source.matchAll(INLINE_BRAND_TOKEN_PATTERN)) {
+                    const token = match[0];
+                    if (containsWholeToken(target, token)) {
+                        record(token, token, true, seenInPair);
+                    }
+                }
+            }
+        },
+        getTerms(maxTerms: number = IMAGE_PROMPT_LIMITS.carryOverTerms) {
+            if (maxTerms <= 0 || byKey.size === 0) return [];
+            return [...byKey.values()]
+                .sort((left, right) =>
+                    right.count - left.count
+                    || Number(right.preservedEntity) - Number(left.preservedEntity)
+                    || left.firstIndex - right.firstIndex)
+                .slice(0, maxTerms)
+                .map(({source, target}) => ({source, target}));
+        },
+    };
+}
+
+/** 从已完成分批的译文对中提取稳定且无冲突的术语与品牌，供 >24 区域后续批次延续一致译名。 */
+export function extractStableTerms(
+    pairs: readonly TranslationTermPair[],
+    maxTerms: number = IMAGE_PROMPT_LIMITS.carryOverTerms,
+): TranslationTermPair[] {
+    if (maxTerms <= 0 || pairs.length === 0) return [];
+    const tracker = createStableTermTracker();
+    tracker.addPairs(pairs);
+    return tracker.getTerms(maxTerms);
 }
 
 /** 将跨批次延续术语表格式化为有界且转义保留字符的 JSON 数据块，供后续批次提示词引用。 */

@@ -114,11 +114,15 @@ function getAlignedUint32View(pixels: Uint8ClampedArray): Uint32Array | undefine
 }
 
 function clampIntBox(box: ImageBox, width: number, height: number): ImageBox | undefined {
+    if (
+        !Number.isFinite(box.x0) || !Number.isFinite(box.y0)
+        || !Number.isFinite(box.x1) || !Number.isFinite(box.y1)
+    ) return undefined;
     const x0 = Math.max(0, Math.floor(box.x0));
     const y0 = Math.max(0, Math.floor(box.y0));
     const x1 = Math.min(width, Math.ceil(box.x1));
     const y1 = Math.min(height, Math.ceil(box.y1));
-    if (x1 <= x0 || y1 <= y0) return undefined;
+    if (!(x1 > x0 && y1 > y0)) return undefined;
     return {x0, y0, x1, y1};
 }
 
@@ -463,7 +467,6 @@ function estimateColumnsFastPacked(
 
     colExtLum.fill(inkIsDark ? 0 : 255, 0, winW);
     colStat.fill(0, 0, winW * 4);
-    colSeed.fill(0xffffffff, 0, winW);
     colDiffFlag.fill(0, 0, winW);
     colValid.fill(0, 0, winW);
     colFlat.fill(0, 0, winW);
@@ -504,14 +507,16 @@ function estimateColumnsFastPacked(
                 colStat[si] += (r << 16) | g;
                 colStat[si + 1] += (b << 16) | ((v >>> A_SHIFT) & 255);
                 colStat[si + tbOff] += (lum << 10) | 1;
-                const seed = colSeed[lx];
-                if (seed === 0xffffffff) {
+                const flag = colDiffFlag[lx];
+                if (flag === 0) {
                     colSeed[lx] = v;
-                } else if (colDiffFlag[lx] === 0) {
+                    colDiffFlag[lx] = 1;
+                } else if (flag === 1) {
+                    const seed = colSeed[lx];
                     const dr = r - ((seed >>> R_SHIFT) & 255);
                     const dg = g - ((seed >>> G_SHIFT) & 255);
                     const db = b - ((seed >>> B_SHIFT) & 255);
-                    if (dr > 7 || dr < -7 || dg > 7 || dg < -7 || db > 7 || db < -7) colDiffFlag[lx] = 1;
+                    if (dr > 7 || dr < -7 || dg > 7 || dg < -7 || db > 7 || db < -7) colDiffFlag[lx] = 2;
                 }
             }
         }
@@ -532,14 +537,16 @@ function estimateColumnsFastPacked(
                 colStat[si] += (r << 16) | g;
                 colStat[si + 1] += (b << 16) | ((v >>> A_SHIFT) & 255);
                 colStat[si + tbOff] += (lum << 10) | 1;
-                const seed = colSeed[lx];
-                if (seed === 0xffffffff) {
+                const flag = colDiffFlag[lx];
+                if (flag === 0) {
                     colSeed[lx] = v;
-                } else if (colDiffFlag[lx] === 0) {
+                    colDiffFlag[lx] = 1;
+                } else if (flag === 1) {
+                    const seed = colSeed[lx];
                     const dr = r - ((seed >>> R_SHIFT) & 255);
                     const dg = g - ((seed >>> G_SHIFT) & 255);
                     const db = b - ((seed >>> B_SHIFT) & 255);
-                    if (dr > 7 || dr < -7 || dg > 7 || dg < -7 || db > 7 || db < -7) colDiffFlag[lx] = 1;
+                    if (dr > 7 || dr < -7 || dg > 7 || dg < -7 || db > 7 || db < -7) colDiffFlag[lx] = 2;
                 }
             }
         }
@@ -567,7 +574,7 @@ function estimateColumnsFastPacked(
         const botLum = botPack >>> 10;
         const stableHalves = topCnt === 0 || botCnt === 0
             || Math.abs(topLum / topCnt - botLum / botCnt) <= 10;
-        if (colDiffFlag[lx] === 0) {
+        if (colDiffFlag[lx] !== 2) {
             colFlat[lx] = 1;
             if (stableHalves) colClassFlat[lx] = 1;
         } else {
@@ -1072,6 +1079,7 @@ function padVectorEraseRect(
     rect: VectorEraseRect,
     sourceBox: ImageBox,
     neighborBoxes: readonly ImageBox[],
+    neighborPrefixMaxY1: Int32Array,
     protection: AlphaProtection | undefined,
     clampLeftToRect: boolean,
     clampRightToRect: boolean,
@@ -1086,7 +1094,16 @@ function padVectorEraseRect(
     let minY = Math.max(0, ry0 - MAX_VECTOR_PAD);
     let maxY = Math.min(height, ry1 + MAX_VECTOR_PAD);
 
-    for (const nb of neighborBoxes) {
+    let lo = 0;
+    let hi = neighborBoxes.length;
+    while (lo < hi) {
+        const mid = (lo + hi) >>> 1;
+        if (neighborPrefixMaxY1[mid] <= minY) lo = mid + 1;
+        else hi = mid;
+    }
+    for (let i = lo; i < neighborBoxes.length; i += 1) {
+        const nb = neighborBoxes[i];
+        if (nb.y0 >= maxY) break;
         if (nb.x0 === sourceBox.x0 && nb.y0 === sourceBox.y0 && nb.x1 === sourceBox.x1 && nb.y1 === sourceBox.y1) continue;
         if (nb.y1 > ry0 && nb.y0 < ry1) {
             if (nb.x1 <= rx0 && nb.x1 > minX) minX = nb.x1;
@@ -1098,14 +1115,17 @@ function padVectorEraseRect(
         }
     }
 
+    const padProt = regionTouchesAlphaProtection(protection, [{x0: minX, y0: minY, x1: maxX, y1: maxY}], 1)
+        ? protection
+        : undefined;
     const fill = rect.fill;
     const expected = packRgba(fill[0], fill[1], fill[2], 255);
-    const padL = probeSafePad(rx0 - minX, d => inspectStrip(pixels, pixels32, width, height, rx0 - d, ry0, rx0 - d + 1, ry1, fill, expected, protection));
-    const padR = probeSafePad(maxX - rx1, d => inspectStrip(pixels, pixels32, width, height, rx1 + d - 1, ry0, rx1 + d, ry1, fill, expected, protection));
+    const padL = probeSafePad(rx0 - minX, d => inspectStrip(pixels, pixels32, width, height, rx0 - d, ry0, rx0 - d + 1, ry1, fill, expected, padProt));
+    const padR = probeSafePad(maxX - rx1, d => inspectStrip(pixels, pixels32, width, height, rx1 + d - 1, ry0, rx1 + d, ry1, fill, expected, padProt));
     const fx0 = rx0 - padL;
     const fx1 = rx1 + padR;
-    const padT = probeSafePad(ry0 - minY, d => inspectStrip(pixels, pixels32, width, height, fx0, ry0 - d, fx1, ry0 - d + 1, fill, expected, protection));
-    const padB = probeSafePad(maxY - ry1, d => inspectStrip(pixels, pixels32, width, height, fx0, ry1 + d - 1, fx1, ry1 + d, fill, expected, protection));
+    const padT = probeSafePad(ry0 - minY, d => inspectStrip(pixels, pixels32, width, height, fx0, ry0 - d, fx1, ry0 - d + 1, fill, expected, padProt));
+    const padB = probeSafePad(maxY - ry1, d => inspectStrip(pixels, pixels32, width, height, fx0, ry1 + d - 1, fx1, ry1 + d, fill, expected, padProt));
     const fy0 = ry0 - padT;
     const fy1 = ry1 + padB;
 
@@ -1197,7 +1217,12 @@ function buildMaskStage4(
                         mInk += 1;
                         if (mInk > maxAllowedInk) { exceeded = true; break; }
                         mask[idx] = MASK_STROKE;
-                        if (onEdgeY || lx === bLx0 || lx === bLx1 - 1) seedQueue[qTail++] = (ly << 16) | lx;
+                        if (
+                            lx >= bLx0 && lx < bLx1 && ly >= bLy0 && ly < bLy1
+                            && (onEdgeY || lx === bLx0 || lx === bLx1 - 1)
+                        ) {
+                            seedQueue[qTail++] = (ly << 16) | lx;
+                        }
                     }
                     if (exceeded) break;
                 }
@@ -1522,6 +1547,7 @@ function hybridFillStage7(
     maxDirtyX: number,
     mask: Uint8Array,
     anyRuledRow: boolean,
+    deferThisBox: boolean,
     scratch: StrokeRepairScratch,
 ): {pendingCount: number; anySnapped: boolean} {
     const rowStride = width * 4;
@@ -1535,6 +1561,20 @@ function hybridFillStage7(
     const fillY1 = Math.min(winH, dY1 + 1);
     const fillX0 = Math.max(0, minDirtyX);
     const fillX1 = Math.min(winW, maxDirtyX + 1);
+
+    if (deferThisBox) {
+        for (let ly = fillY0; ly < fillY1; ly += 1) {
+            const mRow = ly * winW;
+            for (let lx = fillX0; lx < fillX1; lx += 1) {
+                const idx = mRow + lx;
+                const state = mask[idx];
+                if (state === MASK_BG || state === MASK_PROTECTED) continue;
+                mask[idx] = MASK_STROKE;
+                pendingList[pendingCount++] = (ly << 16) | lx;
+            }
+        }
+        return {pendingCount, anySnapped: false};
+    }
 
     for (let ly = fillY0; ly < fillY1; ly += 1) {
         const mRow = ly * winW;
@@ -1811,6 +1851,33 @@ export function fillPendingStrokeMaskBfs(
     return runBfsFromQueue(pixels, getAlignedUint32View(pixels), imageWidth, winX0, winY0, winW, winH, mask, queue, qTail);
 }
 
+/** 神经修补成功覆盖 `pending.box` 后，仅对其外部残留的追踪下伸笔画/膨胀掩码执行紧凑 BFS 补齐。 */
+export function fillPendingExternalStrokeMaskBfs(
+    pixels: Uint8ClampedArray,
+    imageWidth: number,
+    pending: PendingStrokeMask,
+): {filledPixels: number; layers: number} {
+    const {box, winX0, winY0, winW, winH, mask} = pending;
+    let hasExternal = false;
+    for (let ly = 0; ly < winH; ly += 1) {
+        const gy = winY0 + ly;
+        const inY = gy >= box.y0 && gy < box.y1;
+        const mRow = ly * winW;
+        for (let lx = 0; lx < winW; lx += 1) {
+            const idx = mRow + lx;
+            if (mask[idx] !== MASK_STROKE) continue;
+            const gx = winX0 + lx;
+            if (inY && gx >= box.x0 && gx < box.x1) {
+                mask[idx] = MASK_BG;
+            } else {
+                hasExternal = true;
+            }
+        }
+    }
+    if (!hasExternal) return {filledPixels: 0, layers: 0};
+    return fillPendingStrokeMaskBfs(pixels, imageWidth, pending);
+}
+
 function sampleOuterBorderMeanLum(
     pixels: Uint8ClampedArray,
     width: number,
@@ -1856,7 +1923,7 @@ function trimBorderSampleBounds(
     const bh = box.y1 - box.y0;
     let sampleY0 = box.y0;
     let sampleY1 = box.y1;
-    if (bh < 10) return {sampleY0, sampleY1};
+    if (bh < 10 || bw < 2) return {sampleY0, sampleY1};
     const need = Math.ceil(bw * 0.8);
     const rowStride = width * 4;
     const isBorderRow = (borderY: number, innerY: number): boolean => {
@@ -2197,6 +2264,13 @@ export function runStrokeRepair(
             if (clamped) neighborBoxes.push(clamped);
         }
     }
+    neighborBoxes.sort((a, b) => a.y0 - b.y0);
+    const neighborPrefixMaxY1 = new Int32Array(neighborBoxes.length);
+    let runningMaxY1 = 0;
+    for (let i = 0; i < neighborBoxes.length; i += 1) {
+        if (neighborBoxes[i].y1 > runningMaxY1) runningMaxY1 = neighborBoxes[i].y1;
+        neighborPrefixMaxY1[i] = runningMaxY1;
+    }
 
     const modifiedBoxes: ImageBox[] = [];
     const vectorEraseRects: VectorEraseRect[] = [];
@@ -2246,7 +2320,7 @@ export function runStrokeRepair(
                         modifiedBoxes.push(box);
                     }
                     uniformFastPathBoxes += 1;
-                    vectorEraseRects.push(padVectorEraseRect(pixels, pixels32, width, height, {x: box.x0, y: box.y0, width: bw, height: bh, fill: uniformCheck.rgb}, box, neighborBoxes, protection, false, false));
+                    vectorEraseRects.push(padVectorEraseRect(pixels, pixels32, width, height, {x: box.x0, y: box.y0, width: bw, height: bh, fill: uniformCheck.rgb}, box, neighborBoxes, neighborPrefixMaxY1, protection, false, false));
                     classifications.push({box, kind: 'solid', rgb: uniformCheck.rgb});
                     continue;
                 }
@@ -2262,6 +2336,9 @@ export function runStrokeRepair(
             const winW = winX1 - winX0;
             const winH = winY1 - winY0;
             const area = winW * winH;
+            const winProt = regionTouchesAlphaProtection(protection, [{x0: winX0, y0: winY0, x1: winX1, y1: winY1}], 0)
+                ? protection
+                : undefined;
 
             ensureColBuffers(scratch, winW);
             ensureRowBuffers(scratch, winH);
@@ -2294,7 +2371,7 @@ export function runStrokeRepair(
             let inkIsDark = (lumP90 - lumP50) <= (lumP50 - lumP10);
             let solidContrastingOuterLum: number | undefined;
             if (lumP90 - lumP10 <= 12) {
-                const outerLum = sampleOuterBorderMeanLum(pixels, width, height, box, protection);
+                const outerLum = sampleOuterBorderMeanLum(pixels, width, height, box, winProt);
                 if (outerLum !== undefined && Math.abs(lumP50 - outerLum) >= 40) {
                     inkIsDark = lumP50 < outerLum;
                     solidContrastingOuterLum = outerLum;
@@ -2320,17 +2397,17 @@ export function runStrokeRepair(
             const minColSamples = Math.min(bgSpanH, Math.max(3, Math.ceil(bgSpanH * 0.25)));
 
             let validCount = 0;
-            if (pixels32 && !protection && sampleH <= 255) {
+            if (pixels32 && !winProt && sampleH <= 255) {
                 const fast = estimateColumnsFastPacked(pixels32, width, winX0, winW, sampleY0, sampleY1, inkIsDark, bgLumFloor, bgLumCeil, minColSamples, scratch);
                 validCount = fast.validCount;
                 if (fast.needDetail) finalizeColumnDetail(pixels, pixels32, width, winX0, winW, sampleY0, sampleY1, inkIsDark, undefined, true, scratch);
             } else {
-                const gen = estimateColumnsGeneral(pixels, width, winX0, winW, sampleY0, sampleY1, inkIsDark, bgLumFloor, bgLumCeil, minColSamples, protection, scratch);
+                const gen = estimateColumnsGeneral(pixels, width, winX0, winW, sampleY0, sampleY1, inkIsDark, bgLumFloor, bgLumCeil, minColSamples, winProt, scratch);
                 validCount = gen.validCount;
-                if (gen.needInlier) finalizeColumnDetail(pixels, pixels32, width, winX0, winW, sampleY0, sampleY1, inkIsDark, protection, false, scratch);
+                if (gen.needInlier) finalizeColumnDetail(pixels, pixels32, width, winX0, winW, sampleY0, sampleY1, inkIsDark, winProt, false, scratch);
             }
             if (validCount < winW) {
-                validCount += rescueInvalidColumns(pixels, width, winX0, winW, sampleY0, sampleY1, inkIsDark, bgLumFloor, bgLumCeil, minColSamples, protection, scratch);
+                validCount += rescueInvalidColumns(pixels, width, winX0, winW, sampleY0, sampleY1, inkIsDark, bgLumFloor, bgLumCeil, minColSamples, winProt, scratch);
             }
 
             const {colBgR, colBgG, colBgB, colBgA, colBgLum, colBgU32, colValid, colFlat, colClassFlat} = scratch;
@@ -2368,13 +2445,13 @@ export function runStrokeRepair(
             classifications.push(classInfo.classification);
             const isHighlight = classInfo.classification.kind === 'highlight-segments';
             for (const vr of classInfo.vectorRects) {
-                vectorEraseRects.push(padVectorEraseRect(pixels, pixels32, width, height, vr, box, neighborBoxes, protection, isHighlight && vr.x > box.x0, isHighlight && vr.x + vr.width < box.x1));
+                vectorEraseRects.push(padVectorEraseRect(pixels, pixels32, width, height, vr, box, neighborBoxes, neighborPrefixMaxY1, protection, isHighlight && vr.x > box.x0, isHighlight && vr.x + vr.width < box.x1));
             }
             highlightEraseSpans.push(...classInfo.highlightSpans);
             const isTextured = classInfo.classification.kind === 'textured';
             if (isTextured) texturedBoxes.push(box);
 
-            if (skipPixelMutationForVectorBoxes && !isTextured && spanCoversBox(box, classInfo.vectorRects, classInfo.highlightSpans) && !regionTouchesAlphaProtection(protection, [box], 0)) {
+            if (skipPixelMutationForVectorBoxes && !isTextured && spanCoversBox(box, classInfo.vectorRects, classInfo.highlightSpans) && !regionTouchesAlphaProtection(winProt, [box], 0)) {
                 continue;
             }
 
@@ -2400,16 +2477,24 @@ export function runStrokeRepair(
             }
 
             ensureAreaBuffers(scratch, area);
-            ensureSeedBuffer(scratch, 2 * (bw + bh) + 16);
+            ensureSeedBuffer(scratch, 2 * (winW + winH) + 16);
             const deferThisBox = deferTexturedFill && isTextured;
             const mask = deferThisBox ? new Uint8Array(area) : scratch.mask;
             if (!deferThisBox) mask.fill(0, 0, area);
-            if (protection) {
-                for (let ly = 0; ly < winH; ly += 1) {
-                    const mRow = ly * winW;
+            if (winProt) {
+                const {runs, rowStarts} = winProt;
+                const lyEnd = Math.min(winH, rowStarts.length - 1 - winY0);
+                for (let ly = 0; ly < lyEnd; ly += 1) {
                     const gy = winY0 + ly;
-                    for (let lx = 0; lx < winW; lx += 1) {
-                        if (isAlphaProtected(protection, winX0 + lx, gy)) mask[mRow + lx] = MASK_PROTECTED;
+                    const start = rowStarts[gy];
+                    const end = rowStarts[gy + 1];
+                    const mRow = ly * winW;
+                    for (let r = start; r < end; r += 1) {
+                        const rx0 = runs[r * 3 + 1];
+                        if (rx0 >= winX1) break;
+                        const rx1 = runs[r * 3 + 2];
+                        if (rx1 <= winX0) continue;
+                        mask.fill(MASK_PROTECTED, mRow + Math.max(0, rx0 - winX0), mRow + Math.min(winW, rx1 - winX0));
                     }
                 }
             }
@@ -2421,7 +2506,7 @@ export function runStrokeRepair(
                 refineBorderAdjacentColumns(pixels, width, winX0, winY0, winW, winH, boxLx0, boxLx1, sampleY0, sampleY1, inkIsDark, mask, scratch);
             }
 
-            const s4 = buildMaskStage4(pixels, pixels32, width, height, winX0, winY0, winW, winH, bLx0, bLy0, bLx1, bLy1, mask, region, canReuseStrokeMask, isTextured, inkIsDark, anyRuledRow, Boolean(protection) || borderProtected, scratch);
+            const s4 = buildMaskStage4(pixels, pixels32, width, height, winX0, winY0, winW, winH, bLx0, bLy0, bLx1, bLy1, mask, region, canReuseStrokeMask, isTextured, inkIsDark, anyRuledRow, Boolean(winProt) || borderProtected, scratch);
             if (s4.reused) strokeMaskReusedBoxes += 1;
             for (let lx = 0; lx < winW; lx += 1) { if (colFlat[lx]) fastSnapColumns += 1; else bfsColumns += 1; }
             if (s4.boxInk === 0) continue;
@@ -2435,7 +2520,7 @@ export function runStrokeRepair(
 
             const s6a = dilateStage6a(pixels, width, winX0, winY0, winW, winH, minMaskY, maxMaskY, minDirtyX, maxDirtyX, mask, anyRuledRow, scratch);
             const s6b = dilateFrontierStage6b(pixels, pixels32, width, winX0, winY0, winW, winH, s6a.fTail, s6a.minDirtyX, s6a.maxDirtyX, mask, anyRuledRow, scratch);
-            const s7 = hybridFillStage7(pixels, pixels32, width, winX0, winY0, winW, winH, bLy0, bLy1, s6a.dY0, s6a.dY1, s6b.minDirtyX, s6b.maxDirtyX, mask, anyRuledRow, scratch);
+            const s7 = hybridFillStage7(pixels, pixels32, width, winX0, winY0, winW, winH, bLy0, bLy1, s6a.dY0, s6a.dY1, s6b.minDirtyX, s6b.maxDirtyX, mask, anyRuledRow, deferThisBox, scratch);
 
             if (enableDeringing && s7.anySnapped && !isTextured) {
                 deringedPixels += deringStage8(pixels, pixels32, width, winX0, winY0, winW, bLy0, bLy1, boxLx0, boxLx1, bw, mask, anyRuledRow, scratch);

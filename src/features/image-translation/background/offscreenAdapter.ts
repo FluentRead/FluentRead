@@ -35,6 +35,7 @@ import {
 
 import {parseMangaPatchPacket} from '../mangaPatchResult';
 import {canRetryImageAfterSegmentationImport} from '../resultReadiness';
+import {imageAbortError} from './operationRegistry';
 
 export type {PreRecognizedImageRegionPayload};
 
@@ -42,6 +43,7 @@ interface OffscreenResponse {
     readonly mangaPatches?: unknown;
     readonly renderPlan?: unknown;
     readonly renderSkipped?: unknown;
+    readonly ocrConfidence?: unknown;
     readonly imageUnchanged?: unknown;
     readonly unchangedReason?: unknown;
     readonly retryWhenSegmentationReady?: unknown;
@@ -70,6 +72,7 @@ export interface ImageOffscreenOperationOptions {
 export type OffscreenImageTranslationOutput = OffscreenImageTranslationResult & {
     readonly renderPlan?: unknown;
     readonly renderSkipped?: boolean;
+    readonly ocrConfidence?: number;
 };
 
 function sendOptions(options: ImageOffscreenOperationOptions) {
@@ -92,8 +95,10 @@ function parseTranslationResult(
     fallback: string,
     manga = false,
 ): OffscreenImageTranslationOutput {
-    const unchanged = response?.imageUnchanged === true && !manga && response.image === '' && response.mangaPatches === undefined;
-    const hasRenderPlan = response?.renderPlan !== undefined && response.renderPlan !== null && typeof response.renderPlan === 'object';
+    const hasRenderPlan = response?.renderPlan !== undefined && response.renderPlan !== null
+        && typeof response.renderPlan === 'object' && !Array.isArray(response.renderPlan);
+    const unchanged = response?.imageUnchanged === true && !manga && response.image === ''
+        && response.mangaPatches === undefined && !hasRenderPlan;
     const retry = canRetryImageAfterSegmentationImport(response, unchanged, manga);
     if (!response?.success || (response.imageUnchanged !== undefined && !unchanged)
         || (response.unchangedReason !== undefined && response.unchangedReason !== 'same-target-language')
@@ -109,6 +114,9 @@ function parseTranslationResult(
     if (sameTargetUnchanged && !unchanged && !(manga && mangaPatches !== undefined && mangaPatches.patches.length === 0)) {
         throw createImageTranslationFailure(errorMessage(response, fallback), response);
     }
+    const ocrConfidence = typeof response.ocrConfidence === 'number' && Number.isFinite(response.ocrConfidence)
+        ? response.ocrConfidence
+        : undefined;
     return {
         image: typeof response.image === 'string' ? response.image : '',
         lines: response.lines as OffscreenImageTranslationResult['lines'],
@@ -118,6 +126,7 @@ function parseTranslationResult(
         ...(mangaPatches === undefined ? {} : {mangaPatches}),
         ...(hasRenderPlan ? {renderPlan: response.renderPlan} : {}),
         ...(typeof response.renderSkipped === 'boolean' ? {renderSkipped: response.renderSkipped} : {}),
+        ...(ocrConfidence !== undefined ? {ocrConfidence} : {}),
     };
 }
 
@@ -143,33 +152,64 @@ function parseMirrorPreferenceRecord(value: unknown): {preference: EdgeMirrorSou
     };
 }
 
-/** 在冷启动或镜像配置变化时向 Offscreen 同步镜像偏好与探测快照；按快照摘要去重，避免每张图都阻塞等待 IPC。 */
+/** 在冷启动或镜像配置变化时向 Offscreen 同步镜像偏好与探测快照；监听 storage.onChanged 缓存偏好并合并并发在途同步，避免每张图阻塞等待存储 IPC。 */
 export function createImageMirrorStateSync(
     client: OffscreenClient = extensionDomClient,
-    readStoredPreference: () => Promise<unknown> = async () => {
-        const stored = await browser.storage?.local?.get(EDGE_AI_MIRROR_PREFERENCE_STORAGE_KEY);
-        return stored?.[EDGE_AI_MIRROR_PREFERENCE_STORAGE_KEY];
-    },
+    readStoredPreference?: () => Promise<unknown>,
 ): (signal?: AbortSignal) => Promise<void> {
     let lastSyncedDigest: string | undefined;
+    let inFlight: {digest: string; promise: Promise<void>} | undefined;
+    let cachedPreference: {value: unknown} | undefined;
+    let storageListenerRegistered = false;
+    const readPreference = async (): Promise<unknown> => {
+        if (readStoredPreference) return readStoredPreference();
+        const storage = browser.storage;
+        const canObserveChanges = typeof storage?.onChanged?.addListener === 'function';
+        if (canObserveChanges && !storageListenerRegistered) {
+            storageListenerRegistered = true;
+            storage.onChanged.addListener((changes: Record<string, unknown>, areaName: string) => {
+                if (areaName === 'local' && EDGE_AI_MIRROR_PREFERENCE_STORAGE_KEY in changes) {
+                    cachedPreference = undefined;
+                }
+            });
+        }
+        if (canObserveChanges && cachedPreference) return cachedPreference.value;
+        const stored = await storage?.local?.get(EDGE_AI_MIRROR_PREFERENCE_STORAGE_KEY);
+        const value = stored?.[EDGE_AI_MIRROR_PREFERENCE_STORAGE_KEY];
+        if (canObserveChanges) cachedPreference = {value};
+        return value;
+    };
     return async (signal?: AbortSignal) => {
         if (signal?.aborted) return;
-        const raw = await readStoredPreference().catch(() => undefined);
+        const raw = await readPreference().catch(() => undefined);
         if (signal?.aborted) return;
         const {preference, customMirrorUrl} = parseMirrorPreferenceRecord(raw);
         const probes = getCachedMirrorProbeResults();
         const rawDigest = JSON.stringify({preference, customMirrorUrl, probes});
         const digest = `${client.getDocumentEpoch?.() ?? 0}:${rawDigest}`;
         if (digest === lastSyncedDigest) return;
-        const result = await client.send<{success?: boolean}>({
-            type: 'EDGE_AI_SYNC_MIRROR_STATE',
-            seedOnly: true,
-            preference,
-            customMirrorUrl,
-            probes,
-        }, {timeoutMs: 10_000, ...(signal ? {signal} : {})}).catch(() => undefined);
-        if (!signal?.aborted && result?.success === true) {
-            lastSyncedDigest = `${client.getDocumentEpoch?.() ?? 0}:${rawDigest}`;
+        if (inFlight && inFlight.digest === digest) {
+            await inFlight.promise;
+            if (signal?.aborted || digest === lastSyncedDigest) return;
+        }
+        const runSync = (async () => {
+            const result = await client.send<{success?: boolean}>({
+                type: 'EDGE_AI_SYNC_MIRROR_STATE',
+                seedOnly: true,
+                preference,
+                customMirrorUrl,
+                probes,
+            }, {timeoutMs: 10_000, ...(signal ? {signal} : {})}).catch(() => undefined);
+            if (!signal?.aborted && result?.success === true) {
+                lastSyncedDigest = `${client.getDocumentEpoch?.() ?? 0}:${rawDigest}`;
+            }
+        })();
+        const entry = {digest, promise: runSync};
+        inFlight = entry;
+        try {
+            await runSync;
+        } finally {
+            if (inFlight === entry) inFlight = undefined;
         }
     };
 }
@@ -208,7 +248,10 @@ export function createImageTranslationOffscreenAdapter(
             title: string,
             options?: ImageOffscreenOperationOptions,
         ): Promise<OffscreenImageTranslationOutput> {
-            if (syncMirrorState) await syncMirrorState(options?.signal);
+            if (syncMirrorState) {
+                await syncMirrorState(options?.signal);
+                if (options?.signal.aborted) throw imageAbortError(false);
+            }
             const directUrl = !image && options?.url ? options.url : undefined;
             const message = {
                 type: 'FLUENT_READ_IMAGE_TRANSLATE_OFFSCREEN',
@@ -269,10 +312,10 @@ export function createImageTranslationOffscreenAdapter(
                 return parseImageDataResult(response, '远程图片读取失败');
             };
             if (options?.forceReferrer) {
-                return withFallbackImageReferrer(url, options.documentUrl, sendFetch);
+                return withFallbackImageReferrer(url, options.documentUrl, sendFetch, undefined, undefined, options.signal);
             }
             if (isImageReferrerEligible(url, options?.documentUrl)) {
-                return withImageReferrer(url, options?.documentUrl, sendFetch);
+                return withImageReferrer(url, options?.documentUrl, sendFetch, undefined, undefined, options?.signal);
             }
             try {
                 return await sendFetch();
@@ -283,7 +326,7 @@ export function createImageTranslationOffscreenAdapter(
                     || !resolveFallbackImageReferrer(url, options.documentUrl)) {
                     throw error;
                 }
-                return withFallbackImageReferrer(url, options.documentUrl, sendFetch);
+                return withFallbackImageReferrer(url, options.documentUrl, sendFetch, undefined, undefined, options.signal);
             }
         },
 

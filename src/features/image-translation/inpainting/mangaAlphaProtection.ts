@@ -82,12 +82,13 @@ export function planMaskAlphaProtection<T extends {bbox:Box;sourceBoxes?:Box[]}>
         let list=events.get(y);if(!list){list=[];events.set(y,list);}list.push({box,add});
     }
     const ys=Array.from(events.keys()).sort((a,b)=>a-b),active=new Set<Box & {alpha:number}>(),values:number[]=[];
+    const levels=new Uint16Array(257);
     for(let band=0;band<ys.length-1;band++){
         const y0=ys[band],y1=ys[band+1];
         for(const event of events.get(y0)!){if(event.add)active.add(event.box);else active.delete(event.box);}
         work+=active.size*2;if(work>MAX_WORK)throw exhausted();
         const xs=Array.from(active).flatMap(b=>[{x:b.x0,alpha:b.alpha,add:1},{x:b.x1,alpha:b.alpha,add:-1}]).sort((a,b)=>a.x-b.x);
-        const levels=new Uint16Array(257),spans:Array<{x0:number;x1:number;alpha:number}>=[];
+        const spans:Array<{x0:number;x1:number;alpha:number}>=[];
         let maximum=0,last=0;
         for(let i=0;i<xs.length;){
             const x=xs[i].x;if(maximum>0&&x>last)spans.push({x0:last,x1:x,alpha:maximum});
@@ -112,17 +113,22 @@ export function planMaskAlphaProtection<T extends {bbox:Box;sourceBoxes?:Box[]}>
         }
     }
     if(!values.length)return;
-    const runs=Uint16Array.from(values),rowStarts=new Uint32Array(height+1),rectangles:Box[]=[];
-    let cursor=0,previous=new Map<string,Box>();
+    const runs=Uint16Array.from(values),runCount=runs.length/3,rowStarts=new Uint32Array(height+1),rectangles:Box[]=[];
+    let cursor=0,previous=new Map<number,Box>(),next=new Map<number,Box>();
     for(let y=0;y<height;y++){
-        rowStarts[y]=cursor;const next=new Map<string,Box>();
-        while(cursor<runs.length/3&&runs[cursor*3]===y){
-            const x0=runs[cursor*3+1],x1=runs[cursor*3+2],key=`${x0},${x1}`;
+        rowStarts[y]=cursor;
+        if(cursor>=runCount||runs[cursor*3]!==y){
+            if(previous.size>0)previous.clear();
+            continue;
+        }
+        next.clear();
+        while(cursor<runCount&&runs[cursor*3]===y){
+            const x0=runs[cursor*3+1],x1=runs[cursor*3+2],key=(x0<<16)|x1;
             let rect=previous.get(key);
             if(rect)rect.y1=y+1;else{rect={x0,y0:y,x1,y1:y+1};rectangles.push(rect);if(rectangles.length>MAX_RECTS)throw exhausted();}
             next.set(key,rect);cursor++;
         }
-        previous=next;
+        const swap=previous;previous=next;next=swap;
     }
     rowStarts[height]=cursor;
     for(const rect of rectangles)Object.freeze(rect);
@@ -140,10 +146,12 @@ export function isMangaAlphaProtected(protection:MangaAlphaProtection|undefined,
 
 /** 候选可互相重叠，但每个都不含保护区；只移除被另一候选完整包含者，不截断译文。 */
 export function mangaAlphaClearRects(protection:Pick<MangaAlphaProtection,'rectangles'>,box:Box,budget:MangaAlphaLayoutBudget={remaining:1_048_576}):Box[] {
+    const sorted=trustedRectangles.has(protection.rectangles);
     let available=[box];
     for(const hole of protection.rectangles){
         if(--budget.remaining<0)throw exhausted();
-        if(hole.x1<=box.x0||hole.x0>=box.x1||hole.y1<=box.y0||hole.y0>=box.y1)continue;
+        if(hole.y0>=box.y1){if(sorted)break;continue;}
+        if(hole.x1<=box.x0||hole.x0>=box.x1||hole.y1<=box.y0)continue;
         const next:Box[]=[];
         const add=(r:Box)=>{
             const contains=(a:Box,b:Box)=>a.x0<=b.x0&&a.y0<=b.y0&&a.x1>=b.x1&&a.y1>=b.y1;

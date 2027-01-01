@@ -16,10 +16,60 @@ type Box=OcrLine['bbox'];
 export interface ImageSourceInk {background?:ImageMattePalette['background'];foreground?:string;outline?:string;inkBoxes?:readonly Box[]}
 const TOLERANCE=1.5;
 
+const SPARSE_HIST_SIZE=4096;
+const sparseHistR=new Uint32Array(SPARSE_HIST_SIZE);
+const sparseHistG=new Uint32Array(SPARSE_HIST_SIZE);
+const sparseHistB=new Uint32Array(SPARSE_HIST_SIZE);
+const sparseHistW=new Uint32Array(SPARSE_HIST_SIZE);
+const sparseTouched=new Uint16Array(SPARSE_HIST_SIZE);
+let sparseTouchedCount=0;
+
+/** 向模块级 12 位稀疏直方图累加带权 RGB 采样，零 Map/元组分配。 */
+export function addSparseColorSample(r:number,g:number,b:number,weight=1):void {
+    const key=((r&0xf0)<<4)|(g&0xf0)|(b>>>4);
+    if(sparseHistW[key]===0)sparseTouched[sparseTouchedCount++]=key;
+    sparseHistR[key]+=r*weight;
+    sparseHistG[key]+=g*weight;
+    sparseHistB[key]+=b*weight;
+    sparseHistW[key]+=weight;
+}
+
+/** 仅清零本次触达的稀疏直方图桶，避免整表扫描。 */
+export function resetSparseColorHistogram():void {
+    for(let k=0;k<sparseTouchedCount;k++){
+        const key=sparseTouched[k];
+        sparseHistR[key]=0;sparseHistG[key]=0;sparseHistB[key]=0;sparseHistW[key]=0;
+    }
+    sparseTouchedCount=0;
+}
+
+/** 对模块级 12 位稀疏直方图执行 3×3×3 近邻合并并自动清零，与 mergeColorBuckets 保持完全数值等价。 */
+export function mergeSparseColorHistogram():[number,number,number,number] {
+    let bestR=0,bestG=0,bestB=0,bestCount=0;
+    for(let k=0;k<sparseTouchedCount;k++){
+        const key=sparseTouched[k],cw=sparseHistW[key];
+        const rb=key>>>8,gb=(key>>>4)&15,bb=key&15;
+        const cr=sparseHistR[key]/cw,cg=sparseHistG[key]/cw,cb=sparseHistB[key]/cw;
+        let mr=0,mg=0,mb=0,mc=0;
+        for(let dr=-1;dr<=1;dr++)for(let dg=-1;dg<=1;dg++)for(let db=-1;db<=1;db++){
+            const nr=rb+dr,ng=gb+dg,nb=bb+db;
+            if((nr|ng|nb)&~15)continue;
+            const nKey=(nr<<8)|(ng<<4)|nb,nw=sparseHistW[nKey];
+            if(nw===0)continue;
+            if(Math.max(Math.abs(sparseHistR[nKey]/nw-cr),Math.abs(sparseHistG[nKey]/nw-cg),Math.abs(sparseHistB[nKey]/nw-cb))>12)continue;
+            mr+=sparseHistR[nKey];mg+=sparseHistG[nKey];mb+=sparseHistB[nKey];mc+=nw;
+        }
+        if(mc>bestCount){bestR=mr;bestG=mg;bestB=mb;bestCount=mc;}
+    }
+    resetSparseColorHistogram();
+    return bestCount>0?[Math.round(bestR/bestCount),Math.round(bestG/bestCount),Math.round(bestB/bestCount),bestCount]:[0,0,0,0];
+}
+
 /** 合并 12 位量化色桶的 3×3×3 相邻色块（仅合并均值差 <= 12 的近邻），避免跨 16 阶边界拆散底色同时不混入低对比墨色。 */
 export function mergeColorBuckets(buckets:ReadonlyMap<number,readonly [number,number,number,number]>):[number,number,number,number] {
     let bestR=0,bestG=0,bestB=0,bestCount=0;
     for(const [key,center] of buckets){
+        if(center[3]===0)continue;
         const rb=key>>>8,gb=(key>>>4)&15,bb=key&15;
         const cr=center[0]/center[3],cg=center[1]/center[3],cb=center[2]/center[3];
         let mr=0,mg=0,mb=0,mc=0;
@@ -27,13 +77,13 @@ export function mergeColorBuckets(buckets:ReadonlyMap<number,readonly [number,nu
             const nr=rb+dr,ng=gb+dg,nb=bb+db;
             if((nr|ng|nb)&~15)continue;
             const entry=buckets.get((nr<<8)|(ng<<4)|nb);
-            if(!entry)continue;
+            if(!entry||entry[3]===0)continue;
             if(Math.max(Math.abs(entry[0]/entry[3]-cr),Math.abs(entry[1]/entry[3]-cg),Math.abs(entry[2]/entry[3]-cb))>12)continue;
             mr+=entry[0];mg+=entry[1];mb+=entry[2];mc+=entry[3];
         }
         if(mc>bestCount){bestR=mr;bestG=mg;bestB=mb;bestCount=mc;}
     }
-    return [Math.round(bestR/bestCount),Math.round(bestG/bestCount),Math.round(bestB/bestCount),bestCount];
+    return bestCount>0?[Math.round(bestR/bestCount),Math.round(bestG/bestCount),Math.round(bestB/bestCount),bestCount]:[0,0,0,0];
 }
 
 function selectDominantInk(colors:Map<number,number>,inkCount:number):[number,number,number]|undefined {
@@ -52,29 +102,26 @@ function observeCompactWidgetInk(pixels:Uint8ClampedArray,width:number,height:nu
     const sx0=Math.floor(src.x0),sy0=Math.floor(src.y0),sx1=Math.ceil(src.x1),sy1=Math.ceil(src.y1);
     if(sx0<1||sy0<1||sx1>=width||sy1>=height)return;
     const spanW=sx1-sx0,spanH=sy1-sy0;
-    const buckets=new Map<number,[number,number,number,number]>();
     let total=0;
     const addPixel=(x:number,y:number,weight:number):boolean=>{
         const p=(y*width+x)*4;
         if(pixels[p+3]!==255)return false;
-        const r=pixels[p],g=pixels[p+1],b=pixels[p+2];
-        const key=((r&0xf0)<<4)|(g&0xf0)|(b>>>4);
-        let entry=buckets.get(key);
-        if(!entry){entry=[0,0,0,0];buckets.set(key,entry);}
-        entry[0]+=r*weight;entry[1]+=g*weight;entry[2]+=b*weight;entry[3]+=weight;total+=weight;
+        if(weight===0)return true;
+        addSparseColorSample(pixels[p],pixels[p+1],pixels[p+2],weight);
+        total+=weight;
         return true;
     };
     const padY=spanH>>2;
     for(let y=sy0;y<sy1;y++){
         const midBand=y>=sy0+padY&&y<sy1-padY;
-        if(!addPixel(sx0-1,y,midBand?4:0)||!addPixel(sx1,y,midBand?4:0))return;
-        if(!addPixel(sx0,y,3)||!addPixel(sx1-1,y,3))return;
+        if(!addPixel(sx0-1,y,midBand?4:0)||!addPixel(sx1,y,midBand?4:0)){resetSparseColorHistogram();return;}
+        if(!addPixel(sx0,y,3)||!addPixel(sx1-1,y,3)){resetSparseColorHistogram();return;}
         for(let x=sx0+1;x<sx1-1;x++){
             const w=y===sy0||y===sy1-1?1:y===sy0+1||y===sy1-2?2:0;
-            if(!addPixel(x,y,w))return;
+            if(!addPixel(x,y,w)){resetSparseColorHistogram();return;}
         }
     }
-    const [bgR,bgG,bgB,bestCount]=mergeColorBuckets(buckets);
+    const [bgR,bgG,bgB,bestCount]=mergeSparseColorHistogram();
     if(bestCount<total*.35)return;
     const isRowBorder=(y:number)=>{
         const leftExt=(y*width+sx0-1)*4,rightExt=(y*width+sx1)*4;
@@ -199,25 +246,28 @@ function observeFullHorizon(pixels:Uint8ClampedArray,width:number,height:number,
         }
     }
     const tol=flat?0:1,invW=1/(w-1),invH=1/(h-1);
-    const bgChannel=(x:number,y:number,c:number)=>{
-        if(colR)return c===0?colR[x]:c===1?colG![x]:colB![x];
-        if(flat)return c===0?c00r:c===1?c00g:c00b;
-        const u=x*invW,v=y*invH;
-        const a=c===0?c00r:c===1?c00g:c00b,b=c===0?c10r:c===1?c10g:c10b;
-        const d=c===0?c01r:c===1?c01g:c01b,e=c===0?c11r:c===1?c11g:c11b;
-        return (a*(1-u)+b*u)*(1-v)+(d*(1-u)+e*u)*v;
-    };
     const matches=(x:number,y:number)=>{
         const p=((top+y)*width+left+x)*4;
-        return pixels[p+3]===255&&Math.abs(bgChannel(x,y,0)-pixels[p])<=tol
-            &&Math.abs(bgChannel(x,y,1)-pixels[p+1])<=tol&&Math.abs(bgChannel(x,y,2)-pixels[p+2])<=tol;
+        if(pixels[p+3]!==255)return false;
+        let bgR:number,bgG:number,bgB:number;
+        if(colR){
+            bgR=colR[x];bgG=colG![x];bgB=colB![x];
+        }else if(flat){
+            bgR=c00r;bgG=c00g;bgB=c00b;
+        }else{
+            const u=x*invW,u1=1-u,v=y*invH,v1=1-v;
+            bgR=(c00r*u1+c10r*u)*v1+(c01r*u1+c11r*u)*v;
+            bgG=(c00g*u1+c10g*u)*v1+(c01g*u1+c11g*u)*v;
+            bgB=(c00b*u1+c10b*u)*v1+(c01b*u1+c11b*u)*v;
+        }
+        return Math.abs(bgR-pixels[p])<=tol&&Math.abs(bgG-pixels[p+1])<=tol&&Math.abs(bgB-pixels[p+2])<=tol;
     };
     for(let x=0;x<w;x++)if(!matches(x,0)||!matches(x,h-1))return;
     for(let y=1;y<h-1;y++)if(!matches(0,y)||!matches(w-1,y))return;
     const sortedBoxes=boxes.slice().sort((a,b)=>a.x0-b.x0);
     const colors=new Map<number,number>(),inkPixels=new Uint32Array(w*h);let inkCount=0;
     for(let y=1;y<h-1;y++){
-        const py=top+y,rowOffset=py*width*4;
+        const py=top+y,rowOffset=py*width*4,v=y*invH,v1=1-v;
         let span=0;
         for(let x=1;x<w-1;x++){
             const px=left+x,p=rowOffset+px*4;
@@ -225,7 +275,18 @@ function observeFullHorizon(pixels:Uint8ClampedArray,width:number,height:number,
             while(span<sortedBoxes.length&&(py<sortedBoxes[span].y0||py>=sortedBoxes[span].y1||sortedBoxes[span].x1<=px))span++;
             const inSource=span<sortedBoxes.length&&sortedBoxes[span].x0<=px;
             const r=pixels[p],g=pixels[p+1],b=pixels[p+2];
-            const quiet=Math.abs(bgChannel(x,y,0)-r)<=tol&&Math.abs(bgChannel(x,y,1)-g)<=tol&&Math.abs(bgChannel(x,y,2)-b)<=tol;
+            let bgR:number,bgG:number,bgB:number;
+            if(colR){
+                bgR=colR[x];bgG=colG![x];bgB=colB![x];
+            }else if(flat){
+                bgR=c00r;bgG=c00g;bgB=c00b;
+            }else{
+                const u=x*invW,u1=1-u;
+                bgR=(c00r*u1+c10r*u)*v1+(c01r*u1+c11r*u)*v;
+                bgG=(c00g*u1+c10g*u)*v1+(c01g*u1+c11g*u)*v;
+                bgB=(c00b*u1+c10b*u)*v1+(c01b*u1+c11b*u)*v;
+            }
+            const quiet=Math.abs(bgR-r)<=tol&&Math.abs(bgG-g)<=tol&&Math.abs(bgB-b)<=tol;
             if(!inSource){if(!quiet)return;continue;}
             if(quiet)continue;
             inkPixels[inkCount++]=y*w+x;
@@ -238,7 +299,18 @@ function observeFullHorizon(pixels:Uint8ClampedArray,width:number,height:number,
     let x0=w,y0=h,x1=0,y1=0;
     for(let i=0;i<inkCount;i++){
         const x=inkPixels[i]%w,y=Math.floor(inkPixels[i]/w),p=((top+y)*width+left+x)*4;
-        if(!matchesInkScalar(pixels[p],pixels[p+1],pixels[p+2],bgChannel(x,y,0),bgChannel(x,y,1),bgChannel(x,y,2),ink[0],ink[1],ink[2]))return;
+        let bgR:number,bgG:number,bgB:number;
+        if(colR){
+            bgR=colR[x];bgG=colG![x];bgB=colB![x];
+        }else if(flat){
+            bgR=c00r;bgG=c00g;bgB=c00b;
+        }else{
+            const u=x*invW,u1=1-u,v=y*invH,v1=1-v;
+            bgR=(c00r*u1+c10r*u)*v1+(c01r*u1+c11r*u)*v;
+            bgG=(c00g*u1+c10g*u)*v1+(c01g*u1+c11g*u)*v;
+            bgB=(c00b*u1+c10b*u)*v1+(c01b*u1+c11b*u)*v;
+        }
+        if(!matchesInkScalar(pixels[p],pixels[p+1],pixels[p+2],bgR,bgG,bgB,ink[0],ink[1],ink[2]))return;
         x0=Math.min(x0,x);y0=Math.min(y0,y);x1=Math.max(x1,x+1);y1=Math.max(y1,y+1);
     }
     const geometry=sources.length===1?{inkBoxes:[{x0:left+x0,y0:top+y0,x1:left+x1,y1:top+y1}]}:{};
@@ -248,9 +320,22 @@ function observeFullHorizon(pixels:Uint8ClampedArray,width:number,height:number,
         return {...geometry,background:bg,...(isAcceptableImageSourceInk(ink,bg)?{foreground}:{})};
     }
     const luminance=getImageRgbLuminance(ink);
-    for(let y=Math.floor(bounds.y0);y<Math.ceil(bounds.y1);y++)for(let x=Math.floor(bounds.x0);x<Math.ceil(bounds.x1);x++){
-        const bgLum=getImageRgbLuminanceValues(bgChannel(x-left,y-top,0),bgChannel(x-left,y-top,1),bgChannel(x-left,y-top,2));
-        if((Math.max(luminance,bgLum)+.05)/(Math.min(luminance,bgLum)+.05)<3)return;
+    for(let y=Math.floor(bounds.y0);y<Math.ceil(bounds.y1);y++){
+        const v=(y-top)*invH,v1=1-v;
+        for(let x=Math.floor(bounds.x0);x<Math.ceil(bounds.x1);x++){
+            const lx=x-left;
+            let bgR:number,bgG:number,bgB:number;
+            if(colR){
+                bgR=colR[lx];bgG=colG![lx];bgB=colB![lx];
+            }else{
+                const u=lx*invW,u1=1-u;
+                bgR=(c00r*u1+c10r*u)*v1+(c01r*u1+c11r*u)*v;
+                bgG=(c00g*u1+c10g*u)*v1+(c01g*u1+c11g*u)*v;
+                bgB=(c00b*u1+c10b*u)*v1+(c01b*u1+c11b*u)*v;
+            }
+            const bgLum=getImageRgbLuminanceValues(bgR,bgG,bgB);
+            if((Math.max(luminance,bgLum)+.05)/(Math.min(luminance,bgLum)+.05)<3)return;
+        }
     }
     return {...geometry,foreground,outline:getImageTextColor(foreground)};
 }

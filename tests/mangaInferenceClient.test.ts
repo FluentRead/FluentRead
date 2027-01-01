@@ -1696,4 +1696,37 @@ describe('漫画推理协作取消与端口清理', () => {
         workers[0].emit({success: false, error: 'gpu fail'});
         await expect(failReq).resolves.toMatchObject({status: 'rejected', reason: {message: 'gpu fail'}});
     });
+
+    it('已取消信号排队时立刻拒绝且不占位，CPU 重试前取消不重复调用 materialize', async () => {
+        const {client, workers} = harness();
+        // 1. Busy queue + already-aborted signal rejects immediately without enqueuing dead waiter or calling materialize
+        const first = client.request({type: 'recognize', image: 'busy-first'});
+        await flush();
+        const preAborted = new AbortController();
+        preAborted.abort();
+        const skippedMaterialize = vi.fn(async () => ({type: 'recognize' as const, image: 'never'}));
+        const abortedQueued = observe(client.request({type: 'recognize'}, preAborted.signal, undefined, undefined, skippedMaterialize));
+        await flush();
+        await expect(abortedQueued).resolves.toMatchObject({status: 'rejected', reason: {name: 'AbortError'}});
+        expect(skippedMaterialize).not.toHaveBeenCalled();
+        workers[0].emit({success: true, result: {results: []}});
+        await first;
+
+        // 2. Abort during CPU-fallback progress callback prevents owned() from invoking materialize a second time
+        const retryAbort = new AbortController();
+        const materialize = vi.fn(async () => ({type: 'recognize' as const, image: 'mat'}));
+        const retryReq = observe(client.request(
+            {type: 'recognize'},
+            retryAbort.signal,
+            stage => { if (stage === 'initializing') retryAbort.abort(); },
+            undefined,
+            materialize,
+        ));
+        await flush();
+        expect(materialize).toHaveBeenCalledTimes(1);
+        workers[0].emit({success: false, error: 'gpu lost'});
+        await flush();
+        await expect(retryReq).resolves.toMatchObject({status: 'rejected', reason: {name: 'AbortError'}});
+        expect(materialize).toHaveBeenCalledTimes(1);
+    });
 });

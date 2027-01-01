@@ -240,17 +240,19 @@ export function mangaRegionBackground(pixels: Uint8ClampedArray, width: number, 
         if (alpha !== 255) opaque = false;
         if (alpha === 255 && Math.abs(pixels[offset] - r) <= 20 && Math.abs(pixels[offset + 1] - g) <= 20 && Math.abs(pixels[offset + 2] - b) <= 20) matching += 1;
     };
-    const topY = Math.max(0, Math.floor(box.y0) - 1), bottomY = Math.min(height - 1, Math.ceil(box.y1));
-    const leftX = Math.max(0, Math.floor(box.x0) - 1), rightX = Math.min(width - 1, Math.ceil(box.x1));
-    const stepX = Math.max(1, Math.floor((box.x1 - box.x0) / 32));
-    const stepY = Math.max(1, Math.floor((box.y1 - box.y0) / 32));
-    for (let x = Math.floor(box.x0); x < box.x1; x += stepX) {
+    const startX = Math.max(0, Math.floor(box.x0)), endX = Math.min(width, Math.ceil(box.x1));
+    const startY = Math.max(0, Math.floor(box.y0)), endY = Math.min(height, Math.ceil(box.y1));
+    const topY = Math.max(0, Math.min(height - 1, startY - 1)), bottomY = Math.max(0, Math.min(height - 1, endY));
+    const leftX = Math.max(0, Math.min(width - 1, startX - 1)), rightX = Math.max(0, Math.min(width - 1, endX));
+    const stepX = Math.max(1, Math.floor((endX - startX) / 32));
+    const stepY = Math.max(1, Math.floor((endY - startY) / 32));
+    for (let x = startX; x < endX; x += stepX) {
         sample(x, topY); sample(x, bottomY);
     }
-    for (let y = Math.floor(box.y0); y < box.y1; y += stepY) {
+    for (let y = startY; y < endY; y += stepY) {
         sample(leftX, y); sample(rightX, y);
     }
-    const uniform = opaque && matching / samples >= 0.9 && !hasRingScreentoneTexture(pixels, width, height, box, r, g, b);
+    const uniform = opaque && samples > 0 && matching / samples >= 0.9 && !hasRingScreentoneTexture(pixels, width, height, box, r, g, b);
     return {color: sampled, uniform};
 }
 
@@ -279,6 +281,29 @@ export function drawMangaTranslations(context: CanvasRenderingContext2D, pixels:
     // 本次绘制的字体族固定；短键保留段落方向、字重、实际字号和全文，不跨页面或设备复用。
     const measurements = new Map<string,MangaTextMetrics>();
     let cachedCharacters = 0;
+    const createCachedMeasure = (direction: CanvasDirection, weight: number): MangaMeasure => {
+        let measuredFont = '', keyFontSize = NaN, font = '', keyPrefix = '', logicalPrefixLength = 0;
+        return (text: string, size: number) => {
+            if (keyFontSize !== size) {
+                keyFontSize = size;
+                font = `${weight} ${size}px ${MANGA_TEXT_FONT}`;
+                keyPrefix = `${direction}|${weight}|${size}|`;
+                logicalPrefixLength = font.length + direction.length + 2;
+            }
+            const key = keyPrefix + text;
+            const cached = measurements.get(key);
+            if (cached !== undefined) return cached;
+            if (measuredFont !== font) {context.font = font; measuredFont = font;}
+            const value = readMangaTextMetrics(context, text);
+            // 键更短也不增加缓存准入量，仍按原完整字体键的长度计费。
+            const logicalCharacters = logicalPrefixLength + text.length;
+            if (measurements.size < 8192 && cachedCharacters + logicalCharacters <= 131072) {
+                measurements.set(key, value);
+                cachedCharacters += logicalCharacters;
+            }
+            return value;
+        };
+    };
     const alphaLayoutBudget={remaining:1_048_576};let additionalLayouts=0,flowRegions=0;
     let glyphLedger:ReturnType<typeof createMangaGlyphRasterLedger>|undefined;
     const language = context.canvas?.lang;
@@ -336,16 +361,14 @@ export function drawMangaTranslations(context: CanvasRenderingContext2D, pixels:
                 const labelFill=sampled.foreground??getImageTextColor(labelColor);
                 const labelStroke=sampled.foregroundOutline??labelColor;
                 const labelLineWidth=(size:number)=>Math.max(.35,size*(sampled.foregroundOutline ? .025 : .06));
-                const labelMeasure=(text:string,size:number)=>{
-                    context.font=`600 ${size}px ${MANGA_TEXT_FONT}`;
-                    return readMangaTextMetrics(context,text);
-                };
+                const labelDirection=getImageTextDirection(region.text);
+                const labelMeasure=createCachedMeasure(labelDirection,600);
                 const labelPlane=orientation&&region.text.length<=256&&!/[\r\n]/u.test(region.text)
                     ?createImageTypographyPlane(bounds,orientation,'center',(text,size)=>{
                         const metric=labelMeasure(text,size);return {left:metric.actualBoundingBoxLeft,right:metric.actualBoundingBoxRight,ascent:metric.ascent,descent:metric.descent};
                     },size=>labelLineWidth(size)/2+.5):undefined;
                 if(labelPlane){
-                    context.textBaseline='alphabetic';context.textAlign='left';context.direction=getImageTextDirection(region.text);
+                    context.textBaseline='alphabetic';context.textAlign='left';context.direction=labelDirection;
                     const labelMeasurements=mangaTranslationMeasurements(labelLineWidth,labelMeasure);
                     const labelMinimum=Math.max(7,fontSize*.5);
                     const rotatedLayout=layoutMangaTranslationText(region.text,labelPlane.width,labelPlane.height,labelMeasurements.width,fontSize,labelMeasurements.ink,
@@ -373,24 +396,9 @@ export function drawMangaTranslations(context: CanvasRenderingContext2D, pixels:
             const maxSize = observedSize!==undefined&&Number.isFinite(observedSize)&&observedSize>0&&observedSize<=(box.y1-box.y0)*2.5
                 ?observedSize:Math.min(region.fontSize * 1.05,width * (display ? .10 : shout ? .062 : .034));
             // 保留横向余量；OCR 框是字形边界，竖向空间由实际字形和描边适配，不再重复扣除内边距。
-            let measuredFont = '', keyFontSize = NaN, font = '', keyPrefix = '', logicalPrefixLength = 0;
             const direction=getImageTextDirection(region.text);
             context.textBaseline = 'alphabetic';context.textAlign = 'left';context.direction=direction;
-            const measure = (text:string,size:number) => {
-                if (keyFontSize !== size) {
-                    keyFontSize = size; font = `${weight} ${size}px ${MANGA_TEXT_FONT}`;
-                    keyPrefix = `${direction}|${weight}|${size}|`; logicalPrefixLength = font.length + direction.length + 2;
-                }
-                const key = keyPrefix + text;
-                const cached = measurements.get(key);
-                if (cached !== undefined) return cached;
-                if (measuredFont !== font) {context.font = font; measuredFont = font;}
-                const value = readMangaTextMetrics(context,text);
-                // 键更短也不增加缓存准入量，仍按原完整字体键的长度计费。
-                const logicalCharacters = logicalPrefixLength + text.length;
-                if (measurements.size < 8192 && cachedCharacters + logicalCharacters <= 131072) {measurements.set(key,value); cachedCharacters += logicalCharacters;}
-                return value;
-            };
+            const measure = createCachedMeasure(direction, weight);
             const lineWidth = (size:number)=>Math.max(.5,size*(flatTextBackground||sampled.foregroundOutline ? .035 : .22));
             const layoutMeasurements=mangaTranslationMeasurements(lineWidth,measure);
             const available=protection?mangaAlphaClearRects(protection,bounds,alphaLayoutBudget):[bounds];

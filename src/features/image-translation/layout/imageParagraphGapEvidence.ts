@@ -116,19 +116,36 @@ function foregroundDiff(pixels:Uint8ClampedArray,o:number,bg:readonly number[],a
     const d=Math.max(Math.abs(pixels[o]-bg[0]),Math.abs(pixels[o+1]-bg[1]),Math.abs(pixels[o+2]-bg[2]));
     return altBg?Math.min(d,Math.max(Math.abs(pixels[o]-altBg[0]),Math.abs(pixels[o+1]-altBg[1]),Math.abs(pixels[o+2]-altBg[2]))):d;
 }
+const GAP_HIST_SIZE=4096;
+const gapHistR=new Uint32Array(GAP_HIST_SIZE),gapHistG=new Uint32Array(GAP_HIST_SIZE),gapHistB=new Uint32Array(GAP_HIST_SIZE),gapHistCnt=new Uint32Array(GAP_HIST_SIZE);
+const gapTouched=new Uint16Array(GAP_HIST_SIZE);
+const ringSampleOffsets=new Uint32Array(128);
+const divScratchR=new Uint8Array(64),divScratchG=new Uint8Array(64),divScratchB=new Uint8Array(64);
+function clearGapHist(touchedCount:number):void {
+    for(let k=0;k<touchedCount;k++){
+        const key=gapTouched[k];
+        gapHistR[key]=0;gapHistG[key]=0;gapHistB[key]=0;gapHistCnt[key]=0;
+    }
+}
+function sortUint8Prefix(buf:Uint8Array,len:number):void {
+    for(let i=1;i<len;i++){
+        const v=buf[i];let j=i-1;
+        while(j>=0&&buf[j]>v){buf[j+1]=buf[j];j--;}
+        buf[j+1]=v;
+    }
+}
 function sampleCloseRingBg(pixels:Uint8ClampedArray,width:number,height:number,box:Box,skipEdge:'top'|'bottom'|'left'|'right',pad=1):{bg:[number,number,number,number];inlierRatio:number;altBg?:[number,number,number,number]}|undefined {
     const x0=Math.max(0,Math.floor(box.x0)-pad),y0=Math.max(0,Math.floor(box.y0)-pad);
     const x1=Math.min(width-1,Math.ceil(box.x1)+pad-1),y1=Math.min(height-1,Math.ceil(box.y1)+pad-1);
-    const buckets=new Map<number,[number,number,number,number]>(),samples:number[]=[];
+    let touchedCount=0,sampleCount=0;
     const visit=(x:number,y:number)=>{
         const o=(y*width+x)*4;
         if(pixels[o+3]!==255)return;
         const r=pixels[o],g=pixels[o+1],b=pixels[o+2];
         const key=((r&0xf0)<<4)|(g&0xf0)|(b>>>4);
-        let entry=buckets.get(key);
-        if(!entry){entry=[0,0,0,0];buckets.set(key,entry);}
-        entry[0]+=r;entry[1]+=g;entry[2]+=b;entry[3]+=1;
-        samples.push(o);
+        if(gapHistCnt[key]===0)gapTouched[touchedCount++]=key;
+        gapHistR[key]+=r;gapHistG[key]+=g;gapHistB[key]+=b;gapHistCnt[key]+=1;
+        ringSampleOffsets[sampleCount++]=o;
     };
     const stepX=Math.max(1,Math.ceil((x1-x0+1)/32)),stepY=Math.max(1,Math.ceil((y1-y0+1)/16));
     if(skipEdge!=='top')for(let x=x0;x<=x1;x+=stepX)visit(x,y0);
@@ -137,25 +154,32 @@ function sampleCloseRingBg(pixels:Uint8ClampedArray,width:number,height:number,b
         if(skipEdge!=='left')visit(x0,y);
         if(skipEdge!=='right')visit(x1,y);
     }
-    if(samples.length<4)return;
-    let best!:[number,number,number,number];
-    for(const entry of buckets.values())if(!best||entry[3]>best[3])best=entry;
-    const bg:[number,number,number,number]=[Math.round(best[0]/best[3]),Math.round(best[1]/best[3]),Math.round(best[2]/best[3]),255];
-    let second:[number,number,number,number]|undefined;
-    for(const entry of buckets.values()){
-        if(entry===best)continue;
-        const candidate:[number,number,number,number]=[Math.round(entry[0]/entry[3]),Math.round(entry[1]/entry[3]),Math.round(entry[2]/entry[3]),255];
-        if(rgbChannelDiff(candidate,bg)>=20&&(!second||entry[3]>second[3]))second=entry;
+    if(sampleCount<4){clearGapHist(touchedCount);return;}
+    let bestKey=gapTouched[0],bestCnt=0;
+    for(let k=0;k<touchedCount;k++){
+        const key=gapTouched[k],cnt=gapHistCnt[key];
+        if(cnt>bestCnt){bestCnt=cnt;bestKey=key;}
     }
-    const altCandidate:[number,number,number,number]|undefined=second
-        ?[Math.round(second[0]/second[3]),Math.round(second[1]/second[3]),Math.round(second[2]/second[3]),255]:undefined;
+    const bg:[number,number,number,number]=[Math.round(gapHistR[bestKey]/bestCnt),Math.round(gapHistG[bestKey]/bestCnt),Math.round(gapHistB[bestKey]/bestCnt),255];
+    let secondKey=-1,secondCnt=0;
+    for(let k=0;k<touchedCount;k++){
+        const key=gapTouched[k];
+        if(key===bestKey)continue;
+        const cnt=gapHistCnt[key];
+        const cr=Math.round(gapHistR[key]/cnt),cg=Math.round(gapHistG[key]/cnt),cb=Math.round(gapHistB[key]/cnt);
+        if(Math.max(Math.abs(cr-bg[0]),Math.abs(cg-bg[1]),Math.abs(cb-bg[2]))>=20&&cnt>secondCnt){secondCnt=cnt;secondKey=key;}
+    }
+    const altCandidate:[number,number,number,number]|undefined=secondKey>=0
+        ?[Math.round(gapHistR[secondKey]/secondCnt),Math.round(gapHistG[secondKey]/secondCnt),Math.round(gapHistB[secondKey]/secondCnt),255]:undefined;
+    clearGapHist(touchedCount);
     let inliers=0,altInliers=0;
-    for(const o of samples){
+    for(let i=0;i<sampleCount;i++){
+        const o=ringSampleOffsets[i];
         const r=pixels[o],g=pixels[o+1],b=pixels[o+2];
         if(Math.max(Math.abs(r-bg[0]),Math.abs(g-bg[1]),Math.abs(b-bg[2]))<=14)inliers++;
         else if(altCandidate&&Math.max(Math.abs(r-altCandidate[0]),Math.abs(g-altCandidate[1]),Math.abs(b-altCandidate[2]))<=18)altInliers++;
     }
-    const inlierRatio=inliers/samples.length,altRatio=altInliers/samples.length;
+    const inlierRatio=inliers/sampleCount,altRatio=altInliers/sampleCount;
     const altBg=altCandidate&&altRatio>=.15&&inlierRatio+altRatio>=.8?altCandidate:undefined;
     return {bg,inlierRatio,...(altBg?{altBg}:{})};
 }
@@ -177,19 +201,22 @@ function hasHorizontalDividerBetween(
     const yStart=Math.max(0,Math.floor(a.y1)-1),yEnd=Math.min(height-1,Math.ceil(b.y0)+1);
     for(let y=yStart;y<=yEnd;y++){
         check();
-        const rs:number[]=[],gs:number[]=[],bs:number[]=[];
+        const rowOff=y*width*4;
+        let count=0;
         for(let x=ox0;x<ox1;x+=stepX){
-            const o=(y*width+x)*4;
-            rs.push(pixels[o]);gs.push(pixels[o+1]);bs.push(pixels[o+2]);
+            const o=rowOff+x*4;
+            divScratchR[count]=pixels[o];divScratchG[count]=pixels[o+1];divScratchB[count]=pixels[o+2];
+            count++;
         }
-        const sortedR=[...rs].sort((u,v)=>u-v),sortedG=[...gs].sort((u,v)=>u-v),sortedB=[...bs].sort((u,v)=>u-v);
-        const mid=sortedR.length>>1,rowRgb=[sortedR[mid],sortedG[mid],sortedB[mid]];
-        if(bgs.some(bg=>rgbChannelDiff(rowRgb,bg)<14))continue;
+        sortUint8Prefix(divScratchR,count);sortUint8Prefix(divScratchG,count);sortUint8Prefix(divScratchB,count);
+        const mid=count>>1,medR=divScratchR[mid],medG=divScratchG[mid],medB=divScratchB[mid];
+        if(bgs.some(bg=>Math.max(Math.abs(medR-bg[0]),Math.abs(medG-bg[1]),Math.abs(medB-bg[2]))<14))continue;
         let uniform=0;
-        for(let i=0;i<rs.length;i++){
-            if(Math.max(Math.abs(rs[i]-rowRgb[0]),Math.abs(gs[i]-rowRgb[1]),Math.abs(bs[i]-rowRgb[2]))<=16)uniform++;
+        for(let x=ox0;x<ox1;x+=stepX){
+            const o=rowOff+x*4;
+            if(Math.max(Math.abs(pixels[o]-medR),Math.abs(pixels[o+1]-medG),Math.abs(pixels[o+2]-medB))<=16)uniform++;
         }
-        if(uniform>=rs.length*.75)return true;
+        if(uniform>=count*.75)return true;
     }
     return false;
 }
@@ -204,19 +231,21 @@ function hasVerticalDividerBetween(
     const stepY=Math.max(1,Math.ceil(span/32));
     for(let x=gx0;x<gx1;x++){
         check();
-        const rs:number[]=[],gs:number[]=[],bs:number[]=[];
+        let count=0;
         for(let y=oy0;y<oy1;y+=stepY){
             const o=(y*width+x)*4;
-            rs.push(pixels[o]);gs.push(pixels[o+1]);bs.push(pixels[o+2]);
+            divScratchR[count]=pixels[o];divScratchG[count]=pixels[o+1];divScratchB[count]=pixels[o+2];
+            count++;
         }
-        const sortedR=[...rs].sort((u,v)=>u-v),sortedG=[...gs].sort((u,v)=>u-v),sortedB=[...bs].sort((u,v)=>u-v);
-        const mid=sortedR.length>>1,colRgb=[sortedR[mid],sortedG[mid],sortedB[mid]];
-        if(bgs.some(bg=>rgbChannelDiff(colRgb,bg)<14))continue;
+        sortUint8Prefix(divScratchR,count);sortUint8Prefix(divScratchG,count);sortUint8Prefix(divScratchB,count);
+        const mid=count>>1,medR=divScratchR[mid],medG=divScratchG[mid],medB=divScratchB[mid];
+        if(bgs.some(bg=>Math.max(Math.abs(medR-bg[0]),Math.abs(medG-bg[1]),Math.abs(medB-bg[2]))<14))continue;
         let uniform=0;
-        for(let i=0;i<rs.length;i++){
-            if(Math.max(Math.abs(rs[i]-colRgb[0]),Math.abs(gs[i]-colRgb[1]),Math.abs(bs[i]-colRgb[2]))<=16)uniform++;
+        for(let y=oy0;y<oy1;y+=stepY){
+            const o=(y*width+x)*4;
+            if(Math.max(Math.abs(pixels[o]-medR),Math.abs(pixels[o+1]-medG),Math.abs(pixels[o+2]-medB))<=16)uniform++;
         }
-        if(uniform>=rs.length*.75)return true;
+        if(uniform>=count*.75)return true;
     }
     return false;
 }
@@ -480,11 +509,13 @@ function findDistinctPeerPair(a:Box,b:Box,physical:MangaOcrItem[],own:Set<MangaO
 function isSharpRectangularBubble(box:Box,pixels:Uint8ClampedArray,width:number,height:number,expected:number,check:()=>void):boolean {
     const x0=Math.max(0,Math.floor(box.x0)),y0=Math.max(0,Math.floor(box.y0));
     const x1=Math.min(width,Math.ceil(box.x1)),y1=Math.min(height,Math.ceil(box.y1));
-    const bw=x1-x0,bh=y1-y0,xSamples=Math.max(1,Math.min(bw,32));
+    const bw=x1-x0,bh=y1-y0;
+    if(Math.min(bw,bh)<2)return false;
+    const xSamples=Math.min(bw,32);
     const rowFlatRatio=(y:number)=>{
         let matched=0;
         for(let i=0;i<xSamples;i++){
-            const x=x0+Math.floor(i*(bw-1)/Math.max(1,xSamples-1));
+            const x=x0+Math.floor(i*(bw-1)/(xSamples-1));
             if(channelStep(packed(pixels,(y*width+x)*4),expected)<=8)matched++;
         }
         return matched/xSamples;
@@ -562,22 +593,28 @@ function observeNearFlatGap(
     if(w<16||h<2)return;
     // 间隙较宽时略过上下各 1~2px 的裁切下伸/上伸尾缘，保留至少 2px 完整中段净廊核验。
     const yStart=h>=6?2:h>=4?1:0,yEnd=h>=6?h-2:h>=4?h-1:h;
-    const buckets=new Map<number,[number,number,number,number]>();
-    for(let y=yStart;y<yEnd;y++){
-        check();
-        for(let x=0;x<w;x++){
-            const o=((box.y0+y)*width+box.x0+x)*4;
-            if(pixels[o+3]!==255)return;
-            const r=pixels[o],g=pixels[o+1],b=pixels[o+2];
-            const key=((r&0xf0)<<4)|(g&0xf0)|(b>>>4);
-            let entry=buckets.get(key);
-            if(!entry){entry=[0,0,0,0];buckets.set(key,entry);}
-            entry[0]+=r;entry[1]+=g;entry[2]+=b;entry[3]+=1;
+    let touchedCount=0,bgR=0,bgG=0,bgB=0;
+    try{
+        for(let y=yStart;y<yEnd;y++){
+            check();
+            for(let x=0;x<w;x++){
+                const o=((box.y0+y)*width+box.x0+x)*4;
+                if(pixels[o+3]!==255)return;
+                const r=pixels[o],g=pixels[o+1],b=pixels[o+2];
+                const key=((r&0xf0)<<4)|(g&0xf0)|(b>>>4);
+                if(gapHistCnt[key]===0)gapTouched[touchedCount++]=key;
+                gapHistR[key]+=r;gapHistG[key]+=g;gapHistB[key]+=b;gapHistCnt[key]+=1;
+            }
         }
+        let bestKey=gapTouched[0],bestCnt=0;
+        for(let k=0;k<touchedCount;k++){
+            const key=gapTouched[k],cnt=gapHistCnt[key];
+            if(cnt>bestCnt){bestCnt=cnt;bestKey=key;}
+        }
+        bgR=Math.round(gapHistR[bestKey]/bestCnt);bgG=Math.round(gapHistG[bestKey]/bestCnt);bgB=Math.round(gapHistB[bestKey]/bestCnt);
+    }finally{
+        clearGapHist(touchedCount);
     }
-    let best!:[number,number,number,number];
-    for(const entry of buckets.values())if(!best||entry[3]>best[3])best=entry;
-    const bgR=Math.round(best[0]/best[3]),bgG=Math.round(best[1]/best[3]),bgB=Math.round(best[2]/best[3]);
     let leftR=0,leftG=0,leftB=0,leftN=0,rightR=0,rightG=0,rightB=0,rightN=0;
     let jpegJitterPixels=0;
     const mid=w>>1;

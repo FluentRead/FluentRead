@@ -10,7 +10,21 @@
 import type {ImageTextRegion} from '../paragraphs';
 import {imageMatteObservationBox,observeImageMattePalette} from '../inpainting/imageMatteRepair';
 import {isAcceptableImageSourceInk} from './rendering';
-import {mergeColorBuckets,observeImageSourceInk,type ImageSourceInk} from './sourceInk';
+import {addSparseColorSample,mergeSparseColorHistogram,observeImageSourceInk,resetSparseColorHistogram,type ImageSourceInk} from './sourceInk';
+
+let nearFlatCandOffsets=new Uint32Array(256);
+let nearFlatCandL1=new Uint16Array(256);
+let nearFlatCandDemodRgb=new Uint32Array(256);
+let nearFlatCandDemodL1=new Uint16Array(256);
+const nearFlatBoxCandEnd=new Int32Array(64);
+
+function growNearFlatCandBuffers():void {
+    const nextSize=nearFlatCandOffsets.length*2;
+    const nextOffsets=new Uint32Array(nextSize);nextOffsets.set(nearFlatCandOffsets);nearFlatCandOffsets=nextOffsets;
+    const nextL1=new Uint16Array(nextSize);nextL1.set(nearFlatCandL1);nearFlatCandL1=nextL1;
+    const nextDemodRgb=new Uint32Array(nextSize);nextDemodRgb.set(nearFlatCandDemodRgb);nearFlatCandDemodRgb=nextDemodRgb;
+    const nextDemodL1=new Uint16Array(nextSize);nextDemodL1.set(nearFlatCandDemodL1);nearFlatCandDemodL1=nextDemodL1;
+}
 
 type Box=ImageTextRegion['bbox'];
 export type ImageSourceAppearance=ImageSourceInk;
@@ -43,26 +57,19 @@ function observeCompactNearFlatBg(pixels:Uint8ClampedArray,width:number,height:n
     const sx0=Math.floor(b.x0),sy0=Math.floor(b.y0),sx1=Math.ceil(b.x1),sy1=Math.ceil(b.y1);
     const spanW=sx1-sx0,spanH=sy1-sy0;
     if(sx0<1||sy0<2||sx1>=width||sy1>height-2||spanW<6||spanH<6)return;
-    const buckets=new Map<number,[number,number,number,number]>();
-    let total=0,lastKey=-1,lastEntry:[number,number,number,number]|undefined;
     const vote=(x:number,y:number,w:number):boolean=>{
         const o=(y*width+x)*4;
         if(pixels[o+3]!==255)return false;
-        const r=pixels[o],g=pixels[o+1],b2=pixels[o+2];
-        const key=((r&0xf0)<<4)|(g&0xf0)|(b2>>>4);
-        let entry=key===lastKey?lastEntry:buckets.get(key);
-        if(!entry){entry=[0,0,0,0];buckets.set(key,entry);}
-        lastKey=key;lastEntry=entry;
-        entry[0]+=r*w;entry[1]+=g*w;entry[2]+=b2*w;entry[3]+=w;total+=w;
+        addSparseColorSample(pixels[o],pixels[o+1],pixels[o+2],w);
         return true;
     };
     const padY=spanH>>2;
     for(let y=sy0;y<sy1;y++){
         const fw=y>=sy0+padY&&y<sy1-padY?2:0;
-        if(fw&&(!vote(sx0-1,y,fw)||!vote(sx1,y,fw)))return;
-        for(let x=sx0;x<sx1;x++)if(!vote(x,y,1))return;
+        if(fw&&(!vote(sx0-1,y,fw)||!vote(sx1,y,fw))){resetSparseColorHistogram();return;}
+        for(let x=sx0;x<sx1;x++)if(!vote(x,y,1)){resetSparseColorHistogram();return;}
     }
-    const [cR,cG,cB]=mergeColorBuckets(buckets);
+    const [cR,cG,cB]=mergeSparseColorHistogram();
     let inliers=0,sR=0,sG=0,sB=0,qR=0,qG=0,qB=0;
     for(let y=sy0;y<sy1;y++)for(let x=sx0;x<sx1;x++){
         const o=(y*width+x)*4;
@@ -122,22 +129,17 @@ function observeGridInteriorNearFlatBg(
     sources:readonly Box[],
     ringTotal:number,
 ):[number,number,number]|undefined {
-    const buckets=new Map<number,[number,number,number,number]>();
-    let area=0,lastKey=-1,lastEntry:[number,number,number,number]|undefined;
+    let area=0;
     for(const b of sources){
         const x0=Math.floor(b.x0),y0=Math.floor(b.y0),x1=Math.ceil(b.x1),y1=Math.ceil(b.y1);
         for(let y=y0;y<y1;y++)for(let x=x0;x<x1;x++){
             const o=(y*width+x)*4;
-            if(pixels[o+3]!==255)return;
-            const r=pixels[o],g=pixels[o+1],b2=pixels[o+2];
-            const key=((r&0xf0)<<4)|(g&0xf0)|(b2>>>4);
-            let entry=key===lastKey?lastEntry:buckets.get(key);
-            if(!entry){entry=[0,0,0,0];buckets.set(key,entry);}
-            lastKey=key;lastEntry=entry;
-            entry[0]+=r;entry[1]+=g;entry[2]+=b2;entry[3]+=1;area++;
+            if(pixels[o+3]!==255){resetSparseColorHistogram();return;}
+            addSparseColorSample(pixels[o],pixels[o+1],pixels[o+2],1);
+            area++;
         }
     }
-    const [cR,cG,cB]=mergeColorBuckets(buckets);
+    const [cR,cG,cB]=mergeSparseColorHistogram();
     let inliers=0,sR=0,sG=0,sB=0,qR=0,qG=0,qB=0;
     for(const b of sources){
         const x0=Math.floor(b.x0),y0=Math.floor(b.y0),x1=Math.ceil(b.x1),y1=Math.ceil(b.y1);
@@ -176,34 +178,28 @@ function observeNearFlatSourceForeground(
     includeMetrics = false,
 ):ImageSourceAppearance|undefined {
     if(sources.length>64)return;
-    const buckets=new Map<number,[number,number,number,number]>();
-    let ringTotal=0,lastKey=-1,lastEntry:[number,number,number,number]|undefined;
+    let ringTotal=0;
     const sampleRing=(x:number,y:number):boolean=>{
         const o=(y*width+x)*4;
         if(pixels[o+3]!==255)return false;
-        const r=pixels[o],g=pixels[o+1],b=pixels[o+2];
-        const key=((r&0xf0)<<4)|(g&0xf0)|(b>>>4);
-        let entry=key===lastKey?lastEntry:buckets.get(key);
-        if(!entry){entry=[0,0,0,0];buckets.set(key,entry);}
-        lastKey=key;lastEntry=entry;
-        entry[0]+=r;entry[1]+=g;entry[2]+=b;entry[3]+=1;ringTotal++;
+        addSparseColorSample(pixels[o],pixels[o+1],pixels[o+2],1);
+        ringTotal++;
         return true;
     };
     for(const b of sources){
         const x0=Math.max(0,Math.floor(b.x0)-2),y0=Math.max(0,Math.floor(b.y0)-2);
         const x1=Math.min(width-1,Math.ceil(b.x1)+1),y1=Math.min(height-1,Math.ceil(b.y1)+1);
-        for(let x=x0;x<=x1;x++)if(!sampleRing(x,y0)||!sampleRing(x,y1))return;
-        for(let y=y0+1;y<y1;y++)if(!sampleRing(x0,y)||!sampleRing(x1,y))return;
+        for(let x=x0;x<=x1;x++)if(!sampleRing(x,y0)||!sampleRing(x,y1)){resetSparseColorHistogram();return;}
+        for(let y=y0+1;y<y1;y++)if(!sampleRing(x0,y)||!sampleRing(x1,y)){resetSparseColorHistogram();return;}
     }
-    if(ringTotal<8)return;
-    const [mR,mG,mB,bestCount]=mergeColorBuckets(buckets);
+    if(ringTotal<8){resetSparseColorHistogram();return;}
+    const [mR,mG,mB,bestCount]=mergeSparseColorHistogram();
     let bg:[number,number,number]=[mR,mG,mB];
     let scanBoxes:readonly Box[]=sources;
     let ringOk=bestCount>=ringTotal*.8;
     let ringAlt:[number,number,number]|undefined;
     if(ringOk){
-        let ringNoise=0,ringInliers=0;
-        const altBuckets=new Map<number,[number,number,number,number]>();
+        let ringNoise=0,ringInliers=0,altSamples=0;
         for(const b of sources){
             const x0=Math.max(0,Math.floor(b.x0)-2),y0=Math.max(0,Math.floor(b.y0)-2);
             const x1=Math.min(width-1,Math.ceil(b.x1)+1),y1=Math.min(height-1,Math.ceil(b.y1)+1);
@@ -212,19 +208,16 @@ function observeNearFlatSourceForeground(
                 const r=pixels[o],g=pixels[o+1],b2=pixels[o+2];
                 const d=Math.max(Math.abs(r-bg[0]),Math.abs(g-bg[1]),Math.abs(b2-bg[2]));
                 if(d<=14){ringInliers++;if(d>0)ringNoise++;}
-                else{
-                    const key=((r&0xf0)<<4)|(g&0xf0)|(b2>>>4);
-                    let entry=altBuckets.get(key);
-                    if(!entry){entry=[0,0,0,0];altBuckets.set(key,entry);}
-                    entry[0]+=r;entry[1]+=g;entry[2]+=b2;entry[3]+=1;
-                }
+                else{addSparseColorSample(r,g,b2,1);altSamples++;}
             };
             for(let x=x0;x<=x1;x++){checkRing(x,y0);checkRing(x,y1);}
             for(let y=y0+1;y<y1;y++){checkRing(x0,y);checkRing(x1,y);}
         }
-        if((!includeMetrics&&ringNoise===0)||ringInliers<ringTotal*.8)ringOk=false;
-        else if(altBuckets.size){
-            const [ar,ag,ab,ac]=mergeColorBuckets(altBuckets);
+        if((!includeMetrics&&ringNoise===0)||ringInliers<ringTotal*.8){
+            resetSparseColorHistogram();
+            ringOk=false;
+        }else if(altSamples>0){
+            const [ar,ag,ab,ac]=mergeSparseColorHistogram();
             if(ac>=4)ringAlt=[ar,ag,ab];
         }
     }
@@ -239,8 +232,10 @@ function observeNearFlatSourceForeground(
             bg=gridBg;
         }
     }
-    let maxL1=0,maxDemodL1=0,inkCount=0;
-    for(const b of scanBoxes){
+    const bgR=bg[0],bgG=bg[1],bgB=bg[2];
+    let maxL1=0,maxDemodL1=0,inkCount=0,candCount=0;
+    for(let bi=0;bi<scanBoxes.length;bi++){
+        const b=scanBoxes[bi];
         const x0=Math.floor(b.x0),y0=Math.floor(b.y0),x1=Math.ceil(b.x1),y1=Math.ceil(b.y1);
         for(let y=y0;y<y1;y++){
             const rowOffset=y*width;
@@ -248,63 +243,69 @@ function observeNearFlatSourceForeground(
                 const o=(rowOffset+x)*4;
                 if(pixels[o+3]!==255)return;
                 const r=pixels[o],g=pixels[o+1],b2=pixels[o+2];
-                const dr=Math.abs(r-bg[0]),dg=Math.abs(g-bg[1]),db=Math.abs(b2-bg[2]);
-                if(Math.max(dr,dg,db)>=36){inkCount++;const l1=dr+dg+db;if(l1>maxL1)maxL1=l1;}
+                const dr=Math.abs(r-bgR),dg=Math.abs(g-bgG),db=Math.abs(b2-bgB);
+                const l1=dr+dg+db;
+                if(Math.max(dr,dg,db)>=36){inkCount++;if(l1>maxL1)maxL1=l1;}
                 const ol=(rowOffset+(x>0?x-1:0))*4,or=(rowOffset+(x+1<width?x+1:width-1))*4;
-                const dl1=Math.abs(((pixels[ol]+r*2+pixels[or])>>2)-bg[0])
-                    +Math.abs(((pixels[ol+1]+g*2+pixels[or+1])>>2)-bg[1])
-                    +Math.abs(((pixels[ol+2]+b2*2+pixels[or+2])>>2)-bg[2]);
+                const mr=(pixels[ol]+r*2+pixels[or])>>2;
+                const mg=(pixels[ol+1]+g*2+pixels[or+1])>>2;
+                const mb=(pixels[ol+2]+b2*2+pixels[or+2])>>2;
+                const dl1=Math.abs(mr-bgR)+Math.abs(mg-bgG)+Math.abs(mb-bgB);
                 if(dl1>maxDemodL1)maxDemodL1=dl1;
+                if(l1>=72||dl1>=72){
+                    if(candCount===nearFlatCandOffsets.length)growNearFlatCandBuffers();
+                    nearFlatCandOffsets[candCount]=o;
+                    nearFlatCandL1[candCount]=l1;
+                    nearFlatCandDemodRgb[candCount]=mr|(mg<<8)|(mb<<16);
+                    nearFlatCandDemodL1[candCount]=dl1;
+                    candCount++;
+                }
             }
         }
+        nearFlatBoxCandEnd[bi]=candCount;
     }
     if(inkCount<8||maxL1<72)return;
     // 用 L1 距离提取真实笔画核心（抑制 ClearType 单子像素彩边污染），再用三抽头水平解调 [1,2,1]/4 核验单色方向一致性。
     const coreThreshold=Math.max(72,Math.round(maxL1*.78));
     let sr=0,sg=0,sb=0,coreCount=0;
-    for(const b of scanBoxes){
-        const x0=Math.floor(b.x0),y0=Math.floor(b.y0),x1=Math.ceil(b.x1),y1=Math.ceil(b.y1);
-        for(let y=y0;y<y1;y++){
-            const rowOffset=y*width;
-            for(let x=x0;x<x1;x++){
-                const o=(rowOffset+x)*4;
-                const l1=Math.abs(pixels[o]-bg[0])+Math.abs(pixels[o+1]-bg[1])+Math.abs(pixels[o+2]-bg[2]);
-                if(l1>=coreThreshold){sr+=pixels[o];sg+=pixels[o+1];sb+=pixels[o+2];coreCount++;}
-            }
+    for(let i=0;i<candCount;i++){
+        if(nearFlatCandL1[i]>=coreThreshold){
+            const o=nearFlatCandOffsets[i];
+            sr+=pixels[o];sg+=pixels[o+1];sb+=pixels[o+2];coreCount++;
         }
     }
     const ink:[number,number,number]=[Math.round(sr/coreCount),Math.round(sg/coreCount),Math.round(sb/coreCount)];
     // 外环已出现的背景纹理/网格线色（且远离核心墨色）不计为多色文字冲突，避免横穿字框的 1px 灰网格线误杀彩色标注。
     const ignoreAlt=ringAlt&&Math.max(Math.abs(ringAlt[0]-ink[0]),Math.abs(ringAlt[1]-ink[1]),Math.abs(ringAlt[2]-ink[2]))>36?ringAlt:undefined;
-    const vr=ink[0]-bg[0],vg=ink[1]-bg[1],vb=ink[2]-bg[2];
+    const vr=ink[0]-bgR,vg=ink[1]-bgG,vb=ink[2]-bgB;
     const vLenSq=vr*vr+vg*vg+vb*vb;
     const checkThreshold=Math.max(72,Math.round(maxDemodL1*.55));
-    let checked=0,aligned=0;
+    let checked=0,aligned=0,candStart=0;
     const inkBoxes:Box[]=[];
-    for(const b of scanBoxes){
+    for(let bi=0;bi<scanBoxes.length;bi++){
+        const b=scanBoxes[bi];
+        const candEnd=nearFlatBoxCandEnd[bi];
         const x0=Math.floor(b.x0),y0=Math.floor(b.y0),x1=Math.ceil(b.x1),y1=Math.ceil(b.y1);
         let ix0=x1,iy0=y1,ix1=x0,iy1=y0;
-        for(let y=y0;y<y1;y++){
-            const rowOffset=y*width;
-            for(let x=x0;x<x1;x++){
-                const o=(rowOffset+x)*4;
-                const ol=(rowOffset+(x>0?x-1:0))*4,or=(rowOffset+(x+1<width?x+1:width-1))*4;
-                const mr=(pixels[ol]+pixels[o]*2+pixels[or])>>2;
-                const mg=(pixels[ol+1]+pixels[o+1]*2+pixels[or+1])>>2;
-                const mb=(pixels[ol+2]+pixels[o+2]*2+pixels[or+2])>>2;
-                if(ignoreAlt&&Math.max(Math.abs(mr-ignoreAlt[0]),Math.abs(mg-ignoreAlt[1]),Math.abs(mb-ignoreAlt[2]))<=24)continue;
-                const dr=mr-bg[0],dg=mg-bg[1],db=mb-bg[2];
-                const dl1=Math.abs(dr)+Math.abs(dg)+Math.abs(db);
-                if(dl1>=checkThreshold){
-                    checked++;
-                    const dot=dr*vr+dg*vg+db*vb;
-                    if(dot>0&&dot*dot>=(dr*dr+dg*dg+db*db)*vLenSq*.8836){
-                        aligned++;
-                        if(includeMetrics){if(x<ix0)ix0=x;if(y<iy0)iy0=y;if(x+1>ix1)ix1=x+1;if(y+1>iy1)iy1=y+1;}
-                    }
+        for(let i=candStart;i<candEnd;i++){
+            if(nearFlatCandDemodL1[i]<checkThreshold)continue;
+            const packed=nearFlatCandDemodRgb[i];
+            const mr=packed&255,mg=(packed>>>8)&255,mb=(packed>>>16)&255;
+            if(ignoreAlt&&Math.max(Math.abs(mr-ignoreAlt[0]),Math.abs(mg-ignoreAlt[1]),Math.abs(mb-ignoreAlt[2]))<=24)continue;
+            const dr=mr-bgR,dg=mg-bgG,db=mb-bgB;
+            checked++;
+            const dot=dr*vr+dg*vg+db*vb;
+            if(dot>0&&dot*dot>=(dr*dr+dg*dg+db*db)*vLenSq*.8836){
+                aligned++;
+                if(includeMetrics){
+                    const px=nearFlatCandOffsets[i]>>>2;
+                    const y=(px/width)|0;
+                    const x=px-y*width;
+                    if(x<ix0)ix0=x;if(y<iy0)iy0=y;if(x+1>ix1)ix1=x+1;if(y+1>iy1)iy1=y+1;
                 }
             }
         }
+        candStart=candEnd;
         if(includeMetrics&&ix1>ix0&&iy1>iy0)inkBoxes.push({x0:ix0,y0:iy0,x1:ix1,y1:iy1});
     }
     if(checked<8||aligned<checked*.88||!isAcceptableImageSourceInk(ink,bg))return;

@@ -232,21 +232,20 @@ export function createPersistentRenderCache(options: PersistentRenderCacheOption
             try {
                 const db = await openDb();
                 if (!db) return undefined;
-                const tx = db.transaction(storeName, 'readwrite');
-                const store = tx.objectStore(storeName);
-                const record = await idbRequest(store.get(key)) as unknown;
-                if (!record) {
-                    await idbTransactionDone(tx);
-                    return undefined;
-                }
+                const readTx = db.transaction(storeName, 'readonly');
+                const record = await idbRequest(readTx.objectStore(storeName).get(key)) as unknown;
+                await idbTransactionDone(readTx);
+                if (!record) return undefined;
                 const timestamp = now();
+                const writeTx = db.transaction(storeName, 'readwrite');
+                const writeStore = writeTx.objectStore(storeName);
                 if (!isValidRecord(record) || record.expiresAt <= timestamp) {
-                    store.delete(key);
-                    await idbTransactionDone(tx);
+                    writeStore.delete(key);
+                    await idbTransactionDone(writeTx);
                     return undefined;
                 }
-                store.put({...record, lastAccessedAt: timestamp} satisfies PersistentRenderPlanRecord);
-                await idbTransactionDone(tx);
+                writeStore.put({...record, lastAccessedAt: timestamp} satisfies PersistentRenderPlanRecord);
+                await idbTransactionDone(writeTx);
                 return record.payload;
             } catch {
                 return undefined;

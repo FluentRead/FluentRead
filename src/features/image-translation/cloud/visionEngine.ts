@@ -8,11 +8,11 @@ import {resolveConfiguredModel} from '@/src/core/config/catalog';
 import {resolveModelVisionCapability, type ModelVisionOverrides} from '@/src/core/config/vision';
 import {
     allowPrivacyImageInput,
+    attachTranslationGlossaryContext,
     attachTranslationImageInput,
     attachTranslationProviderConfig,
     attachTranslationRequestControl,
     createTranslationProviderConfigSnapshot,
-    isTranslationProviderConfigSnapshot,
     markTranslationRemainingBudget,
 } from '@/src/services/translation/requestSnapshot';
 import type {
@@ -22,15 +22,18 @@ import type {
 } from '@/src/services/translation/types';
 import type {ImageBox} from '../core/sceneIr';
 import {
-    extractVisionJsonPayload,
+    extractVisionJsonPayloadWithParsed,
+    parseVisionRegionItems,
     parseVisionResponse,
     scaleNormalizedBox,
+    VisionUnlocalizedResponseError,
     type ParsedVisionRegion,
     type ScaledPixelBox,
 } from './visionParser';
 import {
     buildVisionTranscribePrompt,
     buildVisionTranslatePrompt,
+    normalizeAnchorBoxTo1000,
     type VisionGlossaryHint,
     type VisionPromptProfile,
     type VisionWritingMode,
@@ -77,6 +80,7 @@ export interface VisionCacheKeyInput {
     readonly model: string;
     readonly mode?: 'translate' | 'transcribe';
     readonly profile?: VisionPromptProfile;
+    readonly writingMode?: VisionWritingMode;
     readonly sourceLanguage?: string;
     readonly glossaryHash?: string;
     readonly anchorHash?: string;
@@ -114,6 +118,8 @@ export interface VisionEngineRequest {
     readonly glossary?: readonly VisionGlossaryHint[];
     /** 仅当用户显式同意将图片发送至云端视觉模型时为 true。 */
     readonly allowPrivacyImageInput?: boolean;
+    /** 无痕/隐私窗口发起的请求跳过持久化视觉缓存读写，并透传隐私上下文。 */
+    readonly privateContext?: boolean;
     readonly imageHash?: string;
     readonly bypassCache?: boolean;
     readonly signal?: AbortSignal;
@@ -190,6 +196,9 @@ export function buildVisionCacheKey(input: VisionCacheKeyInput): string {
     if (anchorHash) {
         parts.push(encodeURIComponent(anchorHash));
     }
+    if (input.writingMode) {
+        parts.push(encodeURIComponent(`wm=${input.writingMode}`));
+    }
     return parts.join(':');
 }
 
@@ -198,12 +207,6 @@ function throwIfAborted(signal?: AbortSignal): void {
     const error = new Error('AI 视觉翻译请求已取消');
     error.name = 'AbortError';
     throw error;
-}
-
-function resolveSnapshot(source: TranslationConfigSource | TranslationProviderConfigSnapshot): TranslationProviderConfigSnapshot {
-    return isTranslationProviderConfigSnapshot(source)
-        ? source
-        : createTranslationProviderConfigSnapshot(source);
 }
 
 function resolveTargetDimensions(
@@ -238,46 +241,36 @@ function attachScaledRegions(
     });
 }
 
-function normalizeAnchorBoxTo1000(box: ImageBox, width: number, height: number): [number, number, number, number] {
-    const clamp = (value: number) => Math.round(Math.max(0, Math.min(1000, value)));
-    let x0 = clamp((box.x0 / width) * 1000);
-    let y0 = clamp((box.y0 / height) * 1000);
-    let x1 = clamp((box.x1 / width) * 1000);
-    let y1 = clamp((box.y1 / height) * 1000);
-    if (x1 <= x0) x1 = Math.min(1000, x0 + 1);
-    if (y1 <= y0) y1 = Math.min(1000, y0 + 1);
-    return [x0, y0, x1, y1];
-}
-
 function parseAnchoredVisionResponse(
     raw: string,
     anchorBoxes: readonly ImageBox[],
     dimensions: {width: number; height: number} | undefined,
 ): {regions: readonly ParsedVisionRegion[]; droppedCount: number; exactPixelBoxes: Map<string, ScaledPixelBox>} {
-    const payload = extractVisionJsonPayload(raw);
-    if (!payload) {
-        const parsed = parseVisionResponse(raw, {mode: 'translate'});
-        return {...parsed, exactPixelBoxes: new Map()};
+    const extracted = extractVisionJsonPayloadWithParsed(raw);
+    if (!extracted) {
+        throw new VisionUnlocalizedResponseError(raw);
     }
-    let decoded: unknown;
-    try {
-        decoded = JSON.parse(payload);
-    } catch {
-        const parsed = parseVisionResponse(raw, {mode: 'translate'});
-        return {...parsed, exactPixelBoxes: new Map()};
+    if (!extracted.hasParsed) {
+        throw new Error('AI 视觉响应 JSON 解析失败');
     }
+    const decoded = extracted.parsed;
     const items = Array.isArray(decoded)
         ? decoded
         : Array.isArray((decoded as {regions?: unknown}).regions)
             ? (decoded as {regions: unknown[]}).regions
             : undefined;
     if (!items) {
-        const parsed = parseVisionResponse(raw, {mode: 'translate'});
-        return {...parsed, exactPixelBoxes: new Map()};
+        throw new Error('AI 视觉响应缺少有效的 regions 数组');
     }
 
-    const normWidth = dimensions?.width ?? Math.max(1, ...anchorBoxes.map(box => box.x1));
-    const normHeight = dimensions?.height ?? Math.max(1, ...anchorBoxes.map(box => box.y1));
+    let normWidth = dimensions?.width ?? 1;
+    let normHeight = dimensions?.height ?? 1;
+    if (!dimensions) {
+        for (const box of anchorBoxes) {
+            if (box.x1 > normWidth) normWidth = box.x1;
+            if (box.y1 > normHeight) normHeight = box.y1;
+        }
+    }
     const exactPixelBoxes = new Map<string, ScaledPixelBox>();
     const rewritten = items.map(item => {
         if (!item || typeof item !== 'object' || Array.isArray(item)) return item;
@@ -296,20 +289,20 @@ function parseAnchoredVisionResponse(
         }
         return item;
     });
-    const parsed = parseVisionResponse(JSON.stringify({regions: rewritten}), {mode: 'translate'});
+    const parsed = parseVisionRegionItems(rewritten, 'translate');
     return {...parsed, exactPixelBoxes};
 }
 
 /** 创建统一 1-RTT 云端 AI 视觉引擎，完整修复隐私标记、系统提示词冲突、缓存与取消问题。 */
 export function createUnifiedVisionEngine(deps: VisionEngineDependencies): UnifiedVisionEngine {
     const resolveTarget = () => {
-        const snapshot = resolveSnapshot(deps.getConfig());
-        const service = (deps.getService?.() ?? snapshot.service).trim();
+        const config = deps.getConfig();
+        const service = (deps.getService?.() ?? config.service).trim();
         const model = (deps.getModel?.(service)
-            ?? resolveConfiguredModel(snapshot.model[service], snapshot.customModel[service])).trim();
+            ?? resolveConfiguredModel(config.model[service], config.customModel[service])).trim();
         const overrides = deps.getModelVisionOverrides?.()
-            ?? (snapshot as {modelVision?: ModelVisionOverrides}).modelVision;
-        return {snapshot, service, model, overrides};
+            ?? (config as {modelVision?: ModelVisionOverrides}).modelVision;
+        return {config, service, model, overrides};
     };
 
     const isVisionReady = (): boolean => {
@@ -319,13 +312,13 @@ export function createUnifiedVisionEngine(deps: VisionEngineDependencies): Unifi
 
     const translate = async (image: string, options: VisionEngineRequest): Promise<VisionEngineResult> => {
         throwIfAborted(options.signal);
-        const {snapshot, service, model, overrides} = resolveTarget();
+        const {config, service, model, overrides} = resolveTarget();
         if (resolveModelVisionCapability(service, model, overrides) !== 'supported') {
             throw new Error('当前图片翻译服务模型不支持 AI 视觉识图，请先配置支持识图的 AI 模型或切回本地识别');
         }
         const mode = options.mode ?? 'translate';
         const anchorBoxes = mode === 'translate' && options.anchorBoxes?.length ? options.anchorBoxes : undefined;
-        const targetLanguage = (options.targetLanguage ?? snapshot.to).trim() || 'zh-Hans';
+        const targetLanguage = (options.targetLanguage ?? config.to).trim() || 'zh-Hans';
         const imageHash = options.imageHash?.trim() || computeVisionImageHash(image);
         const cacheKey = buildVisionCacheKey({
             imageHash,
@@ -334,12 +327,14 @@ export function createUnifiedVisionEngine(deps: VisionEngineDependencies): Unifi
             model,
             mode,
             profile: options.profile,
+            ...(options.writingMode ? {writingMode: options.writingMode} : {}),
             sourceLanguage: options.sourceLanguage,
             glossaryHash: computeGlossaryHash(options.glossary),
             anchorHash: computeAnchorBoxesHash(anchorBoxes),
         });
 
-        if (deps.cache && !options.bypassCache) {
+        const isPrivate = options.privateContext === true;
+        if (deps.cache && !options.bypassCache && !isPrivate) {
             const hit = await deps.cache.get(cacheKey);
             throwIfAborted(options.signal);
             if (hit) {
@@ -401,9 +396,9 @@ export function createUnifiedVisionEngine(deps: VisionEngineDependencies): Unifi
             });
 
         const visionSnapshot = createTranslationProviderConfigSnapshot({
-            ...snapshot,
-            system_role: {...snapshot.system_role, [service]: promptPair.systemPrompt},
-            user_role: {...snapshot.user_role, [service]: promptPair.userPrompt},
+            ...config,
+            system_role: {...config.system_role, [service]: promptPair.systemPrompt},
+            user_role: {...config.user_role, [service]: promptPair.userPrompt},
         });
 
         const request = attachTranslationImageInput(
@@ -435,6 +430,9 @@ export function createUnifiedVisionEngine(deps: VisionEngineDependencies): Unifi
         if (options.allowPrivacyImageInput === true) {
             allowPrivacyImageInput(request);
         }
+        if (isPrivate) {
+            attachTranslationGlossaryContext(request, {context: 'page', privateContext: true});
+        }
 
         const raw = await deps.translateWithImage(request);
         throwIfAborted(options.signal);
@@ -446,7 +444,7 @@ export function createUnifiedVisionEngine(deps: VisionEngineDependencies): Unifi
             ? parseAnchoredVisionResponse(raw, anchorBoxes, targetDimensions)
             : undefined;
         const parsed = anchoredParsed ?? parseVisionResponse(raw, {mode});
-        if (deps.cache && (parsed.regions.length > 0 || parsed.droppedCount === 0)) {
+        if (deps.cache && !isPrivate && (parsed.regions.length > 0 || parsed.droppedCount === 0)) {
             await deps.cache.set(cacheKey, {regions: parsed.regions, droppedCount: parsed.droppedCount});
             throwIfAborted(options.signal);
         }

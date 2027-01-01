@@ -35,6 +35,7 @@ export interface ImageControlsUpdateOptions {
     queued?: boolean;
     modelSettings?: boolean;
     serviceSettings?: boolean;
+    preferRetry?: boolean;
     errorDetails?: string;
     retainedReading?: boolean;
     mangaActions?: boolean;
@@ -281,7 +282,15 @@ function layoutControlsActions(
     if (next === 'error') {
         dom.exportImage.remove();
         dom.copyImage.remove();
-        const primary = !dom.prepare.hidden ? dom.prepare : !dom.modelSettings.hidden ? dom.modelSettings : !dom.serviceSettings.hidden ? dom.serviceSettings : dom.button;
+        const primary = !dom.prepare.hidden
+            ? dom.prepare
+            : !dom.modelSettings.hidden
+                ? dom.modelSettings
+                : options.preferRetry === true
+                    ? dom.button
+                    : !dom.serviceSettings.hidden
+                        ? dom.serviceSettings
+                        : dom.button;
         for (const control of dom.actionButtons) {
             const owner = control === primary || (control === dom.inspect && readable) ? dom.row : dom.moreActions;
             if (control.parentElement !== owner) owner.append(control);
@@ -292,7 +301,7 @@ function layoutControlsActions(
         if (readable) dom.row.insertBefore(dom.inspect, dom.more);
     } else {
         const expectedFirst = dom.partialFailure.hidden ? dom.button : dom.partialFailure;
-        if (dom.moreActions.querySelector('button') !== dom.exportImage || dom.row.firstElementChild !== expectedFirst) {
+        if (dom.actionButtons.some((control) => control.parentElement !== dom.row) || dom.row.firstElementChild !== expectedFirst) {
             for (const control of dom.actionButtons) dom.row.insertBefore(control, dom.more);
         }
         if (!dom.retranslate.hidden && dom.retranslate.nextElementSibling !== dom.more) {

@@ -7,12 +7,14 @@
  */
 import {normalizeRemoteImageUrl} from '../core/remoteImage';
 import type {ImageViewport} from '@/src/shared/image/types';
+import {getGlossaryScopeReason} from '@/src/core/glossary';
 import {imageTranslationFailureCode, imageTranslationFailureResponse} from '../failure';
 import {IMAGE_PROGRESS_MESSAGE_TYPE, isImageTranslationStage, normalizeImageProgress, type ImageTranslationStage} from '../progress';
 import {getUnsupportedLocalOcrLanguageLabel, type ImageOcrLanguageCode, type ImageOcrDownloadState} from '@/src/features/image-translation/ocrLanguages';
 import {routeImageTranslationTier, type ImageComplexityHints, type ImageOcrEngineMode} from '../cloud/hybridRouter';
 import {buildUnlocalizedVisionFallback, VisionUnlocalizedResponseError} from '../cloud/visionParser';
-import type {VisionEngineResult} from '../cloud/visionEngine';
+import {DEFAULT_VISION_TIMEOUT_MS, type VisionEngineResult} from '../cloud/visionEngine';
+import type {VisionGlossaryHint} from '../cloud/visionPrompt';
 import type {ImageBox} from '../core/sceneIr';
 import {isImageReferrerEligible, isRemoteImageForbiddenError, resolveFallbackImageReferrer} from './pixivImageReferrer';
 import type {VisionStructuredTranslateRequest} from './visionOcrBridge';
@@ -92,7 +94,7 @@ export interface ImageFetchMessage {
     timeoutMs?: unknown;
 }
 
-export interface ImageProgressContext {readonly sender?: {readonly tab?: {readonly id?: number}; readonly frameId?: number; readonly url?: string}}
+export interface ImageProgressContext {readonly sender?: {readonly tab?: {readonly id?: number; readonly incognito?: boolean}; readonly frameId?: number; readonly url?: string}}
 export interface ImageProgressMessage {type: typeof IMAGE_PROGRESS_MESSAGE_TYPE; requestId?: unknown; stage?: unknown; progress?: unknown}
 
 export type ImageTranslationBackgroundMessage =
@@ -226,6 +228,33 @@ function extractLocalAnchorBoxes(localResult: object): ImageBox[] {
     ))) ?? [];
 }
 
+const MAX_VISION_GLOSSARY_HINTS = 24;
+
+function collectVisionGlossaryHints(
+    glossaryConfig: ReturnType<NonNullable<ImageTranslationBackgroundDependencies['getGlossaryConfig']>> | undefined,
+    sourceLanguage: string,
+    targetLanguage: string,
+    pageUrl: string | undefined,
+): VisionGlossaryHint[] | undefined {
+    if (!glossaryConfig?.glossaryEnabled || !glossaryConfig.glossaryLibraries.length) return undefined;
+    const seen = new Set<string>();
+    const hints: VisionGlossaryHint[] = [];
+    const scopeContext = {text: '', sourceLanguage, targetLanguage, pageUrl};
+    for (const library of glossaryConfig.glossaryLibraries) {
+        if (getGlossaryScopeReason(library, scopeContext) !== 'eligible') continue;
+        for (const entry of library.entries) {
+            const source = entry.source.trim();
+            if (!source) continue;
+            const key = source.toLowerCase();
+            if (seen.has(key)) continue;
+            seen.add(key);
+            hints.push({source, target: entry.target.trim() || source});
+            if (hints.length >= MAX_VISION_GLOSSARY_HINTS) return hints;
+        }
+    }
+    return hints.length > 0 ? hints : undefined;
+}
+
 /** 创建图片 OCR/翻译/取消/语言包下载 handlers。 */
 export function createImageTranslationBackgroundHandlers(
     dependencies: ImageTranslationBackgroundDependencies,
@@ -262,7 +291,9 @@ export function createImageTranslationBackgroundHandlers(
                 modelStates.delete(language);
                 return languages;
             } catch (error) {
-                modelStates.set(language, {phase: 'error', error: error instanceof Error ? error.message : String(error)});
+                if (pendingDownloads.get(language) === pending) {
+                    modelStates.set(language, {phase: 'error', error: error instanceof Error ? error.message : String(error)});
+                }
                 throw error;
             }
         }).finally(() => {
@@ -321,6 +352,10 @@ export function createImageTranslationBackgroundHandlers(
                 try {
                     const result = parseObjectResult(
                         await operationRegistry.run(message, async (options) => {
+                            textOperationRegistry.clearCancellation(options.requestId);
+                            const now = dependencies.now ?? (() => performance.now());
+                            const deadline = now() + options.timeoutMs;
+                            const remainingTimeoutMs = () => Math.min(options.timeoutMs, Math.max(1, Math.ceil(deadline - now())));
                             const progressOwner = {context};
                             const requestContext = {bypassCache, pageContext: message.pageContext};
                             progressOwners.set(options.requestId, progressOwner);
@@ -346,7 +381,9 @@ export function createImageTranslationBackgroundHandlers(
                                     : normalizeImageOcrEngine(dependencies.getImageOcrEngine?.());
                                 const visionReady = Boolean(dependencies.isVisionOcrConfigured?.() && dependencies.translateWithVision);
                                 const privacyAllowed = dependencies.isPrivacyImageAllowed?.() ?? true;
-                                const targetLanguage = dependencies.getGlossaryConfig?.()?.to || 'zh-Hans';
+                                const glossaryConfig = dependencies.getGlossaryConfig?.();
+                                const targetLanguage = glossaryConfig?.to || 'zh-Hans';
+                                const privateContext = context.sender?.tab?.incognito === true;
                                 const complexity = parseComplexityHints(message.complexity);
                                 const crossOriginIsolated = dependencies.isCrossOriginIsolated
                                     ? dependencies.isCrossOriginIsolated()
@@ -368,11 +405,13 @@ export function createImageTranslationBackgroundHandlers(
                                 if (requestedEngine === 'vision' && !visionReady) {
                                     throw new Error('当前图片翻译服务模型不支持 AI 视觉识图，请先配置支持识图的 AI 模型或切回本地识别');
                                 }
+                                const unsupportedLocal = getUnsupportedLocalOcrLanguageLabel(sourceLanguage);
                                 let fetchedImage = '';
                                 const ensureFetchedImage = async (forceReferrer = false): Promise<string> => {
                                     if (!fetchedImage) {
                                         const fetched = await dependencies.fetchImage(srcUrl!, {
                                             ...options,
+                                            timeoutMs: remainingTimeoutMs(),
                                             ...(context.sender?.url ? {documentUrl: context.sender.url} : {}),
                                             ...(forceReferrer ? {forceReferrer: true} : {}),
                                         });
@@ -380,14 +419,26 @@ export function createImageTranslationBackgroundHandlers(
                                     }
                                     return fetchedImage;
                                 };
+                                let visionAttempted = false;
                                 const tryVisionTranslate = async (
-                                    anchorBoxes?: readonly ImageBox[],
+                                    anchorBoxes: readonly ImageBox[] | undefined,
+                                    capForLocalFallback: boolean,
                                 ): Promise<{rendered?: Record<string, unknown>; error?: unknown}> => {
+                                    visionAttempted = true;
                                     let visionImage = image;
                                     try {
                                         if (!visionImage && srcUrl) {
                                             visionImage = await ensureFetchedImage();
                                         }
+                                        const visionGlossary = collectVisionGlossaryHints(
+                                            glossaryConfig,
+                                            sourceLanguage,
+                                            targetLanguage,
+                                            context.sender?.url,
+                                        );
+                                        const visionTimeoutMs = capForLocalFallback
+                                            ? Math.min(remainingTimeoutMs(), DEFAULT_VISION_TIMEOUT_MS)
+                                            : remainingTimeoutMs();
                                         const visionResult = await dependencies.translateWithVision!(visionImage, {
                                             sourceLanguage,
                                             targetLanguage,
@@ -398,10 +449,12 @@ export function createImageTranslationBackgroundHandlers(
                                             imgAlt: pageContext.alt,
                                             figcaption: pageContext.figcaption,
                                             surroundingContext: pageContext.surroundingContext,
+                                            ...(visionGlossary ? {glossary: visionGlossary} : {}),
+                                            ...(privateContext ? {privateContext: true} : {}),
                                             bypassCache,
                                             allowPrivacyImageInput: privacyAllowed,
                                             signal: options.signal,
-                                            timeoutMs: options.timeoutMs,
+                                            timeoutMs: visionTimeoutMs,
                                             requestId: options.requestId,
                                         });
                                         if (visionResult.regions.length > 0 && dependencies.renderPreRecognizedImage) {
@@ -420,6 +473,7 @@ export function createImageTranslationBackgroundHandlers(
                                                 title,
                                                 {
                                                     ...options,
+                                                    timeoutMs: remainingTimeoutMs(),
                                                     ...(message.manga === true ? {manga: true as const} : {}),
                                                     ...(message.manga === true && message.mangaViewport !== undefined ? {mangaViewport: message.mangaViewport} : {}),
                                                     ...(preferRenderPlan ? {preferRenderPlan: true} : {}),
@@ -444,16 +498,16 @@ export function createImageTranslationBackgroundHandlers(
                                         return {error};
                                     }
                                 };
+                                const canFallbackLocally = requestedEngine === 'hybrid' && !unsupportedLocal;
                                 if (decision.tier === 'vision' && dependencies.translateWithVision) {
-                                    const unsupportedLocal = getUnsupportedLocalOcrLanguageLabel(sourceLanguage);
-                                    const attempt = await tryVisionTranslate();
+                                    const attempt = await tryVisionTranslate(undefined, canFallbackLocally);
                                     if (attempt.rendered) return attempt.rendered;
                                     if (unsupportedLocal) {
                                         if (attempt.error) throw attempt.error;
                                         throw new Error(`AI 视觉识图未返回可用区域，且本地 PaddleOCR 暂不支持${unsupportedLocal}文字识别`);
                                     }
                                 } else if (decision.tier === 'hybrid-b' && messageAnchors && dependencies.translateWithVision) {
-                                    const attempt = await tryVisionTranslate(messageAnchors);
+                                    const attempt = await tryVisionTranslate(messageAnchors, canFallbackLocally);
                                     if (attempt.rendered) return attempt.rendered;
                                 }
                                 let localImage = image || fetchedImage;
@@ -464,6 +518,7 @@ export function createImageTranslationBackgroundHandlers(
                                 const inferenceBackend = dependencies.getImageInferenceBackend?.();
                                 const scopedOptions: ImageTranslationTranslateOptions = {
                                     ...options,
+                                    timeoutMs: remainingTimeoutMs(),
                                     ...(message.manga ? {manga: true as const} : {}),
                                     ocrEngine: 'paddle' as const,
                                     ...(inferenceBackend ? {inferenceBackend} : {}),
@@ -483,9 +538,16 @@ export function createImageTranslationBackgroundHandlers(
                                     }
                                     localImage = await ensureFetchedImage(true);
                                     const {url: _omitUrl, sourceAuth: _omitSourceAuth, ...retryOptions} = scopedOptions;
-                                    localResult = await dependencies.translateImage(localImage, sourceLanguage, title, retryOptions);
+                                    localResult = await dependencies.translateImage(localImage, sourceLanguage, title, {
+                                        ...retryOptions,
+                                        timeoutMs: remainingTimeoutMs(),
+                                    });
                                 }
-                                if (requestedEngine === 'hybrid' && visionReady && privacyAllowed
+                                const isSameTargetUnchanged = Boolean(
+                                    localResult && typeof localResult === 'object'
+                                    && (localResult as {unchangedReason?: unknown}).unchangedReason === 'same-target-language',
+                                );
+                                if (!visionAttempted && !isSameTargetUnchanged && requestedEngine === 'hybrid' && visionReady && privacyAllowed
                                     && dependencies.translateWithVision && localResult && typeof localResult === 'object') {
                                     const ocrConfidence = (localResult as {ocrConfidence?: unknown}).ocrConfidence;
                                     const hasConfidence = typeof ocrConfidence === 'number' && Number.isFinite(ocrConfidence);
@@ -500,10 +562,10 @@ export function createImageTranslationBackgroundHandlers(
                                             },
                                         });
                                         if (fallbackDecision.tier === 'hybrid-b') {
-                                            const attempt = await tryVisionTranslate(localAnchors);
+                                            const attempt = await tryVisionTranslate(localAnchors, true);
                                             if (attempt.rendered) return attempt.rendered;
                                         } else if (fallbackDecision.tier === 'vision') {
-                                            const attempt = await tryVisionTranslate();
+                                            const attempt = await tryVisionTranslate(undefined, true);
                                             if (attempt.rendered) return attempt.rendered;
                                         }
                                     }
@@ -596,7 +658,10 @@ export function createImageTranslationBackgroundHandlers(
                         const remaining = await dependencies.markLanguagesRemoved!(languages);
                         return {success: true, languages: remaining};
                     } finally {
-                        languages.forEach(language => modelStates.delete(language));
+                        languages.forEach(language => {
+                            if (pendingDownloads.has(language)) modelStates.set(language, {phase: 'queued'});
+                            else modelStates.delete(language);
+                        });
                     }
                 });
             },

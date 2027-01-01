@@ -21,6 +21,7 @@ export {
     getFullPageTranslationDocumentToken,
 } from './content/stateNotification';
 export {openWholePageGoogleWebTranslate} from './content/wholePageTranslateState';
+export {getPageSourceTitle} from './content/pageTitleSource';
 
 export type {
     PageTranslationInvocation,

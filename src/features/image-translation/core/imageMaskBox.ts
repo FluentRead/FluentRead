@@ -140,9 +140,16 @@ export function getInpaintDirtyRects<T extends ImageMaskBoxRegion>(
     });
 }
 
-/** 使用与实际修补相同的逐行扩边判断是否会碰到需要保留的原文。 */
-export function imageMaskBoxIntersects(box: OcrLine['bbox'], width: number, height: number, target: OcrLine['bbox']): boolean {
-    const rectangle = getMaskRectangle(box, width, height);
+/** 使用与实际修补相同的逐行扩边判断是否会碰到需要保留的原文，支持可选夹紧框避免临时对象分配。 */
+export function imageMaskBoxIntersects(
+    box: OcrLine['bbox'],
+    width: number,
+    height: number,
+    target: OcrLine['bbox'],
+    clamp?: OcrLine['bbox'],
+): boolean {
+    const raw = getMaskRectangle(box, width, height);
+    const rectangle = raw ? applyMaskClamp(raw, clamp) : undefined;
     return !!rectangle && rectangle.left < target.x1 && target.x0 < rectangle.right
         && rectangle.top < target.y1 && target.y0 < rectangle.bottom;
 }

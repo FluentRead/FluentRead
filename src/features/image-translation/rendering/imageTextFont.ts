@@ -25,7 +25,9 @@ async function installRareImageFont(): Promise<void> {
         const deadline = new Promise<undefined>(resolve => {
             timeout = setTimeout(resolve, FONT_LOAD_TIMEOUT_MS);
         });
-        const loaded = await Promise.race([face.load(), deadline]);
+        const loadPromise = face.load();
+        loadPromise.catch(() => undefined);
+        const loaded = await Promise.race([loadPromise, deadline]);
         if (loaded) document.fonts.add(loaded);
     } catch {
         // 不可用时使用设备字体。当前文档保持该决定，避免一张图量字和绘字之间切换字体。

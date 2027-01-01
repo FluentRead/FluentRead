@@ -75,6 +75,7 @@ const serviceWebsites = {
   cloudgpu: 'https://cloudgpu.app/api/console',
   cheaperinference: 'https://cheaperinference.com',
   cheapaimodel: 'https://console.cheapaimodel.ai/keys',
+  llmhub: 'https://llmhub.com.cn/',
   opencodeZen: 'https://opencode.ai/console',
   opencodeGo: 'https://opencode.ai/docs/console/go/',
   commandcode: 'https://commandcode.ai/docs/provider',

@@ -3266,10 +3266,10 @@ async function main() {
     ];
     const expectedPlatformServices = [
       'siliconCloud', 'newapi', 'infini', 'openrouter', 'groq', 'azureOpenai',
-      'mistral', 'cohere', 'cerebras', 'togetherai', 'fireworks', 'deepinfra', 'perplexity', 'opencodeZen', 'opencodeGo', 'commandcode', 'opendesign', 'ollama',
+      'mistral', 'cohere', 'cerebras', 'togetherai', 'fireworks', 'deepinfra', 'perplexity', 'llmhub', 'opencodeZen', 'opencodeGo', 'commandcode', 'opendesign', 'ollama',
     ];
-    // 新装时四个未配置的第三方平台默认关闭，旧配置及显式配置仍由配置迁移测试覆盖。
-    const defaultDisabledPlatforms = ['runcrate', 'cloudgpu', 'cheaperinference', 'cheapaimodel'];
+    // 新装时五个未配置的第三方平台默认关闭，旧配置及显式配置仍由配置迁移测试覆盖。
+    const defaultDisabledPlatforms = ['runcrate', 'cloudgpu', 'cheaperinference', 'cheapaimodel', 'llmhub'];
     const hiddenPlatforms = await page.evaluate(async expected => {
       const stored = await chrome.runtime.sendMessage({type: 'configStorageRead', key: 'local:config'});
       const config = typeof stored.value === 'string' ? JSON.parse(stored.value) : stored.value;

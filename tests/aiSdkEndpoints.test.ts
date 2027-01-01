@@ -66,12 +66,13 @@ describe('AI SDK 首批服务路由', () => {
             services.cloudgpu,
             services.cheaperinference,
             services.cheapaimodel,
+            services.llmhub,
             services.opencodeZen,
             services.opencodeGo,
             services.commandcode,
             services.opendesign,
         ]);
-        expect(new Set(AI_SDK_SERVICE_IDS).size).toBe(35);
+        expect(new Set(AI_SDK_SERVICE_IDS).size).toBe(36);
         expect(getAiSdkEndpointRoute(services.custom)).toBe('custom');
         expect(getAiSdkEndpointRoute(services.newapi)).toBe('newapi');
         expect(getAiSdkEndpointRoute(services.azureOpenai)).toBe('azure');
@@ -97,6 +98,7 @@ describe('AI SDK 首批服务路由', () => {
         [services.opencodeGo, 'https://opencode.ai/inference/go/openai/v1/chat/completions', 'https://opencode.ai/inference/go/openai/v1'],
         [services.commandcode, 'https://api.commandcode.ai/provider/v1/chat/completions', 'https://api.commandcode.ai/provider/v1'],
         [services.opendesign, 'https://amr-link.open-design.ai/v1/chat/completions', 'https://amr-link.open-design.ai/v1'],
+        [services.llmhub, 'https://api.llmhub.com.cn/v1/chat/completions', 'https://api.llmhub.com.cn/v1'],
         [services.grok, 'https://api.x.ai/v1/chat/completions', 'https://api.x.ai/v1'],
         [services.custom, 'http://localhost:11434/v1/chat/completions', 'http://localhost:11434/v1'],
         [services.newapi, 'http://localhost:3000/v1/chat/completions', 'http://localhost:3000/v1'],

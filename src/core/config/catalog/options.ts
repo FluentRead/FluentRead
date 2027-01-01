@@ -100,6 +100,7 @@ export const serviceOptions = [
     {value: services.cloudgpu, label: "CloudGPU", catalogKind: "platform"},
     {value: services.cheaperinference, label: "Cheaper Inference", catalogKind: "platform"},
     {value: services.cheapaimodel, label: "cheapaimodel", catalogKind: "platform"},
+    {value: services.llmhub, label: "LLM Hub", description: "OpenAI 兼容多模型网关；翻译文本会经由 LLM Hub 转发。", catalogKind: "platform", searchTerms: ["llmhub", "llm hub", "OpenAI compatible", "多模型网关"]},
     {value: services.opencodeZen, label: "OpenCode Zen", catalogKind: "platform", searchTerms: ["opencode", "opencode zen", "opencode console", "payg", "按量付费"]},
     {value: services.opencodeGo, label: "OpenCode Go", catalogKind: "platform", searchTerms: ["opencode", "opencode go", "subscription", "订阅", "套餐"]},
     {value: services.commandcode, label: "Command Code", catalogKind: "platform", searchTerms: ["commandcode", "command code", "goat", "pro", "max", "subscription", "订阅", "套餐"]},

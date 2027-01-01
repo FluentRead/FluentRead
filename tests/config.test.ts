@@ -34,11 +34,11 @@ describe('翻译服务启用状态配置', () => {
         expect(allClosed.service).toBe('openai'); expect(allClosed.disabledTranslationServices).not.toContain('openai');
     });
     it('新配置默认移除指定 AI 平台，旧配置只迁移一次并保留已经配置的服务', () => {
-        const removedPlatforms = ['runcrate', 'cloudgpu', 'cheaperinference', 'cheapaimodel', 'standardcompute'];
+        const removedPlatforms = ['runcrate', 'cloudgpu', 'cheaperinference', 'cheapaimodel', 'llmhub', 'standardcompute'];
         expect(new Config().disabledTranslationServices).toEqual(removedPlatforms);
         expect(normalizeConfig({disabledTranslationServices: []}).disabledTranslationServices).toEqual(removedPlatforms);
         const oldConfig = normalizeConfig({service: 'runcrate', token: {cloudgpu: 'fixture-key'}});
-        expect(oldConfig.disabledTranslationServices).toEqual(['cheaperinference', 'cheapaimodel', 'standardcompute']);
+        expect(oldConfig.disabledTranslationServices).toEqual(['cheaperinference', 'cheapaimodel', 'llmhub', 'standardcompute']);
         expect(oldConfig.service).toBe('runcrate');
         expect(oldConfig.aiPlatformDefaultRemovalMigrated).toBe(true);
         const restored = normalizeConfig({...oldConfig, disabledTranslationServices: []});

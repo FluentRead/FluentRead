@@ -232,6 +232,7 @@ describe('AI 模型编号列表', () => {
             services.cloudgpu,
             services.cheaperinference,
             services.cheapaimodel,
+            services.llmhub,
             services.opencodeZen,
             services.opencodeGo,
             services.commandcode,
@@ -258,6 +259,7 @@ describe('AI 模型编号列表', () => {
             services.cloudgpu,
             services.cheaperinference,
             services.cheapaimodel,
+            services.llmhub,
             services.opencodeZen,
             services.opencodeGo,
             services.commandcode,
@@ -285,6 +287,7 @@ describe('AI 模型编号列表', () => {
             [services.mistral]: ['mistral-large-4', 'zai-glm-5-3', 'zai-glm-5-3-flash', 'deepseek-v4-1-flash-1017'],
             [services.togetherai]: ['Qwen/Qwen3.8-27B'],
             [services.deepinfra]: ['Qwen/Qwen3.8-27B'],
+            [services.llmhub]: ['qwen4-max', 'qwen3.8-flash'],
             [services.ollama]: ['qwen3.8:27b', 'qwen3.8-flash-next:125b-a6b-q4_K_M', 'qwen3.8-flash-next:125b-mlx'],
         };
         for (const [service, added] of Object.entries(additions)) {

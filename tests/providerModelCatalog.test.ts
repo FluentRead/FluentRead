@@ -329,6 +329,7 @@ describe('fetchProviderModelCatalog', () => {
         [services.opencodeGo, 'https://opencode.ai/inference/go/v1/models', 'deepseek-v4.1-flash'],
         [services.commandcode, 'https://api.commandcode.ai/provider/v1/models', 'deepseek/deepseek-v4.1-flash'],
         [services.opendesign, 'https://amr-link.open-design.ai/v1/models', 'deepseek-v4.1-flash'],
+        [services.llmhub, 'https://api.llmhub.com.cn/v1/models', 'qwen4-max'],
     ])('fetches %s model catalog from %s', async (service, expectedUrl, modelId) => {
         const config = new Config();
         config.token[service] = `key-${service}`;

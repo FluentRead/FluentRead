@@ -16,6 +16,7 @@ export const DEFAULT_DISABLED_AI_PLATFORM_SERVICES = [
   'cloudgpu',
   'cheaperinference',
   'cheapaimodel',
+  'llmhub',
   'standardcompute',
 ] as const
 

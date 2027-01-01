@@ -80,9 +80,12 @@ corepack pnpm docs:build:site  # 一并构建文档与组件展示站
 
 流畅阅读目前每月的维护开销达数百美元，所有赞助都将全部投入项目维护。感谢每一位支持者。
 
-特别感谢 [**哔哩哔哩 Index-Translate**](https://index-translate.bilibili.com/) 成为流畅阅读的首位赞助伙伴。
+**赞助伙伴**
 
-- **商业/项目赞助**：[成为赞助伙伴](https://read.thinkstu.com/guide/support#sponsorship) · [邮件联系](mailto:a1914493943@gmail.com?subject=FluentRead%20sponsorship) · [添加微信](https://read.thinkstu.com/support/wechat-contact.jpg)
+- <img src="../docs/public/support/bilibili.svg" width="20" height="20" align="absmiddle" alt="" /> [**哔哩哔哩 Index-Translate**](https://index-translate.bilibili.com/) — 哔哩哔哩开源翻译模型，流畅阅读已内置免费接入。
+- <img src="../docs/public/support/88api-icon.png" width="20" height="20" align="absmiddle" alt="" /> [**88API**](https://88api.net/sign-up?aff=vnFk) — 一站式多模型 API 平台，覆盖文本、图片、语音与视频模型，流畅阅读已内置预设。
+
+**商业/项目赞助**：[成为赞助伙伴](https://read.thinkstu.com/guide/support#sponsorship) · [邮件联系](mailto:a1914493943@gmail.com?subject=FluentRead%20sponsorship) · [添加微信](https://read.thinkstu.com/support/wechat-contact.jpg)
 
 <table>
 <tr><th>微信赞赏</th><th>Ko-fi · 国际支持</th></tr>

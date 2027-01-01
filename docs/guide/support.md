@@ -5,6 +5,7 @@ description: 通过企业与项目赞助、微信或 Ko-fi，支持流畅阅读�
 
 <script setup>
 import SupportOptions from '../.vitepress/theme/SupportOptions.vue'
+import SponsorShowcase from '../.vitepress/theme/SponsorShowcase.vue'
 </script>
 
 # 赞助与支持
@@ -14,6 +15,8 @@ import SupportOptions from '../.vitepress/theme/SupportOptions.vue'
 <SupportOptions />
 
 ## 企业与项目赞助 {#sponsorship}
+
+<SponsorShowcase />
 
 赞助伙伴可在官网与 GitHub README 展示品牌名称或 Logo、一句话简介与官网链接。所有展示位置均明确标注「赞助」，合作周期与形式由双方协商确定。
 

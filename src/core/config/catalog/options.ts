@@ -83,6 +83,7 @@ export const serviceOptions = [
     {value: services.claude, label: "Claude", catalogKind: "provider"},
     {value: services.grok, label: "Grok (X.AI)", catalogKind: "provider"},
     // 聚合平台、托管平台与 OpenAI 兼容接口。
+    {value: services.api88, label: "88API", catalogKind: "platform", searchTerms: ["88api", "88API Token聚合平台", "88api.net", "多模型", "聚合平台"]},
     {value: services.siliconCloud, label: "硅基流动", catalogKind: "platform"},
     {value: services.newapi, label: "New API", catalogKind: "platform"},
     {value: services.infini, label: "无问芯穹", catalogKind: "platform"},

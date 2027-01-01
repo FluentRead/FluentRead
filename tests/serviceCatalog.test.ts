@@ -10,7 +10,7 @@ import {
 } from '@/src/ui/view-model/serviceCatalog'
 import { customModelString, defaultModels, models, options as catalogOptions, services, servicesType } from '@/src/core/config/catalog'
 import { Config, normalizeConfig } from '@/src/core/config/model'
-import {filterEnabledTranslationServices, isTranslationServiceDisabled, markDisabledTranslationServices, normalizeDisabledTranslationServices} from '@/src/core/config/serviceAvailability'
+import {DEFAULT_DISABLED_AI_PLATFORM_SERVICES, filterEnabledTranslationServices, isTranslationServiceDisabled, markDisabledTranslationServices, normalizeDisabledTranslationServices} from '@/src/core/config/serviceAvailability'
 
 const options = [
   { value: 'machine', label: '机器翻译', disabled: true },
@@ -42,6 +42,26 @@ describe('Rapid-MLX local provider catalog', () => {
   })
 })
 
+describe('88API platform catalog entry', () => {
+  it('places 88API first in ai-platforms, enabled by default, and matches platform and model searches', () => {
+    const sections = buildServiceSections(catalogOptions.services)
+    const platforms = sections.find(section => section.id === 'ai')?.groups.find(group => group.id === 'ai-platforms')
+    expect(platforms?.items[0]?.value).toBe(services.api88)
+    expect(platforms?.items[0]?.label).toBe('88API')
+    expect(DEFAULT_DISABLED_AI_PLATFORM_SERVICES).not.toContain(services.api88)
+    expect(new Config().disabledTranslationServices).not.toContain(services.api88)
+
+    for (const query of ['88api', '88API Token聚合平台']) {
+      const hits = searchServiceOptions(catalogOptions.services, query, models)
+      expect(hits.map(item => item.value), query).toContain(services.api88)
+    }
+    for (const query of ['gpt-6-sol', 'deepseek-v4.1-flash']) {
+      const hit = searchServiceOptions(catalogOptions.services, query, models).find(item => item.value === services.api88)
+      expect(hit?.matchingModels, query).toContain(query)
+    }
+  })
+})
+
 describe('service catalog helpers', () => {
   it('points combinations to the guide without using any member endpoint', () => {
     expect(getServiceWebsite('composite:daily', {endpoint: 'https://user:secret@example.test/private?key=fixture'})).toEqual({url: 'https://read.thinkstu.com/config/translation-engines', kind: 'documentation'})
@@ -52,7 +72,13 @@ describe('service catalog helpers', () => {
       expect(website, service).toBeDefined()
       const url = new URL(website!.url)
       expect(url.protocol).toBe('https:')
-      expect(`${url.username}${url.password}${url.search}${url.hash}`).toBe('')
+      if (service === services.api88) {
+        expect(url.href).toBe('https://88api.net/sign-up?aff=vnFk')
+        expect(`${url.username}${url.password}${url.hash}`).toBe('')
+        expect(url.search).toBe('?aff=vnFk')
+      } else {
+        expect(`${url.username}${url.password}${url.search}${url.hash}`).toBe('')
+      }
     }
     expect(getServiceWebsite(services.huanYuan)).toEqual({
       url: 'https://console.cloud.tencent.com/tokenhub/', kind: 'website',

@@ -30,3 +30,9 @@
   color: var(--fr-color-brand-strong);
   background: var(--fr-color-brand-soft);
 }
+.service-badge--recommended {
+  flex-shrink: 0;
+  border-color: color-mix(in srgb, var(--fr-color-brand, var(--brand)) 30%, var(--fr-color-line, var(--line)));
+  color: var(--fr-color-brand-on-soft, var(--brand-strong));
+  background: var(--fr-color-surface, var(--surface));
+}

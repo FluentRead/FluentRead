@@ -215,6 +215,7 @@ describe('AI 模型编号列表', () => {
             services.gemini,
             services.claude,
             services.grok,
+            services.api88,
             services.siliconCloud,
             services.newapi,
             services.infini,
@@ -241,6 +242,7 @@ describe('AI 模型编号列表', () => {
             services.custom,
         ]);
         expect(aiServices.filter(option => option.catalogKind === 'platform').map(option => option.value)).toEqual([
+            services.api88,
             services.siliconCloud,
             services.newapi,
             services.infini,
@@ -280,6 +282,7 @@ describe('AI 模型编号列表', () => {
             [services.jieyue]: ['step-3.7-flash', 'step-5-preview'],
             [services.doubao]: ['doubao-seed-2-1-lite-260915', 'doubao-seed-2-1-pro-260915', 'doubao-seed-2-1-turbo-260628', 'doubao-seed-evolving'],
             [services.siliconCloud]: ['deepseek-ai/DeepSeek-V4.1-Flash', 'Qwen/Qwen3.8-27B'],
+            [services.api88]: ['gpt-6-sol', 'gpt-6.1-sol', 'claude-haiku-5-5', 'deepseek-v4.1-flash'],
             [services.groq]: ['qwen/qwen3.8-27b'],
             [services.openrouter]: ['qwen/qwen3.8-flash', 'google/gemini-4-argon', 'openai/gpt-6-luna', 'openai/gpt-6.1-sol', 'anthropic/claude-haiku-5.5', 'anthropic/claude-sonnet-5.5', 'anthropic/claude-opus-5.5', 'stepfun/step-3.7-flash'],
             [services.mistral]: ['mistral-large-4', 'zai-glm-5-3', 'zai-glm-5-3-flash', 'deepseek-v4-1-flash-1017'],
@@ -388,6 +391,7 @@ describe('AI 模型编号列表', () => {
             [services.minimax]: 'MiniMax-M3.1-flash',
             [services.doubao]: 'doubao-seed-2-1-lite-260915',
             [services.siliconCloud]: 'deepseek-ai/DeepSeek-V4.1-Flash',
+            [services.api88]: 'gpt-6-sol',
             [services.yiyan]: 'ernie-5.1',
             [services.openrouter]: 'google/gemini-3.5-flash-lite',
         };

@@ -53,6 +53,7 @@ describe('AI SDK 首批服务路由', () => {
             services.siliconCloud,
             services.openrouter,
             services.grok,
+            services.api88,
             services.ollama,
             services.rapidmlx,
             services.mistral,
@@ -71,7 +72,7 @@ describe('AI SDK 首批服务路由', () => {
             services.commandcode,
             services.opendesign,
         ]);
-        expect(new Set(AI_SDK_SERVICE_IDS).size).toBe(35);
+        expect(new Set(AI_SDK_SERVICE_IDS).size).toBe(36);
         expect(getAiSdkEndpointRoute(services.custom)).toBe('custom');
         expect(getAiSdkEndpointRoute(services.newapi)).toBe('newapi');
         expect(getAiSdkEndpointRoute(services.azureOpenai)).toBe('azure');
@@ -92,6 +93,7 @@ describe('AI SDK 首批服务路由', () => {
         [services.huanYuan, 'https://tokenhub-intl.tencentmaas.com/v1/chat/completions', 'https://tokenhub-intl.tencentmaas.com/v1'],
         [services.doubao, 'https://ark.cn-beijing.volces.com/api/v3/chat/completions', 'https://ark.cn-beijing.volces.com/api/v3'],
         [services.siliconCloud, 'https://api.siliconflow.cn/v1/chat/completions', 'https://api.siliconflow.cn/v1'],
+        [services.api88, 'https://api.88api.net/v1/chat/completions', 'https://api.88api.net/v1'],
         [services.openrouter, 'https://openrouter.ai/api/v1/chat/completions', 'https://openrouter.ai/api/v1'],
         [services.opencodeZen, 'https://opencode.ai/inference/openai/v1/chat/completions', 'https://opencode.ai/inference/openai/v1'],
         [services.opencodeGo, 'https://opencode.ai/inference/go/openai/v1/chat/completions', 'https://opencode.ai/inference/go/openai/v1'],

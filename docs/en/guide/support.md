@@ -5,6 +5,7 @@ description: Support FluentRead's continued open-source development through spon
 
 <script setup>
 import SupportOptions from '../../.vitepress/theme/SupportOptions.vue'
+import SponsorShowcase from '../../.vitepress/theme/SponsorShowcase.vue'
 </script>
 
 # Support FluentRead
@@ -14,6 +15,8 @@ FluentRead is free and open-source under GPL-3.0 with zero paywalls. Support ong
 <SupportOptions en />
 
 ## Team sponsorship {#sponsorship}
+
+<SponsorShowcase en />
 
 Sponsors can showcase their brand name or logo, a short tagline, and a website link on our website and GitHub README. Every placement is clearly labeled as sponsorship, with duration and details agreed together.
 

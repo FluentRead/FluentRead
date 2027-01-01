@@ -161,6 +161,7 @@ const GENERIC_OPENAI_EFFORT_SERVICES = new Set<string>([
     services.grok,
     services.groq,
     services.siliconCloud,
+    services.api88,
     services.togetherai,
     services.fireworks,
     services.deepinfra,

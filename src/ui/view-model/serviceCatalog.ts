@@ -18,7 +18,7 @@ export interface ServiceWebsite {
 
 const serviceGuide = 'https://read.thinkstu.com/config/translation-engines'
 
-// 这里只保存供人操作的官网/控制台，不使用翻译 API endpoint 或推广链接。
+// 这里只保存供人操作的官网/控制台（以及明确允许的赞助伙伴入口链接），不使用翻译 API endpoint。
 const serviceWebsites = {
   microsoft: 'https://www.bing.com/translator',
   freeTranslation: serviceGuide,
@@ -79,6 +79,7 @@ const serviceWebsites = {
   opencodeGo: 'https://opencode.ai/docs/console/go/',
   commandcode: 'https://commandcode.ai/docs/provider',
   opendesign: 'https://open-design.ai/',
+  api88: 'https://88api.net/sign-up?aff=vnFk',
 } satisfies Record<keyof typeof services, string>
 
 /**

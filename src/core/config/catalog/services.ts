@@ -69,6 +69,7 @@ export const services = {
     opencodeGo: "opencodeGo", // OpenCode Go（订阅套餐）
     commandcode: "commandcode", // Command Code
     opendesign: "opendesign", // OpenDesign
+    api88: "api88", // 88API Token聚合平台
 };
 
 /**
@@ -107,6 +108,7 @@ export const cloudVendorServices = Object.freeze([
 
 /** 支持的 OpenAI 兼容平台；除本地 Ollama 与 Rapid-MLX 外都需要平台密钥。 */
 export const referenceAiPlatformServices = Object.freeze([
+    services.api88,
     services.ollama,
     services.rapidmlx,
     services.mistral,

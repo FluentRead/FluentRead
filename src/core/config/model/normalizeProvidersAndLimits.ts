@@ -85,6 +85,11 @@ function normalizeLimitsAndFreePool(normalized: Config, source: Partial<Config>)
             if (!hasConfiguredAiPlatformService(source, service)) disabledServices.add(service);
         }
         normalized.disabledTranslationServices = [...disabledServices];
+    } else if (isRecord(source.model) && !hasOwn(source.model, services.llmhub)
+        && !normalized.disabledTranslationServices.includes(services.llmhub)
+        && !hasConfiguredAiPlatformService(source, services.llmhub)) {
+        // 旧版可能已迁移过其他平台。下方补齐默认模型后，重载时会保留用户主动恢复的状态。
+        normalized.disabledTranslationServices.push(services.llmhub);
     }
     normalized.aiPlatformDefaultRemovalMigrated = true;
     // 旧配置首次升级默认开启 B站；标记写入后尊重用户后续的手动关闭。

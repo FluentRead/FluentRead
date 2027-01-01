@@ -44,7 +44,7 @@ const expectedProviderServices = [
 ];
 const expectedPlatformServices = [
   'api88', 'siliconCloud', 'newapi', 'infini', 'openrouter', 'groq', 'azureOpenai',
-  'mistral', 'cohere', 'cerebras', 'togetherai', 'fireworks', 'deepinfra', 'perplexity', 'runcrate', 'cloudgpu', 'cheaperinference', 'cheapaimodel', 'opencodeZen', 'opencodeGo', 'commandcode', 'opendesign', 'ollama', 'rapidmlx',
+  'mistral', 'cohere', 'cerebras', 'togetherai', 'fireworks', 'deepinfra', 'perplexity', 'runcrate', 'cloudgpu', 'cheaperinference', 'cheapaimodel', 'llmhub', 'opencodeZen', 'opencodeGo', 'commandcode', 'opendesign', 'ollama', 'rapidmlx',
 ];
 const expectedFreeCandidates = [
   'microsoft', 'bilibiliFree', 'google', 'volcengineFree', 'alibabaFree', 'youdaoFree', 'icibaFree', 'laraFree', 'yandexFree', 'myMemory', 'so360Free', 'itranslateFree', 'translateComFree', 'ponsFree', 'wikimediaMintFree', 'iflyrecFree', 'glosbeFree', 'lindatFree', 'tartuNlpFree', 'vivaldiFree', 'duckDuckGoFree', 'miraiFree',
@@ -181,7 +181,8 @@ async function main() {
     }
     assertSameOrder(byId['cloud-services'].services, expectedCloudServices, '云服务厂商');
     assertSameOrder(byId['ai-providers'].services, expectedProviderServices, '模型服务商');
-    assertSameOrder(byId['ai-platforms'].services, expectedPlatformServices, '聚合平台');
+    const hiddenPlatforms = ['runcrate', 'cloudgpu', 'cheaperinference', 'cheapaimodel', 'llmhub'];
+    assertSameOrder(byId['ai-platforms'].services, expectedPlatformServices.filter(id => !hiddenPlatforms.includes(id)), '聚合平台');
     const allServiceCount = sections.reduce((sum, section) => sum + section.services.length, 0);
     const allViewCount = Number(await catalog.locator('.service-count').textContent());
     if (allViewCount !== allServiceCount) throw new Error('完整服务计数不一致');

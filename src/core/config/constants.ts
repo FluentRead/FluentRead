@@ -114,6 +114,7 @@ export const urls: any = {
     [services.cloudgpu]: "https://cloudgpu.app/v1/chat/completions",
     [services.cheaperinference]: "https://api.cheaperinference.com/v1/chat/completions",
     [services.cheapaimodel]: "https://api.cheapaimodel.ai/v1/chat/completions",
+    [services.llmhub]: "https://api.llmhub.com.cn/v1/chat/completions",
     [services.opencodeZen]: "https://opencode.ai/inference/openai/v1/chat/completions",
     [services.opencodeGo]: "https://opencode.ai/inference/go/openai/v1/chat/completions",
     [services.commandcode]: "https://api.commandcode.ai/provider/v1/chat/completions",

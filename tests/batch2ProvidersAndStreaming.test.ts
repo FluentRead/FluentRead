@@ -541,6 +541,23 @@ describe('Batch 2 native LLM provider SSE wiring', () => {
 });
 
 describe('Batch 2 openai-transport single-pass read, SSE chunk buffer & scheduled array concurrency', () => {
+    it('streams the selected LLM Hub model over Chat Completions with its own key', async () => {
+        const deltas: string[] = [];
+        setRuntimeFetch(async (url, init) => {
+            expect(String(url)).toBe('https://api.llmhub.com.cn/v1/chat/completions');
+            expect(new Headers(init?.headers).get('authorization')).toBe('Bearer test-key');
+            expect(JSON.parse(String(init?.body))).toMatchObject({model: 'qwen4-max', stream: true});
+            return sseResponse([
+                'data: {"choices":[{"delta":{"content":"你"}}]}\n\n',
+                'data: {"choices":[{"delta":{"content":"好"},"finish_reason":"stop"}]}\n\n',
+                'data: [DONE]\n\n',
+            ]);
+        });
+        const message = makeStreamingMessage(services.llmhub, {disabledTranslationServices: []}, '["Hello"]', d => deltas.push(d));
+        await expect(translateOpenAICompatible(message, standaloneOpenAIExecution)).resolves.toBe('你好');
+        expect(deltas).toEqual(['你', '好']);
+    });
+
     it('handles multi-chunk SSE lines, tail bytes, response.text() failures, and scheduled quotaScope concurrency', async () => {
         const encoded = new TextEncoder().encode('data: {"choices":[{"delta":{"content":"甲');
         const splitAt = encoded.length - 1;

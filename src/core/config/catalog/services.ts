@@ -65,6 +65,7 @@ export const services = {
     cloudgpu: "cloudgpu", // CloudGPU
     cheaperinference: "cheaperinference", // Cheaper Inference
     cheapaimodel: "cheapaimodel", // cheapaimodel
+    llmhub: "llmhub", // LLM Hub
     opencodeZen: "opencodeZen", // OpenCode Zen（按量付费 / Console）
     opencodeGo: "opencodeGo", // OpenCode Go（订阅套餐）
     commandcode: "commandcode", // Command Code
@@ -122,6 +123,7 @@ export const referenceAiPlatformServices = Object.freeze([
     services.cloudgpu,
     services.cheaperinference,
     services.cheapaimodel,
+    services.llmhub,
     services.opencodeZen,
     services.opencodeGo,
     services.commandcode,

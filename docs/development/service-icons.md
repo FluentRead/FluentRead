@@ -41,6 +41,7 @@
 | `runcrate` | Lobe Icons 未收录；单色路径取自 Runcrate 官方应用图标（圆角方块内的终端提示符），由 Runcrate 提供 |
 | `cloudgpu` | Lobe Icons 未收录；单色路径取自 CloudGPU 官网图标 [`icon.svg`](https://cloudgpu.app/icon.svg)（三道圆头线，与站内标记同几何），描边转为填充以便统一着色 |
 | `cheaperinference` | Lobe Icons 未收录；单色路径取自 Cheaper Inference 官方标记（24×24，`fill="currentColor"`） |
+| `llmhub` | 本地绘制的四节点网关图标，使用 24×24 网格 |
 | `cheapaimodel` | Lobe Icons 未收录；单色路径取自 cheapaimodel 官网图标 [`favicon.svg`](https://cheapaimodel.ai/favicon.svg)（三道斜顶竖条），去掉底色方块后缩放到 24 网格 |
 | `opencodeZen` | Lobe Icons 未收录；单色路径取自 OpenCode 官方文档页顶栏 SVG 标识（240×300 等比缩放居中到 24×24 网格） |
 | `opencodeGo` | 复用 OpenCode 官方单色标识路径（同 `opencodeZen`） |

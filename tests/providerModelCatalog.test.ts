@@ -329,6 +329,7 @@ describe('fetchProviderModelCatalog', () => {
         [services.opencodeGo, 'https://opencode.ai/inference/go/v1/models', 'deepseek-v4.1-flash'],
         [services.commandcode, 'https://api.commandcode.ai/provider/v1/models', 'deepseek/deepseek-v4.1-flash'],
         [services.opendesign, 'https://amr-link.open-design.ai/v1/models', 'deepseek-v4.1-flash'],
+        [services.llmhub, 'https://api.llmhub.com.cn/v1/models', 'qwen4-max'],
     ])('fetches %s model catalog from %s', async (service, expectedUrl, modelId) => {
         const config = new Config();
         config.token[service] = `key-${service}`;
@@ -338,6 +339,34 @@ describe('fetchProviderModelCatalog', () => {
         expect(result.models).toEqual([modelId]);
         expect(runtimeFetchMock.mock.calls[0][0]).toBe(expectedUrl);
         expect((runtimeFetchMock.mock.calls[0][1].headers as Headers).get('authorization')).toBe(`Bearer key-${service}`);
+    });
+
+    it('filters LLM Hub models by chat support for the selected key without affecting other catalogs', async () => {
+        const config = new Config();
+        config.apiKeys.llmhub = ['first-fixture', 'second-fixture'];
+        config.token.openai = 'other-provider';
+        const snapshot = createTranslationProviderConfigSnapshot(config);
+        const data = [
+            {id: 'qwen4-max', supported_endpoint_types: ['openai']},
+            {id: 'dual', supported_endpoint_types: ['openai-response', 'openai']},
+            {id: 'responses-only', supported_endpoint_types: ['openai-response']},
+            {id: 'image-only', supported_endpoint_types: ['image-generation']},
+            {id: 'gemini-nano-banana-3', supported_endpoint_types: ['openai']},
+            {id: 'gemini-3-pro-image', supported_endpoint_types: ['openai']},
+            {id: 'legacy'}, {id: 'empty', supported_endpoint_types: []},
+        ];
+        runtimeFetchMock.mockResolvedValueOnce(jsonResponse({data}))
+            .mockResolvedValueOnce(jsonResponse({data: [{id: 'other-chat'}]}))
+            .mockResolvedValueOnce(jsonResponse({data: [data[2]]}))
+            .mockResolvedValueOnce(jsonResponse({error: 'private details'}, 403));
+        const fetchKey = (keyIndex: number) => fetchProviderModelCatalog(services.llmhub, {config: snapshot, keyIndex});
+        expect((await fetchKey(1)).models).toEqual(['qwen4-max', 'dual', 'legacy', 'empty']);
+        expect((await fetchKey(0)).models).toEqual(['other-chat']);
+        expect(runtimeFetchMock.mock.calls.map(([, init]) => init.headers.get('authorization')))
+            .toEqual(['Bearer second-fixture', 'Bearer first-fixture']);
+        expect((await fetchProviderModelCatalog(services.openai, {config: snapshot})).models).toEqual(['responses-only']);
+        await expect(fetchKey(0)).rejects.toMatchObject({statusCode: 403, message: '获取模型列表失败: 403'});
+        expect(runtimeFetchMock).toHaveBeenCalledTimes(4);
     });
 
     it('keeps explicit proxy model catalog URLs untouched and normalizes custom OpenCode inference URLs', async () => {

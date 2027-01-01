@@ -8,6 +8,7 @@ import {
     IMAGE_TRANSLATE_TEXTS_MESSAGE_TYPE,
     type ImageTranslationBackgroundDependencies,
 } from '@/src/features/image-translation/background/handlers';
+import {normalizeMangaLocalSoftBreaks} from '@/src/features/image-translation/background/imageTextTranslator';
 import {getAlignedImageLabelSlots} from '@/src/features/image-translation/labelContext';
 import type {ImageTextRegion} from '@/src/features/image-translation/paragraphs';
 import {createGoogleImageContext, parseGoogleImageContext} from '@/src/providers/translation/googleImageContext';
@@ -869,6 +870,7 @@ describe('3b. imageTranslationRuntime 依赖装配（supportsNativeBatch / suppo
         expect(deps.supportsNativeBatch!('google')).toBe(true);
         expect(deps.supportsNativeBatch!('microsoft')).toBe(true);
         expect(deps.supportsNativeBatch!('freeTranslation')).toBe(true);
+        expect(deps.supportsNativeBatch!('localTranslation')).toBe(true);
         expect(deps.supportsNativeBatch!('bilibili')).toBe(false);
         expect(deps.supportsNativeBatch!('openai')).toBe(false);
 
@@ -1956,5 +1958,109 @@ describe('5. Google 界面对话框短标签分组协议（labelContext + google
 
         expect(await measureConcurrency(true)).toBe(4);
         expect(await measureConcurrency(false)).toBe(3);
+    });
+
+    it('漫画 + localTranslation 合并气泡内 CJK 软换行并保留拉丁空格、空行与结构行，非漫画和非本地服务保持原样', async () => {
+        expect(normalizeMangaLocalSoftBreaks('単一行テキスト')).toBe('単一行テキスト');
+        expect(normalizeMangaLocalSoftBreaks('それは\n本当ですか？')).toBe('それは本当ですか？');
+        expect(normalizeMangaLocalSoftBreaks('今日は\r\nいい天気\r\nだね')).toBe('今日はいい天気だね');
+        expect(normalizeMangaLocalSoftBreaks('今日は\nOK\nだよ')).toBe('今日は OK だよ');
+        expect(normalizeMangaLocalSoftBreaks('今日は\nPixivで\n見たよ')).toBe('今日は Pixivで見たよ');
+        expect(normalizeMangaLocalSoftBreaks('今日は\n晴れだ\n\n明日も\n晴れだ')).toBe('今日は晴れだ\n\n明日も晴れだ');
+        expect(normalizeMangaLocalSoftBreaks('Hello\n  world')).toBe('Hello\n  world');
+        expect(normalizeMangaLocalSoftBreaks('- 項目1\n- 項目2')).toBe('- 項目1\n- 項目2');
+        expect(normalizeMangaLocalSoftBreaks('1. まず\n2. 次に')).toBe('1. まず\n2. 次に');
+        expect(normalizeMangaLocalSoftBreaks('・項目\n次')).toBe('・項目\n次');
+        expect(normalizeMangaLocalSoftBreaks('これは\n```js\nconst a = 1;\n```')).toBe('これは\n```js\nconst a = 1;\n```');
+        expect(normalizeMangaLocalSoftBreaks('項目：\n---')).toBe('項目：\n---');
+        expect(normalizeMangaLocalSoftBreaks('表 |\n次行')).toBe('表 |\n次行');
+
+        const mangaTexts = [
+            'それは\n本当ですか？',
+            '今日は\nPixivで\n見たよ',
+            '- 項目1\n- 項目2',
+            '単一行',
+        ];
+        const mangaLocal = setupHandlers({
+            getTranslationService: () => 'localTranslation',
+            supportsNativeBatch: service => service === 'localTranslation',
+            supportsAIMultiSegment: () => false,
+            getGlossaryConfig: () => ({glossaryEnabled: false, glossaryLibraries: [], from: 'auto', to: 'zh-Hans'}),
+        });
+        const mangaRes = await mangaLocal.textHandler.handle(attachTranslationGlossaryContext({
+            type: IMAGE_TRANSLATE_TEXTS_MESSAGE_TYPE,
+            texts: mangaTexts,
+            sourceLanguage: 'ja',
+            glossaryRevision: 'rev-manga-local',
+            manga: true,
+        }, {context: 'page'})) as {translations: string[]};
+        expect(mangaLocal.translateTexts).toHaveBeenCalledOnce();
+        expect(mangaLocal.translateTexts.mock.calls[0]![0].origin).toEqual([
+            'それは本当ですか？',
+            '今日は Pixivで見たよ',
+            '- 項目1\n- 項目2',
+            '単一行',
+        ]);
+        expect(mangaRes.translations).toEqual([
+            '译:それは本当ですか？',
+            '译:今日は Pixivで見たよ',
+            '译:- 項目1\n- 項目2',
+            '译:単一行',
+        ]);
+
+        // 部分失败回退保留原始 OCR 行与真实 sourceIndex
+        const partialLocal = setupHandlers({
+            getTranslationService: () => 'localTranslation',
+            supportsNativeBatch: service => service === 'localTranslation',
+            supportsAIMultiSegment: () => false,
+            getGlossaryConfig: () => ({glossaryEnabled: false, glossaryLibraries: [], from: 'auto', to: 'zh-Hans'}),
+            translateTexts: vi.fn(async request => {
+                if (Array.isArray(request.origin)) throw new Error('batch exploded');
+                if (request.origin === 'それは本当ですか？') throw new Error('bubble failed');
+                return `译:${request.origin}`;
+            }),
+        });
+        const partialRes = await partialLocal.textHandler.handle(attachTranslationGlossaryContext({
+            type: IMAGE_TRANSLATE_TEXTS_MESSAGE_TYPE,
+            texts: ['それは\n本当ですか？', '次の\nセリフ'],
+            sourceLanguage: 'ja',
+            glossaryRevision: 'rev-manga-partial',
+            manga: true,
+            allowPartialFailure: true,
+        }, {context: 'page'})) as {translations: string[]; failedRegions?: Array<{index: number; error: string}>};
+        expect(partialRes.translations).toEqual(['それは\n本当ですか？', '译:次のセリフ']);
+        expect(partialRes.failedRegions).toEqual([{index: 0, error: 'bubble failed'}]);
+
+        // 非漫画 + localTranslation 保持 \n 原样
+        const nonMangaLocal = setupHandlers({
+            getTranslationService: () => 'localTranslation',
+            supportsNativeBatch: service => service === 'localTranslation',
+            supportsAIMultiSegment: () => false,
+            getGlossaryConfig: () => ({glossaryEnabled: false, glossaryLibraries: [], from: 'auto', to: 'zh-Hans'}),
+        });
+        await nonMangaLocal.textHandler.handle(attachTranslationGlossaryContext({
+            type: IMAGE_TRANSLATE_TEXTS_MESSAGE_TYPE,
+            texts: ['それは\n本当ですか？'],
+            sourceLanguage: 'ja',
+            glossaryRevision: 'rev-non-manga',
+            manga: false,
+        }, {context: 'page'}));
+        expect(nonMangaLocal.translateTexts.mock.calls[0]![0].origin).toEqual(['それは\n本当ですか？']);
+
+        // 漫画 + 非 localTranslation（如 google）保持 \n 原样
+        const mangaGoogle = setupHandlers({
+            getTranslationService: () => 'google',
+            supportsNativeBatch: () => true,
+            supportsAIMultiSegment: () => false,
+            getGlossaryConfig: () => ({glossaryEnabled: false, glossaryLibraries: [], from: 'auto', to: 'zh-Hans'}),
+        });
+        await mangaGoogle.textHandler.handle(attachTranslationGlossaryContext({
+            type: IMAGE_TRANSLATE_TEXTS_MESSAGE_TYPE,
+            texts: ['それは\n本当ですか？'],
+            sourceLanguage: 'ja',
+            glossaryRevision: 'rev-manga-google',
+            manga: true,
+        }, {context: 'page'}));
+        expect(mangaGoogle.translateTexts.mock.calls[0]![0].origin).toEqual(['それは\n本当ですか？']);
     });
 });

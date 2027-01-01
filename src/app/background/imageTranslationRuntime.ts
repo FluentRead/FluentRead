@@ -97,7 +97,9 @@ export function createImageTranslationRuntime(languages: ImageOcrLanguageReposit
         isVisionOcrConfigured: visionOcrBridge.isVisionAvailable,
         translateWithVision: visionOcrBridge.translateStructured,
         supportsBatchTranslation: supportsTranslationBatch,
-        supportsNativeBatch: service => supportsNativeTranslationBatch(service) || service === services.freeTranslation,
+        supportsNativeBatch: service => supportsNativeTranslationBatch(service)
+            || service === services.freeTranslation
+            || service === services.localTranslation,
         supportsAIMultiSegment: isPromptBasedImageService,
         isTextContextEnabled: service => config.enableAIContext && (isPromptBasedImageService(service)
             || hasCompositeTranslationAIContext(config, service)),

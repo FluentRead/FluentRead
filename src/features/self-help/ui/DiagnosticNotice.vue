@@ -146,33 +146,81 @@ onBeforeUnmount(() => {stopWatching();clearTimer();for (const [url, release] of 
 </script>
 <style scoped>
 .fluentread-diagnostic { position: relative; flex: 0 0 24px; width: 24px; height: 24px; margin-left: auto; color: var(--fr-color-ink, var(--ink)); font-size: var(--fr-text-xs); line-height: 1.5; overflow-wrap: anywhere; }
-.fluentread-diagnostic button { min-height: 24px; border: 0; border-radius: var(--fr-radius-xs); background: transparent; padding: 3px var(--fr-space-1); color: var(--fr-color-brand-strong, var(--brand-strong)); cursor: pointer; font: inherit; transition: background-color var(--fr-duration-instant) var(--fr-ease-out), color var(--fr-duration-instant) var(--fr-ease-out); }
-.fluentread-diagnostic .diagnostic-trigger { display: grid; place-items: center; width: 24px; height: 24px; padding: 3px; border-radius: 50%; color: var(--fr-on-brand, white); background: var(--fr-danger); box-shadow: 0 1px 4px color-mix(in srgb, var(--fr-danger) 42%, transparent); }
+.fluentread-diagnostic button { min-height: 24px; border: 0; border-radius: var(--fr-radius-xs); background: transparent; padding: 3px var(--fr-space-1); color: var(--fr-color-brand-strong, var(--brand-strong)); cursor: pointer; font: inherit; transition: background-color var(--fr-duration-instant) var(--fr-ease-out), color var(--fr-duration-instant) var(--fr-ease-out), transform var(--fr-duration-instant) var(--fr-ease-out); }
+.fluentread-diagnostic button:active:not(:disabled) { transform: scale(0.97); }
+.fluentread-diagnostic .diagnostic-trigger { position: relative; display: grid; place-items: center; width: 24px; height: 24px; padding: 3px; border-radius: var(--fr-radius-full, 9999px); color: var(--fr-on-brand, white); background: var(--fr-danger); box-shadow: 0 1px 4px color-mix(in srgb, var(--fr-danger) 42%, transparent); }
 :global(:root.dark) .fluentread-diagnostic .diagnostic-trigger { color: var(--fr-color-surface, var(--surface)); }
-.fluentread-diagnostic .diagnostic-trigger[data-diagnostic-animated="true"] { animation: fluentread-diagnostic-pulse 1.2s var(--fr-ease-out, ease-out) 2; }
+.fluentread-diagnostic .diagnostic-trigger::after { content: ""; position: absolute; inset: -2px; border-radius: var(--fr-radius-full, 9999px); border: 1.5px solid var(--fr-danger); opacity: 0; transform: scale(0.85); pointer-events: none; }
+.fluentread-diagnostic .diagnostic-trigger[data-diagnostic-animated="true"]::after { animation: fluentread-diagnostic-ring 1.2s var(--fr-ease-out, cubic-bezier(0.23, 1, 0.32, 1)) 2; }
 .diagnostic-trigger svg { width: 16px; height: 16px; }
 .diagnostic-trigger[aria-expanded="true"] { box-shadow: 0 0 0 2px var(--fr-color-surface, var(--surface)), 0 0 0 3.5px var(--fr-danger); }
-@keyframes fluentread-diagnostic-pulse {
-  0% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--fr-danger) 65%, transparent); }
-  70% { box-shadow: 0 0 0 6px color-mix(in srgb, var(--fr-danger) 0%, transparent); }
-  100% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--fr-danger) 0%, transparent); }
+@keyframes fluentread-diagnostic-ring {
+  0% { opacity: 0.65; transform: scale(0.85); }
+  70%, 100% { opacity: 0; transform: scale(1.45); }
+}
+@keyframes fluentread-diagnostic-in {
+  from { opacity: 0; transform: scale(0.96); }
+  to { opacity: 1; transform: scale(1); }
+}
+@keyframes fluentread-diagnostic-shimmer {
+  from { transform: translate3d(-140%, 0, 0) skewX(-20deg); }
+  to { transform: translate3d(340%, 0, 0) skewX(-20deg); }
 }
 .diagnostic-sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 /* 叠加滚动条不扣除布局宽度；右侧保留16px，避免滚动后的命中层挡住关闭按钮右缘。 */
-.diagnostic-details { box-sizing: border-box; position: absolute; right: 0; z-index: 30; width: min(276px, calc(100vw - 32px)); padding: 10px 12px; padding-right: 16px; border: 1px solid var(--fr-color-line, var(--line)); border-radius: var(--fr-radius-md); background: var(--fr-color-surface, var(--surface)); box-shadow: var(--fr-shadow-md); overflow-y: auto; overscroll-behavior: contain; }
-.diagnostic-details.above { bottom: calc(100% + 6px); }
-.diagnostic-details.below { top: calc(100% + 6px); }
-.diagnostic-heading { position: sticky; top: -10px; z-index: 1; display: flex; align-items: center; gap: var(--fr-space-2); margin: -10px 0 5px; padding-top: 10px; background: var(--fr-color-surface, var(--surface)); }
+.diagnostic-details {
+  box-sizing: border-box; position: absolute; right: 0; z-index: 30;
+  width: min(276px, calc(100vw - 32px)); padding: 10px 12px; padding-right: 16px;
+  border: 1px solid var(--fr-glass-border, var(--fr-color-line, var(--line)));
+  border-radius: var(--fr-radius-md);
+  background: color-mix(in srgb, var(--fr-color-surface, var(--surface)) 88%, transparent);
+  -webkit-backdrop-filter: blur(16px) saturate(150%);
+  backdrop-filter: blur(16px) saturate(150%);
+  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--fr-on-brand) 68%, transparent), var(--fr-shadow-md);
+  overflow-y: auto; overscroll-behavior: contain;
+  animation: fluentread-diagnostic-in var(--fr-duration-fast, 160ms) var(--fr-ease-spring, cubic-bezier(0.22, 1, 0.36, 1)) both;
+}
+:global(:root.dark) .diagnostic-details {
+  border-color: var(--fr-glass-border, color-mix(in srgb, var(--fr-color-ink) 12%, transparent));
+  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--fr-color-ink) 12%, transparent), var(--fr-shadow-md);
+}
+.diagnostic-details.above { bottom: calc(100% + 6px); transform-origin: bottom right; }
+.diagnostic-details.below { top: calc(100% + 6px); transform-origin: top right; }
+.diagnostic-heading { position: sticky; top: -10px; z-index: 1; display: flex; align-items: center; gap: var(--fr-space-2); margin: -10px 0 6px; padding-top: 10px; padding-bottom: 4px; background: color-mix(in srgb, var(--fr-color-surface, var(--surface)) 82%, transparent); -webkit-backdrop-filter: blur(12px); backdrop-filter: blur(12px); border-bottom: 1px solid var(--fr-border-subtle, var(--fr-color-line, var(--line))); }
 .diagnostic-heading strong { flex: 1; min-width: 0; font-size: var(--fr-text-sm); font-weight: 600; color: var(--fr-color-ink, var(--ink)); }
 .fluentread-diagnostic .diagnostic-close { display: grid; place-items: center; flex: 0 0 22px; width: 22px; height: 22px; padding: 0; color: var(--fr-color-muted, var(--muted)); }
 .diagnostic-close svg { width: 14px; height: 14px; }
-.diagnostic-details p { margin: 0 0 7px; font-size: var(--fr-text-sm); color: var(--fr-color-muted, var(--muted)); }
-.diagnostic-actions, .diagnostic-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 5px 10px; }
-.fluentread-diagnostic .diagnostic-actions button { padding: 3px 0; white-space: nowrap; }
-.fluentread-diagnostic .diagnostic-primary { font-weight: 600; }
-.diagnostic-tools { margin-top: 6px; padding-top: 5px; border-top: 1px solid var(--fr-color-line, var(--line)); }
+.diagnostic-details p { margin: 0 0 8px; font-size: var(--fr-text-sm); color: var(--fr-color-muted, var(--muted)); }
+.diagnostic-actions, .diagnostic-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
+.fluentread-diagnostic .diagnostic-actions button { padding: 3px 6px; white-space: nowrap; }
+.fluentread-diagnostic .diagnostic-primary {
+  position: relative; isolation: isolate; overflow: hidden;
+  padding: 4px 10px;
+  border-radius: var(--fr-radius-xs);
+  color: var(--fr-on-brand);
+  background-color: var(--fr-color-brand-action, var(--brand-strong));
+  background-image: var(--fr-color-brand-action-gradient);
+  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--fr-on-brand) 22%, transparent);
+  font-weight: 600;
+}
+.fluentread-diagnostic .diagnostic-primary::after {
+  content: ""; position: absolute; inset: -40% auto -40% 0; width: 48%; pointer-events: none; opacity: 0;
+  transform: translate3d(-140%, 0, 0) skewX(-20deg);
+  background: linear-gradient(90deg, transparent, var(--fr-shimmer-sheen, color-mix(in srgb, var(--fr-on-brand) 30%, transparent)), transparent);
+}
+.fluentread-diagnostic .diagnostic-primary:hover:not(:disabled) {
+  color: var(--fr-on-brand);
+  background-color: var(--fr-color-brand-action-hover, var(--brand-strong));
+  background-image: var(--fr-color-brand-action-gradient-hover);
+}
+.fluentread-diagnostic .diagnostic-primary:hover:not(:disabled)::after,
+.fluentread-diagnostic .diagnostic-primary:focus-visible:not(:disabled)::after {
+  opacity: 1;
+  animation: fluentread-diagnostic-shimmer 920ms var(--fr-ease-spring, cubic-bezier(0.22, 1, 0.36, 1)) 1;
+}
+.diagnostic-tools { margin-top: 8px; padding-top: 6px; border-top: 1px solid var(--fr-border-subtle, var(--fr-color-line, var(--line))); }
 .fluentread-diagnostic .diagnostic-tools button { max-width: 100%; overflow: hidden; text-overflow: ellipsis; padding: 3px 0; color: var(--fr-color-muted, var(--muted)); font-size: var(--fr-text-xs); white-space: nowrap; }
-.fluentread-diagnostic button:hover:not(:disabled) { color: var(--fr-color-ink, var(--ink)); background: var(--fr-color-surface-hover, var(--surface-soft)); }
+.fluentread-diagnostic button:hover:not(:disabled):not(.diagnostic-primary):not(.diagnostic-trigger) { color: var(--fr-color-ink, var(--ink)); background: var(--fr-color-surface-hover, var(--surface-soft)); }
 .fluentread-diagnostic button:disabled { opacity: .5; cursor: default; }
 .fluentread-diagnostic button:focus-visible, .diagnostic-report pre:focus-visible { outline: var(--fr-focus-width) solid var(--fr-focus-color); outline-offset: 2px; }
 .diagnostic-report { margin-top: var(--fr-space-2); }
@@ -187,8 +235,24 @@ onBeforeUnmount(() => {stopWatching();clearTimer();for (const [url, release] of 
 html[data-fluentread-android-popup] .fluentread-diagnostic { flex-basis: 44px; width: 44px; height: 44px; }
 html[data-fluentread-android-popup] .fluentread-diagnostic button { min-width: 44px; min-height: 44px; padding: 6px 4px; }
 html[data-fluentread-android-popup] .fluentread-diagnostic .diagnostic-trigger, html[data-fluentread-android-popup] .fluentread-diagnostic .diagnostic-close { flex-basis: 44px; width: 44px; height: 44px; padding: 0; }
+@media (prefers-reduced-transparency: reduce) {
+  .diagnostic-details, .diagnostic-heading { background: var(--fr-color-surface, var(--surface)); -webkit-backdrop-filter: none; backdrop-filter: none; }
+}
+@media (forced-colors: active) {
+  .diagnostic-details { background: Canvas; border: 1px solid CanvasText; -webkit-backdrop-filter: none; backdrop-filter: none; }
+  .fluentread-diagnostic .diagnostic-primary { border: 1px solid ButtonText; }
+  .fluentread-diagnostic .diagnostic-primary::after { display: none; }
+}
 @media (prefers-reduced-motion: reduce) {
   .fluentread-diagnostic button { transition: none; }
-  .fluentread-diagnostic .diagnostic-trigger[data-diagnostic-animated="true"] { animation: none; }
+  .fluentread-diagnostic button:active:not(:disabled) { transform: none; }
+  .fluentread-diagnostic .diagnostic-details { animation: none; }
+  .fluentread-diagnostic .diagnostic-primary::after { animation: none; display: none; }
+  .fluentread-diagnostic .diagnostic-trigger[data-diagnostic-animated="true"]::after { animation: none; display: none; }
 }
+:global(:root[data-reduced-motion="true"]) .fluentread-diagnostic button { transition: none; }
+:global(:root[data-reduced-motion="true"]) .fluentread-diagnostic button:active:not(:disabled) { transform: none; }
+:global(:root[data-reduced-motion="true"]) .fluentread-diagnostic .diagnostic-details { animation: none; }
+:global(:root[data-reduced-motion="true"]) .fluentread-diagnostic .diagnostic-primary::after { animation: none; display: none; }
+:global(:root[data-reduced-motion="true"]) .fluentread-diagnostic .diagnostic-trigger[data-diagnostic-animated="true"]::after { animation: none; display: none; }
 </style>

@@ -464,6 +464,9 @@ describe('audit 49 E real Vue client model settings', () => {
         Object.defineProperty(input,'files',{configurable:true,value:[{name:'unexpected.onnx',size:1}]});input.dispatchEvent(new Event('change'));await settle();
         expect(container.querySelector('[role="alert"]')!.textContent).toContain('请选择配套的漫画模型文件');
         expect(ports.message).toHaveBeenCalledTimes(2);expect(input.value).toBe('');
+        Object.defineProperty(input,'files',{configurable:true,value:[{name:'notes.jpg',size:1}]});input.dispatchEvent(new Event('change'));await settle();
+        expect(container.querySelector('[role="alert"]')!.textContent).toContain('请选择配套的漫画模型文件');
+        expect(input.value).toBe('');
     });
     it('covers manga-only, inpainting-only, and unknown-total download states in MangaModelSettings', async () => {
         vi.useFakeTimers();

@@ -488,11 +488,12 @@ export function warmMangaPage(image: HTMLImageElement, options?: {readonly allow
                 forgetLightResult(image);
                 const current = runtimeStore.states.get(image);
                 if (current) {
-                    const message = error instanceof Error ? error.message : String(error);
+                    const message = (error instanceof Error ? error.message : String(error)).trim();
                     current.localFailure = undefined;
-                    current.errorDetails = message;
-                    current.retryPrimary = true;
-                    runtimeStore.hooks.setButtonState(current, 'error', `图片翻译失败：${message}`);
+                    current.errorDetails = undefined;
+                    current.errorPrimaryAction = 'retry';
+                    current.errorShowServiceSettings = false;
+                    runtimeStore.hooks.setButtonState(current, 'error', message);
                 }
             }
         }

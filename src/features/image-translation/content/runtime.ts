@@ -241,7 +241,8 @@ function invalidateSource(state: ImageTranslationState): void {
     state.peekingOriginal = false;
     state.localFailure = undefined;
     state.errorDetails = undefined;
-    state.retryPrimary = undefined;
+    state.errorPrimaryAction = undefined;
+    state.errorShowServiceSettings = undefined;
     state.controls.setLines([]);
     setButtonState(state, 'idle', '翻译图片');
     scheduleIdleStateRemoval(state);
@@ -368,7 +369,13 @@ function createStateControls(image: HTMLImageElement) {
             const state = runtimeStore.states.get(image);
             if (!state) return;
             void openImageTranslationSettings(section).catch(() => {
-                if (runtimeStore.states.get(image) === state) setButtonState(state, 'error', '无法打开设置，请从扩展菜单打开设置后重试');
+                if (runtimeStore.states.get(image) === state) {
+                    state.localFailure = undefined;
+                    state.errorDetails = undefined;
+                    state.errorPrimaryAction = 'retry';
+                    state.errorShowServiceSettings = false;
+                    setButtonState(state, 'error', '无法打开设置，请从扩展菜单打开设置后重试');
+                }
             });
         },
         onExportImage: () => {
@@ -418,6 +425,7 @@ function createStateControls(image: HTMLImageElement) {
                 });
         },
         onPrepare: () => {const state = runtimeStore.states.get(image); if (state) requestImageTranslation(state);},
+        onLayoutChange: () => scheduleViewportChange(),
     });
 }
 
@@ -426,7 +434,7 @@ function createState(image: HTMLImageElement, hoverEntry = false): ImageTranslat
     overlay.className = IMAGE_TRANSLATION_OVERLAY;
     overlay.dataset.fluentReadImageTranslation = 'true';
     const controls = createStateControls(image);
-    overlay.append(controls.feedback, controls.element);
+    overlay.append(controls.feedback, controls.errorBadge, controls.element);
     ensureImageOverlayRoot().append(overlay, controls.reader);
     const state: ImageTranslationState = {
         image, presentation: resolveImagePresentation(image), overlay, controls, phase: 'idle', abortController: null, hovered: true, hoverEntry,

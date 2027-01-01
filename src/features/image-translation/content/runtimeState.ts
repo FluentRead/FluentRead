@@ -5,6 +5,7 @@
  * 模块边界：作为 runtime 子模块的底层叶子模块，不依赖任何其他 runtime*.ts 模块；跨子模块协调回调通过 runtimeStore.hooks 注入。
  */
 import type {ImageLocalFailure} from '../failure';
+import type {ImageErrorPrimaryAction} from './errorPresentation';
 import {sendRuntimeMessage} from '@/src/platform/browser/runtimeMessages';
 import {config} from '@/src/services/config/store';
 import {getCompositeTranslationConfigFingerprint} from '@/src/core/config/compositeTranslation';
@@ -67,7 +68,8 @@ export interface ImageTranslationState {
     presentation: ImagePresentation;
     localFailure?: ImageLocalFailure;
     errorDetails?: string;
-    retryPrimary?: boolean;
+    errorPrimaryAction?: ImageErrorPrimaryAction;
+    errorShowServiceSettings?: boolean;
     overlay: HTMLDivElement;
     controls: ImageControls;
     phase: ImageControlPhase;

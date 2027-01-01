@@ -475,10 +475,10 @@ defineExpose({
   border-radius: var(--fr-radius-xl, 16px);
   border: 1px solid var(--fr-glass-border, var(--fr-color-line));
   background: color-mix(in srgb, var(--fr-color-surface) 94%, transparent);
-  backdrop-filter: blur(16px) saturate(140%);
   -webkit-backdrop-filter: blur(16px) saturate(140%);
+  backdrop-filter: blur(16px) saturate(140%);
   color: var(--fr-color-ink);
-  box-shadow: var(--fr-shadow-lg);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.72), var(--fr-shadow-lg);
 }
 
 .fr-palette-enter-active,
@@ -621,7 +621,16 @@ defineExpose({
   cursor: pointer;
   transition:
     background-color var(--fr-duration-instant, 120ms) var(--fr-ease-out, cubic-bezier(0.23, 1, 0.32, 1)),
-    border-color var(--fr-duration-instant, 120ms) var(--fr-ease-out, cubic-bezier(0.23, 1, 0.32, 1));
+    border-color var(--fr-duration-instant, 120ms) var(--fr-ease-out, cubic-bezier(0.23, 1, 0.32, 1)),
+    transform var(--fr-duration-instant, 120ms) var(--fr-ease-out, cubic-bezier(0.23, 1, 0.32, 1));
+}
+
+.fr-palette-option:hover:not(.is-active) {
+  background: var(--fr-color-surface-hover);
+}
+
+.fr-palette-option:active {
+  transform: scale(0.992);
 }
 
 .fr-palette-option::before {
@@ -742,8 +751,11 @@ defineExpose({
   border-radius: 5px;
   border: 1px solid var(--fr-color-line);
   background: var(--fr-color-surface-soft);
+  box-shadow: inset 0 -1px 0 var(--fr-color-line-strong), 0 1px 0 rgba(15, 23, 42, 0.04);
   color: var(--fr-color-muted);
   font-size: 11px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
   font-family: var(--fr-font-mono);
 }
 
@@ -791,6 +803,7 @@ defineExpose({
 .fr-palette-backdrop.fr-palette-dark .fr-palette-dialog {
   background: color-mix(in srgb, var(--fr-color-surface) 94%, transparent);
   border-color: var(--fr-glass-border, var(--fr-color-line));
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.11), var(--fr-shadow-lg);
   color: var(--fr-color-ink);
 }
 .fr-palette-backdrop.fr-palette-dark .fr-palette-header,
@@ -834,6 +847,9 @@ defineExpose({
   border-color: var(--fr-color-line);
   color: var(--fr-color-muted);
 }
+.fr-palette-backdrop.fr-palette-dark .fr-palette-kbd {
+  box-shadow: inset 0 -1px 0 var(--fr-color-line-strong), 0 1px 0 rgba(0, 0, 0, 0.3);
+}
 .fr-palette-backdrop.fr-palette-dark .fr-palette-badge.is-current {
   background: var(--fr-color-brand-soft);
   color: var(--fr-color-brand-strong);
@@ -857,8 +873,8 @@ defineExpose({
   .fr-palette-dialog {
     background: Canvas;
     border-color: CanvasText;
-    backdrop-filter: none;
     -webkit-backdrop-filter: none;
+    backdrop-filter: none;
   }
   .fr-palette-option.is-active {
     border-color: Highlight;
@@ -880,6 +896,9 @@ defineExpose({
   .fr-palette-option::before,
   .fr-palette-option-icon {
     transition: none;
+  }
+  .fr-palette-option:active {
+    transform: none;
   }
 }
 
@@ -904,7 +923,24 @@ defineExpose({
   .fr-palette-option,
   .fr-palette-option::before,
   .fr-palette-option-icon
+),
+:host([data-animations="false"]) :is(
+  .fr-palette-enter-active,
+  .fr-palette-leave-active,
+  .fr-palette-enter-active .fr-palette-dialog,
+  .fr-palette-leave-active .fr-palette-dialog,
+  .fr-palette-back,
+  .fr-palette-close,
+  .fr-palette-option,
+  .fr-palette-option::before,
+  .fr-palette-option-icon
 ) {
   transition: none;
+}
+
+:root[data-reduced-motion="true"] .fr-palette-option:active,
+:host([data-reduced-motion="true"]) .fr-palette-option:active,
+:host([data-animations="false"]) .fr-palette-option:active {
+  transform: none;
 }
 </style>

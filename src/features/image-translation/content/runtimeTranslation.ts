@@ -4,8 +4,7 @@
  * 主要内容：导出 publishMangaStatus、setMangaPeekOriginal、setButtonState、showTranslatedImage、restoreImageTranslation、restoreMangaImage、translateMangaImage、requestImageTranslation、reuseMangaImage、translateImage 与 watchTranslationConfiguration。
  * 模块边界：协调 runtimeState/runtimeImageData/runtimeOverlay/runtimeCache 与后台 translateImageInExtension；状态创建和销毁通过 runtimeStore.hooks 回调执行。
  */
-import {imageLocalFailureMessage, imageTranslationFailureCode} from '../failure';
-import {diagnoseFailure, getDiagnosticText} from '@/src/services/diagnostics';
+import {resolveImageErrorPresentation} from './errorPresentation';
 import {
     IMAGE_LOADING_MESSAGE,
     IMAGE_PREPARING_MESSAGE,
@@ -104,22 +103,6 @@ export function collectImagePageContext(image: HTMLImageElement, pageTitle = get
     };
 }
 
-const RETRY_PRIMARY_DIAGNOSTIC_CODES = new Set(['timeout', 'network', 'offline']);
-const TRANSIENT_LOCAL_IMAGE_ERROR_RE = /^(?:图片加载|图片读取|译图加载|图片数据无法解码|图片尚未加载|图片分割模型状态读取|图片翻译连接中断)/u;
-
-function clearStateErrorFields(state: ImageTranslationState): void {
-    state.localFailure = undefined;
-    state.errorDetails = undefined;
-    state.retryPrimary = undefined;
-}
-
-function setSettingsChangedError(state: ImageTranslationState): void {
-    state.localFailure = undefined;
-    state.errorDetails = undefined;
-    state.retryPrimary = true;
-    setButtonState(state, 'error', IMAGE_SETTINGS_CHANGED_MESSAGE);
-}
-
 function isLegacyMissingImageError(error: unknown): boolean {
     return error instanceof Error && /图片数据无效/u.test(error.message);
 }
@@ -194,9 +177,9 @@ export function setButtonState(
         queued: phase === 'loading' && Boolean(state.queuedTranslation),
         retainedReading: state.manga !== true && state.retryWhenSegmentationReady === true,
         modelSettings: phase === 'error' && Boolean(state.localFailure),
-        serviceSettings: phase === 'error',
-        preferRetry: phase === 'error' && state.retryPrimary === true,
-        errorDetails: state.errorDetails,
+        serviceSettings: phase === 'error' && Boolean(state.errorShowServiceSettings),
+        primaryAction: phase === 'error' ? state.errorPrimaryAction : undefined,
+        errorDetails: phase === 'error' ? state.errorDetails : undefined,
     });
     // 状态改变本身未必触发下一帧布局；仅阶段切换时布置边角/居中提示，进度百分比不重复测量图片。
     if (phaseChanged && (phase === 'loading' || phase === 'error')) updateOverlayPosition(state);
@@ -258,6 +241,7 @@ function syncSameLanguageImageNotice(state: ImageTranslationState): void {
             await requestConfigPatch({to: nextTargetLanguage}, sendRuntimeMessage);
             if (!runtimeStore.mounted || !state.image.isConnected || runtimeStore.states.get(state.image) !== state) return;
             deleteCachedResult(state.image);
+            clearErrorState(state);
             state.resultIdentity = null;
             state.imageUnchanged = false;
             state.unchangedReason = undefined;
@@ -295,6 +279,7 @@ export function showTranslatedImage(state: ImageTranslationState): void {
 export function restoreImageTranslation(state: ImageTranslationState): void {
     getHybridCompositor(state)?.setVisible(false);
     attachHybridCompositorToOverlay(state, undefined);
+    clearErrorState(state);
     state.resultIdentity = null;
     state.imageUnchanged = false;
     state.unchangedReason = undefined;
@@ -302,7 +287,6 @@ export function restoreImageTranslation(state: ImageTranslationState): void {
     state.mangaQueuedRetry = false;
     state.peekingOriginal = false;
     state.retryWhenSegmentationReady = undefined;
-    clearStateErrorFields(state);
     runtimeStore.warming.get(state.image)?.controller.abort();
     state.abortController?.abort();
     invalidateTranslationTask(state);
@@ -370,6 +354,42 @@ function applySyncReuseCandidate(
     return false;
 }
 
+function clearErrorState(state: ImageTranslationState): void {
+    state.localFailure = undefined;
+    state.errorDetails = undefined;
+    state.errorPrimaryAction = undefined;
+    state.errorShowServiceSettings = undefined;
+}
+
+function applyResolvedImageError(state: ImageTranslationState, error: unknown): void {
+    const resolved = resolveImageErrorPresentation(error, {
+        online: typeof navigator === 'undefined' ? undefined : navigator.onLine,
+        locale: config.uiLanguage,
+    });
+    if (resolved.kind === 'no-text') {
+        clearErrorState(state);
+        if (state.manga) {
+            applyEmptyMangaTranslationResult(state, configurationIdentity(true));
+        } else {
+            restoreOriginalImage(state);
+            releaseSurface(state);
+            state.imageUnchanged = true;
+            state.unchangedReason = undefined;
+            state.retryWhenSegmentationReady = undefined;
+            state.lines = [];
+            state.resultIdentity = configurationIdentity(false);
+            cacheResult(state, state.resultIdentity);
+            showTranslatedImage(state);
+        }
+        return;
+    }
+    state.localFailure = resolved.localFailure;
+    state.errorDetails = resolved.errorDetails;
+    state.errorPrimaryAction = resolved.primaryAction;
+    state.errorShowServiceSettings = resolved.showServiceSettings;
+    setButtonState(state, 'error', resolved.message);
+}
+
 async function probeRetainedSegmentation(
     state: ImageTranslationState,
     retained: {lines: ImageTranslationState['lines']; translatedImage: ImageTranslationState['translatedImage']},
@@ -378,7 +398,7 @@ async function probeRetainedSegmentation(
     // 恢复原图已清空活动文字，探测失败或等待时仍保留缓存中的完整阅读译文。
     state.lines = retained.lines;
     state.retryWhenSegmentationReady = true;
-    clearStateErrorFields(state);
+    clearErrorState(state);
     setImageReaderLines(state);
     const controller = new AbortController();
     state.abortController = controller;
@@ -394,15 +414,11 @@ async function probeRetainedSegmentation(
         return retryWithResource ? 'retry' : 'reuse';
     } catch (error) {
         if (!requestIsCurrent(state, controller)) return 'abort';
-        const message = error instanceof Error ? error.message : String(error);
-        if (message === IMAGE_SETTINGS_CHANGED_MESSAGE) {
-            setSettingsChangedError(state);
-        } else {
-            state.localFailure = undefined;
-            state.errorDetails = message;
-            state.retryPrimary = true;
-            setButtonState(state, 'error', `图片翻译失败：${message}`);
-        }
+        const message = (error instanceof Error ? error.message : String(error)).trim();
+        clearErrorState(state);
+        state.errorPrimaryAction = 'retry';
+        state.errorShowServiceSettings = false;
+        setButtonState(state, 'error', message);
         return 'abort';
     } finally {
         if (state.abortController === controller) state.abortController = null;
@@ -643,7 +659,7 @@ async function reuseCachedRenderPlan(
     identity: string,
     sourceUrl: string,
 ): Promise<void> {
-    clearStateErrorFields(state);
+    clearErrorState(state);
     const controller = new AbortController();
     state.abortController = controller;
     setButtonState(state, 'loading', IMAGE_LOADING_MESSAGE, imageLoadingProgress('rendering'), 'rendering', false);
@@ -659,29 +675,7 @@ async function reuseCachedRenderPlan(
 function handleTranslationError(state: ImageTranslationState, controller: AbortController, error: unknown): void {
     if (!requestIsCurrent(state, controller)) return;
     controller.abort();
-    const message = error instanceof Error ? error.message : String(error);
-    if (message === IMAGE_SETTINGS_CHANGED_MESSAGE) {
-        setSettingsChangedError(state);
-        runtimeStore.hooks.scheduleIdleStateRemoval(state);
-        return;
-    }
-    state.localFailure = imageTranslationFailureCode(error);
-    state.errorDetails = message;
-    if (state.localFailure) {
-        state.retryPrimary = undefined;
-        setButtonState(state, 'error', imageLocalFailureMessage(state.localFailure));
-    } else {
-        const diagnostic = diagnoseFailure(error, {online: typeof navigator === 'undefined' ? undefined : navigator.onLine});
-        const isLocalImageStage = /^(?:图片|译图)/u.test(message);
-        state.retryPrimary = RETRY_PRIMARY_DIAGNOSTIC_CODES.has(diagnostic.code) || TRANSIENT_LOCAL_IMAGE_ERROR_RE.test(message);
-        if (diagnostic.code !== 'unknown' && !isLocalImageStage) {
-            const copy = getDiagnosticText(diagnostic, config.uiLanguage);
-            const heading = /[\u4e00-\u9fff]/u.test(message) ? message : copy.title;
-            setButtonState(state, 'error', `${heading} · ${copy.detail}`);
-        } else {
-            setButtonState(state, 'error', `图片翻译失败：${message}`);
-        }
-    }
+    applyResolvedImageError(state, error);
     runtimeStore.hooks.scheduleIdleStateRemoval(state);
 }
 
@@ -735,7 +729,7 @@ async function performImageTranslation(state: ImageTranslationState): Promise<vo
     deleteCachedResult(state.image);
     state.imageUnchanged = false; state.unchangedReason = undefined; state.retryWhenSegmentationReady = undefined;
     const sourceLanguage = state.manga ? mangaSourceLanguage() : config.from;
-    clearStateErrorFields(state);
+    clearErrorState(state);
     const controller = new AbortController();
     state.abortController = controller;
     const tracker = createTranslationProgressTracker(state, controller);
@@ -955,7 +949,10 @@ export function watchTranslationConfiguration(): () => void {
             invalidateTranslationTask(state);
             state.abortController = null;
             state.waitingForImage = false;
-            setSettingsChangedError(state);
+            clearErrorState(state);
+            state.errorPrimaryAction = 'retry';
+            state.errorShowServiceSettings = false;
+            setButtonState(state, 'error', IMAGE_SETTINGS_CHANGED_MESSAGE);
         }
         runtimeStore.mangaReader?.schedule();
     };

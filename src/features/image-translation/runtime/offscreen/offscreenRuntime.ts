@@ -1696,8 +1696,7 @@ export async function translateImageInOffscreen(
 
         if (eligible.length === 0) {
             if (manga) return withOcrConfidence({image, lines: []}, knownOcrConfidence);
-            if (recognized.length === 0) return withOcrConfidence({image: '', imageUnchanged: true, lines: []}, knownOcrConfidence);
-            throw new Error('没有识别到图片文字');
+            return withOcrConfidence({image: '', imageUnchanged: true, lines: []}, knownOcrConfidence);
         }
 
         let readable: ImageTextRegion[];

@@ -26,6 +26,7 @@
       :data-active-engine="barState.activeEngine"
       :data-builtin-status="barState.builtinStatus"
     >
+      <FrBorderBeam :active="showSpinner && animationsEnabled" radius="inherit" :duration-ms="3000" />
       <div
         class="fr-wpb-brand"
         role="status"
@@ -211,6 +212,7 @@ import {translationLanguageOptions} from '@/src/core/language/catalog';
 import {getSiteBaseDomain, normalizeAlwaysTranslateDomains} from '@/src/core/site-rules/domain';
 import {config, requestConfigPatch, subscribeConfig} from '@/src/services/config/store';
 import {useUiI18n} from '@/src/ui/i18n';
+import FrBorderBeam from '@/src/ui/components/FrBorderBeam.vue';
 import {
     getFullPageTranslationProgress,
     runFullPageFailureAction,
@@ -447,10 +449,13 @@ onBeforeUnmount(() => {
   padding: 5px 8px 5px 10px;
   border-radius: var(--fr-radius-full, 9999px);
   border: 1px solid rgba(20, 20, 24, 0.1);
-  background: rgba(255, 255, 255, 0.94);
-  backdrop-filter: blur(14px) saturate(1.25);
-  -webkit-backdrop-filter: blur(14px) saturate(1.25);
-  box-shadow: 0 8px 28px rgba(24, 24, 30, 0.12), 0 1px 3px rgba(24, 24, 30, 0.06);
+  background: rgba(255, 255, 255, 0.88);
+  -webkit-backdrop-filter: blur(16px) saturate(150%);
+  backdrop-filter: blur(16px) saturate(150%);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.78),
+    0 12px 32px -4px rgba(15, 23, 42, 0.14),
+    0 2px 6px rgba(15, 23, 42, 0.06);
   color: var(--fr-wpb-ink);
   font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
   font-size: 13px;
@@ -471,8 +476,11 @@ onBeforeUnmount(() => {
   --fr-wpb-badge-builtin-bg: rgba(244, 101, 144, 0.2);
   --fr-wpb-badge-builtin-ink: #ffb3cc;
   border-color: rgba(255, 255, 255, 0.14);
-  background: rgba(28, 28, 33, 0.94);
-  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.42), 0 1px 3px rgba(0, 0, 0, 0.24);
+  background: rgba(28, 32, 40, 0.88);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.12),
+    0 14px 36px -4px rgba(0, 0, 0, 0.46),
+    0 2px 8px rgba(0, 0, 0, 0.24);
   color: var(--fr-wpb-ink);
 }
 
@@ -599,12 +607,14 @@ onBeforeUnmount(() => {
   align-items: center;
   padding: 2px;
   border-radius: var(--fr-radius-full, 9999px);
-  background: rgba(20, 20, 24, 0.06);
+  background: rgba(20, 20, 24, 0.055);
+  box-shadow: inset 0 1px 2px rgba(15, 23, 42, 0.04);
   gap: 2px;
 }
 
 .fr-dark .fr-wpb-segmented {
-  background: rgba(255, 255, 255, 0.09);
+  background: rgba(255, 255, 255, 0.08);
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.2);
 }
 
 .fr-wpb-seg-btn {
@@ -619,7 +629,14 @@ onBeforeUnmount(() => {
   border-radius: var(--fr-radius-full, 9999px);
   cursor: pointer;
   white-space: nowrap;
-  transition: background-color var(--fr-duration-fast, 160ms) var(--fr-ease-out, cubic-bezier(0.23, 1, 0.32, 1)), color var(--fr-duration-fast, 160ms) var(--fr-ease-out, cubic-bezier(0.23, 1, 0.32, 1));
+  transition:
+    background-color var(--fr-duration-fast, 160ms) var(--fr-ease-out, cubic-bezier(0.23, 1, 0.32, 1)),
+    color var(--fr-duration-fast, 160ms) var(--fr-ease-out, cubic-bezier(0.23, 1, 0.32, 1)),
+    transform var(--fr-duration-instant, 120ms) var(--fr-ease-out, cubic-bezier(0.23, 1, 0.32, 1));
+}
+
+.fr-wpb-seg-btn:active:not(:disabled) {
+  transform: scale(0.96);
 }
 
 .fr-wpb-seg-btn:hover {
@@ -633,7 +650,7 @@ onBeforeUnmount(() => {
 .fr-wpb-seg-btn.is-active {
   background: var(--fr-wpb-brand-action);
   color: var(--fr-wpb-on-brand);
-  box-shadow: 0 2px 8px rgba(212, 35, 90, 0.28);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.22), 0 2px 8px rgba(212, 35, 90, 0.28);
 }
 
 .fr-wpb-lang-wrap {
@@ -684,7 +701,15 @@ onBeforeUnmount(() => {
   font-weight: 500;
   cursor: pointer;
   white-space: nowrap;
-  transition: background-color var(--fr-duration-fast, 160ms) var(--fr-ease-out, cubic-bezier(0.23, 1, 0.32, 1)), border-color var(--fr-duration-fast, 160ms) var(--fr-ease-out, cubic-bezier(0.23, 1, 0.32, 1)), color var(--fr-duration-fast, 160ms) var(--fr-ease-out, cubic-bezier(0.23, 1, 0.32, 1));
+  transition:
+    background-color var(--fr-duration-fast, 160ms) var(--fr-ease-out, cubic-bezier(0.23, 1, 0.32, 1)),
+    border-color var(--fr-duration-fast, 160ms) var(--fr-ease-out, cubic-bezier(0.23, 1, 0.32, 1)),
+    color var(--fr-duration-fast, 160ms) var(--fr-ease-out, cubic-bezier(0.23, 1, 0.32, 1)),
+    transform var(--fr-duration-instant, 120ms) var(--fr-ease-out, cubic-bezier(0.23, 1, 0.32, 1));
+}
+
+.fr-wpb-action:active:not(:disabled) {
+  transform: scale(0.96);
 }
 
 .fr-wpb-icon-btn {
@@ -763,7 +788,14 @@ onBeforeUnmount(() => {
   opacity: 0.72;
   cursor: pointer;
   flex-shrink: 0;
-  transition: background-color var(--fr-duration-fast, 160ms) var(--fr-ease-out, cubic-bezier(0.23, 1, 0.32, 1)), opacity var(--fr-duration-fast, 160ms) var(--fr-ease-out, cubic-bezier(0.23, 1, 0.32, 1));
+  transition:
+    background-color var(--fr-duration-fast, 160ms) var(--fr-ease-out, cubic-bezier(0.23, 1, 0.32, 1)),
+    opacity var(--fr-duration-fast, 160ms) var(--fr-ease-out, cubic-bezier(0.23, 1, 0.32, 1)),
+    transform var(--fr-duration-instant, 120ms) var(--fr-ease-out, cubic-bezier(0.23, 1, 0.32, 1));
+}
+
+.fr-wpb-close:active:not(:disabled) {
+  transform: scale(0.94);
 }
 
 .fr-wpb-close:hover {
@@ -790,13 +822,15 @@ onBeforeUnmount(() => {
 
 .fr-whole-page-bar-enter-active,
 .fr-whole-page-bar-leave-active {
-  transition: opacity var(--fr-duration-fast, 160ms) var(--fr-ease-out, cubic-bezier(0.23, 1, 0.32, 1)), transform var(--fr-duration-fast, 160ms) var(--fr-ease-out, cubic-bezier(0.23, 1, 0.32, 1));
+  transition:
+    opacity var(--fr-duration-fast, 160ms) var(--fr-ease-out, cubic-bezier(0.23, 1, 0.32, 1)),
+    transform var(--fr-duration-normal, 220ms) var(--fr-ease-spring, cubic-bezier(0.22, 1, 0.36, 1));
 }
 
 .fr-whole-page-bar-enter-from,
 .fr-whole-page-bar-leave-to {
   opacity: 0;
-  transform: translate(-50%, -10px);
+  transform: translate3d(-50%, -10px, 0) scale(0.97);
 }
 
 @media (max-width: 760px) {
@@ -815,6 +849,30 @@ onBeforeUnmount(() => {
   }
 }
 
+@media (any-pointer: coarse) {
+  .fr-wpb-seg-btn,
+  .fr-wpb-action,
+  .fr-wpb-select,
+  .fr-wpb-close {
+    min-height: 44px;
+    touch-action: manipulation;
+  }
+  .fr-wpb-icon-btn,
+  .fr-wpb-close {
+    min-width: 44px;
+  }
+}
+
+@media (forced-colors: active) {
+  .fr-whole-page-bar {
+    background: Canvas;
+    border-color: CanvasText;
+    color: CanvasText;
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .fr-wpb-spinner i,
   .fr-wpb-seg-btn,
@@ -825,5 +883,25 @@ onBeforeUnmount(() => {
     animation: none;
     transition: none;
   }
+  .fr-wpb-seg-btn:active:not(:disabled),
+  .fr-wpb-action:active:not(:disabled),
+  .fr-wpb-close:active:not(:disabled) {
+    transform: none;
+  }
+}
+
+:root[data-reduced-motion="true"] :is(.fr-wpb-spinner i, .fr-wpb-seg-btn, .fr-wpb-action, .fr-wpb-close, .fr-whole-page-bar-enter-active, .fr-whole-page-bar-leave-active),
+:host([data-reduced-motion="true"]) :is(.fr-wpb-spinner i, .fr-wpb-seg-btn, .fr-wpb-action, .fr-wpb-close, .fr-whole-page-bar-enter-active, .fr-whole-page-bar-leave-active),
+:host([data-animations="false"]) :is(.fr-wpb-spinner i, .fr-wpb-seg-btn, .fr-wpb-action, .fr-wpb-close, .fr-whole-page-bar-enter-active, .fr-whole-page-bar-leave-active),
+.fr-static :is(.fr-wpb-spinner i, .fr-wpb-seg-btn, .fr-wpb-action, .fr-wpb-close) {
+  animation: none;
+  transition: none;
+}
+
+:root[data-reduced-motion="true"] :is(.fr-wpb-seg-btn, .fr-wpb-action, .fr-wpb-close):active:not(:disabled),
+:host([data-reduced-motion="true"]) :is(.fr-wpb-seg-btn, .fr-wpb-action, .fr-wpb-close):active:not(:disabled),
+:host([data-animations="false"]) :is(.fr-wpb-seg-btn, .fr-wpb-action, .fr-wpb-close):active:not(:disabled),
+.fr-static :is(.fr-wpb-seg-btn, .fr-wpb-action, .fr-wpb-close):active:not(:disabled) {
+  transform: none;
 }
 </style>

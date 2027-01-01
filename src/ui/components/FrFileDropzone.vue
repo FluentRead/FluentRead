@@ -31,6 +31,7 @@
       :disabled="disabled || busy"
       tabindex="-1"
       aria-hidden="true"
+      @click.stop
       @change="onInputChange"
     >
     <slot :state="state" :open="openPicker">

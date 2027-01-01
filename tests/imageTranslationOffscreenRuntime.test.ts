@@ -2167,11 +2167,11 @@ it('普通图片保留框超出预算时仍提供译文但不绘制任何区域'
     expect(canvases[0].context.putImageData).not.toHaveBeenCalled();expect(canvases[0].context.fillText).not.toHaveBeenCalled();
 });
 
-it.each(['tesseract','paddle'] as const)('普通图片 %s 只有隐藏数字证据时仍报无文字而不返回空的原图保留结果',async engine=>{
+it.each(['tesseract','paddle'] as const)('普通图片 %s 只有隐藏数字证据时静默保留原图而不报错',async engine=>{
     imageOptions.push({width:100,height:80});
     const guard={text:'',guardOnly:true as const,numericGuardText:'90%',bbox:{x0:10,y0:10,x1:30,y1:20}};
     mocks.mangaRecognize.mockResolvedValueOnce([guard]);
-    await expect(translateImageInOffscreen('guards-only','en','Page',undefined,'guards-only',false,engine)).rejects.toThrow('没有识别到图片文字');
+    await expect(translateImageInOffscreen('guards-only','en','Page',undefined,'guards-only',false,engine)).resolves.toEqual({image:'',imageUnchanged:true,lines:[]});
     expect(sendMessage.mock.calls.some(([message])=>message.type==='fluentReadImageTranslateTexts')).toBe(false);
     expect(mocks.inpaint).not.toHaveBeenCalled();expect(mocks.draw).not.toHaveBeenCalled();expect(canvases).toHaveLength(0);
 });

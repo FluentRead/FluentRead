@@ -898,4 +898,81 @@ describe('actual local translation Worker message boundary', () => {
         const fallbackLength = await reply(scope, {...hunyuanCommand, requestId: 5, text: `${PREFIX}${JSON.stringify(['Cut A.', 'Cut B.'])}`});
         expect(fallbackLength).toMatchObject({success: true, result: `${PREFIX}${JSON.stringify(['完整甲', '完整乙'])}`});
     });
+
+    it('packs only eligible single-line Hy-MT items in mixed batches, preserves original indices, and skips packing when fewer than 2 items are eligible', async () => {
+        const PREFIX = '__FR_LOCAL_BATCH_V1__:';
+        const engine = hunyuanEngine();
+        mocks.engine.mockReturnValue(engine);
+        mocks.artifacts.mockReturnValue([{}]);
+        mocks.artifactBlob.mockResolvedValue(new Blob(['model']));
+        const scope = await start();
+        const hunyuanCommand = {...command, model: LOCAL_TRANSLATION_MODEL_IDS.hunyuan};
+
+        // 4 single-line bubbles + 1 multi-line bubble in the middle -> 1 packed call for the 4 eligible items + 1 chunked call for the multi-line item.
+        const mixedPrompts: string[] = [];
+        engine.createChatCompletion
+            .mockImplementationOnce(async (options: {messages?: Array<{content: string}>; onData?: (chunk: unknown) => void}) => {
+                mixedPrompts.push(options.messages?.[0]?.content ?? '');
+                options.onData?.({choices: [{finish_reason: 'stop', delta: {content: '[0] 气泡零\n[1] 气泡二\n[2] 气泡三\n[3] 气泡四'}}]});
+            })
+            .mockImplementationOnce(async (options: {messages?: Array<{content: string}>; onData?: (chunk: unknown) => void}) => {
+                mixedPrompts.push(options.messages?.[0]?.content ?? '');
+                options.onData?.({choices: [{finish_reason: 'stop', delta: {content: '上行'}}]});
+            })
+            .mockImplementationOnce(async (options: {messages?: Array<{content: string}>; onData?: (chunk: unknown) => void}) => {
+                mixedPrompts.push(options.messages?.[0]?.content ?? '');
+                options.onData?.({choices: [{finish_reason: 'stop', delta: {content: '下行'}}]});
+            });
+        const mixedInput = ['Zero.', 'LineA\n\nLineB', 'Two.', 'Three.', 'Four.'];
+        const mixedRes = await reply(scope, {...hunyuanCommand, requestId: 1, text: `${PREFIX}${JSON.stringify(mixedInput)}`});
+        expect(mixedRes).toMatchObject({success: true, result: `${PREFIX}${JSON.stringify(['气泡零', '上行\n\n下行', '气泡二', '气泡三', '气泡四'])}`});
+        expect(engine.createChatCompletion).toHaveBeenCalledTimes(3);
+        expect(mixedPrompts[0]).toContain('[0] Zero.\n[1] Two.\n[2] Three.\n[3] Four.');
+        expect(mixedPrompts[0]).not.toContain('LineA');
+        expect(mixedPrompts[1]).toContain('LineA');
+        expect(mixedPrompts[2]).toContain('LineB');
+
+        // Mixed batch with [n] literal marker + partial packed parse -> re-runs only unparsed index and the [n] item.
+        engine.createChatCompletion.mockClear();
+        const partialPrompts: string[] = [];
+        engine.createChatCompletion
+            .mockImplementationOnce(async (options: {messages?: Array<{content: string}>; onData?: (chunk: unknown) => void}) => {
+                partialPrompts.push(options.messages?.[0]?.content ?? '');
+                options.onData?.({choices: [{finish_reason: 'stop', delta: {content: '[0] 零\n[2] 三'}}]});
+            })
+            .mockImplementationOnce(async (options: {messages?: Array<{content: string}>; onData?: (chunk: unknown) => void}) => {
+                partialPrompts.push(options.messages?.[0]?.content ?? '');
+                options.onData?.({choices: [{finish_reason: 'stop', delta: {content: '补跑一'}}]});
+            })
+            .mockImplementationOnce(async (options: {messages?: Array<{content: string}>; onData?: (chunk: unknown) => void}) => {
+                partialPrompts.push(options.messages?.[0]?.content ?? '');
+                options.onData?.({choices: [{finish_reason: 'stop', delta: {content: '字面标记'}}]});
+            });
+        const markerInput = ['Alpha.', 'Beta.', 'Note [0].', 'Gamma.'];
+        const markerRes = await reply(scope, {...hunyuanCommand, requestId: 2, text: `${PREFIX}${JSON.stringify(markerInput)}`});
+        expect(markerRes).toMatchObject({success: true, result: `${PREFIX}${JSON.stringify(['零', '补跑一', '字面标记', '三'])}`});
+        expect(engine.createChatCompletion).toHaveBeenCalledTimes(3);
+        expect(partialPrompts[0]).toContain('[0] Alpha.\n[1] Beta.\n[2] Gamma.');
+        expect(partialPrompts[1]).toContain('Beta.');
+        expect(partialPrompts[2]).toContain('Note [0].');
+
+        // < 2 packable items -> skips packed prompt entirely and translates directly per item.
+        engine.createChatCompletion.mockClear();
+        const directPrompts: string[] = [];
+        engine.createChatCompletion
+            .mockImplementationOnce(async (options: {messages?: Array<{content: string}>; onData?: (chunk: unknown) => void}) => {
+                directPrompts.push(options.messages?.[0]?.content ?? '');
+                options.onData?.({choices: [{finish_reason: 'stop', delta: {content: '单条一'}}]});
+            })
+            .mockImplementationOnce(async (options: {messages?: Array<{content: string}>; onData?: (chunk: unknown) => void}) => {
+                directPrompts.push(options.messages?.[0]?.content ?? '');
+                options.onData?.({choices: [{finish_reason: 'stop', delta: {content: '字面二'}}]});
+            });
+        const fewerThanTwo = ['OnlyOne.', 'Has [1] marker.'];
+        const fewerRes = await reply(scope, {...hunyuanCommand, requestId: 3, text: `${PREFIX}${JSON.stringify(fewerThanTwo)}`});
+        expect(fewerRes).toMatchObject({success: true, result: `${PREFIX}${JSON.stringify(['单条一', '字面二'])}`});
+        expect(engine.createChatCompletion).toHaveBeenCalledTimes(2);
+        expect(directPrompts[0]).not.toContain('[0] OnlyOne.');
+        expect(directPrompts[1]).not.toContain('[0] ');
+    });
 });

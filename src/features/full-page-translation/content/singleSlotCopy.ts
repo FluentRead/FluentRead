@@ -283,7 +283,13 @@ function handleCopy(doc: Document, event: ClipboardEvent): void {
     if (!rangeTouchesRegisteredSlot(doc, range.commonAncestorContainer, event)) return;
     const shadowRoots = collectLiveClosedRoots(doc);
     if (shadowRoots.length === 0) return;
-    const composed = selection.getComposedRanges({shadowRoots})[0];
+    let composedRanges: StaticRange[];
+    try {
+        composedRanges = selection.getComposedRanges({shadowRoots});
+    } catch {
+        return;
+    }
+    const composed = Array.isArray(composedRanges) ? composedRanges[0] : undefined;
     if (!composed || composed.collapsed) return;
     const {text, touchedSingleSlot} = extractFlatRangeText(doc, composed);
     if (!touchedSingleSlot || !text) return;

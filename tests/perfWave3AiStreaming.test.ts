@@ -685,7 +685,11 @@ describe('Wave 2B/3 Zero-SW-Wake Public Config Projection & AI SSE Streaming', (
         }));
         const {enqueueTranslationBatchTask, getAIBatchSlotCap} = await import('@/src/features/full-page-translation/content/batchQueue');
         expect([0, 1, 2, 3, 4, 5].map(w => getAIBatchSlotCap(8, w, true))).toEqual([2, 2, 2, 2, 8, 8]);
+        expect([0, 1, 2, 3, 4, 5].map(w => getAIBatchSlotCap(6, w, true))).toEqual([2, 2, 2, 2, 6, 6]);
+        expect([0, 1, 2, 3, 4, 5].map(w => getAIBatchSlotCap(12, w, true))).toEqual([12, 12, 12, 12, 12, 12]);
+        expect([0, 1, 2, 3, 4, 5].map(w => getAIBatchSlotCap(32, w, true))).toEqual([32, 32, 32, 32, 32, 32]);
         expect(getAIBatchSlotCap(8, 0, false)).toBe(8);
+        expect(getAIBatchSlotCap(32, 0, false)).toBe(32);
 
         const aiSnap = {
             service: 'openai',
@@ -721,6 +725,19 @@ describe('Wave 2B/3 Zero-SW-Wake Public Config Projection & AI SSE Streaming', (
         expect(settled).toHaveLength(14);
         // 14 paragraphs split into [2, 2, 2, 2, 6] progressive waves!
         expect(streamBatches.map(b => b.length)).toEqual([2, 2, 2, 2, 6]);
+
+        // Explicit large budget (>8) bypasses [2,2,2,2] wave caps even with progressive streaming / runtime.connect!
+        streamBatches.length = 0;
+        const largeAiSnap = {
+            ...(aiSnap as Record<string, unknown>),
+            aiMultiSegmentMaxSegments: 12,
+        } as never;
+        const largeSession = {} as never;
+        const largeTasks = paragraphs.slice(0, 12).map((p, i) => enqueueTranslationBatchTask([`Large ${i}`], largeAiSnap, undefined, undefined, largeSession, p));
+        await vi.advanceTimersByTimeAsync(40);
+        const largeSettled = await Promise.all(largeTasks);
+        expect(largeSettled).toHaveLength(12);
+        expect(streamBatches.map(b => b.length)).toEqual([12]);
         vi.useRealTimers();
         vi.doUnmock('@/src/services/translation/client');
         vi.resetModules();

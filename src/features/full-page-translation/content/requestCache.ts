@@ -120,6 +120,8 @@ export interface FullPageTranslationSessionCache {
     retainSettledResults?: boolean;
     /** 全文会话可跨候选合批；悬停瞬时会话保持既有逐候选语义。 */
     allowAIMultiSegment?: boolean;
+    /** 全文视口模式按滚动相交分批进入队列，悬停暂存与会话外调用省略。 */
+    translationMode?: 'viewport' | 'all';
     /** 悬停会话不参与跨候选原生数组合批。 */
     allowNativeBatch?: boolean;
 }

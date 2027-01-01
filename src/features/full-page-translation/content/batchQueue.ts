@@ -5,7 +5,11 @@
  * 模块边界：仅编排跨候选合批调度与结果分发，单候选执行委托 slotExecution，快照与缓存管理委托 requestCache，截断识别、拆批与背压决策委托 services/translation/batchPolicy。
  */
 import {discourseScope, mergeDiscourseContexts} from '@/src/services/translation/context/discourse';
-import {normalizeAiMultiSegmentMaxCharacters, normalizeAiMultiSegmentMaxSegments} from '@/src/core/config/aiMultiSegment';
+import {
+    DEFAULT_AI_MULTI_SEGMENT_MAX_SEGMENTS,
+    normalizeAiMultiSegmentMaxCharacters,
+    normalizeAiMultiSegmentMaxSegments,
+} from '@/src/core/config/aiMultiSegment';
 import {
     createDispatchBackpressureTracker,
     isOutputLengthLimitError,
@@ -41,6 +45,20 @@ const CHROME_ON_DEVICE_BATCH_MAX_CHARACTERS = 16_000;
 const LOCAL_ON_DEVICE_BATCH_MAX_CHARACTERS = 10_000;
 export const AI_PROGRESSIVE_INITIAL_WAVE_CAPS = [2, 2, 2, 2] as const;
 const AI_BATCH_COLLECTION_MS = 32;
+/**
+ * 视口模式依赖 IntersectionObserver 逐段回调，相邻正文可能落在连续几帧的滚动相交中；
+ * 32ms 只覆盖单个任务内的异步准备，整页模式可同轮入队，而视口模式会把相邻段落拆成单段请求。
+ * 固定保持约 5 帧的收集窗口，让窗口内的邻段并入同一批；当显式配置大于默认值的多段预算时，
+ * 允许按总上限有界顺延窗口以合并更多慢速到达的段落，并在满批或取消/卸载时停止顺延或清理计时器。
+ */
+const AI_VIEWPORT_BATCH_COLLECTION_MS = 80;
+const AI_VIEWPORT_BATCH_MAX_COLLECTION_MS = 160;
+
+function getAIBatchCollectionMs(session: FullPageTranslationSessionCache): number {
+    return session.translationMode === 'viewport'
+        ? AI_VIEWPORT_BATCH_COLLECTION_MS
+        : AI_BATCH_COLLECTION_MS;
+}
 /** 限流冷却期间单次延后冲刷的上限；到期后重新查询冷却提示，让未满批次继续吸收新段落。 */
 const AI_BACKPRESSURE_MAX_DELAY_MS = 1_000;
 /** 未满批次因背压保持的总上限，防止冷却提示异常时候选永远不发送。 */
@@ -160,9 +178,12 @@ interface TranslationBatchQueue {
     activePendingCount: number;
     flushScheduled: boolean;
     flushTimer?: ReturnType<typeof setTimeout>;
+    windowStartedAt?: number;
+    flushAt?: number;
     disabledAIKeys: Set<string>;
     nativeBatchWave: number;
     aiBatchWave: number;
+    collectionMs: number;
     backpressure: DispatchBackpressureTracker;
 }
 
@@ -250,9 +271,13 @@ function getNativeBatchSlotCap(wave: number): number {
     return NATIVE_BATCH_ADAPTIVE_SLOT_CAPS[Math.min(wave, NATIVE_BATCH_ADAPTIVE_SLOT_CAPS.length - 1)]!;
 }
 
-/** 视口优先渐进式 AI 合批：前 4 批用 [2,2,2,2] 极速出字，稳态切回用户配置上限（默认 6-8 段）。 */
+/** 视口优先渐进式 AI 合批：默认预算（<=8）前 4 批用 [2,2,2,2] 极速出字；显式配置大于默认值的大预算（如 12/16/32）从首批起直接按用户上限合批。 */
 export function getAIBatchSlotCap(configuredMax: number, wave: number, progressive: boolean): number {
-    if (!progressive || wave >= AI_PROGRESSIVE_INITIAL_WAVE_CAPS.length) return configuredMax;
+    if (!progressive
+        || wave >= AI_PROGRESSIVE_INITIAL_WAVE_CAPS.length
+        || configuredMax > DEFAULT_AI_MULTI_SEGMENT_MAX_SEGMENTS) {
+        return configuredMax;
+    }
     return Math.min(configuredMax, AI_PROGRESSIVE_INITIAL_WAVE_CAPS[wave]!);
 }
 
@@ -296,9 +321,12 @@ function takeTranslationBatch(
         const onDevice = supportsOnDeviceTranslationBatch(next.snapshot.service);
         const configuredAISlots = normalizeAiMultiSegmentMaxSegments(next.snapshot.aiMultiSegmentMaxSegments);
         const aiProgressive = isAiProgressiveStreamingEnabled(next.snapshot);
-        // 首批短标题先出两条，不让首屏等整张列表生成完；因限流保持过的任务直接使用稳态上限。
+        // 默认预算下首批短标题先出两条，不让首屏等整张列表生成完；显式大预算与因限流保持过的任务直接使用稳态上限。
         const aiCap = getAIBatchSlotCap(configuredAISlots, next.coalesced ? Number.POSITIVE_INFINITY : aiBatchWave, aiProgressive);
-        const maxTextSlots = native ? nativeMaxSlots : next.listItem ? Math.min(aiCap, aiBatchWave === 0 ? 2 : 4) : aiCap;
+        const maxTextSlots = native ? nativeMaxSlots
+            : next.listItem && configuredAISlots <= DEFAULT_AI_MULTI_SEGMENT_MAX_SEGMENTS
+                ? Math.min(aiCap, aiBatchWave === 0 ? 2 : 4)
+                : aiCap;
         const maxCharacters = onDevice
             ? (next.snapshot.service === services.chromeTranslator
                 ? CHROME_ON_DEVICE_BATCH_MAX_CHARACTERS
@@ -570,7 +598,7 @@ function partitionByBackpressure(
         const decision = resolveBackpressureHold({
             etaMs,
             ageMs: now - oldest,
-            batchDelayMs: AI_BATCH_COLLECTION_MS,
+            batchDelayMs: queue.collectionMs,
             maxBackpressureDelayMs: AI_BACKPRESSURE_MAX_DELAY_MS,
             maxHoldMs: AI_BACKPRESSURE_MAX_HOLD_MS,
         });
@@ -588,6 +616,8 @@ function partitionByBackpressure(
 function flushTranslationBatchQueue(queue: TranslationBatchQueue, native: boolean): void {
     queue.flushScheduled = false;
     queue.flushTimer = undefined;
+    queue.windowStartedAt = undefined;
+    queue.flushAt = undefined;
     const rawPending = queue.pending;
     queue.pending = [];
     queue.activePendingCount = 0;
@@ -635,7 +665,8 @@ export function enqueueTranslationBatchTask(
     if (!queue) {
         queue = {
             pending: [], activePendingCount: 0, flushScheduled: false, disabledAIKeys: new Set(),
-            nativeBatchWave: 0, aiBatchWave: 0, backpressure: createDispatchBackpressureTracker(),
+            nativeBatchWave: 0, aiBatchWave: 0, collectionMs: getAIBatchCollectionMs(session),
+            backpressure: createDispatchBackpressureTracker(),
         };
         queues.set(session, queue);
     }
@@ -646,6 +677,7 @@ export function enqueueTranslationBatchTask(
     }
 
     return new Promise<string[]>((resolve, reject) => {
+        const now = Date.now();
         const task: TranslationBatchTask = {
             batchKey: JSON.stringify([createBatchScopeKey(snapshot, session), discourseScope(discourseContext)]),
             aiCircuitKey: createAIBatchCircuitKey(snapshot),
@@ -658,7 +690,7 @@ export function enqueueTranslationBatchTask(
             queueSession,
             settled: false,
             inPending: true,
-            enqueuedAt: Date.now(),
+            enqueuedAt: now,
             coalesced: false,
             resolve,
             reject,
@@ -675,6 +707,8 @@ export function enqueueTranslationBatchTask(
                 clearTimeout(queue!.flushTimer);
                 queue!.flushTimer = undefined;
                 queue!.flushScheduled = false;
+                queue!.windowStartedAt = undefined;
+                queue!.flushAt = undefined;
                 queue!.pending = [];
             }
         };
@@ -693,8 +727,27 @@ export function enqueueTranslationBatchTask(
                 schedule(() => flushTranslationBatchQueue(queue!, true));
             } else {
                 // 富文本校订查询、语言预检及全文 8ms 分片会跨微任务/浏览器任务完成。
-                // 从首个候选开始固定计时，后续入队不续期，孤立段落也能及时发出。
-                queue!.flushTimer = setTimeout(() => flushTranslationBatchQueue(queue!, false), AI_BATCH_COLLECTION_MS);
+                // 常规预算从首个候选开始固定计时，孤立段落也能及时发出。
+                queue!.windowStartedAt = now;
+                queue!.flushAt = now + queue!.collectionMs;
+                queue!.flushTimer = setTimeout(() => flushTranslationBatchQueue(queue!, false), queue!.collectionMs);
+            }
+        } else if (!native
+            && queue!.collectionMs === AI_VIEWPORT_BATCH_COLLECTION_MS
+            && queue!.windowStartedAt !== undefined
+            && queue!.flushAt !== undefined
+            && normalizeAiMultiSegmentMaxSegments(snapshot.aiMultiSegmentMaxSegments) > DEFAULT_AI_MULTI_SEGMENT_MAX_SEGMENTS) {
+            const activeGroup = queue!.pending.filter(item => item.inPending && item.batchKey === task.batchKey);
+            if (!isAIBatchGroupFull(activeGroup)) {
+                const extendedFlushAt = Math.min(
+                    now + queue!.collectionMs,
+                    queue!.windowStartedAt + AI_VIEWPORT_BATCH_MAX_COLLECTION_MS,
+                );
+                if (extendedFlushAt > queue!.flushAt) {
+                    clearTimeout(queue!.flushTimer);
+                    queue!.flushAt = extendedFlushAt;
+                    queue!.flushTimer = setTimeout(() => flushTranslationBatchQueue(queue!, false), extendedFlushAt - now);
+                }
             }
         }
     });

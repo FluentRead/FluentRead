@@ -91,52 +91,81 @@
 }
 
 /* 文字效果 */
-/* 彩色文字以 60% 基色与 40% 父级文字色调配，保持色相并提高常见浅深页面上的正文对比度。
-   先写纯色作为旧浏览器回退，用户明确设置的文字颜色由自有容器的后置 !important 声明覆盖。 */
+/* 彩色文字在支持的浏览器中经自有 --fluent-read-translation-inherited-color 变量离散切换浅/深配对 OKLCH 配色，
+   避免混黑发浑与 Chromium currentColor 缓存失效；先写纯色作为旧浏览器回退，用户明确设置的文字颜色由后置 !important 声明覆盖。 */
 .fluent-read-bilingual-content.fluent-display-text-green {
-    color: #15803d;
-    color: color-mix(in srgb, #15803d 60%, var(--fluent-read-translation-inherited-color));
+    color: #147853;
 }
 
 .fluent-read-bilingual-content.fluent-display-text-blue {
-    color: #1d4ed8;
-    color: color-mix(in srgb, #1d4ed8 60%, var(--fluent-read-translation-inherited-color));
+    color: #1c5cbd;
 }
 
 .fluent-read-bilingual-content.fluent-display-text-purple {
-    color: #6d28d9;
-    color: color-mix(in srgb, #6d28d9 60%, var(--fluent-read-translation-inherited-color));
+    color: #6d2ed3;
 }
 
 .fluent-read-bilingual-content.fluent-display-text-orange {
-    color: #b45309;
-    color: color-mix(in srgb, #b45309 60%, var(--fluent-read-translation-inherited-color));
+    color: #ac4a09;
 }
 
 .fluent-read-bilingual-content.fluent-display-text-teal {
-    color: #0f766e;
-    color: color-mix(in srgb, #0f766e 60%, var(--fluent-read-translation-inherited-color));
+    color: #037673;
 }
 
-/* 品牌粉以 tokens.css 的 --fr-color-brand 为源色；正文随父级文字深浅调整，不以准确源色替代可读性。 */
+/* 品牌粉以 tokens.css 的 --fr-color-brand 为源色；正文随父级文字深浅离散配对，优先保证可读性。 */
 .fluent-read-bilingual-content.fluent-display-text-brand {
-    color: #ad3158;
-    color: color-mix(in srgb, #ef4776 60%, var(--fluent-read-translation-inherited-color));
+    color: #b72d6b;
 }
 
 .fluent-read-bilingual-content.fluent-display-text-berry {
-    color: #be123c;
-    color: color-mix(in srgb, #be123c 60%, var(--fluent-read-translation-inherited-color));
+    color: #b7162d;
 }
 
 .fluent-read-bilingual-content.fluent-display-text-gold {
-    color: #a16207;
-    color: color-mix(in srgb, #a16207 60%, var(--fluent-read-translation-inherited-color));
+    color: #915e01;
 }
 
 .fluent-read-bilingual-content.fluent-display-text-graphite {
-    color: #475569;
-    color: color-mix(in srgb, #475569 60%, var(--fluent-read-translation-inherited-color));
+    color: #4b5563;
+}
+
+@supports (color: oklch(from currentColor calc(0.508 + 0.265 * clamp(0, round(nearest, calc(l - 0.1), 1), 1)) calc(0.105 + 0.049 * clamp(0, round(nearest, calc(l - 0.1), 1), 1)) 162 / 1)) {
+    .fluent-read-bilingual-content.fluent-display-text-green {
+        color: oklch(from var(--fluent-read-translation-inherited-color) calc(0.508 + 0.265 * clamp(0, round(nearest, calc(l - 0.1), 1), 1)) calc(0.105 + 0.049 * clamp(0, round(nearest, calc(l - 0.1), 1), 1)) 162 / 1);
+    }
+
+    .fluent-read-bilingual-content.fluent-display-text-blue {
+        color: oklch(from var(--fluent-read-translation-inherited-color) calc(0.493 + 0.274 * clamp(0, round(nearest, calc(l - 0.1), 1), 1)) calc(0.165 - 0.047 * clamp(0, round(nearest, calc(l - 0.1), 1), 1)) calc(259 - 7 * clamp(0, round(nearest, calc(l - 0.1), 1), 1)) / 1);
+    }
+
+    .fluent-read-bilingual-content.fluent-display-text-purple {
+        color: oklch(from var(--fluent-read-translation-inherited-color) calc(0.491 + 0.292 * clamp(0, round(nearest, calc(l - 0.1), 1), 1)) calc(0.23 - 0.102 * clamp(0, round(nearest, calc(l - 0.1), 1), 1)) calc(293 + 6 * clamp(0, round(nearest, calc(l - 0.1), 1), 1)) / 1);
+    }
+
+    .fluent-read-bilingual-content.fluent-display-text-orange {
+        color: oklch(from var(--fluent-read-translation-inherited-color) calc(0.53 + 0.260 * clamp(0, round(nearest, calc(l - 0.1), 1), 1)) calc(0.145 - 0.005 * clamp(0, round(nearest, calc(l - 0.1), 1), 1)) calc(46 + 14 * clamp(0, round(nearest, calc(l - 0.1), 1), 1)) / 1);
+    }
+
+    .fluent-read-bilingual-content.fluent-display-text-teal {
+        color: oklch(from var(--fluent-read-translation-inherited-color) calc(0.511 + 0.274 * clamp(0, round(nearest, calc(l - 0.1), 1), 1)) calc(0.087 + 0.041 * clamp(0, round(nearest, calc(l - 0.1), 1), 1)) calc(192 - 2 * clamp(0, round(nearest, calc(l - 0.1), 1), 1)) / 1);
+    }
+
+    .fluent-read-bilingual-content.fluent-display-text-brand {
+        color: oklch(from var(--fluent-read-translation-inherited-color) calc(0.53 + 0.225 * clamp(0, round(nearest, calc(l - 0.1), 1), 1)) calc(0.18 - 0.035 * clamp(0, round(nearest, calc(l - 0.1), 1), 1)) 358 / 1);
+    }
+
+    .fluent-read-bilingual-content.fluent-display-text-berry {
+        color: oklch(from var(--fluent-read-translation-inherited-color) calc(0.5 + 0.235 * clamp(0, round(nearest, calc(l - 0.1), 1), 1)) calc(0.19 - 0.040 * clamp(0, round(nearest, calc(l - 0.1), 1), 1)) calc(22 - 2 * clamp(0, round(nearest, calc(l - 0.1), 1), 1)) / 1);
+    }
+
+    .fluent-read-bilingual-content.fluent-display-text-gold {
+        color: oklch(from var(--fluent-read-translation-inherited-color) calc(0.525 + 0.325 * clamp(0, round(nearest, calc(l - 0.1), 1), 1)) calc(0.112 + 0.010 * clamp(0, round(nearest, calc(l - 0.1), 1), 1)) calc(72 + 14 * clamp(0, round(nearest, calc(l - 0.1), 1), 1)) / 1);
+    }
+
+    .fluent-read-bilingual-content.fluent-display-text-graphite {
+        color: oklch(from var(--fluent-read-translation-inherited-color) calc(0.446 + 0.318 * clamp(0, round(nearest, calc(l - 0.1), 1), 1)) calc(0.026 + 0.001 * clamp(0, round(nearest, calc(l - 0.1), 1), 1)) calc(257 + 2 * clamp(0, round(nearest, calc(l - 0.1), 1), 1)) / 1);
+    }
 }
 
 .fluent-display-bold {
@@ -148,7 +177,7 @@
 }
 
 .fluent-display-text-shadow {
-    text-shadow: 1px 1px 2px rgba(0, 0, 0, 0.1);
+    text-shadow: 1px 1px 2px rgba(0, 0, 0, 0.18);
 }
 
 .fluent-display-elegant {
@@ -222,7 +251,8 @@
 }
 
 .fluent-display-clean {
-    text-decoration: underline solid var(--fluent-read-translation-line, #e4e7ed);
+    text-decoration: underline solid var(--fluent-read-translation-line, #94a3b8);
+    text-decoration-color: var(--fluent-read-translation-line, color-mix(in srgb, var(--fluent-read-translation-inherited-color) 35%, transparent));
     text-decoration-thickness: max(1px, 0.06em);
     text-underline-offset: 0.18em;
     text-decoration-skip-ink: auto;
@@ -247,13 +277,13 @@
 .fluent-display-border {
     border: 1px solid var(--fluent-read-translation-line, #409eff);
     border-radius: 4px;
-    padding: 2px 6px;
+    padding: 4px 10px;
 }
 
 .fluent-display-dashed-border {
     border: 1px dashed var(--fluent-read-translation-line, #409eff);
     border-radius: 6px;
-    padding: 3px 8px;
+    padding: 5px 10px;
 }
 
 /* 标记与底色 */
@@ -264,7 +294,7 @@
 /* 渐变绘制在每行文字的片段上；外层块仍负责原文与译文之间的换行。 */
 .fluent-display-learning-mode > .fluent-read-translation-text {
     display: inline !important;
-    background: linear-gradient(transparent 60%, var(--fluent-read-translation-fill-strong, rgba(255, 214, 75, .40)) 0);
+    background: linear-gradient(transparent 60%, var(--fluent-read-translation-fill-strong, rgba(255, 214, 75, 0.38)) 0);
     -webkit-box-decoration-break: clone;
     box-decoration-break: clone;
 }
@@ -277,7 +307,7 @@
 }
 .fluent-display-marker > .fluent-read-translation-text {
     display: inline !important;
-    background: var(--fluent-read-translation-fill-strong, rgba(255, 214, 75, .40));
+    background: var(--fluent-read-translation-fill-strong, rgba(255, 214, 75, 0.38));
     -webkit-box-decoration-break: clone;
     box-decoration-break: clone;
 }
@@ -304,15 +334,22 @@
 }
 
 .fluent-display-lightyellow {
-    background-color: var(--fluent-read-translation-fill-soft, rgba(255, 235, 59, 0.2));
+    background-color: var(--fluent-read-translation-fill-soft, rgba(255, 235, 59, 0.24));
+    padding: 4px 10px;
+    border-radius: 6px;
 }
 
 .fluent-display-lightblue {
-    background-color: var(--fluent-read-translation-fill-faint, rgba(64, 158, 255, 0.1));
+    background-color: var(--fluent-read-translation-fill-faint, rgba(64, 158, 255, 0.12));
+    padding: 4px 10px;
+    border-radius: 6px;
 }
 
 .fluent-display-lightgray {
-    background-color: var(--fluent-read-translation-fill-faint, rgba(158, 158, 158, 0.1));
+    background-color: var(--fluent-read-translation-fill-faint, rgba(148, 163, 184, 0.14));
+    background-color: var(--fluent-read-translation-fill-faint, color-mix(in srgb, var(--fluent-read-translation-inherited-color) 8%, transparent));
+    padding: 4px 10px;
+    border-radius: 6px;
 }
 
 /* 固定浅色纸面与深色文字是旧浏览器回退；文末的能力检测启用局部明暗适配。 */
@@ -395,14 +432,14 @@
 
 /* 线条：阅读向 */
 .fluent-display-thick-underline {
-    text-decoration: underline solid var(--fluent-read-translation-line, rgba(64, 158, 255, 0.42));
-    text-decoration-thickness: 0.36em;
-    text-underline-offset: -0.16em;
+    text-decoration: underline solid var(--fluent-read-translation-line, rgba(64, 158, 255, 0.35));
+    text-decoration-thickness: 0.28em;
+    text-underline-offset: -0.12em;
     text-decoration-skip-ink: none;
 }
 
 .fluent-display-top-divider {
-    border-top: 1px dashed var(--fluent-read-translation-line, color-mix(in srgb, currentColor 30%, transparent));
+    border-top: 1px dashed var(--fluent-read-translation-line, color-mix(in srgb, var(--fluent-read-translation-inherited-color) 30%, transparent));
     padding-top: 6px;
 }
 
@@ -416,7 +453,7 @@
     position: absolute;
     inset-inline-start: 0.15em;
     top: 0;
-    color: var(--fluent-read-translation-line, color-mix(in srgb, currentColor 50%, transparent));
+    color: var(--fluent-read-translation-line, color-mix(in srgb, var(--fluent-read-translation-inherited-color) 50%, transparent));
     font-style: normal;
     font-weight: normal;
     text-indent: 0;
@@ -432,7 +469,7 @@
 
 /* 标记：底色跟随网页文字颜色 */
 .fluent-display-adaptive-tint {
-    background: var(--fluent-read-translation-fill-faint, color-mix(in srgb, currentColor 7%, transparent));
+    background: var(--fluent-read-translation-fill-faint, color-mix(in srgb, var(--fluent-read-translation-inherited-color) 7%, transparent));
     padding: 4px 10px;
     border-radius: 8px;
 }
@@ -447,7 +484,7 @@
     display: inline !important;
     padding: 0.14em 0.5em;
     border-radius: 0.5em;
-    background: var(--fluent-read-translation-fill-soft, color-mix(in srgb, currentColor 10%, transparent));
+    background: var(--fluent-read-translation-fill-soft, color-mix(in srgb, var(--fluent-read-translation-inherited-color) 10%, transparent));
     -webkit-box-decoration-break: clone;
     box-decoration-break: clone;
 }
@@ -502,7 +539,7 @@
 .fluent-display-card-folded {
     --fluent-read-preset-hue: 90;
     --fluent-read-preset-chroma: .045;
-    border: 1px solid var(--fluent-read-preset-edge, #efd692);
+    border: 1px solid var(--fluent-read-translation-line, var(--fluent-read-preset-edge, #efd692));
     border-radius: 4px;
     background: linear-gradient(225deg,
         var(--fluent-read-translation-line, var(--fluent-read-preset-edge, #eeb94a)) 12px, transparent 12px) top right / 18px 18px no-repeat,
@@ -529,9 +566,12 @@
     border-radius: 4px;
     background: var(--fluent-read-translation-surface, var(--fluent-read-preset-paper, #fff3e3));
     color: var(--fluent-read-translation-surface-ink, var(--fluent-read-preset-ink, #67492c));
-    /* 阴影错开两页纸，主表面让出 6px 空间；文字不参与位移或裁剪。 */
-    box-shadow: 3px 3px 0 -1px #fffaf2, 3px 3px 0 #e8c5a0,
-        6px 6px 0 -1px #fff3e3, 6px 6px 0 #ecd3b7;
+    /* 阴影错开两页纸，主表面让出 6px 空间；纸面与边线跟随主题变量，避免深色页出现浅纸白边。 */
+    box-shadow:
+        3px 3px 0 -1px var(--fluent-read-translation-surface, var(--fluent-read-preset-paper, #fffaf2)),
+        3px 3px 0 var(--fluent-read-translation-line, var(--fluent-read-preset-edge, #e8c5a0)),
+        6px 6px 0 -1px var(--fluent-read-translation-surface-deep, var(--fluent-read-preset-paper-deep, #fff3e3)),
+        6px 6px 0 var(--fluent-read-translation-line, var(--fluent-read-preset-edge, #ecd3b7));
     padding: 8px 12px;
 }
 
@@ -743,13 +783,25 @@
     text-underline-offset: 0.15em;
 }
 
-/* 渐变色与网页文字颜色混合：浅色网页偏深、深色网页偏亮，两边都保持可读。不支持时保持普通文字，避免文字被填成透明后消失。 */
+/* 渐变色与网页文字颜色经自有变量适配：浅色网页偏深、深色网页偏亮，两边都保持可读。不支持时保持普通文字，避免文字被填成透明后消失。 */
 @supports (color: color-mix(in srgb, red, blue)) and ((-webkit-background-clip: text) or (background-clip: text)) {
     .fluent-display-gradient-text {
         background: linear-gradient(90deg,
-            color-mix(in srgb, #3b82f6 72%, currentColor),
-            color-mix(in srgb, #a855f7 72%, currentColor) 50%,
-            color-mix(in srgb, #ec4899 72%, currentColor));
+            color-mix(in srgb, #2563eb 60%, var(--fluent-read-translation-inherited-color)),
+            color-mix(in srgb, #9333ea 60%, var(--fluent-read-translation-inherited-color)) 50%,
+            color-mix(in srgb, #be185d 60%, var(--fluent-read-translation-inherited-color)));
+        -webkit-background-clip: text;
+        background-clip: text;
+        -webkit-text-fill-color: transparent;
+    }
+}
+
+@supports (color: oklch(from currentColor calc(0.495 + 0.265 * clamp(0, round(nearest, calc(l - 0.1), 1), 1)) calc(0.165 - 0.041 * clamp(0, round(nearest, calc(l - 0.1), 1), 1)) calc(259 - 4 * clamp(0, round(nearest, calc(l - 0.1), 1), 1)) / 1)) and ((-webkit-background-clip: text) or (background-clip: text)) {
+    .fluent-display-gradient-text {
+        background: linear-gradient(90deg,
+            oklch(from var(--fluent-read-translation-inherited-color) calc(0.495 + 0.265 * clamp(0, round(nearest, calc(l - 0.1), 1), 1)) calc(0.165 - 0.041 * clamp(0, round(nearest, calc(l - 0.1), 1), 1)) calc(259 - 4 * clamp(0, round(nearest, calc(l - 0.1), 1), 1)) / 1),
+            oklch(from var(--fluent-read-translation-inherited-color) calc(0.485 + 0.280 * clamp(0, round(nearest, calc(l - 0.1), 1), 1)) calc(0.215 - 0.080 * clamp(0, round(nearest, calc(l - 0.1), 1), 1)) calc(298 - 2 * clamp(0, round(nearest, calc(l - 0.1), 1), 1)) / 1) 50%,
+            oklch(from var(--fluent-read-translation-inherited-color) calc(0.505 + 0.260 * clamp(0, round(nearest, calc(l - 0.1), 1), 1)) calc(0.185 - 0.040 * clamp(0, round(nearest, calc(l - 0.1), 1), 1)) calc(348 + 2 * clamp(0, round(nearest, calc(l - 0.1), 1), 1)) / 1));
         -webkit-background-clip: text;
         background-clip: text;
         -webkit-text-fill-color: transparent;
@@ -757,7 +809,36 @@
 }
 
 .fluent-display-neon {
-    text-shadow: 0 0 0.3em rgba(236, 72, 153, 0.7), 0 0 0.85em rgba(139, 92, 246, 0.65);
+    text-shadow: 0 0 0.26em rgba(236, 72, 153, 0.28), 0 0 0.7em rgba(139, 92, 246, 0.24);
+}
+
+/* 含相对色 alpha 计算的离散浅/深适配：统一经自有 inherited-color 变量读取父级文字色，避开 Chromium currentColor 缓存失效。 */
+@supports (color: oklch(from currentColor calc(0.888 - 0.093 * clamp(0, round(nearest, calc(l - 0.1), 1), 1)) calc(0.155 + 0.005 * clamp(0, round(nearest, calc(l - 0.1), 1), 1)) calc(92 - 6 * clamp(0, round(nearest, calc(l - 0.1), 1), 1)) / calc(0.38 - 0.14 * clamp(0, round(nearest, calc(l - 0.1), 1), 1)))) {
+    .fluent-display-text-shadow {
+        text-shadow: 1px 1px 2px oklch(from var(--fluent-read-translation-inherited-color) 0 0 0 / calc(0.18 + 0.37 * clamp(0, round(nearest, calc(l - 0.1), 1), 1)));
+    }
+
+    .fluent-display-thick-underline {
+        text-decoration-color: var(--fluent-read-translation-line, oklch(from var(--fluent-read-translation-inherited-color) 0.690 0.165 252 / calc(0.35 - 0.09 * clamp(0, round(nearest, calc(l - 0.1), 1), 1))));
+    }
+
+    .fluent-display-learning-mode > .fluent-read-translation-text {
+        background: linear-gradient(transparent 60%, var(--fluent-read-translation-fill-strong, oklch(from var(--fluent-read-translation-inherited-color) calc(0.888 - 0.093 * clamp(0, round(nearest, calc(l - 0.1), 1), 1)) calc(0.155 + 0.005 * clamp(0, round(nearest, calc(l - 0.1), 1), 1)) calc(92 - 6 * clamp(0, round(nearest, calc(l - 0.1), 1), 1)) / calc(0.38 - 0.14 * clamp(0, round(nearest, calc(l - 0.1), 1), 1)))) 0);
+    }
+
+    .fluent-display-marker > .fluent-read-translation-text {
+        background: var(--fluent-read-translation-fill-strong, oklch(from var(--fluent-read-translation-inherited-color) calc(0.888 - 0.093 * clamp(0, round(nearest, calc(l - 0.1), 1), 1)) calc(0.155 + 0.005 * clamp(0, round(nearest, calc(l - 0.1), 1), 1)) calc(92 - 6 * clamp(0, round(nearest, calc(l - 0.1), 1), 1)) / calc(0.38 - 0.14 * clamp(0, round(nearest, calc(l - 0.1), 1), 1))));
+    }
+
+    .fluent-display-lightyellow {
+        background-color: var(--fluent-read-translation-fill-soft, oklch(from var(--fluent-read-translation-inherited-color) calc(0.932 - 0.137 * clamp(0, round(nearest, calc(l - 0.1), 1), 1)) calc(0.150 + 0.010 * clamp(0, round(nearest, calc(l - 0.1), 1), 1)) calc(105 - 19 * clamp(0, round(nearest, calc(l - 0.1), 1), 1)) / calc(0.24 - 0.10 * clamp(0, round(nearest, calc(l - 0.1), 1), 1))));
+    }
+
+    .fluent-display-neon {
+        text-shadow:
+            0 0 0.28em oklch(from var(--fluent-read-translation-inherited-color) 0.656 0.210 354 / calc(0.28 + 0.34 * clamp(0, round(nearest, calc(l - 0.1), 1), 1))),
+            0 0 0.75em oklch(from var(--fluent-read-translation-inherited-color) 0.606 0.218 293 / calc(0.24 + 0.31 * clamp(0, round(nearest, calc(l - 0.1), 1), 1)));
+    }
 }
 
 .fluent-display-rainbow-marker {
@@ -768,11 +849,11 @@
 .fluent-display-rainbow-marker > .fluent-read-translation-text {
     display: inline !important;
     background: linear-gradient(90deg,
-        rgba(244, 63, 94, 0.3),
-        rgba(245, 158, 11, 0.3) 25%,
-        rgba(34, 197, 94, 0.3) 50%,
-        rgba(59, 130, 246, 0.3) 75%,
-        rgba(168, 85, 247, 0.3));
+        rgba(244, 63, 94, 0.22),
+        rgba(245, 158, 11, 0.22) 25%,
+        rgba(34, 197, 94, 0.22) 50%,
+        rgba(59, 130, 246, 0.22) 75%,
+        rgba(168, 85, 247, 0.22));
     -webkit-box-decoration-break: clone;
     box-decoration-break: clone;
 }
@@ -793,6 +874,40 @@
 .fluent-display-rainbow-underline a,
 .fluent-display-spoiler a {
     color: inherit !important;
+    text-decoration: underline;
+    text-underline-offset: 0.15em;
+}
+
+/* 其余非纸面预设在宿主亮暗切换或局部混排下同样可能保留失配的骨架链接色，跟随当前正文并保留下划线。 */
+.fluent-display-text-green a,
+.fluent-display-text-blue a,
+.fluent-display-text-purple a,
+.fluent-display-text-orange a,
+.fluent-display-text-teal a,
+.fluent-display-text-brand a,
+.fluent-display-text-berry a,
+.fluent-display-text-gold a,
+.fluent-display-text-graphite a,
+.fluent-display-text-shadow a,
+.fluent-display-learning-mode a,
+.fluent-display-marker a,
+.fluent-display-lightyellow a,
+.fluent-display-lightblue a,
+.fluent-display-lightgray a,
+.fluent-display-border a,
+.fluent-display-clean a,
+.fluent-display-dashed-border a,
+.fluent-display-thick-underline a,
+.fluent-display-neon a,
+.fluent-display-rainbow-marker a {
+    color: inherit !important;
+    text-decoration: underline;
+    text-underline-offset: 0.15em;
+}
+
+.fluent-display-gradient-text a {
+    color: inherit !important;
+    -webkit-text-fill-color: var(--fluent-read-translation-inherited-color) !important;
     text-decoration: underline;
     text-underline-offset: 0.15em;
 }

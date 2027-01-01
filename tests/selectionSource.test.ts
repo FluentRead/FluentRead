@@ -1,7 +1,7 @@
 import {describe, expect, it, vi} from 'vitest';
 import {parseHTML} from 'linkedom';
 import {getSelectionActiveElement, isSelectionTextControl, isTextControlSelectionCurrent,
-    readNativeSelection, readTextControlSelection} from '@/src/features/selection-translation/core/selectionSource';
+    readNativeSelection, readSelectionGestureIdentity, readTextControlSelection, toSelectionGestureIdentity} from '@/src/features/selection-translation/core/selectionSource';
 
 function fixture(tag = 'textarea', type = 'text') {
     const {document} = parseHTML('<html><body></body></html>');
@@ -118,5 +118,124 @@ describe('native selections in composed DOM', () => {
         const root = {nodeType: 11, getSelection: () => reason === 'null' ? null : rootSelection};
         const document = {activeElement: {getRootNode: () => root}} as unknown as Document;
         expect(readNativeSelection({getSelection: () => fallback}, document)).toBe(fallback);
+    });
+});
+
+describe('zero-layout selection gesture identity', () => {
+    it('maps controls and ranges without touching layout geometry', () => {
+        const x = fixture('input', 'text');
+        const control = readTextControlSelection(x.element)!;
+        const fakeRange = {
+            startContainer: x.element,
+            startOffset: 0,
+            endContainer: x.element,
+            endOffset: 1,
+        } as unknown as Range;
+        expect(toSelectionGestureIdentity({control, range: fakeRange, nativeText: 'ignored'})).toEqual({
+            kind: 'control',
+            element: x.element,
+            start: control.start,
+            end: control.end,
+            value: control.value,
+        });
+        expect(toSelectionGestureIdentity({range: fakeRange, nativeText: 'selected'})).toEqual({
+            kind: 'range',
+            startContainer: x.element,
+            startOffset: 0,
+            endContainer: x.element,
+            endOffset: 1,
+            nativeText: 'selected',
+        });
+    });
+
+    it('reads control identity via target or composedPath and handles collapsed/disallowed controls', () => {
+        const x = fixture('input', 'text');
+        Object.defineProperty(x.document, 'activeElement', {value: x.element, configurable: true});
+        const view = {getSelection: () => null} as unknown as Window;
+
+        // Without event
+        expect(readSelectionGestureIdentity({view, document: x.document})).toEqual({
+            kind: 'control',
+            element: x.element,
+            start: 7,
+            end: 21,
+            value: x.element.value,
+        });
+        // With event.target matching active
+        expect(readSelectionGestureIdentity({
+            view,
+            document: x.document,
+            event: {target: x.element} as unknown as Event,
+        })?.kind).toBe('control');
+        // With event.composedPath matching active and collapsed control -> returns null
+        x.element.selectionEnd = x.element.selectionStart;
+        expect(readSelectionGestureIdentity({
+            view,
+            document: x.document,
+            event: {composedPath: () => [x.element]} as unknown as Event,
+        })).toBeNull();
+        // With allowTextControl: false -> skips control path
+        expect(readSelectionGestureIdentity({
+            view,
+            document: x.document,
+            allowTextControl: false,
+        })).toBeNull();
+    });
+
+    it('reads connected range identity without document scanning and rejects invalid/throwing ranges', () => {
+        const {document} = parseHTML('<html><body><p>Hello world</p></body></html>');
+        const p = document.querySelector('p')!;
+        const textNode = p.firstChild!;
+        const otherDoc = parseHTML('<html><body></body></html>').document;
+        const makeRange = (startContainer: Node, endContainer: Node, collapsed = false) => ({
+            startContainer,
+            startOffset: 0,
+            endContainer,
+            endOffset: collapsed ? 0 : 5,
+            collapsed,
+        });
+        const createTreeWalker = vi.fn(() => ({nextNode: () => null}));
+        Object.assign(document, {createTreeWalker});
+
+        const makeView = (range: ReturnType<typeof makeRange> | null) => ({
+            getSelection: () => range ? {
+                rangeCount: 1,
+                isCollapsed: false,
+                anchorNode: range.startContainer,
+                anchorOffset: range.startOffset,
+                getRangeAt: () => range,
+                toString: () => 'Hello',
+            } : null,
+        }) as unknown as Window;
+
+        // Connected range succeeds without TreeWalker
+        expect(readSelectionGestureIdentity({view: makeView(makeRange(textNode, textNode)), document})).toEqual({
+            kind: 'range',
+            startContainer: textNode,
+            startOffset: 0,
+            endContainer: textNode,
+            endOffset: 5,
+            nativeText: 'Hello',
+        });
+        expect(createTreeWalker).not.toHaveBeenCalled();
+
+        // Disconnected node, wrong ownerDocument, collapsed range -> null
+        const detached = document.createTextNode('gone');
+        expect(readSelectionGestureIdentity({view: makeView(makeRange(detached, detached)), document})).toBeNull();
+        const foreign = otherDoc.createTextNode('other');
+        expect(readSelectionGestureIdentity({view: makeView(makeRange(foreign, foreign)), document})).toBeNull();
+        expect(readSelectionGestureIdentity({view: makeView(makeRange(textNode, textNode, true)), document})).toBeNull();
+
+        // Non-control/throwing view returns null cleanly; collapsed control with event not targeting active falls through
+        const x = fixture('input', 'text');
+        x.element.selectionEnd = x.element.selectionStart;
+        Object.defineProperty(x.document, 'activeElement', {value: x.element, configurable: true});
+        const throwingView = {getSelection: () => { throw new Error('broken selection'); }} as unknown as Window;
+        expect(readSelectionGestureIdentity({view: throwingView, document: x.document})).toBeNull();
+        expect(readSelectionGestureIdentity({
+            view: {getSelection: () => null} as unknown as Window,
+            document: x.document,
+            event: {target: x.document.body} as unknown as Event,
+        })).toBeNull();
     });
 });

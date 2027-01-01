@@ -338,7 +338,7 @@ import type { WordCardData, WordPronunciation } from '@/src/features/selection-t
 import {EMPTY_DICTIONARY_FIELDS} from '@/src/core/config/dictionaryWorkspace';
 import {normalizeDictionaryWord} from '../dictionary/model';
 import { isSingleEnglishWord, normalizeEnglishWord } from '@/src/features/selection-translation/services/wordNormalization';
-import { buildSelectionTargetOptions, calculateSelectionPopupPosition, chooseSelectionRect, collectEventShadowRoots, createMouseSelectionGestureTracker, createPendingModifierShortcutTracker, filterSelectionClientRects, getSelectionPopupAnchor, getEditableSelectionRoot, getSelectionPresentationDelayRemaining, isKeyboardSelectionKeydown, isPureModifierSelectionShortcut, isSingleStrayLetterSelection, normalizeSelectionText, readSelectionParts, resolveActiveSelection, resolveSelectionDirection, scanTextAtPoint, translateSelectionParts, normalizeSpeechLanguage, reconcileSelectionPresentation, resolveSelectionDictionaryFallback, resolveSelectionVocabularyAnswer, selectionReverseTarget, selectionTargetShortLabel, SelectionRequestTokenGate, shouldIgnoreSelection, summarizeSelectionContext, type SelectionAnswerCandidate, type SelectionContentRequest, type SelectionRect, type SelectionTextPart } from '@/src/features/selection-translation/core';
+import { buildSelectionTargetOptions, calculateSelectionPopupPosition, chooseSelectionRect, collectEventShadowRoots, createMouseSelectionGestureTracker, createPendingModifierShortcutTracker, filterSelectionClientRects, getSelectionPopupAnchor, getEditableSelectionRoot, getSelectionPresentationDelayRemaining, isKeyboardSelectionKeydown, isPureModifierSelectionShortcut, isSameSelectionIdentity, isSingleStrayLetterSelection, normalizeSelectionText, readSelectionParts, resolveActiveSelection, resolveSelectionDirection, scanTextAtPoint, translateSelectionParts, normalizeSpeechLanguage, reconcileSelectionPresentation, resolveSelectionDictionaryFallback, resolveSelectionVocabularyAnswer, selectionReverseTarget, selectionTargetShortLabel, SelectionRequestTokenGate, shouldIgnoreSelection, summarizeSelectionContext, type SelectionAnswerCandidate, type SelectionContentRequest, type SelectionRect, type SelectionTextPart } from '@/src/features/selection-translation/core';
 import { isDocumentFullscreen } from '../content/fullscreenHost';
 import {
   createSelectionTtsClientRequestId,
@@ -351,8 +351,9 @@ import { VOCABULARY_BOOK_CHANGED_MESSAGE, VOCABULARY_BOOK_MESSAGE, type Vocabula
 import type {ReadingPanel as ReadingPanelComponent} from '@/src/features/reading-assistant/ui/panel/public';
 import {captureReadingSelection, createReadingEvidenceAnchor, type ReadingEvidenceAnchor, type ReadingSelection} from '@/src/features/reading-assistant/public';
 import {isEditablePointerTarget} from '@/src/shared/dom/editingTarget';
-import {getSelectionActiveElement, isSelectionTextControl, isTextControlSelectionCurrent, readTextControlSelection,
+import {getSelectionActiveElement, isSelectionTextControl, isTextControlSelectionCurrent, readSelectionGestureIdentity, readTextControlSelection, toSelectionGestureIdentity,
   type SelectionTextControl, type TextControlSelection} from '@/src/features/selection-translation/core/selectionSource';
+import type {SelectionGestureIdentity} from '@/src/features/selection-translation/core';
 import {captureMaterialSelection, beginMaterialCapture, completeMaterialCapture} from '@/src/features/vocabulary/material/public';
 import {projectMaterialOriginalText} from '@/src/features/vocabulary/material/text/public';
 import {HARNESS_ACTIONS, getHarnessModelCacheKey, isReadingActionSupported, isReadingService, normalizeHarnessPreferences, type HarnessActionId, type HarnessPreferences} from '@/src/core/config/harness';
@@ -654,7 +655,7 @@ const ttsContentController = createSelectionTtsContentController({
 });
 let isSelecting = false;
 let activePointerId: number | null = null;
-let selectionBeforeGesture: SelectionSnapshot | null = null;
+let selectionBeforeGesture: SelectionGestureIdentity | null = null;
 let selectionChangedDuringGesture = false;
 let clearTrustedGraceAfterRead = false;
 const mouseSelectionTracker = createMouseSelectionGestureTracker();
@@ -3019,7 +3020,7 @@ function closeTooltip(): void {
     && (active === tooltip || tooltip.contains(active))) props.onFocusedCardDismiss?.();
   hideAll();
 }
-function hideAll(): void {
+function hideAll(skipSelectionRead?: boolean): void {
   clickSelectionFirstReadPending = false;
   cancelPendingModifierShortcut();
   activePointerId = null;
@@ -3034,7 +3035,7 @@ function hideAll(): void {
   if (import.meta.env.BROWSER !== 'userscript') clearContextMenuSelection();
   resetPopupGeometry();
   // 保留关闭时的选区身份，避免按钮保留原生选区时 pointerup / selectionchange 再次打开卡片。
-  dismissedSelection = snapshot.value ?? readSelectionSnapshot() ?? dismissedSelection;
+  dismissedSelection = snapshot.value ?? (skipSelectionRead === true ? null : readSelectionSnapshot()) ?? dismissedSelection;
   selectionPointerAnchor = null;
   lastTrustedSelectionInteractionAt = 0;
   touchSelectionActiveUntil = 0;
@@ -3150,7 +3151,7 @@ function finishMouseSelectionGesture(event: PointerEvent): void {
     ? {x: event.clientX, y: event.clientY} : null;
   const liveSelection = readSelectionSnapshot(undefined, event);
   if (!liveSelection || isUserSelectNone(liveSelection.range.startContainer)
-    || (!changedDuringGesture && priorSelection && isSameSelection(priorSelection, liveSelection))) {
+    || (!changedDuringGesture && priorSelection && isSameSelectionIdentity(priorSelection, toSelectionGestureIdentity(liveSelection)))) {
     rejectMouseSelectionGesture();
     return;
   }
@@ -3228,16 +3229,16 @@ function handlePointerDown(event: PointerEvent): void {
     selectionChangedDuringGesture = false;
     mouseSelectionTracker.cancelActive();
     pendingSelectionShortcutUntil = 0;
-    hideAll();
+    hideAll(true);
     suppressSelectionRead(UI_SELECTION_SUPPRESSION_MS);
     return;
   }
   const priorSelection = event.button === 0 && event.pointerType !== 'touch'
-    ? readSelectionSnapshot(undefined, event)
+    ? readSelectionGestureIdentity({view: window, document, event, shadowRoots: getCandidateShadowRoots(event), isIgnoredSelection: isExtensionSelection, allowTextControl: !props.selectionAdapter})
     : null;
   suppressSelectionUntil = 0;
   pendingSelectionShortcutUntil = 0;
-  hideAll();
+  hideAll(true);
   isSelecting = event.button === 0;
   activePointerId = isSelecting && Number.isFinite(event.pointerId) ? event.pointerId : null;
   selectionBeforeGesture = isSelecting ? priorSelection : null;

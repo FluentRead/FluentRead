@@ -167,6 +167,40 @@ const CHINESE_UI_FALSE_FRIENDS: ReadonlyMap<string, {
     ['left nozzle', {bad: new Set(['离开喷嘴', '離開噴嘴']), zhHans: '左侧喷嘴', zhHant: '左側噴嘴'}],
     ['right nozzle', {bad: new Set(['正确的喷嘴', '正確的噴嘴']), zhHans: '右侧喷嘴', zhHant: '右側噴嘴'}],
 ]);
+const MANGA_CJK_CHAR_PATTERN = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u;
+const MANGA_UNSPACED_CHAR_PATTERN = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}、。，．・；：！？…ー「」『』（）【】《》“”‘’〜～]/u;
+const MANGA_UNSPACED_END_PATTERN = new RegExp(`${MANGA_UNSPACED_CHAR_PATTERN.source}$`, 'u');
+const MANGA_UNSPACED_START_PATTERN = new RegExp(`^${MANGA_UNSPACED_CHAR_PATTERN.source}`, 'u');
+const MANGA_NON_SOFT_BREAK_LINE_PATTERN = /^(?:[-*+•·▪◦‣][ \t]+|[•·▪◦‣※・]|(?:\(\d{1,3}\)|\d{1,3}[.)）]|[①-⑳]|（\d{1,2}）)[ \t]*|`{3,}|~{3,}|[-=*_─━═]{2,}|\||\/\/|\/\*|\*\/|[#$][ \t]+)|\s*[|]\s*$/u;
+
+/** 仅用于漫画本地模型路径：合并气泡内软换行（CJK 无空格拼接，拉丁边界补空格），保留空行分段与列表/代码/分隔行。 */
+export function normalizeMangaLocalSoftBreaks(text: string): string {
+    if (!/[\r\n]/u.test(text)) return text;
+    const lines = text.split(/\r?\n/u);
+    const out: string[] = [];
+    for (const rawLine of lines) {
+        const trimmed = rawLine.trim();
+        if (!trimmed) {
+            out.push(rawLine);
+            continue;
+        }
+        const prevIndex = out.length - 1;
+        const prevRaw = prevIndex >= 0 ? out[prevIndex]! : '';
+        const prevTrimmed = prevRaw.trim();
+        if (prevTrimmed
+            && !MANGA_NON_SOFT_BREAK_LINE_PATTERN.test(prevTrimmed)
+            && !MANGA_NON_SOFT_BREAK_LINE_PATTERN.test(trimmed)
+            && (MANGA_CJK_CHAR_PATTERN.test(prevTrimmed) || MANGA_CJK_CHAR_PATTERN.test(trimmed))) {
+            const left = prevRaw.trimEnd();
+            const needsSpace = !MANGA_UNSPACED_END_PATTERN.test(left) || !MANGA_UNSPACED_START_PATTERN.test(trimmed);
+            out[prevIndex] = needsSpace ? `${left} ${trimmed}` : `${left}${trimmed}`;
+        } else {
+            out.push(rawLine);
+        }
+    }
+    return out.join('\n');
+}
+
 const IMAGE_PAGE_CONTEXT_PREFIX = 'Page title: ';
 const IMAGE_PAGE_CONTEXT_LIMIT = 240;
 const AI_MULTI_SEGMENT_MAX_REGIONS = 24;
@@ -609,7 +643,9 @@ export async function translateImageTexts(
         requestTexts = sourceIndexes.map(index => texts[index]!);
         imageLabelSlots = rawLabelSlotPositions;
     } else {
-        requestTexts = uniqueTexts;
+        requestTexts = isManga && service === 'localTranslation'
+            ? uniqueTexts.map(normalizeMangaLocalSoftBreaks)
+            : uniqueTexts;
         if (rawLabelSlotPositions) {
             const uniqueIndexByText = new Map(uniqueTexts.map((text, index) => [text, index]));
             imageLabelSlots = [...new Set(rawLabelSlotPositions.map(pos => uniqueIndexByText.get(texts[allSourceIndexes[pos]!]!)!))]
@@ -661,7 +697,7 @@ export async function translateImageTexts(
     const sourceIndexOf = (requestIndex: number) => (
         compactSourceIndexes ? compactSourceIndexes[requestIndex]!
             : orderedRegions ? sourceIndexes[requestIndex]!
-            : texts.indexOf(requestTexts[requestIndex]!)
+            : texts.indexOf(uniqueTexts[requestIndex]!)
     );
     const recordFailureAtRequestIndex = (requestIndex: number, errorText: string) => {
         failedRequestIndexes.add(requestIndex);
@@ -675,14 +711,14 @@ export async function translateImageTexts(
             partialFailures.push({index: sourceIndexes[requestIndex]!, error: errorText});
             return;
         }
-        const failedText = requestTexts[requestIndex]!;
+        const failedText = uniqueTexts[requestIndex]!;
         texts.forEach((text, sourceIndex) => {
             if (text === failedText) partialFailures.push({index: sourceIndex, error: errorText});
         });
     };
     const recordOriginalFallback = (indexes: readonly number[], target: string[], errorText: string) => {
         for (const index of indexes) {
-            target[index] = requestTexts[index]!;
+            target[index] = orderedRegions ? requestTexts[index]! : uniqueTexts[index]!;
             recordFailureAtRequestIndex(index, errorText);
         }
     };

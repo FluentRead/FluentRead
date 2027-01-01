@@ -495,31 +495,35 @@ async function translate(request: Extract<WorkerRequest, {type: 'translate'}>): 
         if (isHunyuan) {
             const chunkCache = new Map<string, string>();
             if (packedItems) {
-                const canPack = packedItems.every(item => !/[\r\n]/u.test(item) && !/\[\d+\]/u.test(item));
-                let partial: Array<string | null> | null = null;
-                if (canPack) {
-                    const combined = packedItems.join('\n');
-                    const packedMaxTokens = Math.min(1024, computeLocalTranslationMaxTokens(combined, 'hunyuan') + packedItems.length * 8);
+                const packableIndices: number[] = [];
+                for (let itemIndex = 0; itemIndex < packedItems.length; itemIndex += 1) {
+                    const item = packedItems[itemIndex]!;
+                    if (!/[\r\n]/u.test(item) && !/\[\d+\]/u.test(item)) {
+                        packableIndices.push(itemIndex);
+                    }
+                }
+                const itemResults = new Array<string | null>(packedItems.length).fill(null);
+                if (packableIndices.length >= 2) {
+                    const packableTexts = packableIndices.map(index => packedItems[index]!);
+                    const combined = packableTexts.join('\n');
+                    const packedMaxTokens = Math.min(1024, computeLocalTranslationMaxTokens(combined, 'hunyuan') + packableTexts.length * 8);
                     const outcome = await runHunyuanCompletion(
-                        buildHunyuanPackedPrompt(packedItems, request.sourceLanguage, request.targetLanguage),
+                        buildHunyuanPackedPrompt(packableTexts, request.sourceLanguage, request.targetLanguage),
                         packedMaxTokens,
                         combined,
                     );
-                    partial = !outcome.repetitionAborted && outcome.finishReason !== 'length'
-                        ? parseHunyuanPackedOutputPartial(outcome.streamed, packedItems)
+                    const partial = !outcome.repetitionAborted && outcome.finishReason !== 'length'
+                        ? parseHunyuanPackedOutputPartial(outcome.streamed, packableTexts)
                         : null;
-                    if (partial && partial.every((item): item is string => item !== null)) {
-                        return {result: PACKED_LOCAL_BATCH_PREFIX + JSON.stringify(partial), loadMs};
+                    if (partial) {
+                        for (let offset = 0; offset < packableIndices.length; offset += 1) {
+                            itemResults[packableIndices[offset]!] = partial[offset]!;
+                        }
                     }
                 }
-                const itemResults: string[] = [];
                 for (let itemIndex = 0; itemIndex < packedItems.length; itemIndex += 1) {
-                    const accepted = partial?.[itemIndex];
-                    if (accepted !== null && accepted !== undefined) {
-                        itemResults.push(accepted);
-                        continue;
-                    }
-                    itemResults.push(await translateHunyuanChunks(splitLocalTranslationText(packedItems[itemIndex]!), chunkCache));
+                    if (itemResults[itemIndex] !== null) continue;
+                    itemResults[itemIndex] = await translateHunyuanChunks(splitLocalTranslationText(packedItems[itemIndex]!), chunkCache);
                 }
                 return {result: PACKED_LOCAL_BATCH_PREFIX + JSON.stringify(itemResults), loadMs};
             }

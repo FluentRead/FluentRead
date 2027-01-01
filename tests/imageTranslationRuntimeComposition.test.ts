@@ -127,6 +127,7 @@ describe('图片后台依赖装配',()=>{
         vi.unstubAllGlobals();
         expect(dependencies.supportsNativeBatch!('google')).toBe(true);
         expect(dependencies.supportsNativeBatch!('freeTranslation')).toBe(true);
+        expect(dependencies.supportsNativeBatch!('localTranslation')).toBe(true);
         expect(dependencies.supportsNativeBatch!('openai')).toBe(false);
     });
     it('只有开启上下文的提示词型 AI 才启用邻文，专用翻译模型和机器服务不被误启用',()=>{

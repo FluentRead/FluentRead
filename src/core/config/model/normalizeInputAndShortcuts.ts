@@ -153,13 +153,18 @@ function normalizeInputBoxAndFloatingBall(normalized: Config, source: Partial<Co
 }
 
 function normalizeSelectionAndTts(normalized: Config, source: Partial<Config>): void {
-    if (!['disabled', 'bilingual', 'translation-only'].includes(normalized.selectionTranslatorMode)) {
-        normalized.selectionTranslatorMode = 'disabled';
+    const hasExplicitSelectionMode = typeof source.selectionTranslatorMode === 'string'
+        && ['disabled', 'bilingual', 'translation-only'].includes(source.selectionTranslatorMode);
+    if (hasExplicitSelectionMode) {
+        normalized.selectionTranslatorMode = source.selectionTranslatorMode!;
+    } else {
+        normalized.selectionTranslatorMode = source.disableSelectionTranslator === true ? 'disabled' : 'bilingual';
     }
     // 仅旧版本缺失呈现字段时迁移；关闭统一开关后，学习偏好不能再次把功能打开。
     const legacySelection = source.selectionTranslatorPresentation === undefined;
     normalized.selectionTranslatorPresentation = 'card';
-    if (legacySelection && normalized.harness.enabled && normalized.selectionTranslatorMode === 'disabled') {
+    if (legacySelection && normalized.harness.enabled
+        && (normalized.selectionTranslatorMode === 'disabled' || !hasExplicitSelectionMode)) {
         normalized.selectionTranslatorMode = 'bilingual';
         normalized.selectionTranslatorTrigger = normalized.harness.trigger === 'shortcut' ? 'custom'
             : normalized.harness.trigger === 'hover' ? 'hover' : 'icon';

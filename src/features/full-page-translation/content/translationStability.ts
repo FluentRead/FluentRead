@@ -604,6 +604,15 @@ export function isOwnCurrentArtifactAddition(
         ));
 }
 
+function isOwnedLoadingSpinnerNode(node: Node): boolean {
+    if (node.nodeType !== 1) return false;
+    const element = node as Element;
+    if (element.getAttribute('data-fr-translation-owned') !== 'true') return false;
+    return element.classList.contains('fluent-read-loading')
+        || (element.classList.contains('fluent-read-manpage-feedback')
+            && Boolean(element.querySelector('.fluent-read-loading')));
+}
+
 /** 精确识别所有目标的 spinner 事务，以及控件原位回写的最终 Text。 */
 export function isOwnStateArtifactMutation(
     mutation: MutationRecord,
@@ -621,10 +630,19 @@ export function isOwnStateArtifactMutation(
         const changed = [...Array.from(mutation.addedNodes), ...Array.from(mutation.removedNodes)];
         if (changed.length > 0 && changed.every((node) => node === state.settledSpinner)) return true;
     }
-    if (state.phase === 'loading') return mutation.type === 'childList' && mutation.target === target &&
-        state.spinner?.parentNode === target && mutation.removedNodes.length === 0 &&
-        mutation.addedNodes.length > 0 && Array.from(mutation.addedNodes).every((node) => node === state.spinner) &&
-        statefulSourceAndTextSlotsAreCurrent(target, state);
+    if (state.phase === 'loading') {
+        if (mutation.type !== 'childList' || mutation.target !== target || state.spinner?.parentNode !== target) {
+            return false;
+        }
+        const added = Array.from(mutation.addedNodes);
+        const removed = Array.from(mutation.removedNodes);
+        if (added.length === 0 && removed.length === 0) return false;
+        const isStreamingPreviewHandoff = state.spinner.getAttribute('data-fr-streaming-preview') === 'true';
+        const addedOk = added.every((node) => node === state.spinner);
+        const removedOk = removed.length === 0
+            || (isStreamingPreviewHandoff && removed.every(isOwnedLoadingSpinnerNode));
+        return addedOk && removedOk && statefulSourceAndTextSlotsAreCurrent(target, state);
+    }
     if (state.kind !== 'control') return false;
     if (state.phase !== 'translated' || state.textSlotsApplied !== true) return false;
     if (mutation.type === 'characterData') {

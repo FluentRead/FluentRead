@@ -600,7 +600,7 @@ export class Config {
         this.documentGlossaryIds = null;
         this.documentTranslateImages = true;
         this.videoGlossaryIds = null;
-        this.enableAIMultiSegment = false; // 默认逐段请求，由用户按需开启 AI 多段翻译
+        this.enableAIMultiSegment = true; // 默认开启 AI 多段翻译，兼顾首屏批量吞吐与流式输出
         this.aiMultiSegmentMaxSegments = DEFAULT_AI_MULTI_SEGMENT_MAX_SEGMENTS;
         this.aiMultiSegmentMaxCharacters = DEFAULT_AI_MULTI_SEGMENT_MAX_CHARACTERS;
         this.nativeBatchTranslationEnabled = {...DEFAULT_NATIVE_BATCH_TRANSLATION_ENABLED};
@@ -647,7 +647,7 @@ export class Config {
         this.sectionTranslationHotkey = DEFAULT_SECTION_TRANSLATION_HOTKEY; // 默认 Alt+R，开启后才监听
         this.customSectionTranslationHotkey = ''; // 自定义局部翻译快捷键为空
         this.sectionTranslationRules = []; // 不自动记住网页区域，只有用户明确保存才建立规则
-        this.disableSelectionTranslator = true; // 默认关闭划词翻译
+        this.disableSelectionTranslator = false; // 默认开启轻量划词图标，仅在异语种选区显示
         this.selectionAreaEnabled = true; // 默认开启，按快捷键圈选后才截图翻译
         this.selectionAreaHotkey = DEFAULT_AREA_TRANSLATION_HOTKEY; // 默认 Shift+Z，可改为其他预设或自定义组合键
         this.customSelectionAreaHotkey = ''; // 自定义圈选快捷键为空
@@ -673,7 +673,7 @@ export class Config {
         this.myMemoryEmail = '';
         this.deeplApiPlan = DEFAULT_DEEPL_API_PLAN; // 兼容既有 DeepL API Free 默认端点
         this.deeplx = defaultOption.deeplx; // DeepLX 默认服务地址
-        this.selectionTranslatorMode = 'disabled'; // 默认关闭划词翻译
+        this.selectionTranslatorMode = 'bilingual'; // 默认双语划词翻译，由异语种图标低打扰触发
         this.selectionTranslatorModeBeforeDisable = 'bilingual';
         this.selectionTranslatorPresentation = 'card';
         this.selectionTranslatorTrigger = 'icon'; // 默认显示可发现的操作图标

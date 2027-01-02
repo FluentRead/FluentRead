@@ -127,11 +127,13 @@ describe('AI 模型编号列表', () => {
         expect(resolveConfiguredModel(customModelString, 'custom-model')).toBe('custom-model');
     });
 
-    it('AI 多段翻译默认关闭，并只接受显式布尔值开启', () => {
-        expect(new Config().enableAIMultiSegment).toBe(false);
-        expect(normalizeConfig({}).enableAIMultiSegment).toBe(false);
+    it('AI 多段翻译默认开启，显式 false 保留关闭，缺失或非法值回默认开启', () => {
+        expect(new Config().enableAIMultiSegment).toBe(true);
+        expect(normalizeConfig({}).enableAIMultiSegment).toBe(true);
         expect(normalizeConfig({enableAIMultiSegment: true}).enableAIMultiSegment).toBe(true);
-        expect(normalizeConfig({enableAIMultiSegment: 'true'}).enableAIMultiSegment).toBe(false);
+        expect(normalizeConfig({enableAIMultiSegment: false}).enableAIMultiSegment).toBe(false);
+        expect(normalizeConfig({enableAIMultiSegment: 'false'}).enableAIMultiSegment).toBe(true);
+        expect(normalizeConfig({enableAIMultiSegment: 'true'}).enableAIMultiSegment).toBe(true);
     });
 
     it('展示当前主流模型，并移除已退役或错误的预设编号', () => {
@@ -1757,17 +1759,43 @@ describe('旧模型编号兼容迁移', () => {
 });
 
 describe('划词翻译配置兼容', () => {
-    it('为旧配置补齐可发现的触发方式，并清理非法值', () => {
-        expect(normalizeConfig({selectionTranslatorMode: 'bilingual'})).toMatchObject({
+    it('开箱默认低打扰双语图标模式，兼容旧禁用标记并清理非法值', () => {
+        expect(new Config()).toMatchObject({
+            selectionTranslatorMode: 'bilingual',
+            disableSelectionTranslator: false,
+            selectionTranslatorTrigger: 'icon',
+            selectionTranslatorBidirectional: false,
+        });
+        expect(normalizeConfig({})).toMatchObject({
+            selectionTranslatorMode: 'bilingual',
+            disableSelectionTranslator: false,
+            selectionTranslatorTrigger: 'icon',
+        });
+        expect(normalizeConfig({selectionTranslatorMode: 'disabled'})).toMatchObject({
+            selectionTranslatorMode: 'disabled',
+            disableSelectionTranslator: true,
+        });
+        expect(normalizeConfig({selectionTranslatorMode: 'translation-only'})).toMatchObject({
+            selectionTranslatorMode: 'translation-only',
+            disableSelectionTranslator: false,
+        });
+        expect(normalizeConfig({disableSelectionTranslator: true})).toMatchObject({
+            selectionTranslatorMode: 'disabled',
+            disableSelectionTranslator: true,
+        });
+        expect(normalizeConfig({selectionTranslatorMode: 'invalid', disableSelectionTranslator: true})).toMatchObject({
+            selectionTranslatorMode: 'disabled',
+            disableSelectionTranslator: true,
+        });
+        expect(normalizeConfig({selectionTranslatorMode: 'bilingual', disableSelectionTranslator: true})).toMatchObject({
             selectionTranslatorMode: 'bilingual',
             selectionTranslatorTrigger: 'icon',
             disableSelectionTranslator: false,
         });
-
         expect(normalizeConfig({selectionTranslatorMode: 'invalid', selectionTranslatorTrigger: 'invalid'})).toMatchObject({
-            selectionTranslatorMode: 'disabled',
+            selectionTranslatorMode: 'bilingual',
             selectionTranslatorTrigger: 'icon',
-            disableSelectionTranslator: true,
+            disableSelectionTranslator: false,
         });
     });
 

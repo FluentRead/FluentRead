@@ -34,6 +34,7 @@ async function parseDeepSeekResponsesSse(
     signal: AbortSignal,
     onTextDelta: (delta: string) => void,
     configuredModel: string,
+    compactBatch: boolean,
 ) {
     const textParts: string[] = [];
     let actualModel = configuredModel;
@@ -71,14 +72,17 @@ async function parseDeepSeekResponsesSse(
             }
         });
         if (finalResponse && isIncompleteResponsesApiPayload(finalResponse)) {
-            if (finalResponse.incomplete_details?.reason === 'max_output_tokens') {
+            const maxOutputTokens = finalResponse.incomplete_details?.reason === 'max_output_tokens';
+            if (compactBatch && maxOutputTokens) {
                 throw createCompactBatchTruncatedError(response.status, 'max_output_tokens');
             }
             throw Object.assign(new Error('DeepSeek Responses 未完整完成，已拒绝部分输出'), {
                 kind: 'response', retryable: false, statusCode: response.status,
+                ...(maxOutputTokens ? {outputLengthExceeded: true, finishReason: 'max_output_tokens'} : {}),
             });
         }
-        const text = textParts.length > 0 ? textParts.join('') : readResponsesApiText(finalResponse);
+        const rawText = textParts.length > 0 ? textParts.join('') : readResponsesApiText(finalResponse);
+        const text = compactBatch ? rawText : contentPostHandler(rawText);
         if (!text.trim()) throw new Error('DeepSeek 返回数据格式异常：缺少 Responses API 输出文本');
         return {text, usage: normalizeDeepSeekResponsesUsage(finalResponse?.usage, actualModel)};
     } catch (error) {
@@ -144,9 +148,26 @@ async function deepseek(message: TranslationProviderRequest<string>) {
                 ? extractResponsesContent(result, compactBatch)
                 : extractChatContent(result, compactBatch);
         },
-        parseSse: (resp, signal, onTextDelta) => isResponses
-            ? parseDeepSeekResponsesSse(resp, signal, onTextDelta, configuredModel)
-            : parseOpenAiChatSse(resp, signal, onTextDelta, configuredModel, normalizeOpenAICompatibleUsage, 'DeepSeek 返回数据格式异常：缺少 choices[0].message.content'),
+        parseSse: async (resp, signal, onTextDelta) => {
+            if (isResponses) {
+                return parseDeepSeekResponsesSse(resp, signal, onTextDelta, configuredModel, compactBatch);
+            }
+            const parsed = await parseOpenAiChatSse(
+                resp,
+                signal,
+                onTextDelta,
+                configuredModel,
+                normalizeOpenAICompatibleUsage,
+                'DeepSeek 返回数据格式异常：缺少 choices[0].message.content',
+                compactBatch,
+            );
+            if (compactBatch) return parsed;
+            const text = contentPostHandler(parsed.text);
+            if (!text) {
+                throw attachSseErrorUsage(new Error('DeepSeek 返回数据格式异常：缺少有效文本内容'), parsed.usage);
+            }
+            return {text, usage: parsed.usage};
+        },
     });
 }
 

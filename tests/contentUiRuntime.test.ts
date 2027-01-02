@@ -1224,10 +1224,37 @@ describe('全文翻译进度面板 content runtime', () => {
     const {runtime, progress} = await loadProgressPanelRuntime(false);
     expect(runtime.isTranslationProgressPanelMounted()).toBe(false);
     expect(runtime.mountTranslationProgressPanel()).toBeUndefined();
-    mocks.config.translationProgressPanelEnabled = false;
+    mocks.config.on = false;
     expect(runtime.mountTranslationProgressPanel({} as never)).toBeNull();
     expect(runtime.isTranslationProgressPanelMounted()).toBe(false);
     expect(mocks.createVueShadowUi).not.toHaveBeenCalled();
+    mocks.config.on = true;
+
+    // 默认关闭常规进度面板时：空闲与健康无错翻译零 Shadow UI，出现失败自动挂载恢复条
+    mocks.config.translationProgressPanelEnabled = false;
+    const failureMountedUi = ui({panel: 'failure-only'});
+    mocks.createVueShadowUi.mockResolvedValueOnce(failureMountedUi);
+    expect(runtime.mountTranslationProgressPanel({isInvalid: false} as never)).toBeNull();
+    expect(runtime.isTranslationProgressPanelMounted()).toBe(true);
+    expect(mocks.createVueShadowUi).not.toHaveBeenCalled();
+    const silentSession = progress.startFullPageTranslationProgress();
+    progress.updateFullPageTranslationProgress(silentSession, {running: 2, queued: 1, offscreen: 3});
+    await Promise.resolve();
+    expect(mocks.createVueShadowUi).not.toHaveBeenCalled();
+    progress.updateFullPageTranslationProgress(silentSession, {
+      running: 0,
+      queued: 0,
+      offscreen: 0,
+      completed: 2,
+      failed: 1,
+      retryable: 1,
+      failureReason: 'rate-limit',
+    });
+    await vi.waitFor(() => expect(mocks.createVueShadowUi).toHaveBeenCalledOnce());
+    runtime.unmountTranslationProgressPanel();
+    expect(failureMountedUi.remove).toHaveBeenCalledOnce();
+    progress.finishFullPageTranslationProgress(silentSession);
+    mocks.createVueShadowUi.mockClear();
 
     // 空闲页面启用后：只挂载内存订阅，不提前创建 Shadow Root
     mocks.config.translationProgressPanelEnabled = true;
@@ -1518,6 +1545,44 @@ describe('全文翻译进度面板 content runtime', () => {
     runtime.unmountTranslationProgressPanel();
     expect(liveUi.remove).toHaveBeenCalledOnce();
     finish();
+  });
+
+  it('仅失败模式下挂载进行中若失败已恢复清零，则丢弃迟到 Shadow UI 且不再显示面板', async () => {
+    const pending = pendingUi();
+    const staleUi = ui({panel: 'stale-failure'});
+    const {runtime, progress} = await loadProgressPanelRuntime(false);
+    mocks.config.translationProgressPanelEnabled = true;
+    const warmupSession = progress.startFullPageTranslationProgress();
+    await primeProgressPanelComponent(runtime);
+    progress.finishFullPageTranslationProgress(warmupSession);
+
+    mocks.config.translationProgressPanelEnabled = false;
+    mocks.createVueShadowUi.mockReturnValueOnce(pending.promise);
+    const sessionId = progress.startFullPageTranslationProgress();
+    progress.updateFullPageTranslationProgress(sessionId, {running: 0, queued: 0, offscreen: 0, failed: 2, retryable: 2});
+    const request = runtime.mountTranslationProgressPanel({isInvalid: false} as never)!;
+    // 挂载进行中时视为已挂载，避免并发重复触发
+    expect(runtime.isTranslationProgressPanelMounted()).toBe(true);
+    // 重试在挂载完成前全部成功（failed -> 0）
+    progress.updateFullPageTranslationProgress(sessionId, {running: 0, queued: 0, offscreen: 0, completed: 2, failed: 0, retryable: 0});
+    pending.resolve(staleUi);
+
+    await expect(request).resolves.toBeNull();
+    expect(staleUi.remove).toHaveBeenCalledOnce();
+    // 后续新会话进行中若用户实时开启进度面板，isTranslationProgressPanelMounted 返回 false 以便注册表立即补挂 Shadow UI
+    progress.finishFullPageTranslationProgress(sessionId);
+    const healthySession = progress.startFullPageTranslationProgress();
+    progress.updateFullPageTranslationProgress(healthySession, {running: 1, queued: 0, offscreen: 0});
+    expect(runtime.isTranslationProgressPanelMounted()).toBe(true);
+    mocks.config.translationProgressPanelEnabled = true;
+    expect(runtime.isTranslationProgressPanelMounted()).toBe(false);
+    const liveUi = ui({panel: 'live-after-toggle'});
+    mocks.createVueShadowUi.mockResolvedValueOnce(liveUi);
+    await expect(runtime.mountTranslationProgressPanel()).resolves.toEqual({panel: 'live-after-toggle'});
+    expect(runtime.isTranslationProgressPanelMounted()).toBe(true);
+    runtime.unmountTranslationProgressPanel();
+    expect(liveUi.remove).toHaveBeenCalledOnce();
+    progress.finishFullPageTranslationProgress(healthySession);
   });
 });
 

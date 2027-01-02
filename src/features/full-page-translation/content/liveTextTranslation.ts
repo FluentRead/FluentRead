@@ -199,6 +199,7 @@ export async function createTranslationRequest(
     getIgnoredArtifact?: () => Element | undefined,
     ignoredExtensionElement?: Element,
     precollectedParts?: readonly TranslationTextSlot[],
+    onTokenDelta?: (delta: string, accumulated: string) => void,
 ): Promise<TranslationResult> {
     const core = getCurrentTranslationCore(scope);
     protectionOptions = core.textOptions(protectionOptions);
@@ -325,8 +326,15 @@ export async function createTranslationRequest(
             return finish(origins, {changed: false});
         }
     }
-    const translations = await translationRequest.translateTextSlots(requestOrigins, snapshot, signal, queueSession,
-        fullPageSession, forceFailedRequest,
-        ...(snapshot.enableAIContext || (fullPageSession && snapshot.enableAIMultiSegment) ? [node] : []));
+    const batchOwner = snapshot.enableAIContext || (fullPageSession && snapshot.enableAIMultiSegment) ? node : undefined;
+    const tokenDelta = mode === 'bilingual' && requestOrigins.length === 1 ? onTokenDelta : undefined;
+    const translations = tokenDelta
+        ? await translationRequest.translateTextSlots(
+            requestOrigins, snapshot, signal, queueSession, fullPageSession, forceFailedRequest, batchOwner, tokenDelta,
+        )
+        : await translationRequest.translateTextSlots(
+            requestOrigins, snapshot, signal, queueSession, fullPageSession, forceFailedRequest,
+            ...(batchOwner ? [batchOwner] as const : [] as const),
+        );
     return finish(translations);
 }

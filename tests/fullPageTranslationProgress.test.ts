@@ -540,11 +540,11 @@ describe('进度面板组件实时订阅与显隐', () => {
   let state: Record<string, any>;
   let unmount: (() => void)[];
   let publishConfig: (value: typeof config) => void;
-  let config: {animations: boolean; theme: string; disableFloatingBall: boolean; floatingBallDisabledDomains: string[]};
+  let config: {animations: boolean; theme: string; disableFloatingBall: boolean; floatingBallDisabledDomains: string[]; translationProgressPanelEnabled: boolean};
 
   beforeEach(() => {
     vi.useFakeTimers();
-    config = {animations: true, theme: 'auto', disableFloatingBall: false, floatingBallDisabledDomains: []};
+    config = {animations: true, theme: 'auto', disableFloatingBall: false, floatingBallDisabledDomains: [], translationProgressPanelEnabled: true};
     const mounted: (() => void)[] = [];
     unmount = [];
     vi.stubGlobal('window', {location: {href: 'https://news.example.com/article'}, matchMedia: () => ({matches: false, addEventListener: vi.fn(), removeEventListener: vi.fn()})});
@@ -785,7 +785,7 @@ describe('进度面板稳定 key 的完整 DOM 与真实 i18n 生命周期', () 
       MutationObserver: ObservedMutation, NodeFilter: {SHOW_TEXT: 4}})) vi.stubGlobal(name, value);
     const walkers = vi.spyOn(document, 'createTreeWalker');
     const elementQueries = vi.spyOn(dom.window.Element.prototype, 'querySelectorAll');
-    const config = {uiLanguage: language, uiLanguageSetupCompleted: true, animations: true, theme: 'auto', disableFloatingBall: false, floatingBallDisabledDomains: [] as string[]};
+    const config = {uiLanguage: language, uiLanguageSetupCompleted: true, animations: true, theme: 'auto', disableFloatingBall: false, floatingBallDisabledDomains: [] as string[], translationProgressPanelEnabled: true};
     let revision = 0;
     const listeners = new Set<(value: typeof config) => void>();
     const callbacks: Array<(value: typeof config) => void> = [];

@@ -11,7 +11,7 @@ import {parseTranslationSlots, serializeTranslationSlots} from '@/src/core/trans
 import {config} from '@/src/services/config/store';
 import {normalizeMaxConcurrentTranslations} from '@/src/core/config/scheduling';
 import {identifyTextLanguage} from '@/src/core/language/identify';
-import {translateText, translateTextBatch} from '@/src/services/translation/client';
+import * as translationClient from '@/src/services/translation/client';
 import {supportsNativeTranslationBatch, supportsTranslationBatch} from '@/src/services/translation/capabilities';
 import {validateNativeBatchResults} from '@/src/core/translation/nativeBatch';
 import {
@@ -76,7 +76,7 @@ export async function translateSlotsIndividually(
                 && (!hasConflictingSlotLanguages || slotIdentifications?.[index]?.status !== 'identified')
                 ? joinedDetectionText : undefined;
             try {
-                translations[index] = await translateText(slotOrigin, context,
+                translations[index] = await translationClient.translateText(slotOrigin, context,
                     createSnapshotTranslateOptions(snapshot, {
                         discourseContext,
                         ...(skipLanguageDetection ? {skipLanguageDetection: true} : {}),
@@ -116,7 +116,7 @@ export async function translateArrayWithValidation(
     context = getPageSourceTitle(),
     discourseContext?: string,
 ): Promise<string[]> {
-    const translations = await translateTextBatch([...origins], context,
+    const translations = await translationClient.translateTextBatch([...origins], context,
         createSnapshotTranslateOptions(snapshot, {...options, discourseContext}));
     // 原生响应恢复只由 broker 在同一总 deadline 内执行；最终失败不得在前端重获预算。
     return supportsNativeTranslationBatch(snapshot.service)
@@ -149,6 +149,7 @@ export async function translateTextSlotsDirectly(
     context = getPageSourceTitle(),
     discourseContext?: string,
     skipLanguageDetection = false,
+    onTokenDelta?: (delta: string, accumulated: string) => void,
 ): Promise<string[]> {
     throwIfAborted(signal);
     // 代码、链接之间的半句需要同一句中的上下文。只有实测的 Hy-MT3 短英文段落使用分隔符；
@@ -224,13 +225,20 @@ export async function translateTextSlotsDirectly(
         return translations as string[];
     }
     if (origins.length === 1) {
-        return [await translateText(origins[0] ?? '', context,
-            createSnapshotTranslateOptions(snapshot, {
-                discourseContext,
-                ...(skipLanguageDetection ? {skipLanguageDetection: true} : {}),
-                signal,
-                queueSession,
-            }))];
+        const singleOptions = createSnapshotTranslateOptions(snapshot, {
+            discourseContext,
+            ...(skipLanguageDetection ? {skipLanguageDetection: true} : {}),
+            signal,
+            queueSession,
+        });
+        const singleOrigin = origins[0] ?? '';
+        const translateStreaming = 'translateTextStreaming' in translationClient
+            ? translationClient.translateTextStreaming
+            : undefined;
+        const translation = onTokenDelta && typeof translateStreaming === 'function'
+            ? await translateStreaming(singleOrigin, context, singleOptions, onTokenDelta)
+            : await translationClient.translateText(singleOrigin, context, singleOptions);
+        return [translation];
     }
 
     // 只有支持通用提示词的模型使用内部槽协议；单串机器接口不得承担标记分界。
@@ -239,7 +247,7 @@ export async function translateTextSlotsDirectly(
         return translateSlotsIndividually(origins, snapshot, signal, queueSession, context, discourseContext, skipLanguageDetection);
     }
     const packet = serializeTranslationSlots(origins);
-    const combined = await translateText(packet.payload, context, createSnapshotTranslateOptions(snapshot, {
+    const combined = await translationClient.translateText(packet.payload, context, createSnapshotTranslateOptions(snapshot, {
         discourseContext,
         ...(sample ? {sourceLanguageDetectionText: sample} : {}),
         skipLanguageDetection: true,

@@ -33,8 +33,12 @@ export const TRANSLATION_STREAM_OBSERVER = Symbol('fluentread.translation-stream
 /** 后台向 broker 注入的逐段译文就绪观察器，每完成一段即通过持久 Port 推送。 */
 export const TRANSLATION_SEGMENT_OBSERVER = Symbol('fluentread.translation-segment-observer');
 
-export type TranslationStreamObserver = (deltaText: string) => void;
+/** 后台向 broker 注入的单条译文增量 token 观察器，无法由 runtime JSON 伪造。 */
+export const TRANSLATION_TOKEN_OBSERVER = Symbol('fluentread.translation-token-observer');
+
+export type TranslationStreamObserver = (deltaText: string, reset?: boolean) => void;
 export type TranslationSegmentObserver = (index: number, translation: string) => void;
+export type TranslationTokenObserver = (delta: string, reset?: boolean) => void;
 
 export const TRANSLATION_REMAINING_BUDGET = Symbol('fluentread.translation-remaining-budget');
 
@@ -96,6 +100,7 @@ export type TranslationProviderRequestContext = {
     readonly [TRANSLATION_ROUTE_OBSERVER]?: TranslationRouteObserver;
     readonly [TRANSLATION_STREAM_OBSERVER]?: TranslationStreamObserver;
     readonly [TRANSLATION_SEGMENT_OBSERVER]?: TranslationSegmentObserver;
+    readonly [TRANSLATION_TOKEN_OBSERVER]?: TranslationTokenObserver;
     /** 仅由 broker 在后台注入；provider 必须向底层 transport 继续传递。 */
     readonly abortSignal?: AbortSignal;
     /** 后台注入的共享调度器；provider 仅用于真实 HTTP attempt，不取得嵌套并发槽。 */
@@ -212,6 +217,7 @@ export type TranslationStreamPortClientMessage =
     };
 export type TranslationStreamPortEvent =
     | {readonly type: 'segment'; readonly requestId: string; readonly index: number; readonly text: string}
+    | {readonly type: 'delta'; readonly requestId: string; readonly delta: string; readonly reset?: true}
     | {readonly type: 'done'; readonly requestId: string; readonly result: string | string[]}
     | {readonly type: 'error'; readonly requestId: string; readonly error: unknown};
 /** 设置页与后台共用纯消息契约，读取名称不加载探测实现。 */

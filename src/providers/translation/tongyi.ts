@@ -35,6 +35,7 @@ async function tongyi(message: TranslationProviderRequest<string>) {
         : urls[services.tongyi];
     const url = resolveHttpProxyUrl(current.proxy[service], officialUrl, '通义千问代理地址');
 
+    const compactBatch = current[TRANSLATION_COMPACT_BATCH] === true;
     const stream = !configuredModel.startsWith('qwen-mt') && Boolean(resolveTranslationStreamObserver(message, current));
     const body = tongyiMsgTemplate({
         ...buildAiTemplateInput(message, message.origin, service, current),
@@ -57,7 +58,7 @@ async function tongyi(message: TranslationProviderRequest<string>) {
         resolveUsage: (result, actualModel) => normalizeOpenAICompatibleUsage(result?.usage, actualModel),
         parseResult: (result, status) => {
             const choice = result?.choices?.[0];
-            if (current[TRANSLATION_COMPACT_BATCH] === true && choice?.finish_reason === 'length') {
+            if (compactBatch && choice?.finish_reason === 'length') {
                 throw createCompactBatchTruncatedError(status);
             }
             const translatedText = choice?.message?.content;
@@ -67,7 +68,7 @@ async function tongyi(message: TranslationProviderRequest<string>) {
             return translatedText;
         },
         parseSse: (resp, signal, onTextDelta) => parseOpenAiChatSse(
-            resp, signal, onTextDelta, configuredModel, normalizeOpenAICompatibleUsage, '通义千问返回数据格式异常：缺少文本内容',
+            resp, signal, onTextDelta, configuredModel, normalizeOpenAICompatibleUsage, '通义千问返回数据格式异常：缺少文本内容', compactBatch,
         ),
     });
 }

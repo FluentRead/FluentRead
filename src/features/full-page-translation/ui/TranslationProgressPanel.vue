@@ -10,8 +10,9 @@
       v-if="isVisible"
       class="fr-translation-progress fr-shadow-tokens"
       :style="viewportStyle"
-      :class="{ 'fr-dark': isDark, 'fr-dark-theme': isDark, 'fr-static': !animationsEnabled, 'fr-modal-waiting': isModalWaiting, 'fr-compact': isCompact, 'fr-failed': hasFailures, 'fr-idle': progress.running === 0 && progress.queued === 0 }"
+      :class="{ 'fr-dark': isDark, 'fr-dark-theme': isDark, 'fr-static': !animationsEnabled, 'fr-modal-waiting': isModalWaiting, 'fr-compact': isCompact, 'fr-failed': hasFailures, 'fr-failure-only': isFailureOnly, 'fr-idle': progress.running === 0 && progress.queued === 0 }"
       :data-theme="isDark ? 'dark' : 'light'"
+      :data-failure-only="isFailureOnly ? 'true' : undefined"
       :data-session-id="progress.sessionId"
       :data-running="progress.running"
       :data-remaining="progress.remaining"
@@ -55,7 +56,7 @@
           :aria-label="statusLabel"
         >
           <strong>{{ panelTitle }}</strong>
-          <span class="fr-progress-counts">
+          <span v-if="showLiveProgressCounts" class="fr-progress-counts">
             <span>{{ t('fullPage.progress.running') }} <b>{{ progress.running }}</b></span>
             <span>{{ t('fullPage.progress.remaining') }} <b>{{ progress.remaining }}</b></span>
           </span>
@@ -119,6 +120,7 @@ import {getSafeVisualViewportRect, observeVisualViewport} from '@/src/platform/d
 const progress = ref(getFullPageTranslationProgress());
 const dismissedSessionId = ref<number | null>(null);
 const animationsEnabled = ref(config.animations !== false);
+const progressPanelEnabled = ref(config.translationProgressPanelEnabled === true);
 function isFloatingBallEnabled(source: typeof config): boolean {
   return source.disableFloatingBall !== true
     && !isFloatingBallDisabledOnSite(window.location.href, source.floatingBallDisabledDomains);
@@ -127,6 +129,7 @@ const floatingBallEnabled = ref(isFloatingBallEnabled(config));
 const {isDarkTheme: isDark} = useThemeMode({
   onConfigChange: (nextConfig) => {
     animationsEnabled.value = nextConfig.animations !== false;
+    progressPanelEnabled.value = nextConfig.translationProgressPanelEnabled === true;
     floatingBallEnabled.value = isFloatingBallEnabled(nextConfig);
   },
 });
@@ -148,8 +151,13 @@ const viewportStyle = computed(() => {
 
 const displayMode = ref<ProgressPanelDisplayMode>('hidden');
 const visibility = createProgressPanelVisibility((mode) => { displayMode.value = mode; });
-watch([progress, floatingBallEnabled, dismissedSessionId], () => {
-  visibility.update(progress.value, floatingBallEnabled.value, progress.value.sessionId === dismissedSessionId.value);
+watch([progress, floatingBallEnabled, dismissedSessionId, progressPanelEnabled], () => {
+  visibility.update(
+    progress.value,
+    floatingBallEnabled.value,
+    progress.value.sessionId === dismissedSessionId.value,
+    !progressPanelEnabled.value,
+  );
 }, {immediate: true, flush: 'sync'});
 const FAILURE_REASON_KEYS: Record<FullPageFailureReason, string> = {
   'rate-limit': 'readingUx.progress.reason.rateLimit',
@@ -162,6 +170,11 @@ const FAILURE_REASON_KEYS: Record<FullPageFailureReason, string> = {
 
 const isModalWaiting = computed(() => progress.value.modalPhase === 'waiting');
 const hasFailures = computed(() => (progress.value.failed ?? 0) > 0);
+const isFailureOnly = computed(() => !progressPanelEnabled.value && hasFailures.value);
+const showLiveProgressCounts = computed(() => {
+  const {running, remaining} = progress.value;
+  return !isFailureOnly.value || running > 0 || remaining > 0;
+});
 const canRecover = computed(() => (progress.value.retryable ?? progress.value.failed ?? 0) > 0);
 const failureReasonText = computed(() => hasFailures.value && progress.value.failureReason
   ? t(FAILURE_REASON_KEYS[progress.value.failureReason])
@@ -415,6 +428,10 @@ onBeforeUnmount(() => {
 .fr-progress-action:focus-visible { outline: 2px solid var(--fr-color-brand-strong); outline-offset: 2px; }
 .fr-idle .fr-progress-indicator i { animation: none; }
 
+.fr-translation-progress.fr-failure-only {
+  border-color: color-mix(in srgb, var(--fr-warning) 30%, var(--fr-color-line));
+}
+
 .fr-dark {
   border-color: var(--fr-color-line);
   background: rgba(23, 27, 36, 0.86);
@@ -423,6 +440,10 @@ onBeforeUnmount(() => {
     0 14px 32px -4px rgba(0, 0, 0, 0.44),
     0 2px 8px rgba(0, 0, 0, 0.22);
   color: var(--fr-color-ink);
+}
+
+.fr-dark.fr-failure-only {
+  border-color: color-mix(in srgb, var(--fr-warning) 34%, var(--fr-color-line));
 }
 
 .fr-dark.fr-compact {

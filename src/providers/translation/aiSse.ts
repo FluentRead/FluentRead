@@ -146,6 +146,7 @@ export async function parseOpenAiChatSse(
     resolveUsage: (usage: unknown, actualModel: string) => TranslationModelUsageObservation,
     emptyErrorMessage: string,
     createTruncatedError: (statusCode: number, finishReason?: string) => Error,
+    compactBatch = true,
 ): Promise<AiSseResult> {
     const contentParts: string[] = [];
     let actualModel = configuredModel;
@@ -172,7 +173,7 @@ export async function parseOpenAiChatSse(
                 onTextDelta(choice.delta.content);
             }
         });
-        if (finishReason === 'length') throw createTruncatedError(response.status, 'length');
+        if (compactBatch && finishReason === 'length') throw createTruncatedError(response.status, 'length');
         const text = contentParts.join('');
         if (!sawEvent || !text.trim()) throw new Error(emptyErrorMessage);
         return {text, usage: resolveUsage(usageRaw, actualModel)};

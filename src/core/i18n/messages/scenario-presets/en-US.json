@@ -64,6 +64,11 @@
   "scenarioPresets.settings.alreadySatisfied": "All recommended options for the selected scenarios are already enabled",
   "scenarioPresets.settings.saveFailed": "Failed to save scenario presets. Please try again.",
   "scenarioPresets.settings.appliedUndoHint": "Scenario preset applied.",
+  "scenarioPresets.academic.disable": "Turn off sentence highlighting",
+  "scenarioPresets.developer.disable": "Disable section shortcut",
+  "scenarioPresets.social-feed.disable": "Disable input translation",
+  "scenarioPresets.manga.disable": "Turn off manga mode",
+  "scenarioPresets.video-learning.disable": "Disable video translation",
   "scenarioPresets.settings.undoButton": "Undo",
   "scenarioPresets.settings.dismissUndo": "Dismiss undo banner",
   "scenarioPresets.settings.undone": "Reverted the last scenario preset changes"

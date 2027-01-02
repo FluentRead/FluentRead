@@ -64,6 +64,11 @@
   "scenarioPresets.settings.alreadySatisfied": "Todas las opciones recomendadas para estos escenarios ya están activas",
   "scenarioPresets.settings.saveFailed": "No se pudieron guardar los preajustes. Inténtalo de nuevo más tarde.",
   "scenarioPresets.settings.appliedUndoHint": "Preajuste de escenario aplicado.",
+  "scenarioPresets.academic.disable": "Desactivar resaltado de frases",
+  "scenarioPresets.developer.disable": "Desactivar atajo de sección",
+  "scenarioPresets.social-feed.disable": "Desactivar traducción de entrada",
+  "scenarioPresets.manga.disable": "Desactivar modo manga",
+  "scenarioPresets.video-learning.disable": "Desactivar traducción de vídeo",
   "scenarioPresets.settings.undoButton": "Deshacer",
   "scenarioPresets.settings.dismissUndo": "Cerrar aviso de deshacer",
   "scenarioPresets.settings.undone": "Se revirtieron los últimos cambios del preajuste"

@@ -64,6 +64,11 @@
   "scenarioPresets.settings.alreadySatisfied": "当前配置已满足所选场景的全部推荐项",
   "scenarioPresets.settings.saveFailed": "保存场景预设失败，请稍后重试",
   "scenarioPresets.settings.appliedUndoHint": "已应用场景预设。",
+  "scenarioPresets.academic.disable": "关闭逐句高亮",
+  "scenarioPresets.developer.disable": "关闭局部翻译快捷键",
+  "scenarioPresets.social-feed.disable": "关闭输入框翻译",
+  "scenarioPresets.manga.disable": "关闭漫画模式",
+  "scenarioPresets.video-learning.disable": "关闭视频翻译",
   "scenarioPresets.settings.undoButton": "撤销",
   "scenarioPresets.settings.dismissUndo": "关闭撤销提示",
   "scenarioPresets.settings.undone": "已撤销上次场景预设更改"

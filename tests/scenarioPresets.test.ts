@@ -440,6 +440,22 @@ describe('ScenarioPresetsSettings 真实 Vue 组件行为', () => {
         return reactiveProps;
     }
 
+    it('已有预设可单独关闭，保留其他场景的共享设置并支持再次应用', async () => {
+        const config = Vue.reactive(new Config());
+        Object.assign(config, buildScenarioPresetPatch(SCENARIO_PRESETS.map(p => p.id), config).patch);
+        await mountComponent({config});
+        for (const {id} of SCENARIO_PRESETS) {
+            await events.get(document.querySelector(`[data-scenario-undo="${id}"]`)!)?.onClick();
+            await settle();
+            for (const preset of SCENARIO_PRESETS) {
+                expect(isScenarioPresetSatisfied(preset.id, config)).toBe(preset.id !== id);
+            }
+            await events.get(document.querySelector(`[data-scenario-apply="${id}"]`)!)?.onClick();
+            await settle();
+            expect(isScenarioPresetSatisfied(id, config)).toBe(true);
+        }
+    });
+
     it('默认折叠在 SettingsDisclosure 中并展示已启用计数，展开清单支持单点应用、静默已启用状态与一键撤销', async () => {
         const config = Vue.reactive(new Config());
         config.display = 0;
@@ -514,11 +530,16 @@ describe('ScenarioPresetsSettings 真实 Vue 组件行为', () => {
         await settle();
         expect(document.querySelector('[data-testid="scenario-presets-undo"]')).toBeNull();
 
+        await events.get(document.querySelector('[data-scenario-undo="academic"]')!)?.onClick();
+        await settle();
+        expect(config.glossaryEnabled).toBe(false);
+        expect(config.display).toBe(0);
+
         // active=false 时不执行应用
         reactiveProps.active = false;
         await settle();
         await events.get(document.querySelector('[data-scenario-apply="developer"]')!)?.onClick();
-        expect(applyPatch).toHaveBeenCalledTimes(3);
+        expect(applyPatch).toHaveBeenCalledTimes(4);
     });
 
     it('未传入 applyPatch 时直接写入绑定 config 对象，并支持直接撤销恢复', async () => {

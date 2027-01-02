@@ -1,7 +1,7 @@
 <!--
  * @file src/features/settings/ui/ScenarioPresetsSettings.vue
  * 文件职责：在通用设置底部以默认折叠的轻量清单提供五大阅读场景预设，支持单点非破坏性补齐与一键撤销。
- * 主要内容：复用 core/config/scenarioPresets 的五类场景定义、满足态判定与非破坏性补丁计算；默认折叠在 SettingsDisclosure 中并于摘要展示已启用计数，展开后以单列细线分隔清单呈现每项场景的图标、名称、说明及单一状态/应用操作（已启用仅静默展示勾选状态，未启用提供克制描边按钮），应用后在清单顶部展示可一键撤销或关闭的轻量状态条。
+ * 主要内容：复用 core/config/scenarioPresets 的五类场景定义、满足态判定与非破坏性补丁计算；默认折叠在 SettingsDisclosure 中并于摘要展示已启用计数，展开后以单列细线分隔清单呈现每项场景的图标、名称、说明及单一状态/应用操作（已启用提供撤销或关闭独有功能的操作，未启用提供克制描边按钮），应用后在清单顶部展示可一键撤销或关闭的轻量状态条。
  * 模块边界：只负责场景预设的折叠清单展示、撤销快照与回调触发，不直接读写浏览器存储；实际配置提交通过父组件传入的 applyPatch 或回退更新绑定 config 完成。
 -->
 <template>
@@ -14,7 +14,7 @@
     :status="summaryStatus"
   >
     <SettingsGroup>
-      <div v-if="undoPatch" class="scenario-presets-undo" role="status" data-testid="scenario-presets-undo">
+      <div v-if="showUndo" class="scenario-presets-undo" role="status" data-testid="scenario-presets-undo">
         <span>{{ t('scenarioPresets.settings.appliedUndoHint') }}</span>
         <div class="scenario-presets-undo-actions">
           <button
@@ -22,7 +22,7 @@
             class="scenario-preset-undo-btn"
             data-testid="scenario-presets-undo-btn"
             :disabled="applying"
-            @click="undoLastApply"
+            @click="undoLastApply()"
           >
             {{ t('scenarioPresets.settings.undoButton') }}
           </button>
@@ -32,7 +32,7 @@
             data-testid="scenario-presets-undo-dismiss"
             :disabled="applying"
             :aria-label="t('scenarioPresets.settings.dismissUndo')"
-            @click="undoPatch = null"
+            @click="showUndo = false"
           >
             ×
           </button>
@@ -66,6 +66,17 @@
               <UiIcon name="check" :size="13" aria-hidden="true" />
               <span>{{ t('scenarioPresets.settings.activeBadge') }}</span>
             </span>
+            <button
+              v-if="satisfiedMap[preset.id]"
+              type="button"
+              class="scenario-preset-undo-btn"
+              :data-scenario-undo="preset.id"
+              :disabled="applying"
+              :aria-label="t(preset.titleKey) + ' · ' + undoLabel(preset.id)"
+              @click="undoLastApply(preset.id)"
+            >
+              {{ undoLabel(preset.id) }}
+            </button>
             <button
               v-else
               type="button"
@@ -108,10 +119,27 @@ const props = withDefaults(defineProps<{
 const {t} = useUiI18n();
 const context = useSettingsActionContext(() => props.active, () => [props.config]);
 const applying = ref(false);
-const undoPatch = ref<Partial<Config> | null>(null);
+const showUndo = ref(false);
+const undoPatch = ref<{id: ScenarioPresetId; patch: Partial<Config>} | null>(null);
+
+// 已有配置可能来自首次引导或手动设置。没有快照时仅关闭该场景独有的功能。
+const disablePatch: Record<ScenarioPresetId, Partial<Config>> = {
+  academic: {bilingualSentenceHighlightEnabled: false},
+  developer: {sectionTranslationHotkeyEnabled: false},
+  'social-feed': {inputBoxTranslationTrigger: 'disabled'},
+  manga: {imageTranslationMangaEnabled: false},
+  'video-learning': {videoTranslationEnabled: false},
+};
+
+function undoLabel(id: ScenarioPresetId) {
+  return undoPatch.value?.id === id
+    ? t('scenarioPresets.settings.undoButton')
+    : t(`scenarioPresets.${id}.disable`);
+}
 
 watch(() => props.config, () => {
   undoPatch.value = null;
+  showUndo.value = false;
 });
 
 const satisfiedMap = computed<Record<ScenarioPresetId, boolean>>(() => ({
@@ -171,7 +199,8 @@ async function applySinglePreset(id: ScenarioPresetId): Promise<void> {
       Object.assign(props.config, result.patch);
     }
     if (!current()) return;
-    undoPatch.value = previousValues;
+    undoPatch.value = {id, patch: previousValues};
+    showUndo.value = true;
     ElMessage.success(t('scenarioPresets.settings.applied'));
   } catch {
     if (current()) ElMessage.error(t('scenarioPresets.settings.saveFailed'));
@@ -180,10 +209,11 @@ async function applySinglePreset(id: ScenarioPresetId): Promise<void> {
   }
 }
 
-async function undoLastApply(): Promise<void> {
-  if (!context.active.value || applying.value || !undoPatch.value) return;
+async function undoLastApply(id = undoPatch.value?.id): Promise<void> {
+  if (!context.active.value || applying.value || !id) return;
   const current = context.capture();
-  const patch = undoPatch.value;
+  const restore = undoPatch.value?.id === id ? undoPatch.value.patch : null;
+  const patch = restore ?? disablePatch[id];
   applying.value = true;
   try {
     if (props.applyPatch) {
@@ -192,7 +222,9 @@ async function undoLastApply(): Promise<void> {
       Object.assign(props.config, patch);
     }
     if (!current()) return;
+    if (!restore) return;
     undoPatch.value = null;
+    showUndo.value = false;
     ElMessage.info(t('scenarioPresets.settings.undone'));
   } catch {
     if (current()) ElMessage.error(t('scenarioPresets.settings.saveFailed'));
@@ -321,6 +353,9 @@ async function undoLastApply(): Promise<void> {
 }
 
 .scenario-preset-action {
+  gap: var(--fr-space-2, 8px);
+  flex-wrap: wrap;
+  max-width: 50%;
   display: inline-flex;
   align-items: center;
   justify-content: flex-end;
@@ -380,6 +415,7 @@ async function undoLastApply(): Promise<void> {
   }
 
   .scenario-preset-action {
+    max-width: 100%;
     width: 100%;
     padding-inline-start: 42px;
     justify-content: flex-start;
@@ -397,6 +433,17 @@ async function undoLastApply(): Promise<void> {
   .scenario-preset-undo-btn:active:not(:disabled),
   .scenario-preset-dismiss-btn:active:not(:disabled) {
     transform: none;
+  }
+}
+@media (any-pointer: coarse) {
+  .scenario-preset-action button {
+    min-height: 44px;
+  }
+}
+
+@media (forced-colors: active) {
+  .scenario-preset-action button {
+    border-color: ButtonText;
   }
 }
 </style>

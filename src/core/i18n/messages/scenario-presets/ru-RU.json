@@ -64,6 +64,11 @@
   "scenarioPresets.settings.alreadySatisfied": "Все рекомендуемые функции для выбранных сценариев уже включены",
   "scenarioPresets.settings.saveFailed": "Не удалось сохранить сценарии. Попробуйте позже.",
   "scenarioPresets.settings.appliedUndoHint": "Пресет сценария применён.",
+  "scenarioPresets.academic.disable": "Отключить подсветку предложений",
+  "scenarioPresets.developer.disable": "Отключить клавишу перевода раздела",
+  "scenarioPresets.social-feed.disable": "Отключить перевод ввода",
+  "scenarioPresets.manga.disable": "Отключить режим манги",
+  "scenarioPresets.video-learning.disable": "Отключить перевод видео",
   "scenarioPresets.settings.undoButton": "Отменить",
   "scenarioPresets.settings.dismissUndo": "Скрыть панель отмены",
   "scenarioPresets.settings.undone": "Последние изменения пресета сценария отменены"

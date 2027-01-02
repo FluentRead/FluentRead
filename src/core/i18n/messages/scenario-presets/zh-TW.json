@@ -64,6 +64,11 @@
   "scenarioPresets.settings.alreadySatisfied": "目前設定已滿足所選情境的全部推薦項目",
   "scenarioPresets.settings.saveFailed": "儲存情境預設失敗，請稍後重試",
   "scenarioPresets.settings.appliedUndoHint": "已套用場景預設。",
+  "scenarioPresets.academic.disable": "關閉逐句高亮",
+  "scenarioPresets.developer.disable": "關閉局部翻譯快捷鍵",
+  "scenarioPresets.social-feed.disable": "關閉輸入框翻譯",
+  "scenarioPresets.manga.disable": "關閉漫畫模式",
+  "scenarioPresets.video-learning.disable": "關閉影片翻譯",
   "scenarioPresets.settings.undoButton": "復原",
   "scenarioPresets.settings.dismissUndo": "關閉復原提示",
   "scenarioPresets.settings.undone": "已復原上次場景預設變更"

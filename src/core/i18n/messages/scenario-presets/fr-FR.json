@@ -64,6 +64,11 @@
   "scenarioPresets.settings.alreadySatisfied": "Toutes les options recommandées sont déjà activées",
   "scenarioPresets.settings.saveFailed": "Impossible d'enregistrer les préréglages. Veuillez réessayer.",
   "scenarioPresets.settings.appliedUndoHint": "Préréglage de scénario appliqué.",
+  "scenarioPresets.academic.disable": "Désactiver le surlignage des phrases",
+  "scenarioPresets.developer.disable": "Désactiver le raccourci de section",
+  "scenarioPresets.social-feed.disable": "Désactiver la traduction de saisie",
+  "scenarioPresets.manga.disable": "Désactiver le mode manga",
+  "scenarioPresets.video-learning.disable": "Désactiver la traduction vidéo",
   "scenarioPresets.settings.undoButton": "Annuler",
   "scenarioPresets.settings.dismissUndo": "Fermer le bandeau d’annulation",
   "scenarioPresets.settings.undone": "Dernières modifications du préréglage annulées"

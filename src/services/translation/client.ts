@@ -157,8 +157,22 @@ function invokeSegmentSafely(
   }
 }
 
+function invokeDeltaSafely(
+  onDelta: (delta: string, accumulated: string) => void,
+  delta: string,
+  accumulated: string,
+): void {
+  try {
+    onDelta(delta, accumulated);
+  } catch (error) {
+    console.warn('[FluentRead] 流式翻译增量回调异常:', error);
+  }
+}
+
 interface ActiveStreamPortRequest {
-  onSegment: (index: number, text: string) => void;
+  onSegment?: (index: number, text: string) => void;
+  onDelta?: (delta: string, accumulated: string) => void;
+  accumulated: string;
   resolve: (value: unknown) => void;
   reject: (error: unknown) => void;
 }
@@ -186,7 +200,17 @@ function getOrCreateTranslationStreamPort(): StreamPortLike | null {
     const entry = activeStreamRequests.get(event.requestId);
     if (!entry) return;
     if (event.type === 'segment' && typeof event.index === 'number' && typeof event.text === 'string') {
-      invokeSegmentSafely(entry.onSegment, event.index, event.text);
+      if (entry.onSegment) invokeSegmentSafely(entry.onSegment, event.index, event.text);
+      return;
+    }
+    if (event.type === 'delta' && typeof event.delta === 'string') {
+      if (entry.onDelta) {
+        const nextAccumulated = event.reset === true ? event.delta : entry.accumulated + event.delta;
+        entry.accumulated = nextAccumulated;
+        if (event.delta || event.reset === true) {
+          invokeDeltaSafely(entry.onDelta, event.delta, nextAccumulated);
+        }
+      }
       return;
     }
     if (event.type === 'done') {
@@ -551,6 +575,18 @@ function captureTextRequest(options: TranslateOptions, batch = false) {
   };
 }
 
+async function shouldSkipSingleTranslation(
+  origin: string,
+  targetLanguage: string,
+  excludedLanguages: readonly string[],
+  signal?: AbortSignal,
+): Promise<boolean> {
+  if (shouldSkipTranslationForTarget(origin, targetLanguage, excludedLanguages)) return true;
+  const skipped = await shouldSkipTranslationWithEvidence(origin, targetLanguage, excludedLanguages, signal);
+  throwIfAborted(signal);
+  return skipped;
+}
+
 /**
  * 翻译API的统一入口
  * 所有翻译请求都应该通过此函数发送，以便集中管理队列和重试逻辑
@@ -569,11 +605,8 @@ export async function translateText(origin: string, context: string = document.t
   if (!origin || !/\S/u.test(origin)) return origin || '';
 
   // 本地已确认的文本直接保留；补充检测在上下文提取、队列和凭据检查之前完成。
-  if (!skipLanguageDetection) {
-    const shouldSkip = shouldSkipTranslationForTarget(origin, targetLanguage, excludedLanguages)
-      || await shouldSkipTranslationWithEvidence(origin, targetLanguage, excludedLanguages, signal);
-    throwIfAborted(signal);
-    if (shouldSkip) return origin;
+  if (!skipLanguageDetection && await shouldSkipSingleTranslation(origin, targetLanguage, excludedLanguages, signal)) {
+    return origin;
   }
   assertTranslationCredentials(selectedService, selectedModel);
 
@@ -685,22 +718,24 @@ export async function translateTextBatch(
   return result;
 }
 
-function sendStreamingPortRequest(
+function sendPortTranslationRequest<T>(
   payload: TranslationRequestMessage,
   timeout: number,
   signal: AbortSignal | undefined,
   lease: TranslationQueueLease,
-  pendingIndexes: readonly number[],
-  copiedOrigins: readonly string[],
-  onSegment: (index: number, translation: string) => void,
-): Promise<string[]> {
+  handlers: {
+    onSegment?: (index: number, text: string) => void;
+    onDelta?: (delta: string, accumulated: string) => void;
+    parseResult: (value: unknown) => T;
+  },
+): Promise<T> {
   throwIfAborted(signal);
   const activePort = getOrCreateTranslationStreamPort();
   if (!activePort) {
     return Promise.reject(new Error('翻译流式通道不可用'));
   }
   const requestId = createTranslationClientRequestId();
-  const settlement = new Promise<string[]>((resolve, reject) => {
+  const settlement = new Promise<T>((resolve, reject) => {
     const finish = (cb: () => void) => {
       clearTimeout(timer);
       activeStreamRequests.delete(requestId);
@@ -717,19 +752,15 @@ function sendStreamingPortRequest(
     }), timeout);
     signal?.addEventListener('abort', onAbort, {once: true});
     activeStreamRequests.set(requestId, {
-      onSegment: (subsetIndex, text) => {
-        const originalIndex = pendingIndexes[subsetIndex];
-        if (originalIndex !== undefined) onSegment(originalIndex, text);
-      },
+      onSegment: handlers.onSegment,
+      onDelta: handlers.onDelta,
+      accumulated: '',
       resolve: (value) => finish(() => {
-        if (!Array.isArray(value) || value.length !== pendingIndexes.length
-          || value.some(item => typeof item !== 'string')) {
-          reject(new Error('批量翻译返回格式异常'));
-          return;
+        try {
+          resolve(handlers.parseResult(value));
+        } catch (error) {
+          reject(error);
         }
-        const translated = [...copiedOrigins];
-        pendingIndexes.forEach((originalIndex, resultIndex) => { translated[originalIndex] = value[resultIndex]!; });
-        resolve(translated);
       }),
       reject: (error) => finish(() => reject(error)),
     });
@@ -741,6 +772,152 @@ function sendStreamingPortRequest(
   });
   lease.holdUntil(settlement);
   return settlement;
+}
+
+async function runStreamingPortWithRecovery<T>(params: {
+  basePayload: TranslationRequestMessage;
+  pageContext: string | undefined;
+  newlyRegisteredId: string | undefined;
+  timeout: number;
+  signal: AbortSignal | undefined;
+  queueSession: TranslationQueueSession;
+  priority: TranslationRequestPriority;
+  sendOverPort: (payload: TranslationRequestMessage, budgetMs: number, lease: TranslationQueueLease) => Promise<T>;
+  fallbackInLease: (
+    lease: TranslationQueueLease,
+    payload: TranslationRequestMessage,
+    remainingBudget: number,
+  ) => Promise<T>;
+}): Promise<T> {
+  const {basePayload, pageContext, newlyRegisteredId, timeout, signal, queueSession, priority, sendOverPort, fallbackInLease} = params;
+  const startedAt = Date.now();
+  const runAttempt = (payload: TranslationRequestMessage, budgetMs: number) => enqueueTranslation(
+    async lease => {
+      try {
+        return await sendOverPort(payload, budgetMs, lease);
+      } catch (error) {
+        if (isStreamDisconnectedError(error)) {
+          const remainingBudget = timeout - (Date.now() - startedAt);
+          if (signal?.aborted || remainingBudget <= TRANSLATION_RESPONSE_GRACE_MS + 1_000) {
+            throw error;
+          }
+          return await fallbackInLease(lease, payload, remainingBudget);
+        }
+        throw error;
+      }
+    },
+    queueSession,
+    signal,
+    undefined,
+    priority,
+  );
+  try {
+    const result = await runAttempt(basePayload, timeout);
+    markPageContextRegistered(pageContext, newlyRegisteredId);
+    return result;
+  } catch (error) {
+    if (!pageContext || !basePayload.pageContextId || basePayload.pageContext || !isUnknownPageContextError(error)) {
+      throw error;
+    }
+    // Service Worker 重启淘汰内存表后随流式请求附带 pageContext + pageContextId 单次重发并重新登记，扣除已耗预算。
+    const remainingBudget = timeout - (Date.now() - startedAt);
+    if (signal?.aborted || remainingBudget <= TRANSLATION_RESPONSE_GRACE_MS + 1_000) {
+      throw error;
+    }
+    getDocumentPageContextIds().delete(pageContext);
+    const refreshedId = sha256Hex(pageContext).slice(0, 16);
+    const recoveryPayload: TranslationRequestMessage = {
+      ...basePayload,
+      pageContext,
+      pageContextId: refreshedId,
+      requestTimeoutMs: Math.max(1_000, remainingBudget - TRANSLATION_RESPONSE_GRACE_MS),
+    };
+    const recovered = await runAttempt(recoveryPayload, remainingBudget);
+    markPageContextRegistered(pageContext, refreshedId);
+    return recovered;
+  }
+}
+
+/**
+ * 经持久 chrome.runtime.Port 发起单条 AI 文本增量流式翻译：收到译文 token 增量即触发 onDelta；
+ * 不支持流式、非 AI 服务或协议校验场景自动透明降级到 translateText。
+ */
+export async function translateTextStreaming(
+  origin: string,
+  context: string = document.title,
+  options: TranslateOptions = {},
+  onDelta?: (delta: string, accumulated: string) => void,
+): Promise<string> {
+  if (!onDelta || !origin || !/\S/u.test(origin)
+    || options.validateTranslationSlots === true
+    || options.validateInlineCodeTranslation === true) {
+    return translateText(origin, context, options);
+  }
+  const opts = {...options};
+  const selectedService = opts.serviceOverride || config.service;
+  if (!servicesType.isAI(selectedService) || !getOrCreateTranslationStreamPort()) {
+    return translateText(origin, context, opts);
+  }
+  const {signal, skipLanguageDetection = false, queueSession = getDefaultTranslationQueueSession()} = opts;
+  const {fields, timeout, excludedLanguages} = captureTextRequest(opts);
+  const {modelOverride: selectedModel, targetLanguage} = fields;
+  const priority: TranslationRequestPriority = opts.priority ?? 'interactive';
+  throwIfAborted(signal);
+
+  if (!skipLanguageDetection && await shouldSkipSingleTranslation(origin, targetLanguage, excludedLanguages, signal)) {
+    return origin;
+  }
+  assertTranslationCredentials(selectedService, selectedModel);
+  const pageContext = await resolvePageContext(
+    opts.pageContext,
+    selectedService,
+    selectedModel,
+    opts.enableAIContext,
+    signal,
+  );
+  throwIfAborted(signal);
+  const {newlyRegisteredId, ...pageContextWire} = buildPageContextWireFields(pageContext);
+  const basePayload: TranslationRequestMessage = {
+    ...fields,
+    priority,
+    context,
+    ...pageContextWire,
+    origin,
+    requestTimeoutMs: Math.max(1_000, timeout - TRANSLATION_RESPONSE_GRACE_MS),
+  };
+
+  const streamResult = await runStreamingPortWithRecovery({
+    basePayload,
+    pageContext,
+    newlyRegisteredId,
+    timeout,
+    signal,
+    queueSession,
+    priority,
+    sendOverPort: (payload, budgetMs, lease) => sendPortTranslationRequest(
+      payload,
+      budgetMs,
+      signal,
+      lease,
+      {
+        onDelta,
+        parseResult: (value) => {
+          if (typeof value !== 'string') throw new Error('单条翻译返回格式异常');
+          return value || origin;
+        },
+      },
+    ),
+    fallbackInLease: async (lease, payload, remainingBudget) => {
+      const response = await waitForRequest({
+        ...payload,
+        requestTimeoutMs: Math.max(1_000, remainingBudget - TRANSLATION_RESPONSE_GRACE_MS),
+      }, remainingBudget, signal, lease, Boolean(signal));
+      const text = unwrapTranslationResponse<string>(response);
+      return text || origin;
+    },
+  });
+  scheduleTranslationCountSave();
+  return streamResult;
 }
 
 /**
@@ -799,7 +976,6 @@ export async function translateTextBatchStreaming(
   );
   throwIfAborted(signal);
   const {newlyRegisteredId, ...pageContextWire} = buildPageContextWireFields(pageContext);
-  const startedAt = Date.now();
   const basePayload: TranslationRequestMessage = {
     ...fields,
     priority,
@@ -815,86 +991,57 @@ export async function translateTextBatchStreaming(
     emittedIndexes.add(index);
     invokeSegmentSafely(onSegment, index, translation);
   };
-  const fallbackInLease = async (
-    lease: TranslationQueueLease,
-    payload: TranslationRequestMessage,
-    originalError: unknown,
-  ): Promise<string[]> => {
-    const remainingBudget = timeout - (Date.now() - startedAt);
-    if (signal?.aborted || remainingBudget <= TRANSLATION_RESPONSE_GRACE_MS + 1_000) {
-      throw originalError;
-    }
-    const response = await waitForRequest({
-      ...payload,
-      requestTimeoutMs: Math.max(1_000, remainingBudget - TRANSLATION_RESPONSE_GRACE_MS),
-    }, remainingBudget, signal, lease, Boolean(signal));
-    const batchResult = unwrapTranslationResponse<string[]>(response);
-    if (!Array.isArray(batchResult)
-      || batchResult.length !== pendingOrigins.length
-      || Array.from({length: pendingOrigins.length}, (_, index) => batchResult[index])
-        .some(item => typeof item !== 'string')) {
-      throw new Error('批量翻译返回格式异常');
-    }
-    const merged = [...copiedOrigins];
-    pendingIndexes.forEach((originalIndex, resultIndex) => {
-      merged[originalIndex] = batchResult[resultIndex]!;
-    });
-    merged.forEach((text, index) => {
-      if (!emittedIndexes.has(index)) invokeSegmentSafely(onSegment, index, text);
-    });
-    return merged;
-  };
-
-  let streamResult: string[];
-  try {
-    streamResult = await enqueueTranslation(
-      async lease => {
-        try {
-          return await sendStreamingPortRequest(basePayload, timeout, signal, lease, pendingIndexes, copiedOrigins, trackedOnSegment);
-        } catch (error) {
-          if (isStreamDisconnectedError(error)) return await fallbackInLease(lease, basePayload, error);
-          throw error;
-        }
-      },
-      queueSession,
+  const streamResult = await runStreamingPortWithRecovery({
+    basePayload,
+    pageContext,
+    newlyRegisteredId,
+    timeout,
+    signal,
+    queueSession,
+    priority,
+    sendOverPort: (payload, budgetMs, lease) => sendPortTranslationRequest(
+      payload,
+      budgetMs,
       signal,
-      undefined,
-      priority,
-    );
-    markPageContextRegistered(pageContext, newlyRegisteredId);
-  } catch (error) {
-    if (!pageContext || !basePayload.pageContextId || basePayload.pageContext || !isUnknownPageContextError(error)) {
-      throw error;
-    }
-    // Service Worker 重启淘汰内存表后随流式请求附带 pageContext + pageContextId 单次重发并重新登记，扣除已耗预算。
-    const remainingBudget = timeout - (Date.now() - startedAt);
-    if (signal?.aborted || remainingBudget <= TRANSLATION_RESPONSE_GRACE_MS + 1_000) {
-      throw error;
-    }
-    getDocumentPageContextIds().delete(pageContext);
-    const refreshedId = sha256Hex(pageContext).slice(0, 16);
-    const recoveryPayload: TranslationRequestMessage = {
-      ...basePayload,
-      pageContext,
-      pageContextId: refreshedId,
-      requestTimeoutMs: Math.max(1_000, remainingBudget - TRANSLATION_RESPONSE_GRACE_MS),
-    };
-    streamResult = await enqueueTranslation(
-      async lease => {
-        try {
-          return await sendStreamingPortRequest(recoveryPayload, remainingBudget, signal, lease, pendingIndexes, copiedOrigins, trackedOnSegment);
-        } catch (recoveryError) {
-          if (isStreamDisconnectedError(recoveryError)) return await fallbackInLease(lease, recoveryPayload, recoveryError);
-          throw recoveryError;
-        }
+      lease,
+      {
+        onSegment: (subsetIndex, text) => {
+          const originalIndex = pendingIndexes[subsetIndex];
+          if (originalIndex !== undefined) trackedOnSegment(originalIndex, text);
+        },
+        parseResult: (value) => {
+          if (!Array.isArray(value) || value.length !== pendingIndexes.length
+            || value.some(item => typeof item !== 'string')) {
+            throw new Error('批量翻译返回格式异常');
+          }
+          const translated = [...copiedOrigins];
+          pendingIndexes.forEach((originalIndex, resultIndex) => { translated[originalIndex] = value[resultIndex]!; });
+          return translated;
+        },
       },
-      queueSession,
-      signal,
-      undefined,
-      priority,
-    );
-    markPageContextRegistered(pageContext, refreshedId);
-  }
+    ),
+    fallbackInLease: async (lease, payload, remainingBudget) => {
+      const response = await waitForRequest({
+        ...payload,
+        requestTimeoutMs: Math.max(1_000, remainingBudget - TRANSLATION_RESPONSE_GRACE_MS),
+      }, remainingBudget, signal, lease, Boolean(signal));
+      const batchResult = unwrapTranslationResponse<string[]>(response);
+      if (!Array.isArray(batchResult)
+        || batchResult.length !== pendingOrigins.length
+        || Array.from({length: pendingOrigins.length}, (_, index) => batchResult[index])
+          .some(item => typeof item !== 'string')) {
+        throw new Error('批量翻译返回格式异常');
+      }
+      const merged = [...copiedOrigins];
+      pendingIndexes.forEach((originalIndex, resultIndex) => {
+        merged[originalIndex] = batchResult[resultIndex]!;
+      });
+      merged.forEach((text, index) => {
+        if (!emittedIndexes.has(index)) invokeSegmentSafely(onSegment, index, text);
+      });
+      return merged;
+    },
+  });
   scheduleTranslationCountSave();
   return streamResult;
 }

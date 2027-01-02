@@ -1196,8 +1196,8 @@ describe('content composition root 冷启动与暂停恢复', () => {
         Object.assign(mocks.config, {disableFloatingBall: true, disableSelectionTranslator: true, selectionClickSelectEnabled: false, selectionAreaEnabled: false, translationProgressPanelEnabled: false, imageTranslationMangaEnabled: false});
         mocks.fullPageActive = false;
         vi.mocked(features.isImageTranslatorNeeded).mockReturnValue(false);mocks.subscribeConfig.mock.calls[0][0](mocks.config);
-        for (const [, unmount] of rows) expect(unmount).toHaveBeenCalled();expect(features.unmountAreaTranslator).toHaveBeenCalledOnce();expect(features.unmountImageTranslator).toHaveBeenCalledOnce();expect(features.unmountMangaEntry).toHaveBeenCalledOnce();expect(features.unmountTranslationProgressPanel).toHaveBeenCalledOnce();expect(progressMounted).toBe(false);expect(hosts.size).toBe(0);
-        invalidated();diagnostic.mockRestore();
+        for (const [, unmount] of rows) expect(unmount).toHaveBeenCalled();expect(features.unmountAreaTranslator).toHaveBeenCalledOnce();expect(features.unmountImageTranslator).toHaveBeenCalledOnce();expect(features.unmountMangaEntry).toHaveBeenCalledOnce();expect(features.unmountTranslationProgressPanel).not.toHaveBeenCalled();expect(progressMounted).toBe(true);expect(hosts.size).toBe(0);
+        invalidated();expect(features.unmountTranslationProgressPanel).toHaveBeenCalledOnce();expect(progressMounted).toBe(false);diagnostic.mockRestore();
     });
     it('keeps image, manga and area feature entry points disabled for a browser without their capabilities', async () => {
         const features = await import('@/src/app/content/features');const {resolveBrowserCapabilities} = await import('@/src/platform/browser/capabilities');

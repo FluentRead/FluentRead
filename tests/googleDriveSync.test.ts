@@ -629,7 +629,7 @@ describe('单次敏感范围事务', () => {
         expect(download.changes.some(change => change.label === '原生翻译合批')).toBe(true);
         await target.service.commit(download.id, password, 'download', {});
         expect(target.local.nativeBatchTranslationEnabled).toEqual(source.local.nativeBatchTranslationEnabled);
-        expect(target.local.enableAIMultiSegment).toBe(false);
+        expect(target.local.enableAIMultiSegment).toBe(true);
         expect(target.local.token).toEqual(targetToken);
     });
     it.each([false, true])('重装后可在 worker 重启后恢复旧免费服务列表，敏感范围 %s 不补造云端密钥', async includeSensitive => {

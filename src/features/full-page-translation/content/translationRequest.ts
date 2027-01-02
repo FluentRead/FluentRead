@@ -87,6 +87,7 @@ async function translateTextSlotsInternal(
     forceFailedRequest = false,
     batchOwner?: Element,
     discourseContext?: string,
+    onTokenDelta?: (delta: string, accumulated: string) => void,
 ): Promise<string[]> {
     if (origins.length === 0) return [];
     throwIfAborted(signal);
@@ -186,6 +187,7 @@ async function translateTextSlotsInternal(
                 requestContext,
                 discourseContext,
                 true,
+                origins.length === 1 ? onTokenDelta : undefined,
             );
         return translatedIndexes.length === origins.length
             ? request
@@ -242,6 +244,7 @@ export async function translateTextSlots(
     origins: readonly string[], snapshot: FullPageTranslationConfigSnapshot,
     signal?: AbortSignal, queueSession?: TranslationQueueSession,
     fullPageSession?: FullPageTranslationSessionCache, forceFailedRequest = false, batchOwner?: Element,
+    onTokenDelta?: (delta: string, accumulated: string) => void,
 ): Promise<string[]> {
     const ticket = batchOwner && snapshot.enableAIContext
         && (servicesType.isUseAIContext(snapshot.service, snapshot.model) || snapshot.compositeAIContext)
@@ -251,7 +254,7 @@ export async function translateTextSlots(
             ...(snapshot.compositeConnectionFingerprint ? [snapshot.compositeConnectionFingerprint] : []),
         ]), signal, invalidatePageTranslationSnapshotCache) : undefined;
     const result = await translateTextSlotsInternal(origins, snapshot, signal, queueSession,
-        fullPageSession, forceFailedRequest, batchOwner, ticket?.context);
+        fullPageSession, forceFailedRequest, batchOwner, ticket?.context, onTokenDelta);
     throwIfAborted(signal);
     if (result.length === origins.length) ticket?.commit(result);
     return result;

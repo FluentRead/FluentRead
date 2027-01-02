@@ -16,7 +16,7 @@ import {abortErrorFromSignal, runtimeFetch} from '@/src/platform/http/runtime';
 import {requireTranslationProviderConfig} from '@/src/services/translation/requestSnapshot';
 import {TRANSLATION_COMPACT_BATCH, type TranslationProviderRequest} from '@/src/services/translation/types';
 import {resolveHttpProxyUrl, signZhipuJwt} from './auth';
-import {buildAiTemplateInput, createCompactBatchTruncatedError, executeAiJsonRequest, parseOpenAiChatSse, resolveTranslationStreamObserver} from './aiHttp';
+import {attachSseErrorUsage, buildAiTemplateInput, createCompactBatchTruncatedError, executeAiJsonRequest, parseOpenAiChatSse, resolveTranslationStreamObserver} from './aiHttp';
 import {normalizeOpenAICompatibleUsage} from './usage';
 
 // 文档参考：https://open.bigmodel.cn/dev/api#nosdk
@@ -73,9 +73,17 @@ async function zhipu(message: TranslationProviderRequest<string>) {
             }
             return translatedText;
         },
-        parseSse: (resp, signal, onTextDelta) => parseOpenAiChatSse(
-            resp, signal, onTextDelta, configuredModel, normalizeOpenAICompatibleUsage, '智谱返回数据格式异常：缺少文本内容',
-        ),
+        parseSse: async (resp, signal, onTextDelta) => {
+            const parsed = await parseOpenAiChatSse(
+                resp, signal, onTextDelta, configuredModel, normalizeOpenAICompatibleUsage, '智谱返回数据格式异常：缺少文本内容', compactBatch,
+            );
+            if (compactBatch) return parsed;
+            const text = /<think>/i.test(parsed.text) ? contentPostHandler(parsed.text) : parsed.text;
+            if (!text.trim()) {
+                throw attachSseErrorUsage(new Error('智谱返回数据格式异常：缺少文本内容'), parsed.usage);
+            }
+            return {text, usage: parsed.usage};
+        },
     });
 }
 

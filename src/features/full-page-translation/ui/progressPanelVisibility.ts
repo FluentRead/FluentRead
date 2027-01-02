@@ -51,7 +51,12 @@ export function createProgressPanelVisibility(onChange: (mode: ProgressPanelDisp
   }
 
   return {
-    update(progress: FullPageTranslationProgress, floatingBallEnabled: boolean, dismissed: boolean): void {
+    update(
+      progress: FullPageTranslationProgress,
+      floatingBallEnabled: boolean,
+      dismissed: boolean,
+      failureOnly = false,
+    ): void {
       if (disposed) return;
       if (sessionId !== progress.sessionId) {
         cancelPending();
@@ -63,6 +68,13 @@ export function createProgressPanelVisibility(onChange: (mode: ProgressPanelDisp
       if (!progress.active || dismissed) {
         cancelPending();
         apply('hidden');
+        return;
+      }
+
+      // 常规进度面板关闭时仅作为故障恢复条：有失败立即展开，恢复或无失败立即隐藏且永不退化为淡勾选。
+      if (failureOnly) {
+        cancelPending();
+        apply((progress.failed ?? 0) > 0 ? 'expanded' : 'hidden');
         return;
       }
 

@@ -320,8 +320,10 @@ function compatibilityFetch(
   requestedModel: string,
   compactBatch: boolean,
   requestDeadlineAt: number | undefined,
-  onTextDelta?: (delta: string) => void,
+  onTextDelta?: (delta: string, reset?: boolean) => void,
 ) {
+  let emittedInPriorAttempt = false;
+  let resetBeforeNextDelta = false;
   return async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
     let startedAt: number | undefined;
     let result: {
@@ -337,6 +339,18 @@ function compatibilityFetch(
       const fetchAttempt = (attemptLease?: TranslationRequestLease) => {
         const attemptStartedAt = Date.now();
         startedAt = attemptStartedAt;
+        if (emittedInPriorAttempt) {
+          resetBeforeNextDelta = true;
+          emittedInPriorAttempt = false;
+        }
+        const attemptDelta = onTextDelta
+          ? (delta: string) => {
+            const shouldReset = resetBeforeNextDelta;
+            resetBeforeNextDelta = false;
+            emittedInPriorAttempt = true;
+            onTextDelta(delta, shouldReset || undefined);
+          }
+          : undefined;
         // 使用独立的传输 signal：错误正文超限时可终止真实 fetch，且不把这次局部
         // 终止误当作调用方取消（原始 signal 仍负责调度和错误归属）。
         const callerSignal = init?.signal ?? (typeof Request !== 'undefined' && input instanceof Request ? input.signal : undefined);
@@ -361,7 +375,7 @@ function compatibilityFetch(
           const readTimeoutMs = requestDeadlineAt !== undefined
             ? Math.max(OPENAI_TEXT_READ_TIMEOUT_MS, Math.max(1, requestDeadlineAt - Date.now()))
             : OPENAI_TEXT_READ_TIMEOUT_MS;
-          const normalized = await normalizeSuccessfulTextResponse(response, onTextDelta, callerSignal, readTimeoutMs);
+          const normalized = await normalizeSuccessfulTextResponse(response, attemptDelta, callerSignal, readTimeoutMs);
           return {response, normalized, cooldownError, startedAt: attemptStartedAt};
         })();
         // 给调用方返回有界错误不代表不合作的底层传输已结束；同时持有真实
@@ -534,10 +548,10 @@ async function translateSingle(
   payload.model = resolveOfficialMimoModel(endpoint.endpoint, payload.model);
 
   const compactBatch = current[TRANSLATION_COMPACT_BATCH] === true;
-  const streamObserver = compactBatch && !templateInput.imageInput
+  const streamObserver = !templateInput.imageInput
     ? request[TRANSLATION_STREAM_OBSERVER]
     : undefined;
-  // 协议的 stream 标记由受控传输层管理：仅当后台显式挂接流式观察器且属于文本紧凑批次时启用 SSE，
+  // 协议的 stream 标记由受控传输层管理：仅当后台显式挂接流式观察器且为纯文本请求时启用 SSE，
   // 上游代理若无视 stream:true 返回普通 JSON 仍由 normalizeSuccessfulTextResponse 透明兜底。
   const requestBody = normalizeChatCompletionRequest(endpoint.endpoint, {
     ...payload,

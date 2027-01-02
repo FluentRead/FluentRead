@@ -32,9 +32,9 @@ const MOUNT_WAIT_NOTICE = 'translation-progress-mount-wait';
 let removeWaitVisibility: (() => void) | null = null;
 
 function shouldRealizeProgressPanel(
-  progress: Pick<FullPageTranslationProgress, 'active'>,
+  progress: Pick<FullPageTranslationProgress, 'active' | 'failed'>,
 ): boolean {
-  return progress.active;
+  return progress.active && (config.translationProgressPanelEnabled === true || Number(progress.failed) > 0);
 }
 
 function detachDisconnectedPanel(): void {
@@ -64,7 +64,7 @@ function announceMountWait(): void {
     const remove = removeWaitVisibility;
     removeWaitVisibility = null;
     try {remove?.();} catch (error) {console.error('[FluentRead] 翻译进度面板恢复提示清理失败', error);}
-    if (mountRequested && config.on !== false && config.translationProgressPanelEnabled === true && !progressPanelUi) show();
+    if (mountRequested && config.on !== false && shouldRealizeProgressPanel(getFullPageTranslationProgress()) && !progressPanelUi) show();
   };
   document.addEventListener('visibilitychange', reveal);
   removeWaitVisibility = () => {active = false; document.removeEventListener('visibilitychange', reveal);};
@@ -96,7 +96,7 @@ function realizeTranslationProgressPanel(targetContext: ContentScriptContext): P
   unfinishedMounts += 1;
 
   const createPanel = (component: Component): Promise<unknown | null> => {
-    if (requestId !== mountRequestId || !mountRequested || config.on === false || config.translationProgressPanelEnabled !== true || targetContext.isInvalid) {
+    if (requestId !== mountRequestId || !mountRequested || config.on === false || !shouldRealizeProgressPanel(getFullPageTranslationProgress()) || targetContext.isInvalid) {
       return Promise.resolve(null);
     }
     let creation: ReturnType<typeof createVueShadowUi>;
@@ -113,7 +113,7 @@ function realizeTranslationProgressPanel(targetContext: ContentScriptContext): P
       return Promise.resolve(null);
     }
     return creation.then((ui) => {
-      if (requestId !== mountRequestId || config.on === false || config.translationProgressPanelEnabled !== true) {
+      if (requestId !== mountRequestId || config.on === false || !shouldRealizeProgressPanel(getFullPageTranslationProgress())) {
         ui.remove();
         return null;
       }
@@ -141,17 +141,18 @@ function realizeTranslationProgressPanel(targetContext: ContentScriptContext): P
   return request;
 }
 
-/** 空闲页只保持轻量内存订阅；已挂载的 Shadow 宿主若从文档脱离，则视为待恢复挂载。 */
+/** 空闲页只保持轻量内存订阅；已挂载的 Shadow 宿主若从文档脱离，或已满足按需挂载条件但尚未创建 UI，则视为待恢复挂载。 */
 export function isTranslationProgressPanelMounted(): boolean {
   if (!mountRequested || !unsubscribeProgress) return false;
   if (progressPanelUi?.shadowHost && !progressPanelUi.shadowHost.isConnected) return false;
+  if (!progressPanelUi && !mountingPromise && shouldRealizeProgressPanel(getFullPageTranslationProgress())) return false;
   return true;
 }
 
 export function mountTranslationProgressPanel(ctx?: ContentScriptContext) {
   if (ctx) contentScriptContext = ctx;
   detachDisconnectedPanel();
-  mountRequested = config.on !== false && config.translationProgressPanelEnabled === true;
+  mountRequested = config.on !== false;
   if (!mountRequested) {
     return mountingPromise;
   }

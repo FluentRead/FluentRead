@@ -551,6 +551,24 @@
 .fr-loading-spinner { width: 18px; height: 18px; border: 2px solid color-mix(in srgb, var(--fr-card-brand) 22%, transparent); border-top-color: var(--fr-card-brand); border-radius: var(--fr-radius-full); animation: fr-spin .7s linear infinite; }
 .fr-loading-spinner.fr-static { animation: none; }
 @keyframes fr-spin { to { transform: rotate(360deg); } }
+@keyframes fr-streaming-caret {
+  0%, 100% { opacity: 0.78; }
+  50% { opacity: 0.18; }
+}
+.fr-streaming-caret {
+  display: inline-block;
+  width: 2px;
+  height: 0.95em;
+  margin-inline-start: 2px;
+  border-radius: var(--fr-radius-full);
+  background: var(--fr-card-brand);
+  vertical-align: -0.12em;
+  animation: fr-streaming-caret 960ms ease-in-out infinite;
+}
+.fr-streaming-caret.fr-static {
+  animation: none;
+  opacity: 0.5;
+}
 .fr-word-learning-card { padding: 0; color: var(--fr-card-ink); }
 .fr-word-card-loading { display: flex; align-items: center; gap: 8px; min-height: 22px; margin-bottom: 8px; color: var(--fr-card-muted); font-size: var(--fr-text-xs); line-height: 1.5; }
 .fr-word-card-loading .fr-loading-spinner { flex: 0 0 auto; width: 12px; height: 12px; }
@@ -849,14 +867,15 @@
   }
 }
 @media (prefers-reduced-motion: reduce) {
-  .fr-selection-indicator, .fr-translation-tooltip.fr-tooltip-animated, .fr-loading-spinner, .fr-audio-spinner, .fr-playback-progress-fill, .fr-playing-status button, .fr-study-toolbar button, .fr-action-btn, .fr-close-btn, .fr-selection-target-trigger, .fr-selection-target-chevron, .fr-selection-target-option, .fr-text-copy-btn, .fr-text-audio-btn, .fr-word-pronunciation, .fr-word-meaning-toolbar button, .fr-word-card-footer a, .fr-error-state button, .fr-error-state .fr-recovery-primary::after { transition: none; animation: none; }
+  .fr-selection-indicator, .fr-translation-tooltip.fr-tooltip-animated, .fr-loading-spinner, .fr-streaming-caret, .fr-audio-spinner, .fr-playback-progress-fill, .fr-playing-status button, .fr-study-toolbar button, .fr-action-btn, .fr-close-btn, .fr-selection-target-trigger, .fr-selection-target-chevron, .fr-selection-target-option, .fr-text-copy-btn, .fr-text-audio-btn, .fr-word-pronunciation, .fr-word-meaning-toolbar button, .fr-word-card-footer a, .fr-error-state button, .fr-error-state .fr-recovery-primary::after { transition: none; animation: none; }
+  .fr-streaming-caret { opacity: 0.5; }
   .fr-error-state .fr-recovery-primary::after { display: none; }
   .fr-translation-tooltip.fr-tooltip-animated { scale: none; translate: none; }
   .fr-study-toolbar button:active:not(:disabled), .fr-action-btn:active:not(:disabled), .fr-close-btn:active, .fr-selection-target-trigger:active, .fr-error-state .fr-recovery-primary:active:not(:disabled), .fr-text-copy-btn:active:not(:disabled), .fr-text-audio-btn:active { transform: none; }
 }
-:root[data-reduced-motion="true"] :is(.fr-selection-indicator, .fr-translation-tooltip.fr-tooltip-animated, .fr-loading-spinner, .fr-audio-spinner, .fr-playback-progress-fill, .fr-playing-status button, .fr-study-toolbar button, .fr-action-btn, .fr-close-btn, .fr-selection-target-trigger, .fr-selection-target-chevron, .fr-selection-target-option, .fr-text-copy-btn, .fr-text-audio-btn, .fr-word-pronunciation, .fr-word-meaning-toolbar button, .fr-word-card-footer a, .fr-error-state button),
-:host([data-reduced-motion="true"]) :is(.fr-selection-indicator, .fr-translation-tooltip.fr-tooltip-animated, .fr-loading-spinner, .fr-audio-spinner, .fr-playback-progress-fill, .fr-playing-status button, .fr-study-toolbar button, .fr-action-btn, .fr-close-btn, .fr-selection-target-trigger, .fr-selection-target-chevron, .fr-selection-target-option, .fr-text-copy-btn, .fr-text-audio-btn, .fr-word-pronunciation, .fr-word-meaning-toolbar button, .fr-word-card-footer a, .fr-error-state button),
-:host([data-animations="false"]) :is(.fr-selection-indicator, .fr-translation-tooltip.fr-tooltip-animated, .fr-loading-spinner, .fr-audio-spinner, .fr-playback-progress-fill, .fr-playing-status button, .fr-study-toolbar button, .fr-action-btn, .fr-close-btn, .fr-selection-target-trigger, .fr-selection-target-chevron, .fr-selection-target-option, .fr-text-copy-btn, .fr-text-audio-btn, .fr-word-pronunciation, .fr-word-meaning-toolbar button, .fr-word-card-footer a, .fr-error-state button) {
+:root[data-reduced-motion="true"] :is(.fr-selection-indicator, .fr-translation-tooltip.fr-tooltip-animated, .fr-loading-spinner, .fr-streaming-caret, .fr-audio-spinner, .fr-playback-progress-fill, .fr-playing-status button, .fr-study-toolbar button, .fr-action-btn, .fr-close-btn, .fr-selection-target-trigger, .fr-selection-target-chevron, .fr-selection-target-option, .fr-text-copy-btn, .fr-text-audio-btn, .fr-word-pronunciation, .fr-word-meaning-toolbar button, .fr-word-card-footer a, .fr-error-state button),
+:host([data-reduced-motion="true"]) :is(.fr-selection-indicator, .fr-translation-tooltip.fr-tooltip-animated, .fr-loading-spinner, .fr-streaming-caret, .fr-audio-spinner, .fr-playback-progress-fill, .fr-playing-status button, .fr-study-toolbar button, .fr-action-btn, .fr-close-btn, .fr-selection-target-trigger, .fr-selection-target-chevron, .fr-selection-target-option, .fr-text-copy-btn, .fr-text-audio-btn, .fr-word-pronunciation, .fr-word-meaning-toolbar button, .fr-word-card-footer a, .fr-error-state button),
+:host([data-animations="false"]) :is(.fr-selection-indicator, .fr-translation-tooltip.fr-tooltip-animated, .fr-loading-spinner, .fr-streaming-caret, .fr-audio-spinner, .fr-playback-progress-fill, .fr-playing-status button, .fr-study-toolbar button, .fr-action-btn, .fr-close-btn, .fr-selection-target-trigger, .fr-selection-target-chevron, .fr-selection-target-option, .fr-text-copy-btn, .fr-text-audio-btn, .fr-word-pronunciation, .fr-word-meaning-toolbar button, .fr-word-card-footer a, .fr-error-state button) {
   transition: none;
   animation: none;
 }

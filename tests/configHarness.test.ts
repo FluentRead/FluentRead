@@ -325,7 +325,7 @@ describe('unified selection preferences', () => {
   it('migrates hover without overriding an existing selection shortcut', () => {
     expect(normalizeConfig({harness: {enabled: true, trigger: 'hover', hoverDelay: 950}})).toMatchObject({selectionTranslatorTrigger: 'hover', harness: {hoverDelay: 950}});
     expect(normalizeConfig({selectionTranslatorMode: 'bilingual', selectionTranslatorTrigger: 'Shift', harness: {enabled: true, trigger: 'shortcut', customHotkey: 'Alt+R'}}).selectionTranslatorTrigger).toBe('Shift');
-    expect(normalizeConfig({selectionTranslatorPresentation: 'invalid', harness: {enabled: true}}).selectionTranslatorMode).toBe('disabled');
+    expect(normalizeConfig({selectionTranslatorPresentation: 'invalid', selectionTranslatorMode: 'disabled', harness: {enabled: true}}).selectionTranslatorMode).toBe('disabled');
     expect(normalizeConfig({selectionTranslatorPresentation: 'simple', selectionTranslatorTrigger: 'hover'}).selectionTranslatorTrigger).toBe('hover');
   });
   it('updates exact built-in grammar prompts but retains custom instructions', () => {

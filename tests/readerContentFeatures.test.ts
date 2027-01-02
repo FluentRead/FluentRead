@@ -120,14 +120,14 @@ describe('reading UI registry bindings', () => {
             wholePageTranslateBarVisibility: 'off',
         });
         mocks.isImageTranslatorNeeded.mockReturnValue(false);
-        expect(enabled()).toEqual([false, false, false, false, false, false, false]);
+        expect(enabled()).toEqual([false, false, false, false, false, true, false]);
         Object.assign(config, {
             disableFloatingBall: false, disableSelectionTranslator: false,
             selectionTranslatorMode: 'disabled', imageTranslationMangaEnabled: true,
         });
         mocks.isFloatingBallAllowedOnPage.mockReturnValue(false);
         mocks.isMangaReaderPage.mockReturnValue(false);
-        expect(enabled()).toEqual([false, false, false, false, false, false, false]);
+        expect(enabled()).toEqual([false, false, false, false, false, true, false]);
     });
 
     it('lazy-mounts selection-translator and translation-progress-panel until first valid mode-respecting demand', async () => {
@@ -790,5 +790,65 @@ describe('reading UI registry bindings', () => {
         await vi.waitFor(() => expect(mocks.mountSelectionTranslator).toHaveBeenCalledTimes(1));
         expect(mocks.syncMountedSelection).toHaveBeenLastCalledWith({shortcutTriggered: false, pointerAnchor: {x: 40, y: 40}});
         selection.unmount?.();
+    });
+
+    it('keeps progress panel silent on idle and healthy translations when translationProgressPanelEnabled is false, auto-mounts on failure, and handles live toggle', () => {
+        const runtime = {ctx, signal: new AbortController().signal, isCurrent: () => true};
+        const unsubscribe = vi.fn();
+        let progressListener: ((progress: {active: boolean; failed?: number}) => void) | undefined;
+        mocks.isFullPageTranslationActive.mockReturnValue(false);
+        mocks.isTranslationProgressPanelMounted.mockReturnValue(false);
+        mocks.subscribeFullPageTranslationProgress.mockImplementation((listener) => {
+            progressListener = listener;
+            return unsubscribe;
+        });
+
+        const config = Object.assign(preferences(), {translationProgressPanelEnabled: false});
+        const features = createReaderContentFeatures(ctx, config);
+        const progressFeature = features.find((f) => f.id === 'translation-progress-panel')!;
+
+        // 1. Idle page & healthy full-page translation remain completely silent (zero mountTranslationProgressPanel call)
+        expect(progressFeature.isEnabled()).toBe(true);
+        progressFeature.mount(runtime);
+        expect(mocks.mountTranslationProgressPanel).not.toHaveBeenCalled();
+        expect(progressFeature.isMounted?.()).toBe(true);
+
+        progressListener?.({active: false});
+        progressListener?.({active: true});
+        progressListener?.({active: true, failed: 0});
+        expect(mocks.mountTranslationProgressPanel).not.toHaveBeenCalled();
+        expect(progressFeature.isMounted?.()).toBe(true);
+
+        // 2. Live toggle translationProgressPanelEnabled false -> true mid-translation marks isMounted false so registry mounts immediately
+        config.translationProgressPanelEnabled = true;
+        expect(progressFeature.isMounted?.()).toBe(false);
+        progressFeature.mount(runtime);
+        expect(unsubscribe).toHaveBeenCalledOnce();
+        expect(mocks.mountTranslationProgressPanel).toHaveBeenCalledWith(ctx);
+
+        // 3. Reset & verify failure auto-realization when translationProgressPanelEnabled === false
+        progressFeature.unmount?.();
+        expect(mocks.unmountTranslationProgressPanel).toHaveBeenCalledOnce();
+        mocks.mountTranslationProgressPanel.mockClear();
+        unsubscribe.mockClear();
+        config.translationProgressPanelEnabled = false;
+        progressFeature.mount(runtime);
+        expect(mocks.mountTranslationProgressPanel).not.toHaveBeenCalled();
+        progressListener?.({active: true, failed: 2});
+        expect(unsubscribe).toHaveBeenCalledOnce();
+        expect(mocks.mountTranslationProgressPanel).toHaveBeenCalledWith(ctx);
+
+        // 4. Synchronous initial delivery with active failure unsubscribes immediately without leaking
+        progressFeature.unmount?.();
+        mocks.mountTranslationProgressPanel.mockClear();
+        const syncUnsubscribe = vi.fn();
+        mocks.subscribeFullPageTranslationProgress.mockImplementationOnce((listener) => {
+            listener({active: true, failed: 1});
+            return syncUnsubscribe;
+        });
+        progressFeature.mount(runtime);
+        expect(syncUnsubscribe).toHaveBeenCalledOnce();
+        expect(mocks.mountTranslationProgressPanel).toHaveBeenCalledWith(ctx);
+        expect(progressFeature.isMounted?.()).toBe(false);
     });
 });

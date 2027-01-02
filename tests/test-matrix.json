@@ -831,7 +831,9 @@
       "tests/imageTranslationBackendAudit.test.ts",
       "tests/inpaintingPipelineAudit.test.ts",
       "tests/layoutRenderingAudit.test.ts",
-      "tests/ocrPipelineAudit.test.ts"
+      "tests/ocrPipelineAudit.test.ts",
+      "tests/tokenStreamingCore.test.ts",
+      "tests/tokenStreamingUi.test.ts"
     ],
     "functional": [
       "tests/affectedTests.test.ts",

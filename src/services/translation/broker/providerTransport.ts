@@ -45,11 +45,13 @@ import {services} from '@/src/core/config/catalog';
 import {LOCAL_TRANSLATION_MODEL_IDS} from '@/src/core/config/localTranslation';
 import {decodeHunyuanPhrase} from '@/src/core/translation/localInference';
 import {rebuildTranslationSlots} from '@/src/core/translation/slotProtocol';
+import {createTokenStreamPreviewFilter} from '@/src/core/translation/streamPreviewFilter';
 import {isDoubaoSeedTranslationModel} from '@/src/core/config/doubaoSeedTranslation';
 import {
     getRemainingDeadlineMs,
     requestAbortError,
     throwIfRequestAborted,
+    type PrivacyBlockPreflight,
     type TranslationRequestExecution,
 } from './protocol';
 import {modelUsageOutcome, type BrokerTelemetry} from './telemetry';
@@ -66,21 +68,6 @@ export interface BrokerProviderTransportOptions {
     readonly identity: IdentityPolicy;
     readonly quotaDigest: (execution: TranslationRequestExecution, model: string, transport?: boolean) => string;
     readonly telemetry: BrokerTelemetry;
-}
-
-interface PrivacyBlockPreflight {
-    readonly origin: string | readonly string[];
-    readonly context: string;
-    readonly pageContext: string;
-    readonly subtitleContext: string;
-    readonly discourseContext: string;
-    readonly sourceLanguageDetectionText: string;
-    readonly service: string;
-    readonly privacyProtection: import('../types').TranslationProviderConfigSnapshot['privacyProtection'];
-    readonly privacyProtectionSecretTerms: import('../types').TranslationProviderConfigSnapshot['privacyProtectionSecretTerms'];
-    readonly system_role: import('../types').TranslationProviderConfigSnapshot['system_role'];
-    readonly user_role: import('../types').TranslationProviderConfigSnapshot['user_role'];
-    readonly customBody: import('../types').TranslationProviderConfigSnapshot['customBody'];
 }
 
 function sameOriginPayload(left: string | readonly string[], right: string | readonly string[]): boolean {
@@ -382,6 +369,35 @@ export function createBrokerProviderTransport(options: BrokerProviderTransportOp
                                 const translated = parseCompactBatch(await provider(compact), sources.length);
                                 return privacy.restore(protectedRequest.restore(translated));
                             }
+                            const tokenObserver = execution.tokenObserver;
+                            const canStreamTokens = Boolean(
+                                tokenObserver
+                                && typeof sources === 'string'
+                                && !getTranslationImageInput(providerMessage)
+                                && !('summaryPrompt' in providerMessage && providerMessage.summaryPrompt)
+                                && providerMessage.validateTranslationSlots !== true
+                                && providerMessage.validateInlineCodeTranslation !== true
+                                && protectedRequest.message.origin === privacy.message.origin
+                                && privacy.message.origin === providerMessage.origin,
+                            );
+                            if (canStreamTokens) {
+                                const previewFilter = createTokenStreamPreviewFilter();
+                                const rawResult = await provider({
+                                    ...protectedRequest.message,
+                                    [TRANSLATION_STREAM_OBSERVER]: (delta: string, reset?: boolean) => {
+                                        if (controller.signal.aborted) return;
+                                        if (reset) previewFilter.reset();
+                                        const safeDelta = previewFilter.push(delta);
+                                        if (safeDelta) tokenObserver!(safeDelta, reset || undefined);
+                                        else if (reset) tokenObserver!('', true);
+                                    },
+                                });
+                                if (!controller.signal.aborted) {
+                                    const tail = previewFilter.flush();
+                                    if (tail) tokenObserver!(tail);
+                                }
+                                return privacy.restore(protectedRequest.restore(rawResult));
+                            }
                             return privacy.restore(protectedRequest.restore(await provider({...protectedRequest.message})));
                         } finally {privacy.dispose();}
                     });
@@ -443,13 +459,34 @@ export function createBrokerProviderTransport(options: BrokerProviderTransportOp
     ): Promise<unknown> {
         const deadlineAt = now() + normalizeDeadlineTimeoutMs(message.requestTimeoutMs as number);
         const model = getSelectedModel(execution.config, execution.service, message.modelOverride);
+        let emittedPreview = false;
+        let resetPending = false;
+        const trackedTokenObserver = execution.tokenObserver
+            ? (delta: string, reset?: boolean) => {
+                const shouldReset = Boolean(reset || resetPending);
+                resetPending = false;
+                emittedPreview = true;
+                execution.tokenObserver!(delta, shouldReset || undefined);
+            }
+            : undefined;
         const invoke = (restoreLiteralEmoji?: (result: unknown) => string) => runWithApiKeyRotation(
             execution.config, execution.service,
-            (selected, attempt) => callProviderAttemptWithinDeadline({...execution, config: selected}, attachTranslationProviderConfig({
-                ...message,
-                enableNativeBatch: message.enableNativeBatch ?? execution.nativeBatchEnabled,
-                requestTimeoutMs: attempt.attemptTimeoutMs ?? getRemainingDeadlineMs(deadlineAt, now),
-            }, selected), compactBatch, restoreLiteralEmoji),
+            (selected, attempt) => {
+                if (emittedPreview) {
+                    resetPending = true;
+                    emittedPreview = false;
+                }
+                return callProviderAttemptWithinDeadline(
+                    {...execution, config: selected, tokenObserver: trackedTokenObserver},
+                    attachTranslationProviderConfig({
+                        ...message,
+                        enableNativeBatch: message.enableNativeBatch ?? execution.nativeBatchEnabled,
+                        requestTimeoutMs: attempt.attemptTimeoutMs ?? getRemainingDeadlineMs(deadlineAt, now),
+                    }, selected),
+                    compactBatch,
+                    restoreLiteralEmoji,
+                );
+            },
             {signal: execution.abortSignal, deadlineAt, now, model},
         );
         try {

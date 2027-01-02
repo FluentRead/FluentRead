@@ -16,7 +16,6 @@ import {
     reportTranslationModelUsageFailure,
 } from '@/src/services/translation/requestSnapshot';
 import {
-    TRANSLATION_COMPACT_BATCH,
     TRANSLATION_STREAM_OBSERVER,
     type TranslationModelUsageObservation,
     type TranslationProviderConfigSnapshot,
@@ -52,12 +51,12 @@ export interface AiJsonRequestOptions<TResult = any> {
     ) => Promise<AiSseResult>;
 }
 
-/** 仅在纯文本紧凑批次且调用方显式挂接观察器时启用供应商 SSE 流式传输。 */
+/** 仅在非图片请求且调用方显式挂接观察器时启用供应商 SSE 流式传输。 */
 export function resolveTranslationStreamObserver(
     message: TranslationProviderRequest<string>,
-    current: TranslationProviderConfigSnapshot,
+    _current?: TranslationProviderConfigSnapshot,
 ): ((delta: string) => void) | undefined {
-    return current[TRANSLATION_COMPACT_BATCH] === true && !getTranslationImageInput(message)
+    return !getTranslationImageInput(message)
         ? message[TRANSLATION_STREAM_OBSERVER]
         : undefined;
 }
@@ -70,9 +69,10 @@ export function parseOpenAiChatSse(
     configuredModel: string,
     resolveUsage: (usage: unknown, actualModel: string) => TranslationModelUsageObservation,
     emptyErrorMessage: string,
+    compactBatch = true,
 ): Promise<AiSseResult> {
     return parseOpenAiChatSseImpl(
-        response, signal, onTextDelta, configuredModel, resolveUsage, emptyErrorMessage, createCompactBatchTruncatedError,
+        response, signal, onTextDelta, configuredModel, resolveUsage, emptyErrorMessage, createCompactBatchTruncatedError, compactBatch,
     );
 }
 

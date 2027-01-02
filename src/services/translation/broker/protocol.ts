@@ -5,12 +5,14 @@
  * 模块边界：作为 broker 子模块树的零内部依赖叶模块，仅依赖翻译 core 纯协议与配置辅助，不访问缓存存储、调度器、provider 适配器或全局配置 store。
  */
 
-import type {
-    TranslationBatchRequestMessage,
-    TranslationProviderConfigSnapshot,
-    TranslationRequestMessage,
-    TranslationSegmentObserver,
-    TranslationSingleRequestMessage,
+import {
+    TRANSLATION_TOKEN_OBSERVER,
+    type TranslationBatchRequestMessage,
+    type TranslationProviderConfigSnapshot,
+    type TranslationRequestMessage,
+    type TranslationSegmentObserver,
+    type TranslationSingleRequestMessage,
+    type TranslationTokenObserver,
 } from '../types';
 import {
     getTranslationGlossaryContext,
@@ -45,6 +47,21 @@ export interface TranslationRequestTrace {
     privacyActivityGeneration: number;
 }
 
+export interface PrivacyBlockPreflight {
+    readonly origin: string | readonly string[];
+    readonly context: string;
+    readonly pageContext: string;
+    readonly subtitleContext: string;
+    readonly discourseContext: string;
+    readonly sourceLanguageDetectionText: string;
+    readonly service: string;
+    readonly privacyProtection: TranslationProviderConfigSnapshot['privacyProtection'];
+    readonly privacyProtectionSecretTerms: TranslationProviderConfigSnapshot['privacyProtectionSecretTerms'];
+    readonly system_role: TranslationProviderConfigSnapshot['system_role'];
+    readonly user_role: TranslationProviderConfigSnapshot['user_role'];
+    readonly customBody: TranslationProviderConfigSnapshot['customBody'];
+}
+
 export interface TranslationRequestExecution extends TranslationRequestIdentityContext {
     readonly acceptUnchangedResult: boolean;
     readonly subtitleContextEnabled: boolean;
@@ -53,6 +70,7 @@ export interface TranslationRequestExecution extends TranslationRequestIdentityC
     readonly ownershipKey?: string;
     readonly privateContext: boolean | undefined;
     readonly segmentObserver?: TranslationSegmentObserver;
+    readonly tokenObserver?: TranslationTokenObserver;
     readonly trace: TranslationRequestTrace;
 }
 
@@ -297,4 +315,27 @@ export function buildPendingRequestKey(
     requestGeneration: number,
 ): string {
     return `${cacheKey}:generation:${requestGeneration}`;
+}
+
+export function createResettableTokenForwarder(observer: TranslationTokenObserver | undefined) {
+    let emitted = false;
+    let needsReset = false;
+    return {
+        markRetry() {
+            if (!emitted) return;
+            needsReset = true;
+            emitted = false;
+        },
+        attach(target: TranslationRequestMessage) {
+            if (!observer) return;
+            Object.defineProperty(target, TRANSLATION_TOKEN_OBSERVER, {
+                value: (delta: string, reset?: boolean) => {
+                    const shouldReset = Boolean(reset || needsReset);
+                    needsReset = false;
+                    emitted = true;
+                    observer(delta, shouldReset || undefined);
+                },
+            });
+        },
+    };
 }

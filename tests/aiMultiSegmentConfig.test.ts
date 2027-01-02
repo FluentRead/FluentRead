@@ -30,15 +30,15 @@ describe('AI 全文多段预算', () => {
         }
     });
 
-    it('新旧配置默认 8 个片段及 2000 字符，关闭保留合法自定义预算', () => {
+    it('新旧配置默认开启 AI 多段合批（8 个片段及 2000 字符），显式关闭保留合法自定义预算', () => {
         for (const config of [new Config(), normalizeConfig({}), normalizeConfig(null)]) {
-            expect(config).toMatchObject({enableAIMultiSegment: false, aiMultiSegmentMaxSegments: 8, aiMultiSegmentMaxCharacters: 2000});
+            expect(config).toMatchObject({enableAIMultiSegment: true, aiMultiSegmentMaxSegments: 8, aiMultiSegmentMaxCharacters: 2000});
         }
         const source = {enableAIMultiSegment: false, aiMultiSegmentMaxSegments: '32.9', aiMultiSegmentMaxCharacters: '9000.8'};
         const normalized = normalizeConfig(source);
         expect(normalized).toMatchObject({enableAIMultiSegment: false, aiMultiSegmentMaxSegments: 32, aiMultiSegmentMaxCharacters: 9000});
         expect(source.aiMultiSegmentMaxSegments).toBe('32.9');
-        expect(normalizeConfig({...normalized, enableAIMultiSegment: true})).toMatchObject({aiMultiSegmentMaxSegments: 32, aiMultiSegmentMaxCharacters: 9000});
+        expect(normalizeConfig({...normalized, enableAIMultiSegment: true})).toMatchObject({enableAIMultiSegment: true, aiMultiSegmentMaxSegments: 32, aiMultiSegmentMaxCharacters: 9000});
     });
 
     it('完整导入导出保留预算，旧备份缺项与非法值补默认', () => {

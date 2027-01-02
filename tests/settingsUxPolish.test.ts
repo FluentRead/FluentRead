@@ -308,8 +308,8 @@ describe('modified settings overview & safe single-field reset (modifiedSettings
     const defaults = new Config();
     const current = new Config();
     current.theme = 'dark';
-    current.selectionTranslatorMode = 'bilingual';
-    current.disableSelectionTranslator = false;
+    current.selectionTranslatorMode = 'disabled';
+    current.disableSelectionTranslator = true;
     current.selectionTranslatorTrigger = 'Alt';
     current.selectionTranslatorHotkey = 'Alt';
     current.hotkey = 'custom';
@@ -330,8 +330,8 @@ describe('modified settings overview & safe single-field reset (modifiedSettings
     });
     expect(normalizeConfig({...current, ...resetDisableSel}).disableSelectionTranslator).toBe(defaults.disableSelectionTranslator);
     expect(buildSingleFieldRestorePatch('disableSelectionTranslator', current)).toEqual({
-      disableSelectionTranslator: false,
-      selectionTranslatorMode: 'bilingual',
+      disableSelectionTranslator: true,
+      selectionTranslatorMode: 'disabled',
     });
 
     // 双向联动：selectionTranslatorHotkey <-> selectionTranslatorTrigger。
@@ -418,8 +418,8 @@ describe('modified settings overview & safe single-field reset (modifiedSettings
     // Restore patches capture exact previous values for undo across scalar, coupled and mapping fields.
     expect(buildSingleFieldRestorePatch('theme', current)).toEqual({theme: 'dark'});
     expect(buildSingleFieldRestorePatch('selectionTranslatorMode', current)).toEqual({
-      selectionTranslatorMode: 'bilingual',
-      disableSelectionTranslator: false,
+      selectionTranslatorMode: 'disabled',
+      disableSelectionTranslator: true,
     });
     expect(buildSingleFieldRestorePatch('translationAppearance.fontScale', current)?.translationAppearance?.fontScale).toBe(120);
     expect(buildSingleFieldRestorePatch('model.customSub', current)?.model?.customSub).toBe('custom-v1');

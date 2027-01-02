@@ -26,10 +26,10 @@ describe('原生翻译按服务合批偏好', () => {
         }
     });
 
-    it('新配置与旧配置缺项默认全部开启，AI 多段开关继续默认关闭', () => {
+    it('新配置与旧配置缺项默认全部开启，AI 多段开关同步默认开启', () => {
         for (const config of [new Config(), normalizeConfig({}), normalizeConfig(null)]) {
             expect(config.nativeBatchTranslationEnabled).toEqual(DEFAULT_NATIVE_BATCH_TRANSLATION_ENABLED);
-            expect(config.enableAIMultiSegment).toBe(false);
+            expect(config.enableAIMultiSegment).toBe(true);
         }
         const first = new Config();
         const second = new Config();

@@ -23,6 +23,7 @@ import {
     TRANSLATION_PAGE_CONTEXT_UNKNOWN_CODE,
     TRANSLATION_REGISTER_PAGE_CONTEXT_MESSAGE,
     TRANSLATION_SEGMENT_OBSERVER,
+    TRANSLATION_TOKEN_OBSERVER,
 } from '@/src/services/translation/types';
 import {isModelThinkingPreference} from '@/src/core/config/modelThinking';
 import {MAX_TRANSLATION_MAX_RETRIES, MIN_TRANSLATION_MAX_RETRIES} from '@/src/core/config/scheduling';
@@ -507,11 +508,23 @@ export function createTranslationStreamPortHandler(
                         signal: controller.signal,
                         ownershipKey: `${owner.length}:${owner}:port:${requestId}`,
                     });
-                    Object.defineProperty(withControl, TRANSLATION_SEGMENT_OBSERVER, {
-                        value: (index: number, text: string) => {
-                            safePost({type: 'segment', requestId, index, text});
-                        },
-                    });
+                    if (Array.isArray(parsed.origin)) {
+                        Object.defineProperty(withControl, TRANSLATION_SEGMENT_OBSERVER, {
+                            value: (index: number, text: string) => {
+                                if (controller.signal.aborted) return;
+                                safePost({type: 'segment', requestId, index, text});
+                            },
+                        });
+                    } else {
+                        Object.defineProperty(withControl, TRANSLATION_TOKEN_OBSERVER, {
+                            value: (delta: string, reset?: boolean) => {
+                                if (controller.signal.aborted) return;
+                                safePost(reset
+                                    ? {type: 'delta', requestId, delta, reset: true}
+                                    : {type: 'delta', requestId, delta});
+                            },
+                        });
+                    }
                     const result = await dependencies.translate(withControl);
                     safePost({type: 'done', requestId, result});
                 } catch (error) {

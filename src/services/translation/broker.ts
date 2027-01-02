@@ -17,13 +17,14 @@
 import {
     TRANSLATION_REMAINING_BUDGET,
     TRANSLATION_SEGMENT_OBSERVER,
+    TRANSLATION_TOKEN_OBSERVER,
     type TranslationBatchRequestMessage,
     type TranslationBroker,
     type TranslationBrokerDependencies,
-    type TranslationProviderConfigSnapshot,
     type TranslationRequestMessage,
     type TranslationSegmentObserver,
     type TranslationSingleRequestMessage,
+    type TranslationTokenObserver,
 } from './types';
 import {
     allowPrivacyImageInput,
@@ -75,6 +76,7 @@ import {supportsVisionTransport} from '@/src/core/config/vision';
 import {PrivacyProtectionError} from '@/src/core/privacy/policy';
 import {measureTranslationText} from '@/src/core/stats/translationStatsMeasure';
 import {
+    createResettableTokenForwarder,
     getRemainingDeadlineMs,
     getSingleSlotProtocol,
     GlossaryRevisionChangedError,
@@ -83,6 +85,7 @@ import {
     runWithinDeadline,
     throwIfRequestAborted,
     validatePublicTranslationRequest,
+    type PrivacyBlockPreflight,
     type TranslationRequestExecution,
     type TranslationRequestTrace,
 } from './broker/protocol';
@@ -216,6 +219,7 @@ export function createTranslationBroker(deps: TranslationBrokerDependencies): Tr
         compositeMember = false,
     ): Promise<string | string[]> {
         const requestControl = getTranslationRequestControl(message);
+        const incomingTokenObserver = (message as {[TRANSLATION_TOKEN_OBSERVER]?: TranslationTokenObserver})[TRANSLATION_TOKEN_OBSERVER];
         throwIfRequestAborted(requestControl?.signal);
         // 入口选择也必须在水合/队列之前复制，防止上层原地编辑数组改变在途请求。
         const glossaryIds = message.glossaryIds ? Object.freeze([...message.glossaryIds]) : message.glossaryIds;
@@ -268,8 +272,10 @@ export function createTranslationBroker(deps: TranslationBrokerDependencies): Tr
                 kind: 'bad-request', retryable: false, code: 'TRANSLATION_SERVICE_DISABLED',
             });
             let lastError: unknown;
+            const tokenForwarder = createResettableTokenForwarder(incomingTokenObserver);
             for (const member of compositeRouting.order(enabledProfile)) {
                 throwIfRequestAborted(requestControl?.signal);
+                tokenForwarder.markRetry();
                 const startedAt = now();
                 const remaining = Math.min(profile.timeoutMs, getRemainingDeadlineMs(providerDeadline, now));
                 const child = attachTranslationProviderConfig({
@@ -283,6 +289,7 @@ export function createTranslationBroker(deps: TranslationBrokerDependencies): Tr
                 delete child.thinkingOverride;
                 delete child.enableNativeBatch;
                 if (requestControl) attachTranslationRequestControl(child, requestControl);
+                tokenForwarder.attach(child);
                 const memberTrace = createTrace(trace.privacyActivityGeneration);
                 try {
                     const result = await executeTranslation(child, memberTrace, startedAt, true);
@@ -329,20 +336,7 @@ export function createTranslationBroker(deps: TranslationBrokerDependencies): Tr
         }
         // 阻止模式先检查完整输入，不能先发送无敏感词的网页摘要，再发现正文需要阻止。
         // 预检通过代表未命中任何敏感规则且无需脱敏；记录已验证字段供 providerTransport 跳过二次正则扫描。
-        let privacyBlockPreflight: {
-            readonly origin: string | readonly string[];
-            readonly context: string;
-            readonly pageContext: string;
-            readonly subtitleContext: string;
-            readonly discourseContext: string;
-            readonly sourceLanguageDetectionText: string;
-            readonly service: string;
-            readonly privacyProtection: TranslationProviderConfigSnapshot['privacyProtection'];
-            readonly privacyProtectionSecretTerms: TranslationProviderConfigSnapshot['privacyProtectionSecretTerms'];
-            readonly system_role: TranslationProviderConfigSnapshot['system_role'];
-            readonly user_role: TranslationProviderConfigSnapshot['user_role'];
-            readonly customBody: TranslationProviderConfigSnapshot['customBody'];
-        } | undefined;
+        let privacyBlockPreflight: PrivacyBlockPreflight | undefined;
         if (current.privacyProtection?.enabled && current.privacyProtection.mode === 'block') {
             const preflight = preparePrivacyRequest(message, current, observePrivacy);
             preflight.dispose();
@@ -482,6 +476,8 @@ export function createTranslationBroker(deps: TranslationBrokerDependencies): Tr
             delete routedChild.modelOverride;
             delete routedChild.enableNativeBatch;
             if (requestControl) attachTranslationRequestControl(routedChild, requestControl);
+            const smartTokenForwarder = createResettableTokenForwarder(incomingTokenObserver);
+            smartTokenForwarder.attach(routedChild);
             const routedTrace = createTrace(trace.privacyActivityGeneration);
             const measuredChars = measureTranslationText(message.origin).chars;
             try {
@@ -510,6 +506,8 @@ export function createTranslationBroker(deps: TranslationBrokerDependencies): Tr
                 }, current);
                 delete fallbackChild.allowSmartRouting;
                 if (requestControl) attachTranslationRequestControl(fallbackChild, requestControl);
+                smartTokenForwarder.markRetry();
+                smartTokenForwarder.attach(fallbackChild);
                 const fallbackTrace = createTrace(trace.privacyActivityGeneration);
                 const fallbackRoute = `smart:fallback:${smartRoutingPlan.primaryService}`;
                 try {
@@ -552,6 +550,7 @@ export function createTranslationBroker(deps: TranslationBrokerDependencies): Tr
             ownershipKey: requestControl?.ownershipKey,
             privateContext: glossarySource?.privateContext,
             segmentObserver: (message as {[TRANSLATION_SEGMENT_OBSERVER]?: TranslationSegmentObserver})[TRANSLATION_SEGMENT_OBSERVER],
+            tokenObserver: incomingTokenObserver,
             trace,
             ...(privacyBlockPreflight ? {privacyBlockPreflight} : {}),
         } as TranslationRequestExecution;

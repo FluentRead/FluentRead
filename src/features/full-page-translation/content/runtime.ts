@@ -12,6 +12,7 @@ import type {FrameTranslationState} from './frameSession';
 import {checkConfig} from "@/src/features/full-page-translation/content/configCheck";
 import {showTranslationRetryWait} from '@/src/features/full-page-translation/ui/translationIndicators';
 import {FULL_PAGE_LOADING_DELAY_MS, HOVER_LOADING_DELAY_MS, scheduleTranslationLoadingIndicator} from './loadingIndicator';
+import {createCandidateStreamingPreview} from './streamingPreview';
 import {syncModalTranslationHint} from '../ui/modalProgressHint';
 import {
     collectLiveTranslationTextSlots,
@@ -564,44 +565,32 @@ export async function translateTarget(
         const releaseRequestSession = bindFullPageRequestSessionAttempt(requestSession, attempt.state.controller);
         const cancelQueuedRequest = () => cancelTranslationQueueSession(queueSession, createAbortError());
         signal.addEventListener('abort', cancelQueuedRequest, {once: true});
+        let cancelLoading: (() => void) | undefined;
+        const streamingPreview = createCandidateStreamingPreview(kind, effectiveDisplayMode, sourceSlots.length, Boolean(synthetic && statefulSession?.active), {
+            node, state: attempt.state, targetLanguage: translationConfig.targetLanguage,
+            translationBeforeOriginal: translationConfig.translationBeforeOriginal,
+            cancelLoading: () => cancelLoading?.(), animated: config.animations !== false,
+        });
         const request = waitForCaller(createTranslationRequest(
-            node,
-            kind,
-            effectiveDisplayMode,
-            translationConfig,
-            signal,
-            queueSession,
-            requestSession,
-            requestProtectionOptions,
-            forceFailedRequest,
-            candidate.scope,
+            node, kind, effectiveDisplayMode, translationConfig, signal, queueSession, requestSession,
+            requestProtectionOptions, forceFailedRequest, candidate.scope,
             () => getTranslationState(node) === attempt.state ? attempt.state.spinner : undefined,
-            getTranslationStateProtectionBoundary(node, attempt.state),
-            sourceSlots,
-        ), signal)
-            .finally(() => { signal.removeEventListener('abort', cancelQueuedRequest); });
-        return {attempt, releaseRequestSession, request};
+            getTranslationStateProtectionBoundary(node, attempt.state), sourceSlots, streamingPreview?.onDelta,
+        ), signal).finally(() => { signal.removeEventListener('abort', cancelQueuedRequest); });
+        return {attempt, releaseRequestSession, request, streamingPreview, bindCancelLoading: (cancel: () => void) => { cancelLoading = cancel; }};
     });
     if (!preparedRequest) {
-        if (synthetic) {
-            withFullPageViewportAnchor(() => node.replaceWith(...Array.from(node.childNodes)), [node]);
-        }
+        if (synthetic) withFullPageViewportAnchor(() => node.replaceWith(...Array.from(node.childNodes)), [node]);
         return {status: "owned"};
     }
-    const {attempt, releaseRequestSession, request} = preparedRequest;
+    const {attempt, releaseRequestSession, request, streamingPreview, bindCancelLoading} = preparedRequest;
     if (synthetic) node.setAttribute('data-fr-translation-segment', 'true');
-    const cancelLoading = scheduleTranslationLoadingIndicator(
-        node,
-        attempt.state,
-        owner ? FULL_PAGE_LOADING_DELAY_MS : HOVER_LOADING_DELAY_MS,
-    );
+    const cancelLoading = scheduleTranslationLoadingIndicator(node, attempt.state, owner ? FULL_PAGE_LOADING_DELAY_MS : HOVER_LOADING_DELAY_MS);
+    bindCancelLoading(cancelLoading);
     registerSessionStatefulTarget(statefulSession, candidate.element, node);
     const outcome = await renderTranslation(
-        candidateRendererDeps,
-        node,
-        candidate,
-        attempt,
-        request.finally(cancelLoading),
+        candidateRendererDeps, node, candidate, attempt,
+        request.finally(() => { cancelLoading(); streamingPreview?.stop(); }),
         translationConfig,
         requestSession,
         requestCommitGeneration,

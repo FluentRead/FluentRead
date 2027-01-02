@@ -137,7 +137,7 @@ describe('原生合批设置的实际模板与服务归属', () => {
     toggle().update(false);await settle()
     expect(props.config.nativeBatchTranslationEnabled).toEqual({...original, [service]: false})
     expect(toggle().element.getAttribute('aria-checked')).toBe('false')
-    expect(props.config.service).toBe(defaultService);expect(props.config.enableAIMultiSegment).toBe(false)
+    expect(props.config.service).toBe(defaultService);expect(props.config.enableAIMultiSegment).toBe(true)
     toggle().update(true);await settle();expect(props.config.nativeBatchTranslationEnabled).toEqual(original)
   })
   it('切换配置服务后保留各自开关状态，其他服务不出现开关', async () => {

@@ -123,6 +123,10 @@ export interface BrokerRecoveryPipelineOptions {
     ) => Promise<unknown>;
 }
 
+function withoutTokenObserver(execution: TranslationRequestExecution): TranslationRequestExecution {
+    return execution.tokenObserver ? {...execution, tokenObserver: undefined} : execution;
+}
+
 export function createBrokerRecoveryPipeline(options: BrokerRecoveryPipelineOptions) {
     const {serviceTypes, now, warn, identity, quotaDigest, callProviderWithinDeadline} = options;
     const {getEffectiveRequestModel, isPromptBasedAI, isAIContextEnabled} = identity;
@@ -205,7 +209,7 @@ export function createBrokerRecoveryPipeline(options: BrokerRecoveryPipelineOpti
         if (hasTranslationContent(result) && !isLikelyUntranslatedResponse(message.origin, result, execution.targetLanguage)
             && !isClearlyWrongLanguageResponse(message.origin, result, execution.targetLanguage)) return result;
         const retried = requireSingleResult(await callProviderWithinDeadline(
-            execution,
+            withoutTokenObserver(execution),
             applyRemainingDeadline({...message, context, pageContext: '', subtitleContext: undefined, enableNativeBatch: false}, requestDeadline, now),
         ));
         if (isDefiniteRecoveryPageContextLeak(
@@ -229,18 +233,19 @@ export function createBrokerRecoveryPipeline(options: BrokerRecoveryPipelineOpti
         requestDeadline: number,
         validationPageContext: string,
     ): Promise<string> {
+        const retryExecution = withoutTokenObserver(execution);
         const result = requireSingleResult(await callProviderWithinDeadline(
-            execution,
+            retryExecution,
             applyRemainingDeadline({...message, context: '', pageContext: '', subtitleContext: undefined}, requestDeadline, now),
         ));
         if (isDefiniteRecoveryPageContextLeak(
-            execution,
+            retryExecution,
             message.origin,
             result,
             validationPageContext,
             message.modelOverride,
         )) throw new AIContextRecoveryResponseError();
-        return recoverInvalidResult(execution, message, result, requestDeadline, '', validationPageContext, true);
+        return recoverInvalidResult(retryExecution, message, result, requestDeadline, '', validationPageContext, true);
     }
 
     async function callSingleProviderWithContextRecovery(

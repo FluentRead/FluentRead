@@ -159,7 +159,9 @@ export function normalizeAppearanceAndReadingConfig(normalized: Config, source: 
     normalized.documentGlossaryIds = normalizeGlossaryIds(source.documentGlossaryIds, normalized.glossaryLibraries);
     normalized.documentTranslateImages = source.documentTranslateImages !== false;
     normalized.videoGlossaryIds = normalizeGlossaryIds(source.videoGlossaryIds, normalized.glossaryLibraries);
-    normalized.enableAIMultiSegment = source.enableAIMultiSegment === true;
+    normalized.enableAIMultiSegment = typeof source.enableAIMultiSegment === 'boolean'
+        ? source.enableAIMultiSegment
+        : true;
     normalized.aiMultiSegmentMaxSegments = normalizeAiMultiSegmentMaxSegments(source.aiMultiSegmentMaxSegments);
     normalized.aiMultiSegmentMaxCharacters = normalizeAiMultiSegmentMaxCharacters(source.aiMultiSegmentMaxCharacters);
 }

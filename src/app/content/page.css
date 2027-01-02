@@ -71,6 +71,37 @@
     white-space: nowrap;
     user-select: none;
 }
+
+/* 流式译文纯文本预览：仅以伪元素呈现克制光标，不进入正文复制或 DOM 结构。 */
+@keyframes fluent-read-streaming-caret {
+    0%, 100% {
+        opacity: 0.72;
+    }
+    50% {
+        opacity: 0.16;
+    }
+}
+
+.fluent-read-streaming-preview {
+    opacity: 0.92;
+}
+
+.fluent-read-streaming-preview::after {
+    content: "";
+    display: inline-block;
+    inline-size: 0.11em;
+    block-size: 0.92em;
+    margin-inline-start: 0.14em;
+    border-radius: 9999px;
+    background-color: currentColor;
+    vertical-align: -0.1em;
+    animation: fluent-read-streaming-caret 960ms ease-in-out infinite;
+}
+
+.fluent-read-streaming-preview.fluent-read-streaming-preview-static::after {
+    animation: none;
+    opacity: 0.45;
+}
 .fluent-read-retry-wrapper {
     display: inline-flex !important;
     max-width: 100% !important;
@@ -232,6 +263,11 @@
     .fluent-input-error {
         animation: none;
         transition: none;
+    }
+
+    .fluent-read-streaming-preview::after {
+        animation: none;
+        opacity: 0.45;
     }
 
     .fluentread-arxiv-reading-icon {

@@ -44,7 +44,7 @@
         <ReadingPanel ref="reading-panel-ref" :external-navigation="true" :tools-target="readingToolsTarget" @view-change="syncReadingView" :selection="readingSelection" :locate-evidence="locateReadingEvidence" :clear-evidence="clearReadingEvidence" :source-revision="readingSourceRevision" :check-evidence="checkReadingEvidence" :source-translation="{source: selectedText, text: translationResult, pending: isLoading, error}" :preferences="readingPreferences" :service="readingService" :active="readingMode" :initial-action="readingInitialAction" :history-only="readingHistoryOnly" :source-language="effectiveSourceLanguage" :target-language="effectiveTargetLanguage" :playing-source-text="(isPlaying || isPreparingAudio) && currentAudioKind === 'source' ? currentAudioText : ''" :model-revision="readingModelRevision" :vocabulary-enabled="config.vocabularyBookEnabled" :private-context="isPrivateContext" :animations="config.animations" @play-source="toggleAudio($event, 'source')" @source-change="stopAudio()" @resize="schedulePositionUpdate" />
       </div>
       <div v-show="!readingMode" class="fr-tooltip-content" aria-live="polite">
-        <div v-if="isLoading && !translationResult && !wordCard && !wordCardError && !isWordSelection" class="fr-loading-state"><span :class="['fr-loading-spinner', { 'fr-static': !config.animations }]" aria-hidden="true" /><span>正在查询…</span></div>
+        <div v-if="isLoading && !translationResult && !streamingTranslationText && !wordCard && !wordCardError && !isWordSelection" class="fr-loading-state"><span :class="['fr-loading-spinner', { 'fr-static': !config.animations }]" aria-hidden="true" /><span>正在查询…</span></div>
         <div v-else-if="error && !translationResult && !wordCard" class="fr-error-state">
           <div role="alert"><h3>{{ error }}</h3><p data-i18n-ignore>{{ t(isAuthenticationErrorCurrent(authenticationError) ? 'feedback.serviceHint' : 'feedback.retryHint') }}</p></div>
           <div class="fr-recovery-actions">
@@ -88,9 +88,9 @@
                   </div>
                 </div>
                 <ChinesePinyinRow :text="selectedText" :source-language="effectiveSourceLanguage" :active="showTooltip && !readingMode" />
-                <div v-if="hasDistinctTranslationResult" class="fr-word-translation">
-                  <pre dir="auto"><template v-for="(part, index) in translatedTextParts" :key="index"><code v-if="part.kind === 'code'" class="fr-inline-code">{{ part.text }}</code><SpeechFollowText v-else :text="part.text" :offset="part.offset" :progress="translationAudioProgress" /></template></pre>
-                  <div class="fr-word-translation-header">
+                <div v-if="hasDistinctTranslationResult || isStreamingTranslation" class="fr-word-translation" :class="{ 'fr-translation-streaming': isStreamingTranslation }" :aria-busy="isStreamingTranslation ? 'true' : undefined">
+                  <pre dir="auto"><template v-for="(part, index) in displayTranslationParts" :key="index"><code v-if="part.kind === 'code'" class="fr-inline-code">{{ part.text }}</code><SpeechFollowText v-else :text="part.text" :offset="part.offset" :progress="isStreamingTranslation ? null : translationAudioProgress" /></template><span v-if="isStreamingTranslation" class="fr-streaming-caret" :class="{ 'fr-static': !config.animations }" aria-hidden="true" /></pre>
+                  <div v-if="!isStreamingTranslation" class="fr-word-translation-header">
                     <span class="fr-text-label">译文</span>
                     <button class="fr-text-copy-btn" :class="{ 'fr-copied': isCopied('translation') }" data-copy-kind="translation" type="button" :title="copyButtonTitle('translation')" :aria-label="copyButtonTitle('translation')" @click="copyText(translationResult, 'translation')">
                       <svg v-if="isCopied('translation')" viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12 4 4L19 6" /></svg>
@@ -156,10 +156,10 @@
             <pre dir="auto"><template v-for="(part, index) in sourceTextParts" :key="index"><code v-if="part.kind === 'code'" class="fr-inline-code">{{ part.text }}</code><SpeechFollowText v-else :text="part.text" :offset="part.offset" :progress="sourceAudioProgress" /></template></pre>
             <ChinesePinyinRow :text="selectedText" :source-language="effectiveSourceLanguage" :active="showTooltip && !readingMode" />
           </div>
-          <div v-if="(selectionSettings.mode === 'bilingual' || selectionSettings.mode === 'translation-only') && hasDistinctTranslationResult && !isWordCardVisible" class="fr-text-block fr-translation-result">
+          <div v-if="(selectionSettings.mode === 'bilingual' || selectionSettings.mode === 'translation-only') && (hasDistinctTranslationResult || isStreamingTranslation) && !isWordCardVisible" class="fr-text-block fr-translation-result" :class="{ 'fr-translation-streaming': isStreamingTranslation }" :aria-busy="isStreamingTranslation ? 'true' : undefined">
             <div class="fr-text-block-header">
               <span class="fr-text-label">译文</span>
-              <div class="fr-text-actions">
+              <div v-if="!isStreamingTranslation" class="fr-text-actions">
                 <button class="fr-text-copy-btn" :class="{ 'fr-copied': isCopied('translation') }" data-copy-kind="translation" type="button" :title="copyButtonTitle('translation')" :aria-label="copyButtonTitle('translation')" @click="copyText(translationResult, 'translation')">
                   <svg v-if="isCopied('translation')" viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12 4 4L19 6" /></svg>
                   <svg v-else viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="13" height="13" rx="2" /><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" /></svg>
@@ -172,7 +172,7 @@
                 </button>
               </div>
             </div>
-            <pre dir="auto"><template v-for="(part, index) in translatedTextParts" :key="index"><code v-if="part.kind === 'code'" class="fr-inline-code">{{ part.text }}</code><SpeechFollowText v-else :text="part.text" :offset="part.offset" :progress="translationAudioProgress" /></template></pre>
+            <pre dir="auto"><template v-for="(part, index) in displayTranslationParts" :key="index"><code v-if="part.kind === 'code'" class="fr-inline-code">{{ part.text }}</code><SpeechFollowText v-else :text="part.text" :offset="part.offset" :progress="isStreamingTranslation ? null : translationAudioProgress" /></template><span v-if="isStreamingTranslation" class="fr-streaming-caret" :class="{ 'fr-static': !config.animations }" aria-hidden="true" /></pre>
           </div>
           <div v-if="error && (translationResult || wordCard)" class="fr-inline-error"><span>{{ error }}</span><span class="fr-error-actions"><button type="button" @click="retryTranslation">重试</button><button v-if="isAuthenticationErrorCurrent(authenticationError)" type="button" :disabled="!!openingAuthenticationSettings" @click="openAuthenticationSettings">{{ translateLegacy('配置服务') }}</button></span></div>
         </div>
@@ -329,7 +329,7 @@ import ChinesePinyinRow from './ChinesePinyinRow.vue';
 import {createClickSelectionController} from '@/src/features/selection-translation/content/clickSelection';
 import {findClickSelectionHotkeyConflict, isClickSelectionAvailable, matchesClickSelectionShortcut} from '@/src/core/config/clickSelection';
 import { config, configReady, requestConfigPatch, subscribeConfig } from '@/src/services/config/store';
-import { translateText, translateTextBatch } from '@/src/services/translation/client';
+import * as translationClient from '@/src/services/translation/client';
 import {BROWSER_TRANSLATION_PREPARATION_REQUIRED, BROWSER_TRANSLATION_UNAVAILABLE, serializeTranslationError} from '@/src/services/translation/errors';
 import {detectlang, shouldSkipChineseSelection, shouldSkipTranslationForTarget} from '@/src/core/language/detect';
 import { matchesConfiguredHotkey, matchesModifierOnlyHotkey, resolveConfiguredHotkey } from '@/src/core/hotkey';
@@ -450,8 +450,10 @@ const activeContentRequest = ref<SelectionContentRequest | null>(null);
 const translationAnswer = ref<SelectionAnswerCandidate | null>(null);
 const dictionaryAnswer = ref<SelectionAnswerCandidate | null>(null);
 const translationResult = ref('');
+const streamingTranslationText = ref('');
 const translationParts = ref<SelectionTextPart[]>([]);
 const isLoading = ref(false);
+const isStreamingTranslation = computed(() => isLoading.value && streamingTranslationText.value.length > 0);
 const error = ref('');
 const authenticationError = shallowRef<SelectionAuthenticationError | null>(null);
 const openingAuthenticationSettings = shallowRef<{authentication: SelectionAuthenticationError} | null>(null);
@@ -577,6 +579,7 @@ function textPartsWithOffsets(parts: readonly SelectionTextPart[] | undefined) {
 }
 const sourceTextParts = computed(() => textPartsWithOffsets(snapshot.value?.parts));
 const translatedTextParts = computed(() => textPartsWithOffsets(translationParts.value));
+const displayTranslationParts = computed(() => isStreamingTranslation.value ? [{kind: 'text' as const, text: streamingTranslationText.value, offset: 0}] : translatedTextParts.value);
 function audioProgressFor(kind: AudioKind) {
   const progress = isPlaying.value && currentAudioKind.value === kind ? audioProgress.value : null;
   return progress ? {...progress,start:progress.start+audioTextOffset.value,end:progress.end+audioTextOffset.value} : null;
@@ -1107,6 +1110,7 @@ function resetSelectionContentState(clearSelectionText = false): void {
   translationAnswer.value = null;
   dictionaryAnswer.value = null;
   translationResult.value = '';
+  streamingTranslationText.value = '';
   translationParts.value = [];
   error.value = '';
   authenticationError.value = null;
@@ -1949,6 +1953,7 @@ async function requestTranslation(request: SelectionContentRequest): Promise<voi
   translationAbortController = controller;
   const requestId = ++translationRequestId;
   isLoading.value = true;
+  streamingTranslationText.value = '';
   error.value = '';
   authenticationError.value = null;
   openingAuthenticationSettings.value = null;
@@ -1961,11 +1966,16 @@ async function requestTranslation(request: SelectionContentRequest): Promise<voi
       ...(context ? {pageContext: context.text || text} : {})};
     requestedService = options.serviceOverride;
     const title = context?.title || document.title;
+    const onStreamDelta = (_delta: string, accumulated: string): void => {
+      if (!componentDisposed && !controller.signal.aborted && requestId === translationRequestId && isResultSourceCurrent(request)) streamingTranslationText.value = accumulated;
+    };
+    const translateStreaming = 'translateTextStreaming' in translationClient ? translationClient.translateTextStreaming : undefined;
     const translated = parts.some(part => part.kind === 'code')
-      ? await translateSelectionParts(parts, texts => translateTextBatch(texts, title, options))
-      : [{kind: 'text' as const, text: await translateText(text, title, options)}];
+      ? await translateSelectionParts(parts, texts => translationClient.translateTextBatch(texts, title, options))
+      : [{kind: 'text' as const, text: typeof translateStreaming === 'function' ? await translateStreaming(text, title, options, onStreamDelta) : await translationClient.translateText(text, title, options)}];
     const result = translated.map(part => part.text).join('');
     if (requestId !== translationRequestId || !isResultSourceCurrent(request)) return;
+    streamingTranslationText.value = '';
     translationParts.value = translated;
     translationResult.value = result;
     translationAnswer.value = {...request, answer: result};
@@ -1988,7 +1998,7 @@ async function requestTranslation(request: SelectionContentRequest): Promise<voi
     authenticationError.value = kind === 'authentication' ? {request, requestId, service: requestedService} : null;
   } finally {
     if (translationAbortController === controller) translationAbortController = null;
-    if (requestId === translationRequestId) isLoading.value = false;
+    if (requestId === translationRequestId) { streamingTranslationText.value = ''; isLoading.value = false; }
   }
 }
 

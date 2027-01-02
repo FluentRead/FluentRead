@@ -168,8 +168,10 @@ describe('SelectionSettings 真实模板消费者', () => {
         state.config.selectionClickSelectEnabled=false;await click(control(switchSelector));expect(state.config.selectionTranslatorMode).toBe('translation-only');
     });
 
-    it('默认关闭可正常开启；父级当前草稿变化更新开关且保留模式', async () => {
-        await mount();expect(control(switchSelector).getAttribute('aria-checked')).toBe('false');
+    it('默认开启可正常关闭与重开；父级当前草稿变化更新开关且保留模式', async () => {
+        await mount();expect(control(switchSelector).getAttribute('aria-checked')).toBe('true');
+        await click(control(switchSelector));
+        expect(state.config.selectionTranslatorMode).toBe('disabled');expect(state.config.disableSelectionTranslator).toBe(true);
         await click(control(switchSelector));
         expect(state.config.selectionTranslatorMode).toBe('bilingual');expect(state.config.disableSelectionTranslator).toBe(false);
         state.config.selectionTranslatorMode = 'translation-only';state.config.disableSelectionTranslator = false;await settle();

@@ -73,8 +73,10 @@ async function toggle(value: unknown) {handler(title, 'onUpdate:modelValue')(val
 async function change(label: string, value: unknown) {handler(label, 'onChange')(value);await settle();}
 
 describe('AI 多段设置实际模板与生命周期', () => {
-    it('默认只显示开关，开启后同一组显示两个带名称的整数预算；合法编辑只交接一次完整预算', async () => {
-        await mount();expect(root.querySelector('[data-testid="ai-multi-segment-limits"]')).toBeNull();
+    it('默认开启并显示两个带名称的整数预算，关闭隐藏后可重新开启；合法编辑只交接一次完整预算', async () => {
+        await mount();expect(root.querySelectorAll('[data-testid="ai-multi-segment-limits"]')).toHaveLength(1);
+        await toggle('false');expect(props.config.enableAIMultiSegment).toBe(true);
+        await toggle(false);expect(root.querySelector('[data-testid="ai-multi-segment-limits"]')).toBeNull();
         await toggle('true');expect(props.config.enableAIMultiSegment).toBe(false);
         await toggle(true);
         expect(root.querySelectorAll('[data-testid="ai-multi-segment-limits"]')).toHaveLength(1);

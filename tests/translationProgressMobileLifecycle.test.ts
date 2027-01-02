@@ -25,7 +25,13 @@ afterEach(() => {
   vi.restoreAllMocks(); vi.unstubAllGlobals(); vi.useRealTimers();
 });
 
-function mountPanel() {
+function mountPanel(initialConfig: Partial<{
+  animations: boolean;
+  theme: string;
+  disableFloatingBall: boolean;
+  floatingBallDisabledDomains: string[];
+  translationProgressPanelEnabled: boolean;
+}> = {}) {
   vi.useFakeTimers();
   const dom = parseHTML('<html><body></body></html>');
   const document = dom.document;
@@ -40,7 +46,13 @@ function mountPanel() {
   const addWindow = vi.spyOn(window, 'addEventListener'), removeWindow = vi.spyOn(window, 'removeEventListener');
   const addViewport = vi.spyOn(viewport, 'addEventListener'), removeViewport = vi.spyOn(viewport, 'removeEventListener');
   const addDocument = vi.spyOn(document, 'addEventListener'), removeDocument = vi.spyOn(document, 'removeEventListener');
-  const config = {animations: true, theme: 'light', disableFloatingBall: false, floatingBallDisabledDomains: []};
+  const config: {
+    animations: boolean;
+    theme: string;
+    disableFloatingBall: boolean;
+    floatingBallDisabledDomains: string[];
+    translationProgressPanelEnabled?: boolean;
+  } = {animations: true, theme: 'light', disableFloatingBall: false, floatingBallDisabledDomains: [], translationProgressPanelEnabled: true, ...initialConfig};
   let publishConfig: (value: typeof config) => void = () => {};
   const stopConfig = vi.fn(), stopProgress = vi.fn();
   const TransitionPort = Vue.defineComponent({inheritAttrs: false, props: {name: String}, setup: (_props, {slots}) => () => slots.default?.()});
@@ -173,5 +185,112 @@ describe('full page progress mobile viewport lifecycle', () => {
     fixture.viewport.dispatchEvent(new Event('resize')); fixture.window.dispatchEvent(new Event('pageshow')); fixture.visibility('visible');
     await fixture.advance(1000);
     expect(fixture.panel()).toBeNull(); expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('operates in decoupled failure-only recovery mode when translationProgressPanelEnabled is false and handles live config toggles', async () => {
+    const fixture = mountPanel({translationProgressPanelEnabled: false, disableFloatingBall: true});
+    const session = progressApi.startFullPageTranslationProgress();
+    const action = vi.fn(() => 1);
+    progressApi.setFullPageFailureActions(session, action);
+
+    // Healthy translation stays completely hidden (never expanded, never compact checkmark)
+    progressApi.updateFullPageTranslationProgress(session, {running: 2, queued: 3, offscreen: 4, completed: 1, failed: 0});
+    await fixture.advance(1000);
+    expect(fixture.panel()).toBeNull();
+    progressApi.updateFullPageTranslationProgress(session, {running: 0, queued: 0, offscreen: 4, completed: 6, failed: 0});
+    await fixture.advance(1000);
+    expect(fixture.panel()).toBeNull();
+
+    // Failure appears immediately (no 180ms delay) in compact failure-only mode, omitting redundant running 0 / remaining 0 row
+    progressApi.updateFullPageTranslationProgress(session, {
+      running: 0,
+      queued: 0,
+      offscreen: 0,
+      completed: 4,
+      failed: 2,
+      retryable: 2,
+      failureReason: 'rate-limit',
+      fallbackService: {id: 'freeTranslation', label: '免费翻译服务组合'},
+    });
+    await Vue.nextTick();
+    const failurePanel = fixture.panel()!;
+    expect(failurePanel).not.toBeNull();
+    expect(failurePanel.getAttribute('data-failure-only')).toBe('true');
+    expect(failurePanel.classList.contains('fr-failure-only')).toBe(true);
+    expect(failurePanel.classList.contains('fr-compact')).toBe(false);
+    expect(failurePanel.getAttribute('data-failure-reason')).toBe('rate-limit');
+    expect(failurePanel.getAttribute('data-fallback-service')).toBe('freeTranslation');
+    expect(failurePanel.querySelectorAll('.fr-progress-counts')).toHaveLength(1);
+    expect(failurePanel.querySelector('.fr-progress-failure-reason')?.textContent?.trim()).toBe('readingUx.progress.reason.rateLimit');
+
+    // Retry, locate, and fallback actions work cleanly; dark theme keeps failure-only attributes
+    fixture.click('.fr-progress-action');
+    fixture.click('.fr-progress-action + .fr-progress-action');
+    fixture.click('[data-action="retry-fallback"]');
+    expect(action.mock.calls).toEqual([['retry'], ['locate'], ['retry-fallback']]);
+    fixture.config({theme: 'dark'});
+    await Vue.nextTick();
+    expect(fixture.panel()?.classList.contains('fr-dark')).toBe(true);
+    expect(fixture.panel()?.getAttribute('data-failure-only')).toBe('true');
+
+    // When running > 0 or remaining > 0 alongside failures in failure-only mode, live counts row is shown
+    progressApi.updateFullPageTranslationProgress(session, {running: 1, queued: 0, offscreen: 0, completed: 4, failed: 1, retryable: 1});
+    await Vue.nextTick();
+    expect(fixture.panel()?.querySelectorAll('.fr-progress-counts')).toHaveLength(2);
+    progressApi.updateFullPageTranslationProgress(session, {running: 0, queued: 0, offscreen: 2, completed: 4, failed: 1, retryable: 1});
+    await Vue.nextTick();
+    expect(fixture.panel()?.querySelectorAll('.fr-progress-counts')).toHaveLength(2);
+
+    // Once failures resolve (failed -> 0), immediately hides (no 600ms linger, never compact checkmark)
+    progressApi.updateFullPageTranslationProgress(session, {running: 0, queued: 0, offscreen: 2, completed: 6, failed: 0, retryable: 0});
+    await Vue.nextTick();
+    expect(fixture.panel()).toBeNull();
+    expect(vi.getTimerCount()).toBe(0);
+
+    // Live toggle translationProgressPanelEnabled false -> true mid-translation surfaces full panel
+    progressApi.updateFullPageTranslationProgress(session, {running: 1, queued: 2, offscreen: 0, completed: 6, failed: 0});
+    fixture.config({translationProgressPanelEnabled: true});
+    await fixture.advance(180);
+    expect(fixture.panel()).not.toBeNull();
+    expect(fixture.panel()?.getAttribute('data-failure-only')).toBeNull();
+    expect(fixture.panel()?.querySelectorAll('.fr-progress-counts')).toHaveLength(2);
+
+    // Live toggle translationProgressPanelEnabled true -> false mid-healthy-translation hides immediately
+    fixture.config({translationProgressPanelEnabled: false});
+    await Vue.nextTick();
+    expect(fixture.panel()).toBeNull();
+    expect(vi.getTimerCount()).toBe(0);
+
+    // Dismiss hides failure-only bar for the session; new session with failures reappears immediately
+    progressApi.updateFullPageTranslationProgress(session, {running: 0, queued: 0, offscreen: 0, completed: 6, failed: 1, retryable: 1});
+    await Vue.nextTick();
+    expect(fixture.panel()).not.toBeNull();
+    fixture.click('.fr-progress-dismiss');
+    await Vue.nextTick();
+    expect(fixture.panel()).toBeNull();
+    progressApi.updateFullPageTranslationProgress(session, {running: 0, queued: 0, offscreen: 0, completed: 6, failed: 2, retryable: 2});
+    await Vue.nextTick();
+    expect(fixture.panel()).toBeNull();
+
+    const nextSession = progressApi.startFullPageTranslationProgress();
+    progressApi.updateFullPageTranslationProgress(nextSession, {running: 0, queued: 0, offscreen: 0, completed: 0, failed: 1, retryable: 1});
+    await Vue.nextTick();
+    expect(fixture.panel()?.getAttribute('data-failure-only')).toBe('true');
+
+    // Missing/undefined translationProgressPanelEnabled fails closed to failure-only mode (matching === true contract)
+    fixture.config({translationProgressPanelEnabled: undefined});
+    await Vue.nextTick();
+    expect(fixture.panel()?.getAttribute('data-failure-only')).toBe('true');
+
+    // Direct visibility controller edge coverage: undefined failed count in failureOnly mode stays hidden
+    const onMode = vi.fn();
+    const vis = createProgressPanelVisibility(onMode);
+    vis.update({sessionId: 99, active: true, modalPhase: 'none', deferred: 0, running: 1, remaining: 1, queued: 1, offscreen: 0}, false, false, true);
+    expect(onMode).not.toHaveBeenCalled();
+    vis.update({sessionId: 99, active: true, modalPhase: 'none', deferred: 0, running: 0, remaining: 0, queued: 0, offscreen: 0, failed: 1}, false, false, true);
+    expect(onMode).toHaveBeenLastCalledWith('expanded');
+    vis.update({sessionId: 99, active: true, modalPhase: 'none', deferred: 0, running: 0, remaining: 0, queued: 0, offscreen: 0, failed: 0}, false, false, true);
+    expect(onMode).toHaveBeenLastCalledWith('hidden');
+    vis.dispose();
   });
 });

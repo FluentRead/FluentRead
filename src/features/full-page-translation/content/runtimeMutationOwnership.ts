@@ -260,6 +260,20 @@ export function isOwnTranslationMutation(
     // 原文提示等挂在 document.body 或 dialog 上的扩展浮层不属于任何正文 owner；
     // 在 resolveStatefulMutationTarget 之前短路，避免悬浮显隐触发整页重扫与 AI 缓存清空。
     if (mutation.type === 'childList' && allMutationNodesMatch(mutation, isOwnUiOverlayNode)) return true;
+    // 流式纯文本预览仅通过 textContent 更新纯文本；无论在途还是刚被替换离屏，
+    // 其自身内部纯文本 childList 均属于扩展写入，不得触发整页重扫或清空上下文缓存。
+    if (mutation.type === 'childList' &&
+        isElementNode(mutation.target) &&
+        mutation.target.getAttribute('data-fr-translation-owned') === 'true' &&
+        mutation.target.getAttribute('data-fr-streaming-preview') === 'true') {
+        const changed = [...Array.from(mutation.addedNodes), ...Array.from(mutation.removedNodes)];
+        if (changed.every((node) => node.nodeType === 3)) {
+            if (!mutation.target.isConnected) return true;
+            const owner = resolveStatefulMutationTarget(mutation.target);
+            const ownerState = owner ? getTranslationState(owner) : undefined;
+            if (ownerState?.phase === 'loading' && ownerState.spinner === mutation.target) return true;
+        }
+    }
     // 不能用“位于任意插件节点内”作为判断：站点可能直接改写双语 wrapper
     // 的文本，必须让这类 mutation 进入 stale/retranslate 分支。加载/错误节点
     // 没有宿主正文，才可以直接视为插件自身变化。

@@ -156,6 +156,7 @@ export function createReaderContentFeatures(
 ): ContentFeatureDefinition[] {
     let selectionTriggerCleanup: (() => void) | null = null;
     let progressTriggerCleanup: (() => void) | null = null;
+    let latestProgress: {active: boolean; failed?: number} | null = null;
     const floatingBallHighlightPort: FloatingBallHighlightPort | undefined = import.meta.env.BROWSER !== 'userscript' && informationHighlight
         ? {
             isSupported: () => informationHighlight.isSupported(),
@@ -333,14 +334,34 @@ export function createReaderContentFeatures(
         selectionTriggerCleanup = () => { tracker.reset(); lastShadowRoots = []; cancelModifier(); controller.abort(); };
     };
 
+    const shouldRealizeProgressPanel = (
+        progress?: {active: boolean; failed?: number} | null,
+    ): boolean => {
+        if (config.translationProgressPanelEnabled === true) {
+            return Boolean(progress?.active) || isFullPageTranslationActive();
+        }
+        return Boolean(progress?.active && (progress.failed ?? 0) > 0);
+    };
+
     const armLazyProgressPanel = (): unknown => {
-        if (isFullPageTranslationActive()) return mountTranslationProgressPanel(ctx);
+        if (shouldRealizeProgressPanel(latestProgress)) {
+            disarmProgressTrigger();
+            return mountTranslationProgressPanel(ctx);
+        }
         if (progressTriggerCleanup) return;
-        progressTriggerCleanup = subscribeFullPageTranslationProgress((progress) => {
-            if (!progress.active) return;
+        let realized = false;
+        const unsubscribe = subscribeFullPageTranslationProgress((progress) => {
+            latestProgress = progress;
+            if (!shouldRealizeProgressPanel(progress)) return;
+            realized = true;
             disarmProgressTrigger();
             void mountTranslationProgressPanel(ctx);
         });
+        if (realized) {
+            unsubscribe();
+        } else {
+            progressTriggerCleanup = unsubscribe;
+        }
     };
 
     return [
@@ -376,13 +397,17 @@ export function createReaderContentFeatures(
             mount: () => mountMangaEntry(ctx, {startAreaTranslation: startAreaTranslationFromContextMenu, onPeekOriginal: setMangaPeekOriginal}), unmount: unmountMangaEntry},
         {
             id: 'translation-progress-panel',
-            isEnabled: () => config.on && config.translationProgressPanelEnabled === true,
+            isEnabled: () => config.on === true,
             mount: () => armLazyProgressPanel(),
             unmount: () => {
+                latestProgress = null;
                 disarmProgressTrigger();
                 unmountTranslationProgressPanel();
             },
-            isMounted: () => Boolean(progressTriggerCleanup || isTranslationProgressPanelMounted()),
+            isMounted: () => {
+                if (isTranslationProgressPanelMounted()) return true;
+                return Boolean(progressTriggerCleanup) && !shouldRealizeProgressPanel(latestProgress);
+            },
         },
         ...(import.meta.env.BROWSER === 'userscript' ? [] : [{
             id: 'whole-page-translate-bar',
